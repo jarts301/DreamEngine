@@ -428,3 +428,139 @@ TEST_CASE_FIXTURE(ParticleFixture, "Warming up moves emitters on in steps of 1/6
     });
     CHECK(size == Approx(0.5f).epsilon(0.001));
 }
+
+namespace {
+
+std::vector<std::byte> text_bytes(std::string_view text) {
+    std::vector<std::byte> bytes;
+    for (const char c : text) {
+        bytes.push_back(static_cast<std::byte>(c));
+    }
+    return bytes;
+}
+
+// A campfire: flames and smoke, the smoke higher, and a light above them.
+constexpr std::string_view k_campfire = R"(
+[emitters.flames]
+blend = "additive"
+rate = 40.0
+
+[emitters.smoke]
+position = [0.0, 0.7, 0.0]
+rate = 8.0
+
+[light]
+color = [1.0, 0.5, 0.15]
+intensity = 2.0
+range = 3.5
+position = [0.0, 0.3, 0.0]
+)";
+
+} // namespace
+
+TEST_CASE_FIXTURE(ParticleFixture, "Effect files give their entity emitters and a light as children") {
+    state.assets["effects/campfire.effect"] = text_bytes(k_campfire);
+    std::vector<std::string> names;
+    std::vector<core::Vec3> positions;
+    float flames_rate = 0.0f;
+    bool flames_emitting = true;
+    float smoke_time_scale = 0.0f;
+    bool has_light = false;
+    float light_range = 0.0f;
+    in_frame([&](App& app, Renderer&, Particles&, rhi::CommandList&) {
+        auto world = app.scenes().parse(R"(
+[entities.camp.transform]
+position = [5.0, 0.0, 0.0]
+
+[entities.camp.particle_effect]
+file = "assets:/effects/campfire.effect"
+emitting = false
+time_scale = 0.5
+)");
+        REQUIRE(world.has_value());
+        World& placed = *world.value();
+        placed.update_transforms();
+        Registry& registry = placed.registry();
+        const ParticleEffect& effect = registry.get<ParticleEffect>(placed.find("camp"));
+        for (const Entity part : effect.parts) {
+            names.emplace_back(registry.get<Name>(part).value);
+            positions.push_back(core::transform_point(registry.get<WorldTransform>(part).matrix,
+                                                      core::Vec3{}));
+        }
+        const ParticleEmitter& flames = registry.get<ParticleEmitter>(placed.find("flames"));
+        flames_rate = flames.desc.rate;
+        flames_emitting = flames.emitting;
+        smoke_time_scale = registry.get<ParticleEmitter>(placed.find("smoke")).time_scale;
+        const Entity light = placed.find("light");
+        has_light = registry.all_of<PointLight>(light);
+        light_range = has_light ? registry.get<PointLight>(light).range : 0.0f;
+    });
+    // In order of their names, then the light; placed from the entity.
+    CHECK(names == std::vector<std::string>{"flames", "smoke", "light"});
+    REQUIRE(positions.size() == 3);
+    CHECK(positions[0].x == Approx(5.0f));
+    CHECK(positions[1].y == Approx(0.7f));
+    CHECK(positions[2].y == Approx(0.3f));
+    CHECK(flames_rate == Approx(40.0f));
+    // The effect's emitting and time_scale reach every emitter.
+    CHECK_FALSE(flames_emitting);
+    CHECK(smoke_time_scale == Approx(0.5f));
+    CHECK(has_light);
+    CHECK(light_range == Approx(3.5f));
+}
+
+TEST_CASE_FIXTURE(ParticleFixture, "Effects are made again when their file has been reloaded") {
+    state.assets["effects/campfire.effect"] = text_bytes(k_campfire);
+    std::size_t parts_before = 0;
+    std::size_t parts_after = 0;
+    bool old_gone = false;
+    in_frame([&](App& app, Renderer&, Particles& particles, rhi::CommandList&) {
+        auto world = app.scenes().parse(
+            "[entities.camp.particle_effect]\nfile = \"assets:/effects/campfire.effect\"\n");
+        REQUIRE(world.has_value());
+        World& placed = *world.value();
+        Registry& registry = placed.registry();
+        const Entity camp = placed.find("camp");
+        ParticleEffect& effect = registry.get<ParticleEffect>(camp);
+        parts_before = effect.parts.size();
+        const Entity old_flames = effect.parts.front();
+        // As if hot reloading had loaded the file again since.
+        effect.built_version += 1;
+        placed.update_transforms();
+        particles.update(placed, 0.1);
+        parts_after = registry.get<ParticleEffect>(camp).parts.size();
+        old_gone = !registry.valid(old_flames) ||
+                   registry.get<ParticleEffect>(camp).parts.front() != old_flames;
+        registry.clear();
+    });
+    CHECK(parts_before == 3);
+    CHECK(parts_after == 3);
+    CHECK(old_gone);
+}
+
+TEST_CASE_FIXTURE(ParticleFixture, "Effect files and effects with a wrong setting don't load") {
+    state.assets["effects/wrong_emitter.effect"] =
+        text_bytes("[emitters.sparks]\nshape = \"donut\"\n");
+    state.assets["effects/unknown.effect"] =
+        text_bytes("[emitters.sparks]\nrate = 5.0\n\n[sound]\nfile = \"a.wav\"\n");
+    state.assets["effects/empty.effect"] = text_bytes("[light]\nrange = 2.0\n");
+    std::vector<std::string> errors;
+    in_frame([&](App& app, Renderer&, Particles&, rhi::CommandList&) {
+        for (const std::string_view scene :
+             {"[entities.a.particle_effect]\nfile = \"assets:/effects/wrong_emitter.effect\"\n",
+              "[entities.a.particle_effect]\nfile = \"assets:/effects/unknown.effect\"\n",
+              "[entities.a.particle_effect]\nfile = \"assets:/effects/empty.effect\"\n",
+              "[entities.a.particle_effect]\nemitting = true\n",
+              "[entities.a.particle_effect]\nfile = \"assets:/effects/missing.effect\"\n"}) {
+            auto world = app.scenes().parse(scene);
+            errors.push_back(world.has_value() ? std::string() : world.error().message);
+        }
+    });
+    REQUIRE(errors.size() == 5);
+    CHECK(errors[0].find("emitter 'sparks'") != std::string::npos);
+    CHECK(errors[0].find("donut") != std::string::npos);
+    CHECK(errors[1].find("sound") != std::string::npos);
+    CHECK(errors[2].find("no [emitters.<name>] tables") != std::string::npos);
+    CHECK(errors[3].find("needs a `file`") != std::string::npos);
+    CHECK_FALSE(errors[4].empty());
+}

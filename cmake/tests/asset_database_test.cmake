@@ -30,6 +30,8 @@ file(WRITE "${assets}/maps/props.tsj" "{\"type\": \"tileset\", \"image\": \"../m
 # A sprite atlas the build packed, and its image beside it.
 file(WRITE "${assets}/atlases/things.atlas" "image = \"things.png\"\nwidth = 16\nheight = 16\n\n[regions]\n\"coin\" = [0, 0, 8, 8]\n")
 file(WRITE "${assets}/atlases/things.png" "png")
+# A particle effect whose texture was cooked.
+file(WRITE "${assets}/effects/fire.effect" "[emitters.flames]\ntexture = \"assets:/models/textures/crate.png\"\n")
 
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DASSETS=${assets}" -DPLATFORM=windows
         -DTEXTURE_COOKER=ktx2_uastc
@@ -58,8 +60,8 @@ read_list(needs needs)
 read_list(bundles bundles)
 list(LENGTH paths count)
 list(LENGTH needs needs_count)
-if(NOT count EQUAL 17 OR NOT needs_count EQUAL 17)
-    message(FATAL_ERROR "Expected 17 files and 17 needs, not ${count} and ${needs_count}:\n${text}")
+if(NOT count EQUAL 18 OR NOT needs_count EQUAL 18)
+    message(FATAL_ERROR "Expected 18 files and 18 needs, not ${count} and ${needs_count}:\n${text}")
 endif()
 
 function(expect path kind needed bundle)
@@ -91,6 +93,7 @@ expect(notes.txt file "" base)
 expect(maps/level.tmj map "ui/frame.png|maps/props.tsj" base)
 expect(maps/props.tsj tileset "models/textures/crate.ktx2" base)
 expect(atlases/things.atlas atlas "atlases/things.png" base)
+expect(effects/fire.effect effect "models/textures/crate.ktx2" base)
 if(NOT text MATCHES "bundles = \\[\n    \"forest\",\n    \"beach\",\n\\]")
     message(FATAL_ERROR "The bundles aren't listed:\n${text}")
 endif()

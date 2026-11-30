@@ -211,6 +211,53 @@ blend = "additive"
 - `tools/make_particle_textures.py` draws the particles sample's flame flipbook,
   `flame_sheet.png`.
 
+## Effect files
+
+An effect, such as a campfire of flames, sparks, smoke and a light, can live in a file of its own,
+`.effect`, so every scene that needs it uses the same one, and changing the file changes them all
+([ADR 0056](../adr/0056-particle-effect-files.md)):
+
+```toml
+# assets:/effects/campfire.effect
+[emitters.flames]              # The settings of a `particle_emitter`, and its `position`,
+blend = "additive"             # from the effect's middle.
+rate = 80.0
+
+[emitters.smoke]
+position = [0.0, 0.7, 0.0]
+texture = "assets:/textures/smoke.png"
+
+[light]                        # Optional: a point light that glows with it.
+color = [1.0, 0.5, 0.15]
+intensity = 2.0
+range = 3.5
+```
+
+A scene places it with one component:
+
+```toml
+[entities.campfire.transform]
+position = [2.3, 0.05, 5.0]
+
+[entities.campfire.particle_effect]
+file = "assets:/effects/campfire.effect"
+emitting = true                # Optional, for every emitter.
+time_scale = 1.0
+```
+
+- The effect's emitters, and its light, become children of the entity, named after them
+  (`flames`, `smoke`, `light`), so they move and turn with it, and `World::find` finds them to
+  change one in code. Emitters are made in order of their names.
+- Each emitter takes every setting in "The settings" above; a wrong one fails to load, naming the
+  file and the emitter.
+- **Hot reload:** save the file while the game runs, and every entity using it is made again with
+  the new settings. Tune an effect this way, watching it in the game.
+- The build checks the textures an effect names, as it does a scene's.
+- In code, `runtime::build_particle_effect(world, entity)` makes an entity's children again, after
+  changing its `ParticleEffect`.
+- `samples/assets_3d/effects/campfire.effect` is the campfire both the particles sample and the
+  render demo use.
+
 ## Making effects
 
 Starting points, to tune by eye.
@@ -240,7 +287,8 @@ Starting points, to tune by eye.
 - **Add a light.** A `point_light` beside a fire lights the ground around it, which particles
   can't, being unlit.
 - **Layers make effects.** A campfire is three emitters on child entities of one: flames, sparks
-  and smoke, as in the render demo's yard. Move or remove the parent and they all follow.
+  and smoke. Move or remove the parent and they all follow. Keep such effects in an effect file,
+  as the samples' campfire is.
 - **Smoke textures:** a white, lumpy, soft-edged puff on a transparent background, 64 to 128
   pixels across. The particle's color tints it. `tools/make_particle_textures.py` makes the demo's.
 - **Random rotation and spin** stop a textured effect from looking like copies of one image.
@@ -313,7 +361,7 @@ Each of these is a later step on the roadmap:
 - Blending between a flipbook's frames, for smoother slow animations.
 - Trails and ribbons.
 - Collisions with the world.
-- Effect files shared between scenes, and an editor.
+- An editor for effects; effect files are edited as text, and hot reloading shows each change.
 
 ## How it works inside
 

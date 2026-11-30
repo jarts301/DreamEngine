@@ -1,6 +1,6 @@
 # Particle effects at dusk (docs/guides/particles.md), each from the guide's table "Making effects",
 # with curves shaping them over their life (ADR 0054): a campfire of flipbook flames (ADR 0055),
-# sparks and smoke; a fountain of water falling back; sparkles around a glowing crystal; snow over
+# sparks and smoke, from an effect file; a fountain of water falling back; sparkles around a glowing crystal; snow over
 # everything; and, by the crate, an explosion that only goes off when the game asks, since its
 # emitter has a burst and doesn't loop.
 
@@ -24,92 +24,12 @@ scale = [8.0, 1.0, 8.0]
 model = "assets:/models/ground.glb"
 tint = [0.45, 0.45, 0.5]
 
-# The campfire, on the left.
+# The campfire, on the left: an effect file of its own (ADR 0056), which the render demo uses too.
 [entities.campfire.transform]
 position = [-3.0, 0.05, 0.5]
 
-[entities.campfire.point_light]
-color = [1.0, 0.5, 0.15]
-intensity = 2.0
-range = 3.5
-
-[entities.flames]
-parent = "campfire"
-
-# Each flame is a tongue of fire from a flipbook of 16 frames (ADR 0055), played 12 a second from a
-# frame of its own, so neighbors flicker apart.
-[entities.flames.particle_emitter]
-texture = "assets:/textures/flame_sheet.png"
-frame_columns = 4
-frame_rows = 4
-frame_rate = 12.0
-random_start_frame = true
-blend = "additive"
-shape = "cone"
-radius = 0.22
-cone_angle = 15.0
-rate = 80.0
-max_particles = 128
-lifetime = [0.5, 0.9]
-speed = [0.6, 1.1]
-size = [0.4, 0.6]
-# Bright yellow at the base, orange, then deep red and gone; fading in quickly, so the flame's
-# base isn't a hard edge; widest a third of the way up, then narrowing to a tip.
-color_over_life = [0.0, 2.0, 1.2, 0.3, 0.35, 1.6, 0.5, 0.1, 1.0, 0.6, 0.08, 0.02]
-alpha_over_life = [0.0, 0.0, 0.1, 1.0, 0.7, 0.8, 1.0, 0.0]
-size_over_life = [0.0, 0.7, 0.3, 1.0, 1.0, 0.3]
-gravity = [0.0, 0.8, 0.0]
-seed = 1
-
-[entities.sparks]
-parent = "campfire"
-
-[entities.sparks.particle_emitter]
-blend = "additive"
-shape = "cone"
-radius = 0.15
-cone_angle = 25.0
-rate = 18.0
-lifetime = [0.9, 1.5]
-speed = [2.2, 3.2]
-size = [0.05, 0.08]
-end_size = 0.5
-start_color = [4.0, 2.0, 0.6]
-end_color = [2.0, 0.4, 0.05]
-end_alpha = 0.0
-# Shot out fast, then drifting: a third of their speed after a fifth of their life.
-speed_over_life = [0.0, 1.0, 0.2, 0.35, 1.0, 0.3]
-gravity = [0.0, -3.0, 0.0]
-drag = 0.6
-seed = 2
-
-[entities.smoke]
-parent = "campfire"
-
-[entities.smoke.transform]
-position = [0.0, 0.7, 0.0]
-
-[entities.smoke.particle_emitter]
-texture = "assets:/textures/smoke.png"
-shape = "cone"
-radius = 0.15
-cone_angle = 12.0
-rate = 8.0
-max_particles = 64
-lifetime = [3.5, 4.5]
-speed = [0.5, 0.7]
-size = [0.6, 0.8]
-rotation = [0.0, 360.0]
-spin = [-25.0, 25.0]
-start_color = [0.22, 0.21, 0.2]
-end_color = [0.55, 0.55, 0.55]
-# Thickest a quarter of the way up, after rising out of the flames, then thinning away; spreading
-# fast at first, then slowly.
-alpha_over_life = [0.0, 0.0, 0.25, 0.8, 1.0, 0.0]
-size_over_life = [0.0, 1.0, 0.3, 3.0, 1.0, 4.0]
-gravity = [0.3, 0.1, 0.0]
-drag = 0.3
-seed = 3
+[entities.campfire.particle_effect]
+file = "assets:/effects/campfire.effect"
 
 # A fountain in the middle: drops thrown up in a narrow cone, falling back under gravity.
 [entities.basin.transform]
