@@ -117,6 +117,17 @@ struct EmitterDesc {
     Curve size_over_life;
     Curve speed_over_life;
 
+    // The texture as a grid of equal frames, numbered from the top left, row by row: a flipbook,
+    // such as a flame drawn in frames (ADR 0055). frame_count frames are used, all of them with 0.
+    // With a frame_rate, each particle plays them at that many a second, looping; without one,
+    // once over its life. random_start_frame starts each particle at a frame of its own, so
+    // neighbors don't flicker in step.
+    std::uint32_t frame_columns = 1;
+    std::uint32_t frame_rows = 1;
+    std::uint32_t frame_count = 0;
+    float frame_rate = 0.0f;
+    bool random_start_frame = false;
+
     // Acceleration in world space, such as {0, -9.8, 0} for falling sparks, or upward for smoke.
     core::Vec3 gravity{0.0f, 0.0f, 0.0f};
     // How quickly particles slow down: each second their speed is multiplied by exp(-drag).
@@ -140,6 +151,8 @@ struct Particle {
     core::Vec4 color;
     // In radians around the view direction.
     float rotation = 0.0f;
+    // Its frame of the emitter's flipbook, from 0.
+    std::uint32_t frame = 0;
 };
 
 struct EmitterTag;

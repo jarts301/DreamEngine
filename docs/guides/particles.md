@@ -136,6 +136,10 @@ at 0, freezes an effect.
 | `alpha_over_life` | none | A curve of its opacity, in place of `start_alpha` and `end_alpha`. |
 | `size_over_life` | none | A curve of its size, as a multiple of its size at birth, in place of `end_size`. |
 | `speed_over_life` | none | A curve of how fast it moves, as a multiple of its speed. |
+| `frame_columns`, `frame_rows` | 1, 1 | The texture as a grid of frames: a flipbook; see "Flipbooks". |
+| `frame_count` | all | How many of the grid's frames are used, from the top left, row by row. |
+| `frame_rate` | 0 | Frames a second, looping; 0 plays them once over the particle's life. |
+| `random_start_frame` | false | Each particle starts at a frame of its own. |
 | `gravity` | [0, 0, 0] | Acceleration in meters per second squared: `[0, -9.8, 0]` falls, a small upward value rises like hot smoke. In the world's axes, or the emitter's with `local_space`. |
 | `drag` | 0 | How quickly it slows: each second its speed is multiplied by e^-drag. 1 loses about two thirds a second. |
 | `local_space` | false | Particles move with the emitter, as a jet's flame; otherwise they stay where they were born, as a trail of smoke behind a moving torch. |
@@ -181,6 +185,31 @@ size_over_life = [0.0, 0.7,  0.3, 1.0,  1.0, 0.3]
   `start_alpha` and `end_alpha` still apply without `alpha_over_life`.
 - `speed_over_life` scales how far a particle moves each moment, on top of `drag` and `gravity`:
   `[0.0, 1.0, 0.2, 0.3]` shoots sparks out, then lets them drift.
+
+## Flipbooks
+
+A texture can hold an animation: frames of equal size in a grid, numbered from the top left, row
+by row ([ADR 0055](../adr/0055-particle-flipbooks.md)). Each particle shows one frame at a time:
+
+```toml
+[entities.flames.particle_emitter]
+texture = "assets:/textures/flame_sheet.png"   # 16 frames of a flickering flame, 4 x 4.
+frame_columns = 4
+frame_rows = 4
+frame_rate = 12.0            # 12 frames a second, looping. 0 plays them once over its life.
+random_start_frame = true    # So neighbors don't flicker in step.
+blend = "additive"
+```
+
+- **Looping effects**, such as flames, smoke or a magic swirl, want a `frame_rate` and
+  `random_start_frame`. Draw the last frame so it leads back into the first.
+- **One-off effects**, such as an explosion or a splash, want no `frame_rate`: each particle
+  plays the frames once, from its birth to its death, however long it lives.
+- `frame_count` leaves out the grid's last frames, when the animation doesn't fill the grid.
+- Make frames the same size and keep each drawing inside its frame, with a pixel or two of clear
+  edge: the texture's smaller mip levels blend neighboring frames together at their borders.
+- `tools/make_particle_textures.py` draws the particles sample's flame flipbook,
+  `flame_sheet.png`.
 
 ## Making effects
 
@@ -281,7 +310,7 @@ Each of these is a later step on the roadmap:
   shaders.
 - Soft particles that fade where they meet surfaces.
 - Lit particles, and particles casting shadows.
-- Sprite-sheet animation, such as a flickering flame drawn in frames.
+- Blending between a flipbook's frames, for smoother slow animations.
 - Trails and ribbons.
 - Collisions with the world.
 - Effect files shared between scenes, and an editor.

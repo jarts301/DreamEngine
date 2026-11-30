@@ -5,7 +5,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -252,5 +254,71 @@ TEST_CASE("Curves with keys out of order, outside 0 to 1, or below 0 aren't take
         const core::Result<EmitterHandle> made = system->create_emitter(desc);
         REQUIRE_FALSE(made.has_value());
         CHECK(made.error().message.find("curves") != std::string::npos);
+    }
+}
+
+TEST_CASE("Flipbook frames play at their rate, looping, or once over a particle's life") {
+    auto system = make();
+    EmitterDesc at_rate{.rate = 0.0f, .burst = 1, .lifetime = {10.0f, 10.0f}};
+    at_rate.frame_columns = 4;
+    at_rate.frame_rows = 2;
+    at_rate.frame_count = 6;
+    at_rate.frame_rate = 10.0f;
+    const EmitterHandle looping = emitter(*system, at_rate);
+    EmitterDesc over_life = at_rate;
+    over_life.frame_rate = 0.0f;
+    over_life.lifetime = {2.0f, 2.0f};
+    const EmitterHandle once = emitter(*system, over_life);
+
+    // One update moves on by at most a quarter of a second, so longer times take several.
+    const auto frame_after = [&](EmitterHandle handle, float seconds) {
+        do {
+            const float step = std::min(seconds, 0.2f);
+            system->update(handle, k_identity, step, true);
+            seconds -= step;
+        } while (seconds > 0.0f);
+        REQUIRE(system->particles(handle).size() == 1);
+        return system->particles(handle)[0].frame;
+    };
+    CHECK(frame_after(looping, 0.0f) == 0);
+    CHECK(frame_after(looping, 0.25f) == 2);
+    // 10 frames a second for 0.65 s: six frames, then the first again.
+    CHECK(frame_after(looping, 0.4f) == 0);
+    CHECK(frame_after(once, 0.0f) == 0);
+    // Half its life: half of its 6 frames.
+    CHECK(frame_after(once, 1.0f) == 3);
+    // Its last frame, held to the end.
+    CHECK(frame_after(once, 0.99f) == 5);
+}
+
+TEST_CASE("Particles start at frames of their own with random_start_frame") {
+    auto system = make();
+    EmitterDesc desc{.rate = 0.0f, .burst = 64, .lifetime = {10.0f, 10.0f}};
+    desc.frame_columns = 4;
+    desc.frame_rows = 4;
+    desc.frame_rate = 1.0f;
+    desc.random_start_frame = true;
+    const EmitterHandle handle = emitter(*system, desc);
+    system->update(handle, k_identity, 0.0f, true);
+    std::set<std::uint32_t> frames;
+    for (const Particle& particle : system->particles(handle)) {
+        CHECK(particle.frame < 16);
+        frames.insert(particle.frame);
+    }
+    CHECK(frames.size() > 8);
+}
+
+TEST_CASE("Flipbooks with no frames, or using more than they have, aren't made") {
+    auto system = make();
+    EmitterDesc no_columns;
+    no_columns.frame_columns = 0;
+    EmitterDesc too_many;
+    too_many.frame_columns = 2;
+    too_many.frame_rows = 2;
+    too_many.frame_count = 5;
+    EmitterDesc backwards;
+    backwards.frame_rate = -1.0f;
+    for (const EmitterDesc& desc : {no_columns, too_many, backwards}) {
+        CHECK_FALSE(system->create_emitter(desc).has_value());
     }
 }

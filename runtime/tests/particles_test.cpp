@@ -26,7 +26,7 @@ constexpr platform::SurfaceSize k_size{800, 600};
 const core::Config k_config = core::Config::parse("[app]\nmax_fps = 0").value();
 
 // Gives each emitter one particle where the emitter is, as big as the seconds it was moved on by
-// in all, and remembers what it was asked.
+// in all, showing frame 5 of its flipbook, and remembers what it was asked.
 struct FakeParticleState {
     std::vector<particles::EmitterDesc> created;
     int alive_emitters = 0;
@@ -62,7 +62,8 @@ public:
                 .position = core::transform_point(transform, Vec3{}),
                 .size = emitter.age,
                 .color = {1.0f, 0.5f, 0.25f, 1.0f},
-                .rotation = 0.0f});
+                .rotation = 0.0f,
+                .frame = 5});
         }
     }
     void burst(particles::EmitterHandle, const core::Mat4&, std::uint32_t count) override {
@@ -205,6 +206,64 @@ speed_over_life = [0.0, 1.0, 0.5, 0.2]
     CHECK(desc.size_over_life.keys[1].value == Approx(4.0f));
     REQUIRE(desc.speed_over_life.count == 2);
     CHECK(desc.speed_over_life.keys[1].time == Approx(0.5f));
+}
+
+TEST_CASE_FIXTURE(ParticleFixture, "Particles show their flipbook frame's part of the texture") {
+    World world;
+    in_frame([&](App&, Renderer& renderer, Particles& particles, rhi::CommandList& commands) {
+        const Entity camera = world.create_entity();
+        world.registry().emplace<Camera>(camera);
+        const Entity flame = world.create_entity();
+        ParticleEmitter emitter;
+        emitter.desc.frame_columns = 4;
+        emitter.desc.frame_rows = 2;
+        world.registry().emplace<ParticleEmitter>(flame, emitter);
+        world.update_transforms();
+        particles.update(world, 0.1);
+        renderer.render(world, commands, k_size);
+        world.registry().clear();
+    });
+    REQUIRE_FALSE(renderer_state.frames.empty());
+    const FakeFrame& frame = renderer_state.frames.back();
+    REQUIRE(frame.particles.size() == 1);
+    REQUIRE(frame.particles[0].particles.size() == 1);
+    // Frame 5 of a 4 x 2 grid: the second column of the second row.
+    const core::Vec4 uv = frame.particles[0].particles[0].uv;
+    CHECK(uv.x == Approx(0.25f));
+    CHECK(uv.y == Approx(0.5f));
+    CHECK(uv.z == Approx(0.5f));
+    CHECK(uv.w == Approx(1.0f));
+}
+
+TEST_CASE_FIXTURE(ParticleFixture, "Scene files set up particle flipbooks") {
+    ParticleEmitter emitter;
+    std::vector<std::string> errors;
+    in_frame([&](App& app, Renderer&, Particles&, rhi::CommandList&) {
+        auto world = app.scenes().parse(R"(
+[entities.flame.particle_emitter]
+frame_columns = 4
+frame_rows = 2
+frame_count = 6
+frame_rate = 12.0
+random_start_frame = true
+)");
+        REQUIRE(world.has_value());
+        emitter = world.value()->registry().get<ParticleEmitter>(world.value()->find("flame"));
+        for (const std::string_view scene :
+             {"[entities.a.particle_emitter]\nframe_columns = 0\n",
+              "[entities.a.particle_emitter]\nframe_rows = 2.5\n"}) {
+            auto wrong = app.scenes().parse(scene);
+            errors.push_back(wrong.has_value() ? std::string() : wrong.error().message);
+        }
+    });
+    CHECK(emitter.desc.frame_columns == 4);
+    CHECK(emitter.desc.frame_rows == 2);
+    CHECK(emitter.desc.frame_count == 6);
+    CHECK(emitter.desc.frame_rate == Approx(12.0f));
+    CHECK(emitter.desc.random_start_frame);
+    REQUIRE(errors.size() == 2);
+    CHECK(errors[0].find("1 or more") != std::string::npos);
+    CHECK(errors[1].find("whole numbers") != std::string::npos);
 }
 
 TEST_CASE_FIXTURE(ParticleFixture, "Scene files with a wrong particle curve don't load") {

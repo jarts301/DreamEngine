@@ -29,15 +29,19 @@ struct VertexInput {
     // A corner of the square, from -0.5 to 0.5.
     [[vk::location(0)]] float2 corner : POSITION;
     // Per instance: the middle in world space and the size across, the linear color with opacity,
-    // and in x and y the cosine and sine of its rotation, in z 1 if additive.
+    // in x and y the cosine and sine of its rotation, in z 1 if additive, and the part of the
+    // texture it shows, left, top, right and bottom, such as a flipbook's frame (ADR 0055).
     [[vk::location(1)]] float4 position_size : TEXCOORD1;
     [[vk::location(2)]] float4 color : TEXCOORD2;
     [[vk::location(3)]] float4 turn : TEXCOORD3;
+    [[vk::location(4)]] float4 uv_rect : TEXCOORD4;
 };
 
 struct VertexOutput {
     float4 position : SV_Position;
+    // Across the square, from 0 to 1, for the soft dot, and in the texture, for its frame.
     float2 uv : TEXCOORD0;
+    float2 texture_uv : TEXCOORD2;
     float4 color : COLOR;
     float additive : TEXCOORD1;
 };
@@ -52,6 +56,7 @@ VertexOutput vertex_main(VertexInput input) {
     VertexOutput output;
     output.position = mul(frame.view_projection, float4(world, 1.0));
     output.uv = float2(input.corner.x + 0.5, 0.5 - input.corner.y);
+    output.texture_uv = lerp(input.uv_rect.xy, input.uv_rect.zw, output.uv);
     output.color = input.color;
     output.additive = input.turn.z;
     return output;
@@ -61,7 +66,7 @@ VertexOutput vertex_main(VertexInput input) {
 float4 fragment_main(VertexOutput input) : SV_Target {
     float4 shade;
     if (constants.settings.x > 0.5) {
-        shade = particle_texture.Sample(input.uv);
+        shade = particle_texture.Sample(input.texture_uv);
     } else {
         // Brightest in the middle, fading smoothly to nothing at the edge.
         const float edge = saturate(1.0 - length(input.uv * 2.0 - 1.0));

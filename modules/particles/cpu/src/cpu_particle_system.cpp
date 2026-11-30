@@ -73,6 +73,8 @@ struct State {
     float size = 0.0f;
     float rotation = 0.0f;
     float spin = 0.0f;
+    // Its first frame of the flipbook.
+    std::uint32_t start_frame = 0;
 };
 
 struct Emitter {
@@ -176,6 +178,15 @@ core::Result<void> check(const EmitterDesc& desc) {
             return invalid("A particle emitter's extents must be 0 or more");
         }
     }
+    const std::uint64_t grid = std::uint64_t{desc.frame_columns} * desc.frame_rows;
+    if (desc.frame_columns == 0 || desc.frame_rows == 0 || grid > 4096 ||
+        desc.frame_count > grid) {
+        return invalid("A particle emitter's flipbook has 1 to 4096 frames in its grid, and uses "
+                       "no more than it has");
+    }
+    if (!finite(desc.frame_rate) || desc.frame_rate < 0.0f) {
+        return invalid("A particle emitter's frame_rate must be 0 or more");
+    }
     if (!curve_ok(desc.color_over_life) || !curve_ok(desc.alpha_over_life) ||
         !curve_ok(desc.size_over_life) || !curve_ok(desc.speed_over_life)) {
         return invalid(std::format("A particle emitter's curves have at most {} keys, at times "
@@ -183,6 +194,11 @@ core::Result<void> check(const EmitterDesc& desc) {
                                    k_max_curve_keys));
     }
     return {};
+}
+
+// The flipbook frames an emitter uses.
+std::uint32_t frame_count(const EmitterDesc& desc) {
+    return desc.frame_count > 0 ? desc.frame_count : desc.frame_columns * desc.frame_rows;
 }
 
 // Gives off `count` particles, the k-th of them `ages[k]` seconds old already, so particles born
@@ -235,6 +251,12 @@ void emit(Emitter& emitter, const Mat4& transform, std::uint32_t count, float st
                     .size = random.between(desc.size),
                     .rotation = random.between(desc.rotation),
                     .spin = random.between(desc.spin)};
+        // Drawn after the rest, so effects without a flipbook keep the particles they had.
+        if (desc.random_start_frame) {
+            const std::uint32_t frames = frame_count(desc);
+            state.start_frame = std::min(
+                static_cast<std::uint32_t>(random.next() * static_cast<float>(frames)), frames - 1);
+        }
         if (step > 0.0f && born > 1) {
             const float age = step * (static_cast<float>(born - 1 - index) + 0.5f) /
                               static_cast<float>(born);
@@ -244,6 +266,20 @@ void emit(Emitter& emitter, const Mat4& transform, std::uint32_t count, float st
         }
         emitter.states.push_back(state);
     }
+}
+
+// A particle's frame: at the emitter's rate, looping, or once over its life without one.
+std::uint32_t frame_of(const EmitterDesc& desc, const State& state, float t) {
+    const std::uint32_t frames = frame_count(desc);
+    if (frames <= 1) {
+        return 0;
+    }
+    const auto played = desc.frame_rate > 0.0f
+                            ? static_cast<std::uint64_t>(state.age * desc.frame_rate)
+                            : std::min<std::uint64_t>(
+                                  static_cast<std::uint64_t>(t * static_cast<float>(frames)),
+                                  frames - 1);
+    return static_cast<std::uint32_t>((state.start_frame + played) % frames);
 }
 
 void write_drawn(Emitter& emitter, const Mat4& transform) {
@@ -269,6 +305,7 @@ void write_drawn(Emitter& emitter, const Mat4& transform) {
             .size = state.size * grown,
             .color = color,
             .rotation = state.rotation,
+            .frame = frame_of(desc, state, t),
         });
     }
 }
