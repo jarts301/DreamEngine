@@ -1,4 +1,5 @@
-# Particle effects at dusk (docs/guides/particles.md), each from the guide's table "Making effects":
+# Particle effects at dusk (docs/guides/particles.md), each from the guide's table "Making effects",
+# with curves shaping them over their life (ADR 0054):
 # a campfire of flames, sparks and smoke; a fountain of water falling back; sparkles around a
 # glowing crystal; snow over everything; and, by the crate, an explosion that only goes off when
 # the game asks, since its emitter has a burst and doesn't loop.
@@ -45,10 +46,11 @@ max_particles = 128
 lifetime = [0.5, 0.9]
 speed = [0.6, 1.1]
 size = [0.4, 0.6]
-end_size = 0.2
-start_color = [1.6, 0.6, 0.16]
-end_color = [0.9, 0.12, 0.02]
-end_alpha = 0.0
+# Bright yellow at the base, orange, then deep red and gone; fading in quickly, so the flame's
+# base isn't a hard edge; widest a third of the way up, then narrowing to a tip.
+color_over_life = [0.0, 2.0, 1.2, 0.3, 0.35, 1.6, 0.5, 0.1, 1.0, 0.6, 0.08, 0.02]
+alpha_over_life = [0.0, 0.0, 0.1, 1.0, 0.7, 0.8, 1.0, 0.0]
+size_over_life = [0.0, 0.7, 0.3, 1.0, 1.0, 0.3]
 gravity = [0.0, 0.8, 0.0]
 seed = 1
 
@@ -68,6 +70,8 @@ end_size = 0.5
 start_color = [4.0, 2.0, 0.6]
 end_color = [2.0, 0.4, 0.05]
 end_alpha = 0.0
+# Shot out fast, then drifting: a third of their speed after a fifth of their life.
+speed_over_life = [0.0, 1.0, 0.2, 0.35, 1.0, 0.3]
 gravity = [0.0, -3.0, 0.0]
 drag = 0.6
 seed = 2
@@ -88,13 +92,14 @@ max_particles = 64
 lifetime = [3.5, 4.5]
 speed = [0.5, 0.7]
 size = [0.6, 0.8]
-end_size = 4.0
 rotation = [0.0, 360.0]
 spin = [-25.0, 25.0]
 start_color = [0.22, 0.21, 0.2]
-start_alpha = 0.8
 end_color = [0.55, 0.55, 0.55]
-end_alpha = 0.0
+# Thickest a quarter of the way up, after rising out of the flames, then thinning away; spreading
+# fast at first, then slowly.
+alpha_over_life = [0.0, 0.0, 0.25, 0.8, 1.0, 0.0]
+size_over_life = [0.0, 1.0, 0.3, 3.0, 1.0, 4.0]
 gravity = [0.3, 0.1, 0.0]
 drag = 0.3
 seed = 3
@@ -202,9 +207,9 @@ max_particles = 256
 lifetime = [0.3, 0.6]
 speed = [4.0, 8.0]
 size = [0.2, 0.3]
-end_size = 0.1
-start_color = [6.0, 3.0, 1.0]
-end_color = [1.0, 0.2, 0.0]
-end_alpha = 0.0
+# A white flash, then orange, then dark red; swelling at once, then shrinking away.
+color_over_life = [0.0, 8.0, 7.0, 5.0, 0.15, 6.0, 2.5, 0.6, 1.0, 0.8, 0.1, 0.0]
+alpha_over_life = [0.0, 1.0, 0.6, 1.0, 1.0, 0.0]
+size_over_life = [0.0, 1.0, 0.1, 1.6, 1.0, 0.3]
 drag = 3.0
 seed = 7

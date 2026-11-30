@@ -183,3 +183,74 @@ TEST_CASE("Emitters with impossible settings aren't made") {
     CHECK_FALSE(system->create_emitter(EmitterDesc{.speed = {2.0f, 1.0f}}).has_value());
     CHECK_FALSE(system->create_emitter(EmitterDesc{.cone_angle = 4.0f}).has_value());
 }
+
+TEST_CASE("Curves give a particle's color, opacity, size and speed over its life") {
+    auto system = make();
+    EmitterDesc desc{.rate = 0.0f, .burst = 1, .lifetime = {1.0f, 1.0f},
+                     .speed = {1.0f, 1.0f}, .size = {2.0f, 2.0f}};
+    desc.shape = EmitterShape::Cone;
+    desc.cone_angle = 0.0f;
+    // Red, flaring white at a quarter of its life, then dark.
+    desc.color_over_life.keys = {ColorKey{0.0f, core::Vec3{1.0f, 0.0f, 0.0f}},
+                                 ColorKey{0.25f, core::Vec3{4.0f, 4.0f, 4.0f}},
+                                 ColorKey{1.0f, core::Vec3{0.0f, 0.0f, 0.0f}}};
+    desc.color_over_life.count = 3;
+    // Fading in, holding, fading out.
+    desc.alpha_over_life.keys = {CurveKey{0.0f, 0.0f}, CurveKey{0.2f, 1.0f}, CurveKey{0.8f, 1.0f},
+                                 CurveKey{1.0f, 0.0f}};
+    desc.alpha_over_life.count = 4;
+    // Growing fast, then staying: three times as big from halfway on.
+    desc.size_over_life.keys = {CurveKey{0.0f, 1.0f}, CurveKey{0.5f, 3.0f}};
+    desc.size_over_life.count = 2;
+    // Moving at full speed until halfway, then not at all.
+    desc.speed_over_life.keys = {CurveKey{0.5f, 1.0f}, CurveKey{0.5f, 0.0f}};
+    desc.speed_over_life.count = 2;
+    const EmitterHandle handle = emitter(*system, desc);
+
+    system->update(handle, k_identity, 0.0f, true);
+    REQUIRE(system->particles(handle).size() == 1);
+    // Born: red, unseen, its size at birth.
+    Particle born = system->particles(handle)[0];
+    CHECK(born.color.x == Approx(1.0f));
+    CHECK(born.color.y == Approx(0.0f));
+    CHECK(born.color.w == Approx(0.0f));
+    CHECK(born.size == Approx(2.0f));
+
+    // A quarter of its life: the white flare, fully seen, and halfway grown, up 0.25 m.
+    system->update(handle, k_identity, 0.25f, true);
+    const Particle quarter = system->particles(handle)[0];
+    CHECK(quarter.color.x == Approx(4.0f));
+    CHECK(quarter.color.z == Approx(4.0f));
+    CHECK(quarter.color.w == Approx(1.0f));
+    CHECK(quarter.size == Approx(4.0f));
+    CHECK(quarter.position.y == Approx(0.25f));
+
+    // Three quarters: a third of the way back to dark, fully grown, and still since halfway.
+    system->update(handle, k_identity, 0.25f, true);
+    system->update(handle, k_identity, 0.25f, true);
+    const Particle late = system->particles(handle)[0];
+    CHECK(late.color.x == Approx(4.0f / 3.0f));
+    CHECK(late.color.w == Approx(1.0f));
+    CHECK(late.size == Approx(6.0f));
+    CHECK(late.position.y == Approx(0.5f));
+}
+
+TEST_CASE("Curves with keys out of order, outside 0 to 1, or below 0 aren't taken") {
+    auto system = make();
+    EmitterDesc backwards;
+    backwards.size_over_life.keys = {CurveKey{0.5f, 1.0f}, CurveKey{0.2f, 2.0f}};
+    backwards.size_over_life.count = 2;
+    EmitterDesc late;
+    late.alpha_over_life.keys = {CurveKey{1.5f, 1.0f}};
+    late.alpha_over_life.count = 1;
+    EmitterDesc negative;
+    negative.color_over_life.keys = {ColorKey{0.0f, core::Vec3{-1.0f, 0.0f, 0.0f}}};
+    negative.color_over_life.count = 1;
+    EmitterDesc too_many;
+    too_many.speed_over_life.count = k_max_curve_keys + 1;
+    for (const EmitterDesc& desc : {backwards, late, negative, too_many}) {
+        const core::Result<EmitterHandle> made = system->create_emitter(desc);
+        REQUIRE_FALSE(made.has_value());
+        CHECK(made.error().message.find("curves") != std::string::npos);
+    }
+}

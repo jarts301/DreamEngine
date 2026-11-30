@@ -95,6 +95,51 @@ bool finite(float value) {
     return std::isfinite(value);
 }
 
+// Keys at times from 0 to 1, in order, at most k_max_curve_keys of them, whose values `value_ok`
+// accepts.
+template <typename CurveType, typename Check>
+bool curve_ok(const CurveType& curve, Check value_ok) {
+    if (curve.count > k_max_curve_keys) {
+        return false;
+    }
+    float last = 0.0f;
+    for (std::uint32_t index = 0; index < curve.count; ++index) {
+        const auto& key = curve.keys[index];
+        if (!finite(key.time) || key.time < last || key.time > 1.0f || !value_ok(key.value)) {
+            return false;
+        }
+        last = key.time;
+    }
+    return true;
+}
+
+bool curve_ok(const Curve& curve) {
+    return curve_ok(curve, [](float value) { return finite(value) && value >= 0.0f; });
+}
+
+bool curve_ok(const ColorCurve& curve) {
+    return curve_ok(curve, [](const Vec3& value) {
+        return finite(value.x) && finite(value.y) && finite(value.z) && value.x >= 0.0f &&
+               value.y >= 0.0f && value.z >= 0.0f;
+    });
+}
+
+// A curve's value at `t`, from 0 to 1: its keys' values, with straight lines between them.
+template <typename CurveType> auto sample(const CurveType& curve, float t) {
+    const auto& keys = curve.keys;
+    if (t <= keys[0].time) {
+        return keys[0].value;
+    }
+    for (std::uint32_t index = 1; index < curve.count; ++index) {
+        if (t <= keys[index].time) {
+            const float span = keys[index].time - keys[index - 1].time;
+            const float along = span > 0.0f ? (t - keys[index - 1].time) / span : 1.0f;
+            return keys[index - 1].value + (keys[index].value - keys[index - 1].value) * along;
+        }
+    }
+    return keys[curve.count - 1].value;
+}
+
 core::Result<void> check(const EmitterDesc& desc) {
     const auto range_ok = [](Range range) {
         return finite(range.min) && finite(range.max) && range.min <= range.max;
@@ -130,6 +175,12 @@ core::Result<void> check(const EmitterDesc& desc) {
         if (!finite(extent) || extent < 0.0f) {
             return invalid("A particle emitter's extents must be 0 or more");
         }
+    }
+    if (!curve_ok(desc.color_over_life) || !curve_ok(desc.alpha_over_life) ||
+        !curve_ok(desc.size_over_life) || !curve_ok(desc.speed_over_life)) {
+        return invalid(std::format("A particle emitter's curves have at most {} keys, at times "
+                                   "from 0 to 1 in order, with values of 0 or more",
+                                   k_max_curve_keys));
     }
     return {};
 }
@@ -201,11 +252,22 @@ void write_drawn(Emitter& emitter, const Mat4& transform) {
     emitter.drawn.reserve(emitter.states.size());
     for (const State& state : emitter.states) {
         const float t = std::clamp(state.age / state.lifetime, 0.0f, 1.0f);
+        // The even change from start to end, unless a curve gives the value over its life.
+        Vec4 color = core::lerp(desc.start_color, desc.end_color, t);
+        if (desc.color_over_life.count > 0) {
+            const Vec3 rgb = sample(desc.color_over_life, t);
+            color = Vec4{rgb.x, rgb.y, rgb.z, color.w};
+        }
+        if (desc.alpha_over_life.count > 0) {
+            color.w = sample(desc.alpha_over_life, t);
+        }
+        const float grown = desc.size_over_life.count > 0 ? sample(desc.size_over_life, t)
+                                                          : 1.0f + (desc.end_size - 1.0f) * t;
         emitter.drawn.push_back(Particle{
             .position = desc.local_space ? core::transform_point(transform, state.position)
                                          : state.position,
-            .size = state.size * (1.0f + (desc.end_size - 1.0f) * t),
-            .color = core::lerp(desc.start_color, desc.end_color, t),
+            .size = state.size * grown,
+            .color = color,
             .rotation = state.rotation,
         });
     }
@@ -242,7 +304,12 @@ public:
                 return true;
             }
             state.velocity = (state.velocity + desc.gravity * step) * keep;
-            state.position = state.position + state.velocity * step;
+            // Faster or slower over its life, when a curve says so.
+            const float pace = desc.speed_over_life.count > 0
+                                   ? sample(desc.speed_over_life,
+                                            std::min(state.age / state.lifetime, 1.0f))
+                                   : 1.0f;
+            state.position = state.position + state.velocity * (pace * step);
             state.rotation += state.spin * step;
             return false;
         });

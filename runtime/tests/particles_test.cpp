@@ -180,6 +180,54 @@ time_scale = 0.5
     CHECK(desc.seed == 9);
 }
 
+TEST_CASE_FIXTURE(ParticleFixture, "Scene files give particle curves as flat lists of keys") {
+    const std::string_view scene = R"(
+[entities.fire.particle_emitter]
+color_over_life = [0.0, 1.6, 0.6, 0.2, 0.4, 1.0, 0.2, 0.05, 1.0, 0.1, 0.1, 0.1]
+alpha_over_life = [0.0, 0.0, 0.1, 1.0, 1.0, 0.0]
+size_over_life = [0.0, 1.0, 1.0, 4.0]
+speed_over_life = [0.0, 1.0, 0.5, 0.2]
+)";
+    ParticleEmitter emitter;
+    in_frame([&](App& app, Renderer&, Particles&, rhi::CommandList&) {
+        auto world = app.scenes().parse(scene);
+        REQUIRE(world.has_value());
+        emitter = world.value()->registry().get<ParticleEmitter>(world.value()->find("fire"));
+    });
+    const particles::EmitterDesc& desc = emitter.desc;
+    REQUIRE(desc.color_over_life.count == 3);
+    CHECK(desc.color_over_life.keys[1].time == Approx(0.4f));
+    CHECK(desc.color_over_life.keys[1].value.y == Approx(0.2f));
+    CHECK(desc.color_over_life.keys[2].value.z == Approx(0.1f));
+    REQUIRE(desc.alpha_over_life.count == 3);
+    CHECK(desc.alpha_over_life.keys[1].value == Approx(1.0f));
+    REQUIRE(desc.size_over_life.count == 2);
+    CHECK(desc.size_over_life.keys[1].value == Approx(4.0f));
+    REQUIRE(desc.speed_over_life.count == 2);
+    CHECK(desc.speed_over_life.keys[1].time == Approx(0.5f));
+}
+
+TEST_CASE_FIXTURE(ParticleFixture, "Scene files with a wrong particle curve don't load") {
+    std::vector<std::string> errors;
+    in_frame([&](App& app, Renderer&, Particles&, rhi::CommandList&) {
+        for (const std::string_view scene :
+             {"[entities.a.particle_emitter]\nsize_over_life = [0.0, 1.0, 1.0]\n",
+              "[entities.a.particle_emitter]\nsize_over_life = [0.5, 1.0, 0.2, 2.0]\n",
+              "[entities.a.particle_emitter]\nalpha_over_life = [0.0, -1.0]\n",
+              "[entities.a.particle_emitter]\ncolor_over_life = [0.0, 1.0, 1.0]\n",
+              "[entities.a.particle_emitter]\nspeed_over_life = \"slow\"\n"}) {
+            auto world = app.scenes().parse(scene);
+            errors.push_back(world.has_value() ? std::string() : world.error().message);
+        }
+    });
+    REQUIRE(errors.size() == 5);
+    CHECK(errors[0].find("time and value pairs") != std::string::npos);
+    CHECK(errors[1].find("in order") != std::string::npos);
+    CHECK(errors[2].find("0 or more") != std::string::npos);
+    CHECK(errors[3].find("four numbers a key") != std::string::npos);
+    CHECK(errors[4].find("must be a list") != std::string::npos);
+}
+
 TEST_CASE_FIXTURE(ParticleFixture, "Scene files with a wrong particle setting don't load") {
     std::vector<std::string> errors;
     in_frame([&](App& app, Renderer&, Particles&, rhi::CommandList&) {
