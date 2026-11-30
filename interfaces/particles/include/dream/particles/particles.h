@@ -5,6 +5,8 @@
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -22,6 +24,40 @@ struct Range {
     float max = 0.0f;
 
     constexpr bool operator==(const Range&) const = default;
+};
+
+// A value over a particle's life (ADR 0054): keys at times from 0, as it is born, to 1, as it dies,
+// in order, with straight lines between them. Before the first key its value holds, and after the
+// last. With no keys, the curve isn't used, and the settings it would replace apply.
+inline constexpr std::size_t k_max_curve_keys = 8;
+
+struct CurveKey {
+    float time = 0.0f;
+    float value = 0.0f;
+
+    constexpr bool operator==(const CurveKey&) const = default;
+};
+
+struct Curve {
+    std::array<CurveKey, k_max_curve_keys> keys{};
+    std::uint32_t count = 0;
+
+    constexpr bool operator==(const Curve&) const = default;
+};
+
+// The same for a linear color, red, green and blue.
+struct ColorKey {
+    float time = 0.0f;
+    core::Vec3 value;
+
+    constexpr bool operator==(const ColorKey&) const = default;
+};
+
+struct ColorCurve {
+    std::array<ColorKey, k_max_curve_keys> keys{};
+    std::uint32_t count = 0;
+
+    constexpr bool operator==(const ColorCurve&) const = default;
 };
 
 // Where in the emitter's space particles are born, and which way they leave.
@@ -71,6 +107,15 @@ struct EmitterDesc {
     // Colors may go above 1 for glowing effects in HDR.
     core::Vec4 start_color{1.0f, 1.0f, 1.0f, 1.0f};
     core::Vec4 end_color{1.0f, 1.0f, 1.0f, 0.0f};
+
+    // Over a particle's life, in place of the even change above, when they have keys: its color,
+    // in place of start_color's and end_color's red, green and blue; its opacity, in place of
+    // their alpha; its size, as a multiple of its size at birth, in place of end_size; and its
+    // speed, as a multiple of how fast it moves, as a spark slowing to a drift.
+    ColorCurve color_over_life;
+    Curve alpha_over_life;
+    Curve size_over_life;
+    Curve speed_over_life;
 
     // Acceleration in world space, such as {0, -9.8, 0} for falling sparks, or upward for smoke.
     core::Vec3 gravity{0.0f, 0.0f, 0.0f};

@@ -8,11 +8,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace dream::runtime {
 namespace {
@@ -31,6 +33,76 @@ core::Result<particles::Range> read_range(const ComponentData& data, std::string
         return scene_error(std::format("'{}' must be a number or [min, max]", key));
     }
     return particles::Range{pair.value().x * scale, pair.value().y * scale};
+}
+
+// A curve over a particle's life (ADR 0054), written flat as a scene file's lists are: time and
+// value, time and value, ... or for a color, time and red, green and blue. Times go from 0 to 1, in
+// order.
+core::Result<std::vector<float>> read_keys(const ComponentData& data, std::string_view key,
+                                           std::size_t per_key, std::string_view shape) {
+    const core::Result<std::vector<float>> numbers = data.numbers(key);
+    if (!numbers.has_value()) {
+        return scene_error(std::format("'{}' must be a list of {}", key, shape));
+    }
+    const std::vector<float>& values = numbers.value();
+    const std::size_t count = values.size() / per_key;
+    if (values.empty() || values.size() % per_key != 0 || count > particles::k_max_curve_keys) {
+        return scene_error(std::format("'{}' must be a list of {}: from 1 to {} keys", key, shape,
+                                       particles::k_max_curve_keys));
+    }
+    float last = 0.0f;
+    for (std::size_t index = 0; index < count; ++index) {
+        const float time = values[index * per_key];
+        if (!(time >= last && time <= 1.0f)) {
+            return scene_error(std::format("'{}': its times go from 0 to 1, in order", key));
+        }
+        last = time;
+        for (std::size_t part = 1; part < per_key; ++part) {
+            if (!(values[index * per_key + part] >= 0.0f)) {
+                return scene_error(std::format("'{}': its values must be 0 or more", key));
+            }
+        }
+    }
+    return values;
+}
+
+core::Result<particles::Curve> read_curve(const ComponentData& data, std::string_view key) {
+    particles::Curve curve;
+    if (!data.has(key)) {
+        return curve;
+    }
+    const core::Result<std::vector<float>> values =
+        read_keys(data, key, 2, "time and value pairs, such as [0.0, 1.0, 1.0, 0.0]");
+    if (!values.has_value()) {
+        return values.error();
+    }
+    for (std::size_t index = 0; index * 2 < values.value().size(); ++index) {
+        curve.keys[index] = particles::CurveKey{.time = values.value()[index * 2],
+                                                .value = values.value()[index * 2 + 1]};
+    }
+    curve.count = static_cast<std::uint32_t>(values.value().size() / 2);
+    return curve;
+}
+
+core::Result<particles::ColorCurve> read_color_curve(const ComponentData& data,
+                                                     std::string_view key) {
+    particles::ColorCurve curve;
+    if (!data.has(key)) {
+        return curve;
+    }
+    const core::Result<std::vector<float>> values = read_keys(
+        data, key, 4, "a time and a color, four numbers a key, such as [0.0, 1.0, 0.5, 0.2]");
+    if (!values.has_value()) {
+        return values.error();
+    }
+    const std::vector<float>& v = values.value();
+    for (std::size_t index = 0; index * 4 < v.size(); ++index) {
+        curve.keys[index] = particles::ColorKey{
+            .time = v[index * 4],
+            .value = core::Vec3{v[index * 4 + 1], v[index * 4 + 2], v[index * 4 + 3]}};
+    }
+    curve.count = static_cast<std::uint32_t>(v.size() / 4);
+    return curve;
 }
 
 core::Result<particles::EmitterShape> read_shape(std::string_view name) {
@@ -57,7 +129,8 @@ core::Result<void> read_particle_emitter(ComponentContext& context) {
              "duration",    "loop",        "max_particles", "shape",    "extents",   "radius",
              "cone_angle",  "lifetime",    "speed",       "size",       "end_size",  "rotation",
              "spin",        "start_color", "start_alpha", "end_color",  "end_alpha", "gravity",
-             "drag",        "local_space", "seed"});
+             "drag",        "local_space", "seed",       "color_over_life", "alpha_over_life",
+             "size_over_life", "speed_over_life"});
         !known.has_value()) {
         return known;
     }
@@ -104,6 +177,10 @@ core::Result<void> read_particle_emitter(ComponentContext& context) {
     read.vec3("gravity", desc.gravity);
     read.number("drag", desc.drag);
     read.flag("local_space", desc.local_space);
+    read.take([&] { return read_color_curve(data, "color_over_life"); }, desc.color_over_life);
+    read.take([&] { return read_curve(data, "alpha_over_life"); }, desc.alpha_over_life);
+    read.take([&] { return read_curve(data, "size_over_life"); }, desc.size_over_life);
+    read.take([&] { return read_curve(data, "speed_over_life"); }, desc.speed_over_life);
     if (core::Result<void> done = read.result(); !done.has_value()) {
         return done;
     }

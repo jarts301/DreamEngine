@@ -132,6 +132,10 @@ at 0, freezes an effect.
 | `spin` | 0 | Degrees per second it turns. |
 | `start_color`, `start_alpha` | [1, 1, 1], 1 | Linear color and opacity as it is born. Colors above 1 glow brighter in HDR. |
 | `end_color`, `end_alpha` | [1, 1, 1], 0 | As it dies. In between they mix evenly. |
+| `color_over_life` | none | A curve of its color over its life, in place of `start_color` and `end_color`; see "Curves". |
+| `alpha_over_life` | none | A curve of its opacity, in place of `start_alpha` and `end_alpha`. |
+| `size_over_life` | none | A curve of its size, as a multiple of its size at birth, in place of `end_size`. |
+| `speed_over_life` | none | A curve of how fast it moves, as a multiple of its speed. |
 | `gravity` | [0, 0, 0] | Acceleration in meters per second squared: `[0, -9.8, 0]` falls, a small upward value rises like hot smoke. In the world's axes, or the emitter's with `local_space`. |
 | `drag` | 0 | How quickly it slows: each second its speed is multiplied by e^-drag. 1 loses about two thirds a second. |
 | `local_space` | false | Particles move with the emitter, as a jet's flame; otherwise they stay where they were born, as a trail of smoke behind a moving torch. |
@@ -150,6 +154,33 @@ particle's at random between them.
 | `cone` | On a disc of `radius` across the emitter's XZ plane | Up its +Y axis, within `cone_angle` |
 
 Turn the entity to point a cone: `rotation = [90.0, 0.0, 0.0]` sends it along +Z, sideways.
+
+## Curves
+
+`start_` and `end_` settings change evenly over a particle's life. A curve gives the value at
+several moments instead, from 0, as the particle is born, to 1, as it dies, with straight lines
+between them ([ADR 0054](../adr/0054-particle-curves.md)). Scene files can't nest lists, so a curve
+is one flat list: a time and a value, then the next time and value. A color curve takes a time and
+a color, four numbers a key:
+
+```toml
+[entities.flames.particle_emitter]
+# time, red, green, blue: yellow at the base, orange, then deep red.
+color_over_life = [0.0, 2.0, 1.2, 0.3,  0.35, 1.6, 0.5, 0.1,  1.0, 0.6, 0.08, 0.02]
+# time, opacity: fading in quickly, holding, then fading out.
+alpha_over_life = [0.0, 0.0,  0.1, 1.0,  0.7, 0.8,  1.0, 0.0]
+# time, times its size at birth: widest a third of the way up, then narrowing to a tip.
+size_over_life = [0.0, 0.7,  0.3, 1.0,  1.0, 0.3]
+```
+
+- Times go from 0 to 1, in order, with at most 8 keys a curve. Two keys at the same time make a
+  sudden change.
+- Before the first key, its value holds, and after the last.
+- Values are 0 or more. Colors may go above 1, to glow.
+- A curve replaces only what it gives: `color_over_life` the color but not the opacity, so
+  `start_alpha` and `end_alpha` still apply without `alpha_over_life`.
+- `speed_over_life` scales how far a particle moves each moment, on top of `drag` and `gravity`:
+  `[0.0, 1.0, 0.2, 0.3]` shoots sparks out, then lets them drift.
 
 ## Making effects
 
@@ -172,6 +203,11 @@ Starting points, to tune by eye.
   color to black for a soft end.
 - **Fade everything out.** An `end_alpha` of 0 hides the moment particles die. Without it,
   particles pop out.
+- **Fade in too.** An `alpha_over_life` starting at 0 hides the moment particles are born, such
+  as smoke appearing out of nothing above a fire.
+- **Shape with curves.** A flame that is widest a third of the way up, an explosion that swells at
+  once and then shrinks, sparks that shoot out and then drift: each is one curve. The particles
+  sample's effects use them.
 - **Add a light.** A `point_light` beside a fire lights the ground around it, which particles
   can't, being unlit.
 - **Layers make effects.** A campfire is three emitters on child entities of one: flames, sparks
@@ -246,7 +282,6 @@ Each of these is a later step on the roadmap:
 - Soft particles that fade where they meet surfaces.
 - Lit particles, and particles casting shadows.
 - Sprite-sheet animation, such as a flickering flame drawn in frames.
-- Colors and sizes following curves with more than two points.
 - Trails and ribbons.
 - Collisions with the world.
 - Effect files shared between scenes, and an editor.
