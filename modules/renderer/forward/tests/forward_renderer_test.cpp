@@ -800,13 +800,13 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer's light limit comes from the co
     CHECK_FALSE(make("[renderer]\nmax_lights = 17").value()->start(device).has_value());
 }
 
-// The instances a particle draw sent, as particles.slang reads them: middle and size, color, and
-// the rotation's cosine and sine with 1 in z if additive.
-std::vector<std::array<float, 12>> particle_instances(const FakeDeviceState& state) {
-    std::vector<std::array<float, 12>> instances(state.last_instances.size() /
-                                                 sizeof(std::array<float, 12>));
+// The instances a particle draw sent, as particles.slang reads them: middle and size, color, the
+// rotation's cosine and sine with 1 in z if additive, and the part of the texture shown.
+std::vector<std::array<float, 16>> particle_instances(const FakeDeviceState& state) {
+    std::vector<std::array<float, 16>> instances(state.last_instances.size() /
+                                                 sizeof(std::array<float, 16>));
     std::memcpy(instances.data(), state.last_instances.data(),
-                instances.size() * sizeof(std::array<float, 12>));
+                instances.size() * sizeof(std::array<float, 16>));
     return instances;
 }
 
@@ -819,7 +819,10 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws particles after the scene
         ParticleQuad{.position = {0.0f, 0.0f, 0.0f}, .size = 0.6f},
     };
     const std::array sparks{
-        ParticleQuad{.position = {1.0f, 0.0f, 0.0f}, .size = 0.1f, .rotation = 1.5707963f},
+        ParticleQuad{.position = {1.0f, 0.0f, 0.0f},
+                     .size = 0.1f,
+                     .rotation = 1.5707963f,
+                     .uv = {0.25f, 0.5f, 0.5f, 1.0f}},
     };
     const std::array batches{
         ParticleBatch{.particles = sparks, .blend = ParticleBlend::Additive},
@@ -861,11 +864,17 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws particles after the scene
     CHECK(spark[0][8] == Approx(0.0f).epsilon(0.001));
     CHECK(spark[0][9] == Approx(1.0f));
     CHECK(spark[0][10] == Approx(1.0f));
+    // The part of its texture it shows, such as a flipbook's frame.
+    CHECK(spark[0][12] == Approx(0.25f));
+    CHECK(spark[0][13] == Approx(0.5f));
+    CHECK(spark[0][14] == Approx(0.5f));
+    CHECK(spark[0][15] == Approx(1.0f));
 
     // The particle pipeline blends premultiplied, tests depth without writing it, and draws both
     // faces.
+    // Particles and sprites both send 64 bytes a square; particles are the ones tested for depth.
     const auto particles = std::ranges::find_if(state.pipelines, [](const rhi::PipelineDesc& desc) {
-        return desc.instance_stride == 48;
+        return desc.instance_stride == 64 && desc.depth_test;
     });
     REQUIRE(particles != state.pipelines.end());
     CHECK(particles->blend == rhi::BlendMode::PremultipliedAlpha);
@@ -945,7 +954,7 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws sprite batches in order, 
     CHECK(instances[0][15] == Approx(1.0f));
 
     const auto sprites = std::ranges::find_if(state.pipelines, [](const rhi::PipelineDesc& desc) {
-        return desc.instance_stride == 64;
+        return desc.instance_stride == 64 && !desc.depth_test;
     });
     REQUIRE(sprites != state.pipelines.end());
     CHECK(sprites->blend == rhi::BlendMode::Alpha);

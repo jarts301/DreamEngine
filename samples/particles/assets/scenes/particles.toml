@@ -1,8 +1,8 @@
 # Particle effects at dusk (docs/guides/particles.md), each from the guide's table "Making effects",
-# with curves shaping them over their life (ADR 0054):
-# a campfire of flames, sparks and smoke; a fountain of water falling back; sparkles around a
-# glowing crystal; snow over everything; and, by the crate, an explosion that only goes off when
-# the game asks, since its emitter has a burst and doesn't loop.
+# with curves shaping them over their life (ADR 0054): a campfire of flipbook flames (ADR 0055),
+# sparks and smoke; a fountain of water falling back; sparkles around a glowing crystal; snow over
+# everything; and, by the crate, an explosion that only goes off when the game asks, since its
+# emitter has a burst and doesn't loop.
 
 [entities.camera.transform]
 position = [0.0, 3.0, 9.0]
@@ -36,7 +36,14 @@ range = 3.5
 [entities.flames]
 parent = "campfire"
 
+# Each flame is a tongue of fire from a flipbook of 16 frames (ADR 0055), played 12 a second from a
+# frame of its own, so neighbors flicker apart.
 [entities.flames.particle_emitter]
+texture = "assets:/textures/flame_sheet.png"
+frame_columns = 4
+frame_rows = 4
+frame_rate = 12.0
+random_start_frame = true
 blend = "additive"
 shape = "cone"
 radius = 0.22

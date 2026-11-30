@@ -130,7 +130,8 @@ core::Result<void> read_particle_emitter(ComponentContext& context) {
              "cone_angle",  "lifetime",    "speed",       "size",       "end_size",  "rotation",
              "spin",        "start_color", "start_alpha", "end_color",  "end_alpha", "gravity",
              "drag",        "local_space", "seed",       "color_over_life", "alpha_over_life",
-             "size_over_life", "speed_over_life"});
+             "size_over_life", "speed_over_life", "frame_columns", "frame_rows", "frame_count",
+             "frame_rate", "random_start_frame"});
         !known.has_value()) {
         return known;
     }
@@ -148,6 +149,14 @@ core::Result<void> read_particle_emitter(ComponentContext& context) {
     read.flag("emitting", emitter.emitting);
     read.number("time_scale", emitter.time_scale);
     read.number("rate", desc.rate);
+    float frame_columns = static_cast<float>(desc.frame_columns);
+    float frame_rows = static_cast<float>(desc.frame_rows);
+    float frame_count = static_cast<float>(desc.frame_count);
+    read.number("frame_columns", frame_columns);
+    read.number("frame_rows", frame_rows);
+    read.number("frame_count", frame_count);
+    read.number("frame_rate", desc.frame_rate);
+    read.flag("random_start_frame", desc.random_start_frame);
     float burst = static_cast<float>(desc.burst);
     float max_particles = static_cast<float>(desc.max_particles);
     float seed = static_cast<float>(desc.seed);
@@ -191,6 +200,19 @@ core::Result<void> read_particle_emitter(ComponentContext& context) {
                                "numbers, 0 or more");
         }
     }
+    // A flipbook's grid, and the frames it uses: whole numbers, the grid of at least one.
+    for (const float count : {frame_columns, frame_rows, frame_count}) {
+        if (!(count >= 0.0f && count <= 4096.0f) || count != std::floor(count)) {
+            return scene_error("A particle emitter's frame_columns, frame_rows and frame_count are "
+                               "whole numbers");
+        }
+    }
+    if (frame_columns < 1.0f || frame_rows < 1.0f) {
+        return scene_error("A particle emitter's frame_columns and frame_rows must be 1 or more");
+    }
+    desc.frame_columns = static_cast<std::uint32_t>(frame_columns);
+    desc.frame_rows = static_cast<std::uint32_t>(frame_rows);
+    desc.frame_count = static_cast<std::uint32_t>(frame_count);
     desc.burst = static_cast<std::uint32_t>(burst);
     desc.max_particles = static_cast<std::uint32_t>(max_particles);
     desc.seed = static_cast<std::uint32_t>(seed);
@@ -296,11 +318,21 @@ void Particles::update(World& world, double seconds) {
         }
         m_system->update(live.emitter, transform.matrix,
                          static_cast<float>(seconds) * emitter.time_scale, emitter.emitting);
+        // Each particle's frame of the flipbook, as the part of the texture it shows.
+        const std::uint32_t columns = std::max(emitter.desc.frame_columns, 1u);
+        const std::uint32_t rows = std::max(emitter.desc.frame_rows, 1u);
+        const float frame_width = 1.0f / static_cast<float>(columns);
+        const float frame_height = 1.0f / static_cast<float>(rows);
         for (const particles::Particle& particle : m_system->particles(live.emitter)) {
-            emitter.particles.push_back(renderer::ParticleQuad{.position = particle.position,
-                                                               .size = particle.size,
-                                                               .color = particle.color,
-                                                               .rotation = particle.rotation});
+            const auto column = static_cast<float>(particle.frame % columns);
+            const auto row = static_cast<float>((particle.frame / columns) % rows);
+            emitter.particles.push_back(renderer::ParticleQuad{
+                .position = particle.position,
+                .size = particle.size,
+                .color = particle.color,
+                .rotation = particle.rotation,
+                .uv = core::Vec4{column * frame_width, row * frame_height,
+                                 (column + 1.0f) * frame_width, (row + 1.0f) * frame_height}});
         }
         alive += static_cast<std::uint32_t>(emitter.particles.size());
     }

@@ -159,11 +159,13 @@ struct UiConstants {
 };
 
 // One particle, as particles.slang reads it per instance (ADR 0038): its middle and size, its color,
-// and the cosine and sine of its rotation, with 1 in z if it adds its light.
+// the cosine and sine of its rotation, with 1 in z if it adds its light, and the part of the
+// texture it shows, such as a flipbook's frame (ADR 0055).
 struct ParticleInstance {
     Vec4 position_size;
     Vec4 color;
     Vec4 turn;
+    Vec4 uv_rect;
 };
 
 struct ParticleConstants {
@@ -199,7 +201,7 @@ struct SpriteConstants {
 // How many sprites one draw takes at most.
 constexpr std::size_t k_max_sprites_per_draw = 8192;
 
-static_assert(sizeof(ParticleInstance) == 48);
+static_assert(sizeof(ParticleInstance) == 64);
 static_assert(sizeof(SpriteInstance) == 64);
 static_assert(sizeof(FrameUniforms) <= rhi::k_max_uniform_size);
 static_assert(sizeof(FrameUniforms) == 512);
@@ -1280,6 +1282,7 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         rhi::VertexAttribute{1, rhi::VertexFormat::Float4, offsetof(ParticleInstance, position_size)},
         rhi::VertexAttribute{2, rhi::VertexFormat::Float4, offsetof(ParticleInstance, color)},
         rhi::VertexAttribute{3, rhi::VertexFormat::Float4, offsetof(ParticleInstance, turn)},
+        rhi::VertexAttribute{4, rhi::VertexFormat::Float4, offsetof(ParticleInstance, uv_rect)},
     };
     core::Result<OwnedPipeline> particles = pipeline(rhi::PipelineDesc{
         .vertex_shader = particle_vertex.value(),
@@ -2197,7 +2200,8 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
                 .position_size = extend(particle.position, particle.size),
                 .color = particle.color,
                 .turn = Vec4{std::cos(particle.rotation), std::sin(particle.rotation),
-                             additive ? 1.0f : 0.0f, 0.0f}});
+                             additive ? 1.0f : 0.0f, 0.0f},
+                .uv_rect = particle.uv});
         }
         if (m_particle_instances.empty()) {
             continue;

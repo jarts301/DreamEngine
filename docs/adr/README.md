@@ -59,6 +59,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0052](0052-sprite-atlases.md) | Sprite atlases packed at build time by `dream_atlas_cook` from folders named in `[atlases]`, and sprites drawing a region of their texture, named with `atlas` and `region` |
 | [0053](0053-sprites-renderer.md) | The `sprites` renderer module, for games without a 3D scene: sprites, debug lines and the interface, from the forward renderer's source, with only their shaders |
 | [0054](0054-particle-curves.md) | Particle curves: color, opacity, size and speed over a particle's life, up to 8 keys each, written as flat lists in scene files |
+| [0055](0055-particle-flipbooks.md) | Particle flipbooks: a texture as a grid of frames, played at a rate or once over a particle's life, from a random frame, drawn through a texture rectangle per particle |
 
 ## Template
 

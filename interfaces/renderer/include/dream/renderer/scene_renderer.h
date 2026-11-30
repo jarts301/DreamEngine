@@ -202,6 +202,9 @@ struct ParticleQuad {
     core::Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     // In radians, turning it around the view direction.
     float rotation = 0.0f;
+    // The part of the texture it shows, as texture coordinates from the top left: left, top, right,
+    // bottom, such as one frame of a flipbook (ADR 0055). Unused without a texture.
+    core::Vec4 uv{0.0f, 0.0f, 1.0f, 1.0f};
 };
 
 // Particles drawn with one texture and one way of blending, such as one emitter's.
