@@ -9,8 +9,9 @@
 # fails when a file refers to one the assets don't have, naming both, so a typo in a scene breaks
 # the build rather than the game. What a file needs is what it names:
 #
-#   .toml         Every "assets:/..." string, such as a scene's models. A path without its ending,
-#                 such as a shader's, names every file that starts with it and a dot.
+#   .toml, .effect  Every "assets:/..." string, such as a scene's models or an effect's textures.
+#                 A path without its ending, such as a shader's, names every file that starts
+#                 with it and a dot.
 #   .glb          Each image its model refers to by file, beside it, and its cooked .lods.
 #   .rml, .rcss   The files their href, src and url() name, beside them.
 #   .tmj, .tsj    Tiled maps and tilesets: the images and tilesets they name, beside them.
@@ -77,8 +78,12 @@ foreach(file IN LISTS files)
     set(references "")
     set(relative_to "")
     string(TOLOWER "${file}" lower)
-    if(lower MATCHES "\\.toml$")
+    if(lower MATCHES "\\.(toml|effect)$")
         set(kind data)
+        # A particle effect (ADR 0056), written as TOML.
+        if(lower MATCHES "\\.effect$")
+            set(kind effect)
+        endif()
         file(STRINGS "${ASSETS}/${file}" lines REGEX "assets:/")
         foreach(line IN LISTS lines)
             string(REGEX MATCHALL "\"assets:/[^\"]+\"" quoted "${line}")

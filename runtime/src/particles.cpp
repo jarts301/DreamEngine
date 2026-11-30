@@ -1,5 +1,7 @@
 #include "dream/runtime/particles.h"
 
+#include "dream/core/config.h"
+#include "dream/core/fields.h"
 #include "dream/core/log.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/profile.h"
@@ -122,19 +124,28 @@ core::Result<particles::EmitterShape> read_shape(std::string_view name) {
         "A particle emitter's shape is \"point\", \"sphere\", \"box\" or \"cone\", not \"{}\"", name));
 }
 
-core::Result<void> read_particle_emitter(ComponentContext& context) {
-    const ComponentData& data = context.data;
-    if (core::Result<void> known = data.check_keys(
-            {"texture",     "blend",       "emitting",    "time_scale", "rate",      "burst",
+// The settings an emitter takes; in an effect file, also its `position` from the effect's middle.
+core::Result<void> check_emitter_keys(const ComponentData& data, bool in_effect) {
+    if (in_effect) {
+        return data.check_keys({"texture",     "blend",       "emitting",    "time_scale", "rate",      "burst",
+             "duration",    "loop",        "max_particles", "shape",    "extents",   "radius",
+             "cone_angle",  "lifetime",    "speed",       "size",       "end_size",  "rotation",
+             "spin",        "start_color", "start_alpha", "end_color",  "end_alpha", "gravity",
+             "drag",        "local_space", "seed",       "position",       "color_over_life", "alpha_over_life",
+             "size_over_life", "speed_over_life", "frame_columns", "frame_rows", "frame_count",
+             "frame_rate", "random_start_frame"});
+    }
+    return data.check_keys({"texture",     "blend",       "emitting",    "time_scale", "rate",      "burst",
              "duration",    "loop",        "max_particles", "shape",    "extents",   "radius",
              "cone_angle",  "lifetime",    "speed",       "size",       "end_size",  "rotation",
              "spin",        "start_color", "start_alpha", "end_color",  "end_alpha", "gravity",
              "drag",        "local_space", "seed",       "color_over_life", "alpha_over_life",
              "size_over_life", "speed_over_life", "frame_columns", "frame_rows", "frame_count",
              "frame_rate", "random_start_frame"});
-        !known.has_value()) {
-        return known;
-    }
+}
+
+// An emitter from a table of settings: a scene's "particle_emitter", or an effect file's emitter.
+core::Result<ParticleEmitter> read_emitter(const ComponentData& data, AssetManager& assets) {
     ParticleEmitter emitter;
     particles::EmitterDesc& desc = emitter.desc;
 
@@ -191,7 +202,7 @@ core::Result<void> read_particle_emitter(ComponentContext& context) {
     read.take([&] { return read_curve(data, "size_over_life"); }, desc.size_over_life);
     read.take([&] { return read_curve(data, "speed_over_life"); }, desc.speed_over_life);
     if (core::Result<void> done = read.result(); !done.has_value()) {
-        return done;
+        return done.error();
     }
 
     for (const float count : {burst, max_particles, seed}) {
@@ -241,7 +252,7 @@ core::Result<void> read_particle_emitter(ComponentContext& context) {
     }
 
     if (!texture.empty()) {
-        core::Result<AssetRef<TextureAsset>> loaded = context.assets.load<TextureAsset>(texture);
+        core::Result<AssetRef<TextureAsset>> loaded = assets.load<TextureAsset>(texture);
         if (!loaded.has_value()) {
             return core::Error{loaded.error().code,
                                std::format("Particle texture '{}': {} (is the Renderer initialized "
@@ -250,12 +261,160 @@ core::Result<void> read_particle_emitter(ComponentContext& context) {
         }
         emitter.texture = std::move(loaded).value();
     }
+    return emitter;
+}
+
+core::Result<void> read_particle_emitter(ComponentContext& context) {
+    if (core::Result<void> known = check_emitter_keys(context.data, false); !known.has_value()) {
+        return known;
+    }
+    core::Result<ParticleEmitter> emitter = read_emitter(context.data, context.assets);
+    if (!emitter.has_value()) {
+        return emitter.error();
+    }
     context.world.registry().emplace_or_replace<ParticleEmitter>(context.entity,
-                                                                std::move(emitter));
+                                                                std::move(emitter).value());
     return {};
 }
 
+// An effect file (ADR 0056): its emitters, in order of their names, and its light.
+core::Result<ParticleEffectAsset> load_effect(AssetLoadContext& context) {
+    const auto fail = [&](std::string_view message) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           std::format("Particle effect '{}': {}", context.path, message)};
+    };
+    const core::Result<std::vector<std::byte>> bytes = context.files.read(context.path);
+    if (!bytes.has_value()) {
+        return bytes.error();
+    }
+    const core::Result<core::Config> config = core::Config::parse(std::string_view(
+        reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()));
+    if (!config.has_value()) {
+        return fail(config.error().message);
+    }
+    const ComponentData top(config.value(), "");
+    if (core::Result<void> known = top.check_keys({"emitters", "light"}); !known.has_value()) {
+        return fail(known.error().message);
+    }
+    ParticleEffectAsset effect;
+    for (const std::string_view name : config.value().tables_in("emitters")) {
+        const ComponentData data(config.value(), std::format("emitters.{}", name));
+        if (core::Result<void> known = check_emitter_keys(data, true); !known.has_value()) {
+            return fail(std::format("emitter '{}': {}", name, known.error().message));
+        }
+        core::Result<ParticleEmitter> emitter = read_emitter(data, context.assets);
+        core::Result<core::Vec3> position = data.vec3("position", core::Vec3{});
+        if (!emitter.has_value() || !position.has_value()) {
+            return fail(std::format("emitter '{}': {}", name,
+                                    (!emitter.has_value() ? emitter.error() : position.error())
+                                        .message));
+        }
+        effect.emitters.push_back(ParticleEffectAsset::Part{.name = std::string(name),
+                                                            .emitter = std::move(emitter).value(),
+                                                            .position = position.value()});
+    }
+    if (config.value().contains("light") || !config.value().keys_in("light").empty()) {
+        const ComponentData data(config.value(), "light");
+        if (core::Result<void> known =
+                data.check_keys({"color", "intensity", "range", "position"});
+            !known.has_value()) {
+            return fail(std::format("light: {}", known.error().message));
+        }
+        PointLight light;
+        SettingReader read(data);
+        read.vec3("color", light.color);
+        read.number("intensity", light.intensity);
+        read.number("range", light.range);
+        read.vec3("position", effect.light_position);
+        if (core::Result<void> done = read.result(); !done.has_value()) {
+            return fail(std::format("light: {}", done.error().message));
+        }
+        if (!(light.intensity >= 0.0f) || !(light.range > 0.0f)) {
+            return fail("light: its intensity must be 0 or more, and its range above 0");
+        }
+        effect.light = light;
+    }
+    if (effect.emitters.empty()) {
+        return fail("it has no [emitters.<name>] tables");
+    }
+    return effect;
+}
+
+core::Result<void> read_particle_effect(ComponentContext& context) {
+    if (core::Result<void> known = context.data.check_keys({"file", "emitting", "time_scale"});
+        !known.has_value()) {
+        return known;
+    }
+    ParticleEffect effect;
+    std::string file;
+    SettingReader read(context.data);
+    read.text("file", file);
+    read.flag("emitting", effect.emitting);
+    read.number("time_scale", effect.time_scale);
+    if (core::Result<void> done = read.result(); !done.has_value()) {
+        return done;
+    }
+    if (file.empty()) {
+        return scene_error("A particle effect needs a `file`, such as "
+                           "\"assets:/effects/campfire.effect\"");
+    }
+    if (!(effect.time_scale >= 0.0f)) {
+        return scene_error("A particle effect's time_scale must be 0 or more");
+    }
+    core::Result<AssetRef<ParticleEffectAsset>> loaded =
+        context.assets.load<ParticleEffectAsset>(file);
+    if (!loaded.has_value()) {
+        return loaded.error();
+    }
+    effect.effect = std::move(loaded).value();
+    context.world.registry().emplace_or_replace<ParticleEffect>(context.entity, std::move(effect));
+    return build_particle_effect(context.world, context.entity);
+}
+
 } // namespace
+
+core::Result<void> build_particle_effect(World& world, Entity entity) {
+    Registry& registry = world.registry();
+    ParticleEffect* const effect = registry.try_get<ParticleEffect>(entity);
+    if (effect == nullptr || !effect->effect) {
+        return core::Error{core::ErrorCode::InvalidArgument, "The entity has no particle effect"};
+    }
+    for (const Entity part : effect->parts) {
+        world.destroy_entity(part);
+    }
+    effect->parts.clear();
+    const auto add_child = [&](const std::string& name, core::Vec3 position) -> core::Result<Entity> {
+        const Entity child = world.create_entity(name);
+        registry.get<Transform>(child).position = position;
+        if (core::Result<void> parented = world.set_parent(child, entity); !parented.has_value()) {
+            world.destroy_entity(child);
+            return parented.error();
+        }
+        effect->parts.push_back(child);
+        return child;
+    };
+    const ParticleEffectAsset& asset = *effect->effect;
+    for (const ParticleEffectAsset::Part& part : asset.emitters) {
+        core::Result<Entity> child = add_child(part.name, part.position);
+        if (!child.has_value()) {
+            return child.error();
+        }
+        ParticleEmitter emitter = part.emitter;
+        emitter.emitting = emitter.emitting && effect->emitting;
+        emitter.time_scale *= effect->time_scale;
+        registry.emplace<ParticleEmitter>(child.value(), std::move(emitter));
+    }
+    if (asset.light.has_value()) {
+        core::Result<Entity> child = add_child("light", asset.light_position);
+        if (!child.has_value()) {
+            return child.error();
+        }
+        registry.emplace<PointLight>(child.value(), *asset.light);
+    }
+    effect->built_version = effect->effect.version();
+    effect->built = true;
+    return {};
+}
 
 Particles::Particles() = default;
 
@@ -285,6 +444,19 @@ core::Result<void> Particles::initialize(App& app,
     m_live.clear();
     m_system = std::move(system);
     app.scenes().register_component("particle_emitter", &read_particle_emitter);
+    app.assets().register_loader<ParticleEffectAsset>(&load_effect);
+    app.scenes().register_component(
+        "particle_effect", &read_particle_effect,
+        {core::FieldInfo{.name = "file",
+                         .kind = core::FieldKind::Asset,
+                         .fallback = std::string(),
+                         .help = "An effect file, such as assets:/effects/campfire.effect"},
+         core::FieldInfo{.name = "emitting", .kind = core::FieldKind::Flag, .fallback = true},
+         core::FieldInfo{.name = "time_scale",
+                         .kind = core::FieldKind::Number,
+                         .fallback = 1.0,
+                         .minimum = 0.0f,
+                         .maximum = 4.0f}});
     return {};
 }
 
@@ -295,6 +467,23 @@ void Particles::update(World& world, double seconds) {
     DREAM_PROFILE_ZONE("Particles");
     ++m_update;
     const std::uint64_t world_id = world.id();
+    // Effects whose file hot reloading has reloaded since their children were made: made again,
+    // after looking at them all, as making them adds and removes entities.
+    m_reloaded_effects.clear();
+    for (const auto [entity, effect] : world.registry().view<const ParticleEffect>().each()) {
+        if (effect.built && effect.effect && effect.effect.version() != effect.built_version) {
+            m_reloaded_effects.push_back(entity);
+        }
+    }
+    for (const Entity entity : m_reloaded_effects) {
+        if (core::Result<void> rebuilt = build_particle_effect(world, entity);
+            !rebuilt.has_value()) {
+            DREAM_LOG_ERROR("A particle effect can't be made again: {}", rebuilt.error().message);
+        }
+    }
+    if (!m_reloaded_effects.empty()) {
+        world.update_transforms();
+    }
     std::uint32_t alive = 0;
     for (const auto [entity, transform, emitter] :
          world.registry().view<const WorldTransform, ParticleEmitter>().each()) {

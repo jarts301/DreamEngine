@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -36,6 +38,54 @@ struct ParticleEmitter {
     std::vector<renderer::ParticleQuad> particles;
 };
 
+// A particle effect kept in a file of its own (ADR 0056), such as "assets:/effects/campfire.effect",
+// so scenes share it: its emitters, each placed from the effect's middle, and a light that glows
+// with it. docs/guides/particles.md shows the file:
+//
+//     [emitters.flames]          # Each emitter takes the settings of "particle_emitter",
+//     blend = "additive"         # and `position`, from the effect's middle.
+//     rate = 80.0
+//
+//     [light]                    # Optional: a point light, with its own `position`.
+//     color = [1.0, 0.5, 0.15]
+//
+// Load it after Renderer::initialize and Particles::initialize, which registers its loader.
+struct ParticleEffectAsset {
+    struct Part {
+        std::string name;
+        ParticleEmitter emitter;
+        core::Vec3 position;
+    };
+    // In order of their names.
+    std::vector<Part> emitters;
+    std::optional<PointLight> light;
+    core::Vec3 light_position;
+};
+
+// Gives its entity a particle effect from a file: the effect's emitters, and its light, as children
+// named after them, placed and turned with the entity. A scene writes it as
+//
+//     [entities.campfire.particle_effect]
+//     file = "assets:/effects/campfire.effect"
+//     emitting = true              # Optional, for every emitter.
+//     time_scale = 1.0
+//
+// When the file changes and hot reloading reloads it, Particles::update makes the children again.
+struct ParticleEffect {
+    AssetRef<ParticleEffectAsset> effect;
+    bool emitting = true;
+    float time_scale = 1.0f;
+
+    // The children made from the effect, and the effect's version they were made from.
+    std::vector<Entity> parts;
+    std::uint32_t built_version = 0;
+    bool built = false;
+};
+
+// Makes the children of `entity`'s ParticleEffect, removing those it made before: what loading it
+// from a scene does, and Particles::update when its file has been reloaded.
+[[nodiscard]] core::Result<void> build_particle_effect(World& world, Entity entity);
+
 // Moves particle emitters on with the project's particles module, chosen by its `particles` list
 // in dream.toml, such as `particles = ["cpu", "null"]` (ADR 0038). Games call update once per
 // frame, after the world's transforms and before rendering:
@@ -45,8 +95,9 @@ struct ParticleEmitter {
 //     on_update:  world->update_transforms();
 //                 particles.update(*world, time.delta_seconds);
 //
-// initialize lets scene files use the component "particle_emitter"; docs/guides/particles.md lists
-// its settings and explains how to make effects:
+// initialize lets scene files use the components "particle_emitter" and "particle_effect", and loads
+// effect files (ADR 0056); docs/guides/particles.md lists their settings and explains how to make
+// effects:
 //
 //     [entities.campfire.particle_emitter]
 //     texture = "assets:/textures/flame.png"   # Optional: soft dots without one.
@@ -118,6 +169,8 @@ private:
     std::map<Key, Live> m_live;
     WorldLifetimes m_worlds;
     std::uint64_t m_update = 0;
+    // Effects to make again this update, kept to avoid allocating.
+    std::vector<Entity> m_reloaded_effects;
 };
 
 } // namespace dream::runtime
