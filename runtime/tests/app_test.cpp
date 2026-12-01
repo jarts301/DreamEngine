@@ -135,6 +135,31 @@ TEST_CASE("App captures the screenshot frame, compares it with the reference, an
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().message.find("differs") != std::string::npos);
     }
+    SUBCASE("a failed capture is tried again on the next frames") {
+        RenderRun run;
+        run.device.captured = frame;
+        run.device.capture_failures_left = 2;
+        run.state.assets["ref.png"] = encode_png(image);
+        REQUIRE(run.go({k_end_of_frame, k_end_of_frame, k_end_of_frame, k_end_of_frame,
+                        k_end_of_frame, k_end_of_frame},
+                       config)
+                    .has_value());
+        CHECK(run.game.log == Log{"start", "update", "render", "update", "render", "update",
+                                  "render", "update", "render", "stop"});
+        CHECK(std::ranges::count(run.device.calls, std::string("capture")) == 3);
+    }
+    SUBCASE("captures that keep failing end in an error after a few tries") {
+        RenderRun run;
+        run.device.captured = frame;
+        run.device.capture_failures_left = 100;
+        run.state.assets["ref.png"] = encode_png(image);
+        std::deque<Step> script(30, k_end_of_frame);
+        const core::Result<void> result = run.go(std::move(script), config);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().message.find("could not capture") != std::string::npos);
+        CHECK(std::ranges::count(run.device.calls, std::string("capture")) == 10);
+        CHECK(run.device.capture_failures_left == 90);
+    }
     SUBCASE("a device that can't capture fails the run") {
         RenderRun run;
         CHECK_FALSE(run.go({k_end_of_frame, k_end_of_frame}, config).has_value());

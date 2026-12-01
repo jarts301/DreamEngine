@@ -54,3 +54,20 @@ but not compared.
   instead of five, because markup, like a web page, gives the whitespace between the cells room.
 - A change that is meant to alter a picture needs its reference updated in the same change.
 - Phones aren't compared, since their screens differ. Captures from them are saved, to look at.
+
+## Addendum (2026-12-01): captures that fail are tried again
+
+On a Redmi Note 10S (Mali-G76) with OpenGL ES, two of three runs of the `lights` sample saved no
+picture: the driver failed `glReadPixels` with `GL_OUT_OF_MEMORY`, and a later run worked.
+
+- **The App tries again.** When a frame is drawn and presented but nothing was captured, the App
+  asks for the next frame, up to 10 drawn frames in all (`k_screenshot_tries` in
+  `runtime/src/app.cpp`). The device logs each failure; the App notes the try that worked, or logs a
+  final warning and fails the run if all fail. Frames that aren't drawn, such as while a window
+  appears, don't count; they still have the 120-frame patience. A retried capture is one fixed step
+  later than asked, so a moving scene can be that much off its reference.
+- **Reading in bands was tried and dropped.** The driver failed a 64-row `glReadPixels` as often as
+  a whole-screen one, so the failure isn't the size of the read. On the phone it came in runs of up
+  to three frames; the next frame's capture worked.
+- OpenGL now checks for running out of memory while drawing before the capture, so a failed capture
+  costs only the screenshot, not the frame.
