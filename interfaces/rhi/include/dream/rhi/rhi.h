@@ -226,10 +226,18 @@ enum class CullMode : std::uint8_t { None, Back, Front };
 // | 7 | linear, mipmaps, repeating | set 0, binding 9 | t7, s7 | texture unit 9 |
 //
 // Slot 2 takes a Depth32Float texture, read with a shader's shadow sampler: Sampler2DShadow in
-// Slang. Slots 3 to 6 are for a material's other textures, such as its normal map. Slot 7 is for
+// Slang. Slot 1 can also take one, such as the scene's depth for soft particles (ADR 0058): it is
+// then read without filtering, as phones can't filter depth, so read it at texel centers. Slots 3 to 6 are for a material's other textures, such as its normal map. Slot 7 is for
 // the scene's environment (ADR 0040); binding 8 was already the per-draw block's, so it skips it.
 inline constexpr std::uint32_t k_texture_slots = 8;
 inline constexpr std::uint32_t k_shadow_slot = 2;
+inline constexpr std::uint32_t k_depth_read_slot = 1;
+
+// Whether `slot` takes a texture of this kind: the shadow slot only depth, the depth read slot
+// either, and the rest only color.
+[[nodiscard]] constexpr bool slot_takes(std::uint32_t slot, bool depth) noexcept {
+    return slot == k_shadow_slot ? depth : (!depth || slot == k_depth_read_slot);
+}
 
 // The Vulkan binding, and OpenGL texture unit, of a texture slot's texture.
 [[nodiscard]] constexpr std::uint32_t texture_binding(std::uint32_t slot) noexcept {

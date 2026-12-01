@@ -1111,3 +1111,52 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer blends shadow cascades over the
         CHECK_FALSE(make("[renderer.shadows]\nblend = 0.8").value()->start(device).has_value());
     }
 }
+
+TEST_CASE_FIXTURE(Fixture, "Soft particles are drawn after the scene, reading its depth") {
+    const std::array smoke{ParticleQuad{.position = {0.0f, 0.0f, 0.0f}, .size = 1.0f}};
+    const std::array batches{ParticleBatch{.particles = smoke}};
+    const std::array meshes{part_with(0, AlphaMode::Opaque, Vec3{0.0f, 0.0f, 0.0f})};
+    const Frame frame{.size = k_size,
+                      .view = view_from({0, 0, 5}),
+                      .meshes = meshes,
+                      .particles = batches};
+    const auto passes = [](const Calls& calls) {
+        return std::ranges::count(calls, "render_targets");
+    };
+
+    // In HDR, as soft particles need, and without bloom or shadows, whose passes would come
+    // between.
+    state.render_target_formats = {rhi::TextureFormat::Rg11B10Float,
+                                   rhi::TextureFormat::Depth32Float};
+    start("[renderer]\nbloom = false\n[renderer.shadows]\nmode = \"off\"");
+    const Calls soft = draw(frame);
+    // The scene, the particles over it, then tone mapping into the window.
+    REQUIRE(passes(soft) == 2);
+    const auto particles_pass = std::ranges::find(soft, "render_targets") + 1;
+    const auto second_pass = std::find(particles_pass, soft.end(), "render_targets");
+    REQUIRE(second_pass != soft.end());
+    // The scene's depth, in the depth read slot, before the particle is drawn.
+    const auto depth_bound = std::find_if(second_pass, soft.end(), [](const std::string& call) {
+        return call.starts_with("bind_texture") && call.ends_with(" at 1");
+    });
+    const auto particle_draw = std::find(second_pass, soft.end(), "draw 0+6 x1");
+    REQUIRE(depth_bound != soft.end());
+    REQUIRE(particle_draw != soft.end());
+    CHECK(depth_bound < particle_draw);
+    // Their pipeline has no depth of its own.
+    const auto pipeline = std::ranges::find_if(state.pipelines, [](const rhi::PipelineDesc& desc) {
+        return desc.instance_stride == 64 && desc.color_target.has_value() &&
+               !desc.depth_target.has_value() && !desc.depth_test;
+    });
+    CHECK(pipeline != state.pipelines.end());
+
+    // Turned off, they stay in the scene's pass.
+    start("[renderer]\nbloom = false\nsoft_particles = 0.0\n[renderer.shadows]\nmode = \"off\"");
+    const Calls hard = draw(frame);
+    CHECK(passes(hard) == 1);
+}
+
+TEST_CASE_FIXTURE(Fixture, "The forward renderer checks its soft particle setting") {
+    CHECK_FALSE(make("[renderer]\nsoft_particles = -1.0").value()->start(device).has_value());
+    CHECK_FALSE(make("[renderer]\nsoft_particles = \"yes\"").value()->start(device).has_value());
+}

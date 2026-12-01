@@ -253,6 +253,7 @@ public:
             for (const VkSampler sampler : m_samplers) {
                 vkDestroySampler(m_device, sampler, nullptr);
             }
+            vkDestroySampler(m_device, m_depth_read_sampler, nullptr);
             vkDestroyRenderPass(m_device, m_render_pass, nullptr);
             vkDestroyPipelineLayout(m_device, m_pipeline_layout, nullptr);
             vkDestroyDescriptorSetLayout(m_device, m_descriptor_layout, nullptr);
@@ -1347,6 +1348,25 @@ private:
                 result != VK_SUCCESS) {
                 return vulkan_error("Creating the samplers", result);
             }
+        }
+        // Depth read outside the shadow slot, such as for soft particles: unfiltered, as phones
+        // can't filter depth, and clamped.
+        const VkSamplerCreateInfo depth_read{
+            .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter = VK_FILTER_NEAREST,
+            .minFilter = VK_FILTER_NEAREST,
+            .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+            .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .compareEnable = VK_FALSE,
+            .compareOp = VK_COMPARE_OP_NEVER,
+            .maxLod = 0.0f,
+        };
+        if (const VkResult result =
+                vkCreateSampler(m_device, &depth_read, nullptr, &m_depth_read_sampler);
+            result != VK_SUCCESS) {
+            return vulkan_error("Creating the samplers", result);
         }
 
         const VkCommandPoolCreateInfo upload_pool{
@@ -2500,6 +2520,7 @@ private:
 
     void bind_texture(std::uint32_t slot, TextureHandle handle) override {
         DREAM_VERIFY(slot < k_texture_slots, "There is no such texture slot");
+        m_bound_depth[slot] = false;
         if (!handle.is_valid()) {
             m_bound_textures[slot] = VK_NULL_HANDLE;
             m_bound_texture_keys[slot] = 0;
@@ -2507,12 +2528,14 @@ private:
             const TextureResource* const resource =
                 m_textures.get(handle_cast<TextureResource>(handle));
             DREAM_VERIFY(resource != nullptr, "Binding a texture that doesn't exist");
-            DREAM_VERIFY((slot == k_shadow_slot) == is_depth(resource->format),
-                         "The shadow slot takes depth textures, and only it");
+            DREAM_VERIFY(slot_takes(slot, is_depth(resource->format)),
+                         "Only the shadow slot and the depth read slot take depth textures, and "
+                         "the shadow slot only those");
             DREAM_VERIFY(resource->view != m_pass_views[0] && resource->view != m_pass_views[1],
                          "A pass can't read the textures it draws into");
             m_bound_textures[slot] = resource->view;
             m_bound_texture_keys[slot] = (std::uint64_t{handle.index} << 32) | handle.generation;
+            m_bound_depth[slot] = is_depth(resource->format) && slot != k_shadow_slot;
         }
         m_descriptors_dirty = true;
     }
@@ -2546,7 +2569,7 @@ private:
                 const VkImageView fallback = slot == k_shadow_slot ? m_far_depth_texture.view
                                                                    : m_white_texture.view;
                 images[slot] = VkDescriptorImageInfo{
-                    m_samplers[slot],
+                    m_bound_depth[slot] ? m_depth_read_sampler : m_samplers[slot],
                     m_bound_textures[slot] != VK_NULL_HANDLE ? m_bound_textures[slot] : fallback,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 };
@@ -2693,6 +2716,9 @@ private:
     VkPipelineLayout m_pipeline_layout = VK_NULL_HANDLE;
     VkRenderPass m_render_pass = VK_NULL_HANDLE;
     std::array<VkSampler, k_texture_slots> m_samplers{};
+    VkSampler m_depth_read_sampler = VK_NULL_HANDLE;
+    // Which slots hold depth outside the shadow slot, read with m_depth_read_sampler.
+    std::array<bool, k_texture_slots> m_bound_depth{};
     std::map<TargetPassKey, VkRenderPass> m_target_passes;
     std::vector<TargetFramebuffer> m_target_framebuffers;
     VkCommandPool m_upload_pool = VK_NULL_HANDLE;

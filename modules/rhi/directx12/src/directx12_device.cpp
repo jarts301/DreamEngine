@@ -2122,8 +2122,9 @@ private:
             const TextureResource* const resource =
                 m_textures.get(handle_cast<TextureResource>(handle));
             DREAM_VERIFY(resource != nullptr, "Binding a texture that doesn't exist");
-            DREAM_VERIFY((slot == k_shadow_slot) == is_depth(resource->format),
-                         "The shadow slot takes depth textures, and only it");
+            DREAM_VERIFY(slot_takes(slot, is_depth(resource->format)),
+                         "Only the shadow slot and the depth read slot take depth textures, and "
+                         "the shadow slot only those");
             DREAM_VERIFY(resource->texture.Get() != m_pass_targets[0] &&
                              resource->texture.Get() != m_pass_targets[1],
                          "A pass can't read the textures it draws into");

@@ -1518,10 +1518,11 @@ private:
         if (mipmaps) {
             m_gl.GenerateMipmap(GL_TEXTURE_2D);
         }
-        if (desc.format == TextureFormat::Rgba32Float) {
-            // OpenGL ES can't filter full floats, and a texture that would be filtered is
-            // incomplete, so even texelFetch reads nothing. It is read without a sampler object,
-            // by these settings of its own.
+        if (desc.format == TextureFormat::Rgba32Float || is_depth(desc.format)) {
+            // OpenGL ES can't filter full floats or depth, and a texture that would be filtered
+            // is incomplete, so even texelFetch reads nothing: depth would read as 0. Outside the
+            // shadow slot, whose sampler compares instead, they are read without a sampler
+            // object, by these settings of their own.
             m_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             m_gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         }
@@ -2132,16 +2133,19 @@ void main() {
             const TextureResource* const resource =
                 m_textures.get(handle_cast<TextureResource>(handle));
             DREAM_VERIFY(resource != nullptr, "Binding a texture that doesn't exist");
-            DREAM_VERIFY((slot == k_shadow_slot) == is_depth(resource->format),
-                         "The shadow slot takes depth textures, and only it");
+            DREAM_VERIFY(slot_takes(slot, is_depth(resource->format)),
+                         "Only the shadow slot and the depth read slot take depth textures, and "
+                         "the shadow slot only those");
             DREAM_VERIFY(resource->id != m_pass_textures[0] && resource->id != m_pass_textures[1],
                          "A pass can't read the textures it draws into");
             id = resource->id;
-            unfiltered = resource->format == TextureFormat::Rgba32Float;
+            // Depth, outside the shadow slot, is read a texel at a time: ES can't filter it.
+            unfiltered = resource->format == TextureFormat::Rgba32Float ||
+                         (is_depth(resource->format) && slot != k_shadow_slot);
         }
         bind_on_unit(slot, id);
         m_bound_textures[slot] = id;
-        // A full-float texture is read by its own nearest settings, not the slot's sampler.
+        // A full-float or depth texture is read by its own nearest settings, not the sampler.
         if (unfiltered != m_unfiltered_slots[slot]) {
             m_gl.BindSampler(texture_binding(slot), unfiltered ? 0 : m_samplers[slot]);
             m_unfiltered_slots[slot] = unfiltered;
