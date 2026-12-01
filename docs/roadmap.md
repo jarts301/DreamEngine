@@ -257,7 +257,7 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 | Materials | Metallic-roughness PBR with normal, occlusion and emissive maps; transparent, cut-out and double-sided surfaces | ADR 0033, 0034 | [Materials](guides/materials.md) | `materials` |
 | Lights | Point and spot lights: 16 with `forward`, 256 with `forward_plus` | ADR 0037 | [Lighting](guides/lighting.md) | `lights` |
 | Environment | Lighting and reflections from HDR images, drawn as the sky; bloom | ADR 0040 | [Environment](guides/environment.md) | `environment` |
-| Effects | Particles on the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities | ADR 0038, 0054, 0055, 0056, 0057 | [Particles](guides/particles.md) | `particles` |
+| Effects | Particles on the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities; soft particles that fade before surfaces | ADR 0038, 0054, 0055, 0056, 0057, 0058 | [Particles](guides/particles.md) | `particles` |
 | 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites, sorting by height for top-down games, animated tiles; levels from the Tiled map editor; atlases packed at build time; a renderer for 2D alone | ADR 0039, 0049, 0050, 0052, 0053 | [2D games](guides/sprites.md) | `platformer`, `top_down` |
 | Characters | Skeletal animation with fades between clips, skinned on the GPU | ADR 0036 | [Animation](guides/animation.md) | `animation` |
 | Input | Gamepads, with analog sticks and triggers bound to actions | ADR 0035 | [Input](guides/input.md) | `input` |
@@ -266,13 +266,13 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 
 | # | Area | What is missing | Builds on |
 |---|---|---|---|
-| 1 | Effects | Soft particles; later a `gpu` module, once the graphics interface has compute shaders | ADR 0038 |
+| 1 | Effects | A `gpu` module, once the graphics interface has compute shaders; soft particles cheap enough for Mali phones | ADR 0038, 0058 |
 | 2 | Lights | Shadows from spot lights, then from point lights; compute shaders in the graphics interface, to sort lights on the GPU | ADR 0037 |
 | 3 | Characters | Root motion, animation events, joints sent once per frame for crowds, clips built at build time; then inverse kinematics, blend trees and morph targets | ADR 0036 |
 | 4 | Input | Focus navigation in `ui` menus for gamepads, an on-screen aiming cursor for pointer-aimed games such as Toppler, rebinding in a settings menu, a check with a real gamepad on a phone | ADR 0035 |
 | 5 | Materials and environment | Reflection probes for interiors, environments prepared at build time, order-independent transparency, antialiased cut-outs, reading `.gltf` files so Blender's images are cooked, half-precision lighting math for phones (PBR costs 1.4 ms of GPU time per frame on the A52s at full screen) | ADR 0033, 0034, 0040 |
 | 6 | Levels of detail | Hand-made versions, such as glTF's `MSFT_lod`, taking priority over made ones | ADR 0032, 0042 |
-| 7 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. So far the A52s's Adreno is checked for everything, with Vulkan and OpenGL ES; the A57's Xclipse 550 with Vulkan for the render demo, every feature sample (ADR 0051) and the 2D samples, the platformer drawing from an atlas (ADR 0052); and a Redmi Note 10S's Mali-G76, the first Mali, with Vulkan and OpenGL ES for the 2D samples (ADR 0053), but not yet the 3D ones | All |
+| 7 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. So far the A52s's Adreno is checked for everything, with Vulkan and OpenGL ES; the A57's Xclipse 550 with Vulkan for the render demo, every feature sample (ADR 0051) and the 2D samples, the platformer drawing from an atlas (ADR 0052); and a Redmi Note 10S's Mali-G76, the first Mali, with Vulkan and OpenGL ES for the 2D samples (ADR 0053) and the particles sample (ADR 0057, 0058), but not yet the other 3D ones | All |
 
 ### Phase 13: tools for making games
 

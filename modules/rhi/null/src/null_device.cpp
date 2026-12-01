@@ -226,8 +226,9 @@ private:
         DREAM_VERIFY(info != nullptr, "Binding a texture that doesn't exist");
         DREAM_VERIFY(texture != m_pass_textures[0] && texture != m_pass_textures[1],
                      "A pass can't read the textures it draws into");
-        DREAM_VERIFY((slot == k_shadow_slot) == is_depth(info->desc.format),
-                     "The shadow slot takes depth textures, and only it");
+        DREAM_VERIFY(slot_takes(slot, is_depth(info->desc.format)),
+                     "Only the shadow slot and the depth read slot take depth textures, and the "
+                     "shadow slot only those");
     }
 
     void draw_indexed(std::uint32_t /*index_count*/) override {

@@ -255,6 +255,23 @@ emitting = true                # Off, it adds no points, and the trail fades awa
   across it from one edge to the other.
 - The particles sample's explosion streaks, and its comet circles the crystal with a trail.
 
+## Soft particles
+
+Where a big particle crosses the ground or a wall, the surface cuts it along a hard line. Soft
+particles fade out as they near what is behind them, so smoke, mist and dust meet the ground
+smoothly ([ADR 0058](../adr/0058-soft-particles.md)):
+
+```toml
+[renderer]
+soft_particles = 0.5   # Meters before a surface over which particles fade; 0 gives hard edges.
+```
+
+- They are on, at 0.5 m, on PCs, and off on phones: the extra pass cost a Mali-G76 2.3 ms a frame,
+  against 0.17 ms on an Xclipse 550. Turn them on for a game that has the time on its phones.
+- They need HDR, which is on by default. Trails keep hard edges.
+- Fit the distance to the particles: about half the size of the biggest. Much more, and small
+  particles near the ground fade away entirely.
+
 ## Effect files
 
 An effect, such as a campfire of flames, sparks, smoke and a light, can live in a file of its own,
@@ -380,7 +397,7 @@ textured smoke drifting with a little wind, and a point light. Its screenshot ch
 
 [samples/particles](../../samples/particles) has an effect from each row of "Making effects": the
 campfire, a fountain, magic sparkles, falling snow, and an explosion that has no rate, only bursts,
-which the game sets off with `Particles::burst`.
+which the game sets off with `Particles::burst`. A low mist on the ground shows soft particles.
 
 | You see | Likely cause | Fix |
 |---|---|---|
@@ -390,7 +407,7 @@ which the game sets off with `Particles::burst`.
 | Smoke glows | It is additive | Use `blend = "alpha"` |
 | Fire looks dull and grey | It is alpha-blended, or its colors are at most 1 | Use `blend = "additive"` and colors above 1 |
 | Particles pop out at the end | `end_alpha` is above 0 | Set `end_alpha = 0` |
-| A hard line where particles meet the ground | Particles crossing a surface are cut by it | Raise the emitter, or shrink the particles near the ground |
+| A hard line where particles meet the ground | Soft particles are off: on phones, without HDR, or `soft_particles = 0` | Turn them on, raise the emitter, or shrink the particles near the ground |
 | Effects look the same next to each other | Same settings and seed | Give each a different `seed` |
 | Some particles missing in busy scenes | More than 32,768 in a frame | Lower rates, lifetimes or `max_particles` |
 
@@ -400,7 +417,7 @@ Each of these is a later step on the roadmap:
 
 - Moving particles on the GPU, for tens of thousands, once the graphics interface has compute
   shaders.
-- Soft particles that fade where they meet surfaces.
+- Soft particles on phones by default, once they are cheap enough on Mali GPUs.
 - Lit particles, and particles casting shadows.
 - Blending between a flipbook's frames, for smoother slow animations.
 - Collisions with the world.
@@ -417,4 +434,5 @@ Each of these is a later step on the roadmap:
    renderer module as a `ParticleBatch`.
 4. **The `forward` module** sorts blended batches and their particles farthest first, and draws
    each batch as instanced squares with `particles.slang`, facing the camera, after every surface
-   of the scene.
+   of the scene. With soft particles, it draws them in a pass of their own after the scene's,
+   reading the scene's depth to fade each one before what is behind it.

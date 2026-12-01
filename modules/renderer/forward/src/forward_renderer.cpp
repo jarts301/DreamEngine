@@ -387,6 +387,9 @@ struct Settings {
     bool bloom = true;
     float bloom_intensity = 0.6f;
     float bloom_threshold = 1.0f;
+    // How far before a surface particles fade out, in meters, in HDR only; 0 draws them with hard
+    // edges where they cross it. Phones default to 0 (ADR 0058).
+    float soft_particles = 0.5f;
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -549,8 +552,20 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
         return setting_error("Setting 'renderer.bloom_threshold' must be from 0 to 100");
     }
     settings.bloom_threshold = static_cast<float>(threshold);
+    const std::optional<double> soft_setting = config.get_float("renderer.soft_particles");
+    if (!soft_setting.has_value() && config.contains("renderer.soft_particles")) {
+        return setting_error("Setting 'renderer.soft_particles' must be a number of meters");
+    }
+    // Off by default on phones: their second pass reads and writes the whole HDR image again,
+    // which cost a Mali-G76 2.3 ms a frame, against 0.17 ms on an Xclipse 550 (ADR 0058).
+    const double soft = soft_setting.value_or(k_phone ? 0.0 : settings.soft_particles);
+    if (!(soft >= 0.0 && soft <= 100.0)) {
+        return setting_error("Setting 'renderer.soft_particles' must be from 0 to 100 meters");
+    }
+    settings.soft_particles = static_cast<float>(soft);
     if (!settings.hdr_format.has_value()) {
         settings.bloom = false;
+        settings.soft_particles = 0.0f;
     }
     return settings;
 }
@@ -724,6 +739,8 @@ struct Pipelines {
     OwnedPipeline particles;
     // Trails: as particles, from vertices made each frame (ADR 0057).
     OwnedPipeline trails;
+    // Soft particles (ADR 0058): in a pass of their own, without depth, reading the scene's.
+    OwnedPipeline particles_soft;
     // Sprites: straight alpha, into the window without depth (ADR 0039).
     OwnedPipeline sprites;
     OwnedPipeline ui;
@@ -907,6 +924,10 @@ private:
                                                       m_settings.bloom_threshold,
                                                       m_settings.bloom_intensity)
                                         : std::string("; no bloom");
+        description += m_settings.soft_particles > 0.0f
+                           ? std::format("; particles fade over {} m before surfaces",
+                                         m_settings.soft_particles)
+                           : std::string("; particles have hard edges");
         if (m_light_texture.exists()) {
             description += std::format(
                 "; up to {} point and spot lights{}", m_settings.max_lights,
@@ -959,7 +980,9 @@ private:
     void draw_sprites(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
     // Draws the frame's particles over the scene: blended batches farthest first, each of their
     // particles farthest first, then additive ones.
-    void draw_particles(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
+    // With `soft`, into the pass after the scene's, fading them where they meet the scene's depth.
+    void draw_particles(rhi::CommandList& commands, const Frame& frame, FrameStats& stats,
+                        bool soft = false);
     // Draws the frame's trails, each a ribbon facing the camera, made here as triangles.
     void draw_trails(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
     void draw_ui(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
@@ -1323,6 +1346,27 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         return particles.error();
     }
     made.particles = std::move(particles).value();
+    // The same, for soft particles: they test the scene's depth themselves, reading it, so their
+    // pass has none of its own.
+    if (hdr.has_value()) {
+        core::Result<OwnedPipeline> soft = pipeline(rhi::PipelineDesc{
+            .vertex_shader = particle_vertex.value(),
+            .fragment_shader = particle_fragment.value(),
+            .vertex_stride = sizeof(core::Vec2),
+            .attributes = k_corner_attributes,
+            .instance_stride = sizeof(ParticleInstance),
+            .instance_attributes = k_particle_attributes,
+            .blend = rhi::BlendMode::PremultipliedAlpha,
+            .depth_test = false,
+            .depth_write = false,
+            .cull = rhi::CullMode::None,
+            .color_target = hdr,
+        });
+        if (!soft.has_value()) {
+            return soft.error();
+        }
+        made.particles_soft = std::move(soft).value();
+    }
 
     const core::Result<rhi::ShaderHandle> trail_vertex =
         shader("trails.vert", rhi::ShaderStage::Vertex);
@@ -2255,7 +2299,7 @@ void ForwardRenderer::draw_trails(rhi::CommandList& commands, const Frame& frame
 }
 
 void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& frame,
-                                     FrameStats& stats) {
+                                     FrameStats& stats, bool soft) {
     if (frame.particles.empty() || !frame.view.has_value() || !m_pipelines->particles.exists()) {
         return;
     }
@@ -2292,7 +2336,10 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
     std::ranges::stable_sort(m_batch_order, std::ranges::greater{},
                              &std::pair<float, std::uint32_t>::first);
 
-    commands.bind_pipeline(m_pipelines->particles.get());
+    commands.bind_pipeline(soft ? m_pipelines->particles_soft.get() : m_pipelines->particles.get());
+    if (soft) {
+        commands.bind_texture(rhi::k_depth_read_slot, m_hdr_depth.get());
+    }
     commands.bind_vertex_buffer(m_quad_corners.get());
     commands.bind_index_buffer(m_quad_indices.get(), rhi::IndexFormat::UInt32);
     std::size_t budget = k_max_particles_per_frame;
@@ -2328,10 +2375,18 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
         if (m_particle_instances.empty()) {
             continue;
         }
-        const ParticleConstants constants{
+        ParticleConstants constants{
             .right = extend(right, 0.0f),
             .up = extend(up, 0.0f),
-            .settings = Vec4{batch.texture.is_valid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
+            // With soft particles, how far they fade, and the camera's near and far distances, to
+            // turn depth into distance.
+            .settings = Vec4{batch.texture.is_valid() ? 1.0f : 0.0f,
+                             soft ? m_settings.soft_particles : 0.0f, view.z_near, view.z_far}};
+        if (soft) {
+            // One over the scene depth's size, the frame's, to find a pixel's texel in it.
+            constants.right.w = 1.0f / static_cast<float>(std::max(frame.size.width, 1u));
+            constants.up.w = 1.0f / static_cast<float>(std::max(frame.size.height, 1u));
+        }
         commands.push_constants(std::as_bytes(std::span(&constants, 1)));
         commands.bind_texture(batch.texture);
         for (std::size_t first = 0; first < m_particle_instances.size();
@@ -2544,6 +2599,10 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     if (hdr) {
         fit_hdr_targets(frame.size);
     }
+    // Soft particles read the scene's depth, so they are drawn after its pass, in one of their own.
+    const bool soft_particles = hdr && m_hdr_color.exists() && m_hdr_depth.exists() &&
+                                m_settings.soft_particles > 0.0f &&
+                                m_pipelines->particles_soft.exists() && !frame.particles.empty();
     const auto draw_lit_scene = [&] {
         if (!uniforms.has_value()) {
             return;
@@ -2569,8 +2628,13 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             commands.set_uniforms(uniform_bytes());
         }
         draw_meshes(commands, frame.meshes, Pass::Blend, bounds, stats);
-        draw_particles(commands, frame, stats);
-        draw_trails(commands, frame, stats);
+        if (soft_particles) {
+            // The particles come after, in a pass of their own.
+            draw_trails(commands, frame, stats);
+        } else {
+            draw_particles(commands, frame, stats);
+            draw_trails(commands, frame, stats);
+        }
     };
     if (hdr && m_hdr_color.exists()) {
         // The scene in HDR, then tone-mapped onto the window, with the lines and interface over it.
@@ -2579,6 +2643,15 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                                                       .clear_color = frame.clear_color});
         draw_lit_scene();
         commands.end_render_pass();
+        if (soft_particles) {
+            commands.begin_render_pass(rhi::RenderTargets{.color = m_hdr_color.get(),
+                                                          .clear_color = std::nullopt,
+                                                          .clear_depth = std::nullopt});
+            // A pass starts without the scene's uniforms on some backends.
+            commands.set_uniforms(uniform_bytes());
+            draw_particles(commands, frame, stats, true);
+            commands.end_render_pass();
+        }
         const bool bloom = m_settings.bloom && !m_bloom.empty() &&
                            m_pipelines->bloom_down.exists() && m_pipelines->bloom_up.exists();
         if (bloom) {

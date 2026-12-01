@@ -1,9 +1,9 @@
 # Particle effects at dusk (docs/guides/particles.md), each from the guide's table "Making effects",
 # with curves shaping them over their life (ADR 0054): a campfire of flipbook flames (ADR 0055),
-# sparks and smoke, from an effect file (ADR 0056); a fountain of water falling back; sparkles
-# around a glowing crystal; snow over everything; by the crate, an explosion of streaks that only
-# goes off when the game asks, since its emitter has a burst and doesn't loop; and a comet with a
-# trail (ADR 0057).
+# sparks and smoke, from an effect file (ADR 0056); mist on the ground, softened where it meets it
+# (ADR 0058); a fountain of water falling back; sparkles around a glowing crystal; snow over
+# everything; by the crate, an explosion of streaks that only goes off when the game asks, since
+# its emitter has a burst and doesn't loop; and a comet with a trail (ADR 0057).
 
 [entities.camera.transform]
 position = [0.0, 3.0, 9.0]
@@ -91,6 +91,28 @@ end_color = [0.3, 0.2, 2.0]
 end_alpha = 0.0
 gravity = [0.0, 0.3, 0.0]
 seed = 5
+
+# Mist lying on the ground in front, big puffs half in the ground: with soft particles (ADR 0058)
+# they fade where they meet it, instead of cutting into it in hard straight lines.
+[entities.mist.transform]
+position = [-0.5, 0.0, 2.6]
+
+[entities.mist.particle_emitter]
+texture = "assets:/textures/smoke.png"
+shape = "box"
+extents = [3.0, 0.05, 0.8]
+rate = 6.0
+max_particles = 64
+lifetime = [6.0, 8.0]
+speed = [0.05, 0.12]
+size = [1.6, 2.2]
+end_size = 1.3
+rotation = [0.0, 360.0]
+spin = [-6.0, 6.0]
+start_color = [0.75, 0.75, 0.85]
+end_color = [0.75, 0.75, 0.85]
+alpha_over_life = [0.0, 0.0, 0.3, 0.45, 1.0, 0.0]
+seed = 8
 
 # Snow over everything, born on a wide square high above.
 [entities.snow.transform]

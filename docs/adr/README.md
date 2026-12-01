@@ -62,6 +62,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0055](0055-particle-flipbooks.md) | Particle flipbooks: a texture as a grid of frames, played at a rate or once over a particle's life, from a random frame, drawn through a texture rectangle per particle |
 | [0056](0056-particle-effect-files.md) | Particle effect files: emitters and a light in a `.effect` file, placed with `particle_effect`, made again when hot reloading reloads the file |
 | [0057](0057-trails.md) | Trails: ribbons facing the camera behind particles (`trail_seconds`) and moving entities (`trail`), built by the renderer each frame and drawn with `trails.slang` |
+| [0058](0058-soft-particles.md) | Soft particles: slot 1 reads a depth texture, particles drawn in a second HDR pass fade before surfaces; `[renderer] soft_particles`, on for PCs, off for phones |
 
 ## Template
 
