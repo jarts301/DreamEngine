@@ -1182,12 +1182,13 @@ public:
         }
         // Before presenting, so waiting for the display isn't part of the GPU's time.
         end_frame_timing();
+        // Before the capture, whose own errors only cost the screenshot, not the frame.
+        if (const GLenum error = m_gl.GetError(); error == GL_OUT_OF_MEMORY) {
+            return failure(std::format("Drawing a frame: {} is out of memory", k_api));
+        }
         if (m_capture_requested) {
             m_capture_requested = false;
             capture_back_buffer();
-        }
-        if (const GLenum error = m_gl.GetError(); error == GL_OUT_OF_MEMORY) {
-            return failure(std::format("Drawing a frame: {} is out of memory", k_api));
         }
         if (auto presented = m_context.present(); !presented.has_value()) {
             return presented;
@@ -1839,10 +1840,18 @@ void main() {
     }
 
     // Reads the frame about to be presented, bottom row first as OpenGL gives it, into m_captured,
-    // top row first.
+    // top row first. Some phone drivers (Mali-G76) fail it now and then with GL_OUT_OF_MEMORY, even
+    // for a few rows, so it isn't read in bands; the runtime asks again on a later frame.
     void capture_back_buffer() {
         const std::uint32_t width = m_extent.width;
         const std::uint32_t height = m_extent.height;
+        // An error left from earlier would be blamed on the capture. Bounded, as a lost context
+        // can keep reporting one.
+        for (int flags = 0; flags < 8; ++flags) {
+            if (m_gl.GetError() == GL_NO_ERROR) {
+                break;
+            }
+        }
         std::vector<std::byte> bottom_up(std::size_t{width} * height * 4);
         m_gl.ReadPixels(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA,
                         GL_UNSIGNED_BYTE, bottom_up.data());

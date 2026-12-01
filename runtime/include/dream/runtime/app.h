@@ -216,8 +216,9 @@ private:
     [[nodiscard]] core::Result<void> start_asset_source();
     // `started` is whether Game::on_start has run, and so whether the game can be told.
     void handle_memory_pressure(Game& game, const MemoryPressureChanged& change, bool started);
-    // Adds the time spent waiting on the device to `wait_seconds`.
-    [[nodiscard]] core::Result<void> render_frame(Game& game, double& wait_seconds);
+    // Adds the time spent waiting on the device to `wait_seconds`. True if a frame was drawn and
+    // presented.
+    [[nodiscard]] core::Result<bool> render_frame(Game& game, double& wait_seconds);
 
     // Declared in this order so the device is destroyed before the window it draws to.
     std::unique_ptr<platform::Platform> m_platform;

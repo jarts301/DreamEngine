@@ -31,6 +31,8 @@ struct FakeDeviceState {
     std::deque<double> gpu_frame_seconds;
     // What a frame capture returns. Without it, the device can't capture.
     std::optional<rhi::CapturedFrame> captured;
+    // How many of the next captures fail, as a phone driver's readback sometimes does.
+    int capture_failures_left = 0;
     // Compressed formats the device takes, besides the Rgba8 ones every device does.
     std::vector<rhi::TextureFormat> compressed_formats;
     // Each texture made, as it was described.
@@ -130,7 +132,11 @@ public:
         m_state.calls.emplace_back("end_frame");
         if (m_capture_requested) {
             m_capture_requested = false;
-            m_captured = m_state.captured;
+            if (m_state.capture_failures_left > 0) {
+                --m_state.capture_failures_left;
+            } else {
+                m_captured = m_state.captured;
+            }
         }
         return {};
     }

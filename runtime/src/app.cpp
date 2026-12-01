@@ -45,6 +45,9 @@ double seconds_since(core::TimePoint start) {
 
 // How many frames a screenshot may wait for one that is drawn, such as while a window appears.
 constexpr std::uint64_t k_screenshot_patience_frames = 120;
+// How many drawn frames a screenshot tries to capture before giving up. A capture can fail now and
+// then, such as a phone driver's readback running out of memory, and the next frame's often works.
+constexpr int k_screenshot_tries = 10;
 
 // Saves the captured frame, then compares it with the reference if there is one. An error means
 // the screenshot test failed.
@@ -166,15 +169,15 @@ core::Result<void> App::attach_surface() {
     return attached;
 }
 
-core::Result<void> App::render_frame(Game& game, double& wait_seconds) {
+core::Result<bool> App::render_frame(Game& game, double& wait_seconds) {
     if (m_device == nullptr) {
-        return {};
+        return false;
     }
 
     // Android can report a surface before it's usable, so a failed attach is retried each frame.
     if (const core::Result<void> attached = attach_surface(); !attached.has_value()) {
         DREAM_LOG_WARNING("{}", attached.error().message);
-        return {};
+        return false;
     }
 
     // Where the CPU waits for the GPU, or for the display, as the device starts a frame.
@@ -188,7 +191,7 @@ core::Result<void> App::render_frame(Game& game, double& wait_seconds) {
         return frame.error();
     }
     if (frame.value() == nullptr) {
-        return {};
+        return false;
     }
 
     {
@@ -198,9 +201,12 @@ core::Result<void> App::render_frame(Game& game, double& wait_seconds) {
     // Presenting can also wait for the display, so it counts as waiting too.
     DREAM_PROFILE_ZONE("Submit and present");
     const core::TimePoint end_start = core::now();
-    core::Result<void> ended = m_device->end_frame();
+    const core::Result<void> ended = m_device->end_frame();
     wait_seconds += seconds_since(end_start);
-    return ended;
+    if (!ended.has_value()) {
+        return ended.error();
+    }
+    return true;
 }
 
 core::Result<void> App::run(Game& game) {
@@ -366,6 +372,8 @@ core::Result<void> App::run(Game& game) {
     std::uint64_t frame_number = 0;
     bool screenshot_asked = false;
     bool screenshot_done = false;
+    // Frames drawn since the screenshot was asked for, each a capture that failed.
+    int screenshot_tries = 0;
     // Screenshot tests compare a fixed moment, which a reload mustn't change.
     const bool reloading = hot_reload.value().enabled && !screenshot.value().has_value();
     const auto reload_period = std::chrono::milliseconds(hot_reload.value().interval_ms);
@@ -459,14 +467,19 @@ core::Result<void> App::run(Game& game) {
                 screenshot_asked = true;
             }
 
-            outcome = render_frame(game, timing.wait_seconds);
-            if (!outcome.has_value()) {
+            const core::Result<bool> drawn = render_frame(game, timing.wait_seconds);
+            if (!drawn.has_value()) {
+                outcome = drawn.error();
                 break;
             }
 
             if (screenshot_asked && !screenshot_done) {
                 if (std::optional<rhi::CapturedFrame> captured = m_device->take_captured_frame()) {
                     screenshot_done = true;
+                    if (screenshot_tries > 0) {
+                        DREAM_LOG_INFO("Captured the screenshot on try {} of {}",
+                                       screenshot_tries + 1, k_screenshot_tries);
+                    }
                     outcome = check_screenshot(*shot, std::move(*captured), m_files);
                     if (!outcome.has_value()) {
                         break;
@@ -474,6 +487,23 @@ core::Result<void> App::run(Game& game) {
                     if (shot->quit) {
                         m_running = false;
                     }
+                } else if (drawn.value() && ++screenshot_tries < k_screenshot_tries) {
+                    // The device logged why. The next frame is one fixed step later, so a moving
+                    // scene may differ from its reference by that much.
+                    if (!m_device->capture_next_frame()) {
+                        outcome = core::Error{core::ErrorCode::InvalidArgument,
+                                              "[screenshot] could not ask for the frame again"};
+                        break;
+                    }
+                } else if (drawn.value()) {
+                    DREAM_LOG_WARNING("Gave up on the screenshot: {} drawn frames could not be "
+                                      "captured",
+                                      k_screenshot_tries);
+                    outcome = core::Error{core::ErrorCode::IoError,
+                                          std::format("[screenshot] could not capture a frame in "
+                                                      "{} tries",
+                                                      k_screenshot_tries)};
+                    break;
                 } else if (frame_number > shot->frame + k_screenshot_patience_frames) {
                     outcome = core::Error{core::ErrorCode::InvalidArgument,
                                           "[screenshot] asked for a frame, but none was drawn"};
