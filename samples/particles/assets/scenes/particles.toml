@@ -1,8 +1,9 @@
 # Particle effects at dusk (docs/guides/particles.md), each from the guide's table "Making effects",
 # with curves shaping them over their life (ADR 0054): a campfire of flipbook flames (ADR 0055),
-# sparks and smoke, from an effect file; a fountain of water falling back; sparkles around a glowing crystal; snow over
-# everything; and, by the crate, an explosion that only goes off when the game asks, since its
-# emitter has a burst and doesn't loop.
+# sparks and smoke, from an effect file (ADR 0056); a fountain of water falling back; sparkles
+# around a glowing crystal; snow over everything; by the crate, an explosion of streaks that only
+# goes off when the game asks, since its emitter has a burst and doesn't loop; and a comet with a
+# trail (ADR 0057).
 
 [entities.camera.transform]
 position = [0.0, 3.0, 9.0]
@@ -138,5 +139,27 @@ size = [0.2, 0.3]
 color_over_life = [0.0, 8.0, 7.0, 5.0, 0.15, 6.0, 2.5, 0.6, 1.0, 0.8, 0.1, 0.0]
 alpha_over_life = [0.0, 1.0, 0.6, 1.0, 1.0, 0.0]
 size_over_life = [0.0, 1.0, 0.1, 1.6, 1.0, 0.3]
+# Each spark leaves a streak behind it as it flies out (ADR 0057).
+trail_seconds = 0.12
+trail_points = 6
+trail_width = 0.05
 drag = 3.0
 seed = 7
+
+# A comet circling the crystal, moved by the game, leaving a trail that fades from bright blue to
+# violet (ADR 0057).
+[entities.comet.transform]
+scale = [0.08, 0.08, 0.08]
+
+[entities.comet.mesh]
+model = "assets:/models/lamp_blue.glb"
+casts_shadows = false
+
+[entities.comet.trail]
+seconds = 0.7
+width = 0.16
+end_width = 0.02
+color = [0.6, 1.4, 3.0]
+end_color = [0.6, 0.2, 1.5]
+end_alpha = 0.0
+min_distance = 0.03

@@ -61,6 +61,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0054](0054-particle-curves.md) | Particle curves: color, opacity, size and speed over a particle's life, up to 8 keys each, written as flat lists in scene files |
 | [0055](0055-particle-flipbooks.md) | Particle flipbooks: a texture as a grid of frames, played at a rate or once over a particle's life, from a random frame, drawn through a texture rectangle per particle |
 | [0056](0056-particle-effect-files.md) | Particle effect files: emitters and a light in a `.effect` file, placed with `particle_effect`, made again when hot reloading reloads the file |
+| [0057](0057-trails.md) | Trails: ribbons facing the camera behind particles (`trail_seconds`) and moving entities (`trail`), built by the renderer each frame and drawn with `trails.slang` |
 
 ## Template
 

@@ -133,7 +133,7 @@ core::Result<void> check_emitter_keys(const ComponentData& data, bool in_effect)
              "spin",        "start_color", "start_alpha", "end_color",  "end_alpha", "gravity",
              "drag",        "local_space", "seed",       "position",       "color_over_life", "alpha_over_life",
              "size_over_life", "speed_over_life", "frame_columns", "frame_rows", "frame_count",
-             "frame_rate", "random_start_frame"});
+             "frame_rate", "random_start_frame", "trail_seconds", "trail_points", "trail_width"});
     }
     return data.check_keys({"texture",     "blend",       "emitting",    "time_scale", "rate",      "burst",
              "duration",    "loop",        "max_particles", "shape",    "extents",   "radius",
@@ -141,7 +141,7 @@ core::Result<void> check_emitter_keys(const ComponentData& data, bool in_effect)
              "spin",        "start_color", "start_alpha", "end_color",  "end_alpha", "gravity",
              "drag",        "local_space", "seed",       "color_over_life", "alpha_over_life",
              "size_over_life", "speed_over_life", "frame_columns", "frame_rows", "frame_count",
-             "frame_rate", "random_start_frame"});
+             "frame_rate", "random_start_frame", "trail_seconds", "trail_points", "trail_width"});
 }
 
 // An emitter from a table of settings: a scene's "particle_emitter", or an effect file's emitter.
@@ -168,6 +168,10 @@ core::Result<ParticleEmitter> read_emitter(const ComponentData& data, AssetManag
     read.number("frame_count", frame_count);
     read.number("frame_rate", desc.frame_rate);
     read.flag("random_start_frame", desc.random_start_frame);
+    float trail_points = static_cast<float>(desc.trail_points);
+    read.number("trail_seconds", desc.trail_seconds);
+    read.number("trail_points", trail_points);
+    read.number("trail_width", desc.trail_width);
     float burst = static_cast<float>(desc.burst);
     float max_particles = static_cast<float>(desc.max_particles);
     float seed = static_cast<float>(desc.seed);
@@ -224,6 +228,14 @@ core::Result<ParticleEmitter> read_emitter(const ComponentData& data, AssetManag
     desc.frame_columns = static_cast<std::uint32_t>(frame_columns);
     desc.frame_rows = static_cast<std::uint32_t>(frame_rows);
     desc.frame_count = static_cast<std::uint32_t>(frame_count);
+    if (!(trail_points >= 2.0f && trail_points <= 32.0f) ||
+        trail_points != std::floor(trail_points)) {
+        return scene_error("A particle emitter's trail_points is a whole number from 2 to 32");
+    }
+    if (!(desc.trail_seconds >= 0.0f) || !(desc.trail_width >= 0.0f)) {
+        return scene_error("A particle emitter's trail_seconds and trail_width must be 0 or more");
+    }
+    desc.trail_points = static_cast<std::uint32_t>(trail_points);
     desc.burst = static_cast<std::uint32_t>(burst);
     desc.max_particles = static_cast<std::uint32_t>(max_particles);
     desc.seed = static_cast<std::uint32_t>(seed);
@@ -340,6 +352,61 @@ core::Result<ParticleEffectAsset> load_effect(AssetLoadContext& context) {
     return effect;
 }
 
+core::Result<void> read_trail(ComponentContext& context) {
+    if (core::Result<void> known = context.data.check_keys(
+            {"seconds", "width", "end_width", "color", "alpha", "end_color", "end_alpha",
+             "min_distance", "texture", "blend", "emitting"});
+        !known.has_value()) {
+        return known;
+    }
+    Trail trail;
+    SettingReader read(context.data);
+    core::Vec3 color{trail.color.x, trail.color.y, trail.color.z};
+    core::Vec3 end_color{trail.end_color.x, trail.end_color.y, trail.end_color.z};
+    std::string texture;
+    std::string blend = "additive";
+    read.number("seconds", trail.seconds);
+    read.number("width", trail.width);
+    read.number("end_width", trail.end_width);
+    read.vec3("color", color);
+    read.number("alpha", trail.color.w);
+    read.vec3("end_color", end_color);
+    read.number("end_alpha", trail.end_color.w);
+    read.number("min_distance", trail.min_distance);
+    read.text("texture", texture);
+    read.text("blend", blend);
+    read.flag("emitting", trail.emitting);
+    if (core::Result<void> done = read.result(); !done.has_value()) {
+        return done;
+    }
+    trail.color = core::Vec4{color.x, color.y, color.z, trail.color.w};
+    trail.end_color = core::Vec4{end_color.x, end_color.y, end_color.z, trail.end_color.w};
+    if (!(trail.seconds > 0.0f) || !(trail.width >= 0.0f) || !(trail.end_width >= 0.0f) ||
+        !(trail.min_distance >= 0.0f)) {
+        return scene_error("A trail's seconds must be above 0, and its widths and min_distance 0 "
+                           "or more");
+    }
+    if (blend == "additive") {
+        trail.blend = renderer::ParticleBlend::Additive;
+    } else if (blend == "alpha") {
+        trail.blend = renderer::ParticleBlend::Alpha;
+    } else {
+        return scene_error(
+            std::format("A trail's blend is \"additive\" or \"alpha\", not \"{}\"", blend));
+    }
+    if (!texture.empty()) {
+        core::Result<AssetRef<TextureAsset>> loaded = context.assets.load<TextureAsset>(texture);
+        if (!loaded.has_value()) {
+            return core::Error{loaded.error().code,
+                               std::format("Trail texture '{}': {}", texture,
+                                           loaded.error().message)};
+        }
+        trail.texture = std::move(loaded).value();
+    }
+    context.world.registry().emplace_or_replace<Trail>(context.entity, std::move(trail));
+    return {};
+}
+
 core::Result<void> read_particle_effect(ComponentContext& context) {
     if (core::Result<void> known = context.data.check_keys({"file", "emitting", "time_scale"});
         !known.has_value()) {
@@ -444,6 +511,7 @@ core::Result<void> Particles::initialize(App& app,
     m_live.clear();
     m_system = std::move(system);
     app.scenes().register_component("particle_emitter", &read_particle_emitter);
+    app.scenes().register_component("trail", &read_trail);
     app.assets().register_loader<ParticleEffectAsset>(&load_effect);
     app.scenes().register_component(
         "particle_effect", &read_particle_effect,
@@ -502,6 +570,8 @@ void Particles::update(World& world, double seconds) {
             }
         }
         emitter.particles.clear();
+        emitter.trail_points.clear();
+        emitter.trail_lengths.clear();
         if (!live.emitter.is_valid()) {
             continue;
         }
@@ -524,7 +594,34 @@ void Particles::update(World& world, double seconds) {
                                  (column + 1.0f) * frame_width, (row + 1.0f) * frame_height}});
         }
         alive += static_cast<std::uint32_t>(emitter.particles.size());
+
+        // Each particle's trail, narrowing and fading from the particle to where it was oldest.
+        const std::span<const core::Vec3> trail = m_system->trail_points(live.emitter);
+        const std::span<const std::uint32_t> lengths = m_system->trail_lengths(live.emitter);
+        const std::span<const renderer::ParticleQuad> quads = emitter.particles;
+        std::size_t first = 0;
+        for (std::size_t index = 0; index < lengths.size() && index < quads.size(); ++index) {
+            const std::uint32_t length = lengths[index];
+            if (first + length > trail.size()) {
+                break;
+            }
+            const renderer::ParticleQuad& head = quads[index];
+            const float width = emitter.desc.trail_width > 0.0f ? emitter.desc.trail_width
+                                                                : head.size;
+            for (std::uint32_t at = 0; at <= length; ++at) {
+                // From the oldest, at 0, to the particle itself, at 1.
+                const float along = static_cast<float>(at + 1) / static_cast<float>(length + 1);
+                emitter.trail_points.push_back(renderer::TrailPoint{
+                    .position = at < length ? trail[first + at] : head.position,
+                    .width = width * along,
+                    .color = core::Vec4{head.color.x, head.color.y, head.color.z,
+                                        head.color.w * along}});
+            }
+            emitter.trail_lengths.push_back(length + 1);
+            first += length;
+        }
     }
+    update_trails(world, seconds);
     // Emitters whose entities are gone, or lost their emitter, from this world, and those of
     // destroyed worlds.
     m_worlds.note(world);
@@ -540,6 +637,46 @@ void Particles::update(World& world, double seconds) {
     }
     m_worlds.prune();
     DREAM_PROFILE_VALUE("Particles alive", alive);
+}
+
+void Particles::update_trails(World& world, double seconds) {
+    const auto step = static_cast<float>(seconds);
+    for (const auto [entity, transform, trail] :
+         world.registry().view<const WorldTransform, Trail>().each()) {
+        const core::Vec3 here = core::transform_point(transform.matrix, core::Vec3{});
+        // The old points age, and go once they are older than the trail lasts.
+        for (Trail::Point& point : trail.history) {
+            point.age += step;
+        }
+        std::erase_if(trail.history,
+                      [&](const Trail::Point& point) { return point.age >= trail.seconds; });
+        // A new point once the entity has moved far enough from the last.
+        const bool moved = trail.history.empty() ||
+                           core::length(here - trail.history.back().position) >= trail.min_distance;
+        if (trail.emitting && moved) {
+            if (trail.history.size() >= k_max_trail_history) {
+                trail.history.erase(trail.history.begin());
+            }
+            trail.history.push_back(Trail::Point{.position = here, .age = 0.0f});
+        }
+        // Its ribbon: the points, oldest first, then the entity, where it is now.
+        trail.points.clear();
+        const auto add = [&](core::Vec3 position, float age) {
+            const float t = std::clamp(age / std::max(trail.seconds, 1e-6f), 0.0f, 1.0f);
+            trail.points.push_back(renderer::TrailPoint{
+                .position = position,
+                .width = trail.width + (trail.end_width - trail.width) * t,
+                .color = core::lerp(trail.color, trail.end_color, t)});
+        };
+        for (const Trail::Point& point : trail.history) {
+            add(point.position, point.age);
+        }
+        if (trail.emitting && !trail.history.empty() &&
+            core::length(here - trail.history.back().position) > 0.0f) {
+            add(here, 0.0f);
+        }
+        trail.length = static_cast<std::uint32_t>(trail.points.size());
+    }
 }
 
 void Particles::warm_up(World& world, double seconds) {

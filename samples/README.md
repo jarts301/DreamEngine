@@ -13,7 +13,7 @@ Each compares a picture with a reference on all five PC graphics backends, and o
 | [lights](lights) | 240 colored point lights circling over a courtyard at night and spot lights sweeping it, with `forward_plus` | [Lighting](../docs/guides/lighting.md) |
 | [shadows](shadows) | A low sun turning over a long avenue, shadowed to 60 m in four cascades, with a cut-out fence's lattice in its shadow | [ADR 0029](../docs/adr/0029-directional-shadows.md) |
 | [environment](environment) | Spheres lit and reflecting an HDR sky, glowing lamps with bloom, and day, dusk and night | [Environment](../docs/guides/environment.md) |
-| [particles](particles) | A campfire of flipbook flames from an effect file, a fountain, sparkles, snow, and explosions set off from code, shaped by curves | [Particles](../docs/guides/particles.md) |
+| [particles](particles) | A campfire of flipbook flames from an effect file, a fountain, sparkles, snow, explosions of streaking sparks set off from code, and a comet with a trail | [Particles](../docs/guides/particles.md) |
 | [animation](animation) | Skinned tentacles playing clips at different speeds, backward, once, and fading between clips | [Animation](../docs/guides/animation.md) |
 | [forest](forest) | 6,600 trees and rocks in a few dozen draws: instancing, culling, and levels of detail made at build time | [ADR 0032](../docs/adr/0032-instancing-and-lods.md) |
 | [physics](physics) | Dominoes, a Newton's cradle on distance joints, a hinged gate, bouncy balls in a sensor, a laser of ray casts, and balls thrown where you click | [ADR 0011](../docs/adr/0011-physics.md) |

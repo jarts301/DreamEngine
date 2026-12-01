@@ -17,6 +17,7 @@ dream_add_module(renderer forward
         shaders/bloom_up.slang
         shaders/debug_lines.slang
         shaders/particles.slang
+        shaders/trails.slang
         shaders/sprites.slang
         shaders/ui.slang
 )

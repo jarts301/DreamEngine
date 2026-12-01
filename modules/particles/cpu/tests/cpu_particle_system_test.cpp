@@ -322,3 +322,69 @@ TEST_CASE("Flipbooks with no frames, or using more than they have, aren't made")
         CHECK_FALSE(system->create_emitter(desc).has_value());
     }
 }
+
+TEST_CASE("Particles keep a trail of where they were, oldest first, up to trail_points") {
+    auto system = make();
+    EmitterDesc desc{.rate = 0.0f, .burst = 1, .lifetime = {10.0f, 10.0f},
+                     .speed = {1.0f, 1.0f}};
+    desc.shape = EmitterShape::Cone;
+    desc.cone_angle = 0.0f;
+    desc.trail_seconds = 0.4f;
+    desc.trail_points = 4;
+    const EmitterHandle handle = emitter(*system, desc);
+    system->update(handle, k_identity, 0.0f, true);
+    CHECK(system->trail_lengths(handle).size() == 1);
+    CHECK(system->trail_lengths(handle)[0] == 0);
+    // A point every 0.1 s, where it was before moving on: at heights 0, 0.1, 0.2...
+    for (int step = 0; step < 6; ++step) {
+        system->update(handle, k_identity, 0.1f, true);
+    }
+    REQUIRE(system->trail_lengths(handle)[0] == 4);
+    const auto points = system->trail_points(handle);
+    REQUIRE(points.size() == 4);
+    // The last four of the six: the oldest two have gone.
+    CHECK(points[0].y == Approx(0.2f));
+    CHECK(points[3].y == Approx(0.5f));
+    CHECK(system->particles(handle)[0].position.y == Approx(0.6f));
+}
+
+TEST_CASE("Trails keep with their particles as others die") {
+    auto system = make();
+    EmitterDesc desc{.rate = 0.0f, .burst = 2, .lifetime = {0.25f, 1.0f},
+                     .speed = {1.0f, 1.0f}};
+    desc.shape = EmitterShape::Cone;
+    desc.cone_angle = 0.0f;
+    desc.trail_seconds = 0.2f;
+    desc.trail_points = 2;
+    desc.seed = 3;
+    const EmitterHandle handle = emitter(*system, desc);
+    system->update(handle, k_identity, 0.0f, true);
+    for (int step = 0; step < 5; ++step) {
+        system->update(handle, k_identity, 0.1f, true);
+    }
+    // One has died; the other's trail is still its own, just below it.
+    REQUIRE(system->particles(handle).size() == 1);
+    REQUIRE(system->trail_lengths(handle).size() == 1);
+    REQUIRE(system->trail_lengths(handle)[0] == 2);
+    const float height = system->particles(handle)[0].position.y;
+    CHECK(system->trail_points(handle)[1].y == Approx(height - 0.1f));
+}
+
+TEST_CASE("Trails that are too short, too long or of a negative width aren't made") {
+    auto system = make();
+    EmitterDesc few;
+    few.trail_seconds = 1.0f;
+    few.trail_points = 1;
+    EmitterDesc many;
+    many.trail_seconds = 1.0f;
+    many.trail_points = 33;
+    EmitterDesc backwards;
+    backwards.trail_seconds = -1.0f;
+    EmitterDesc thin;
+    thin.trail_width = -0.1f;
+    for (const EmitterDesc& desc : {few, many, backwards, thin}) {
+        const core::Result<EmitterHandle> made = system->create_emitter(desc);
+        REQUIRE_FALSE(made.has_value());
+        CHECK(made.error().message.find("trail") != std::string::npos);
+    }
+}

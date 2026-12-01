@@ -202,6 +202,23 @@ struct SpriteConstants {
 constexpr std::size_t k_max_sprites_per_draw = 8192;
 
 static_assert(sizeof(ParticleInstance) == 64);
+
+// One corner of a trail's ribbon, as trails.slang reads it (ADR 0057): where it is, along and
+// across the trail, and its color.
+struct TrailVertex {
+    Vec3 position;
+    core::Vec2 uv;
+    Vec4 color;
+};
+
+struct TrailConstants {
+    Vec4 settings;
+};
+
+// Trail vertices one draw sends at most: whole segments of 6, within the frame's vertex memory.
+constexpr std::size_t k_trail_vertices_per_draw = 6 * 1024;
+
+static_assert(sizeof(TrailVertex) == 36);
 static_assert(sizeof(SpriteInstance) == 64);
 static_assert(sizeof(FrameUniforms) <= rhi::k_max_uniform_size);
 static_assert(sizeof(FrameUniforms) == 512);
@@ -705,6 +722,8 @@ struct Pipelines {
     OwnedPipeline lines;
     // Particles: premultiplied alpha, testing depth without writing it (ADR 0038).
     OwnedPipeline particles;
+    // Trails: as particles, from vertices made each frame (ADR 0057).
+    OwnedPipeline trails;
     // Sprites: straight alpha, into the window without depth (ADR 0039).
     OwnedPipeline sprites;
     OwnedPipeline ui;
@@ -941,6 +960,8 @@ private:
     // Draws the frame's particles over the scene: blended batches farthest first, each of their
     // particles farthest first, then additive ones.
     void draw_particles(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
+    // Draws the frame's trails, each a ribbon facing the camera, made here as triangles.
+    void draw_trails(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
     void draw_ui(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
     // Draws the environment behind everything, into the pass begun. Says whether it drew.
     bool draw_sky(rhi::CommandList& commands, const Frame& frame);
@@ -974,6 +995,7 @@ private:
     OwnedBuffer m_quad_corners;
     OwnedBuffer m_quad_indices;
     std::vector<ParticleInstance> m_particle_instances;
+    std::vector<TrailVertex> m_trail_vertices;
     std::vector<std::pair<float, std::uint32_t>> m_particle_order;
     std::vector<std::pair<float, std::uint32_t>> m_batch_order;
     std::vector<SpriteInstance> m_sprite_instances;
@@ -1301,6 +1323,37 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         return particles.error();
     }
     made.particles = std::move(particles).value();
+
+    const core::Result<rhi::ShaderHandle> trail_vertex =
+        shader("trails.vert", rhi::ShaderStage::Vertex);
+    if (!trail_vertex.has_value()) {
+        return trail_vertex.error();
+    }
+    const core::Result<rhi::ShaderHandle> trail_fragment =
+        shader("trails.frag", rhi::ShaderStage::Fragment);
+    if (!trail_fragment.has_value()) {
+        return trail_fragment.error();
+    }
+    constexpr std::array k_trail_attributes{
+        rhi::VertexAttribute{0, rhi::VertexFormat::Float3, offsetof(TrailVertex, position)},
+        rhi::VertexAttribute{1, rhi::VertexFormat::Float2, offsetof(TrailVertex, uv)},
+        rhi::VertexAttribute{2, rhi::VertexFormat::Float4, offsetof(TrailVertex, color)},
+    };
+    core::Result<OwnedPipeline> trails = pipeline(rhi::PipelineDesc{
+        .vertex_shader = trail_vertex.value(),
+        .fragment_shader = trail_fragment.value(),
+        .vertex_stride = sizeof(TrailVertex),
+        .attributes = k_trail_attributes,
+        .blend = rhi::BlendMode::PremultipliedAlpha,
+        .depth_write = false,
+        .cull = rhi::CullMode::None,
+        .color_target = hdr,
+        .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
+    });
+    if (!trails.has_value()) {
+        return trails.error();
+    }
+    made.trails = std::move(trails).value();
 
     if (m_settings.shadow_resolution > 0) {
         const core::Result<rhi::ShaderHandle> shadow_vertex =
@@ -2132,6 +2185,75 @@ void ForwardRenderer::draw_sprites(rhi::CommandList& commands, const Frame& fram
     DREAM_PROFILE_VALUE("Sprites", stats.sprites);
 }
 
+void ForwardRenderer::draw_trails(rhi::CommandList& commands, const Frame& frame,
+                                  FrameStats& stats) {
+    if (frame.trails.empty() || !frame.view.has_value() || !m_pipelines->trails.exists()) {
+        return;
+    }
+    DREAM_PROFILE_ZONE("Trails");
+    const Vec3 eye = frame.view->eye;
+    commands.bind_pipeline(m_pipelines->trails.get());
+    for (const TrailBatch& batch : frame.trails) {
+        // Each trail's ribbon: at every point, its two edges, across the way the trail goes and
+        // the way to the camera, so it faces the camera as it turns. Then two triangles a segment.
+        m_trail_vertices.clear();
+        std::size_t first = 0;
+        for (const std::uint32_t length : batch.lengths) {
+            if (first + length > batch.points.size()) {
+                break;
+            }
+            const std::span<const TrailPoint> points = batch.points.subspan(first, length);
+            first += length;
+            if (length < 2) {
+                continue;
+            }
+            ++stats.trails;
+            Vec3 last_side{1.0f, 0.0f, 0.0f};
+            const auto edges = [&](std::size_t index) {
+                const TrailPoint& point = points[index];
+                const Vec3 along = points[std::min(index + 1, points.size() - 1)].position -
+                                   points[index == 0 ? 0 : index - 1].position;
+                Vec3 side = core::cross(along, eye - point.position);
+                const float length_of_side = core::length(side);
+                // Seen end on, or not moving: the last side, so the ribbon doesn't twist.
+                side = length_of_side > 1e-6f ? side / length_of_side : last_side;
+                last_side = side;
+                const float u = static_cast<float>(index) / static_cast<float>(points.size() - 1);
+                const Vec3 half = side * (point.width * 0.5f);
+                return std::array{
+                    TrailVertex{point.position + half, core::Vec2{u, 0.0f}, point.color},
+                    TrailVertex{point.position - half, core::Vec2{u, 1.0f}, point.color}};
+            };
+            std::array<TrailVertex, 2> tail = edges(0);
+            for (std::size_t index = 1; index < points.size(); ++index) {
+                const std::array<TrailVertex, 2> head = edges(index);
+                for (const TrailVertex& vertex :
+                     {tail[0], tail[1], head[0], tail[1], head[1], head[0]}) {
+                    m_trail_vertices.push_back(vertex);
+                }
+                ++stats.trail_segments;
+                tail = head;
+            }
+        }
+        if (m_trail_vertices.empty()) {
+            continue;
+        }
+        const bool additive = batch.blend == ParticleBlend::Additive;
+        const TrailConstants constants{.settings = Vec4{batch.texture.is_valid() ? 1.0f : 0.0f,
+                                                        additive ? 1.0f : 0.0f, 0.0f, 0.0f}};
+        commands.push_constants(std::as_bytes(std::span(&constants, 1)));
+        commands.bind_texture(batch.texture);
+        for (std::size_t at = 0; at < m_trail_vertices.size(); at += k_trail_vertices_per_draw) {
+            const std::span<const TrailVertex> piece = std::span(m_trail_vertices).subspan(
+                at, std::min(k_trail_vertices_per_draw, m_trail_vertices.size() - at));
+            if (!commands.draw_vertices(std::as_bytes(piece),
+                                        static_cast<std::uint32_t>(piece.size()))) {
+                break;
+            }
+        }
+    }
+}
+
 void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& frame,
                                      FrameStats& stats) {
     if (frame.particles.empty() || !frame.view.has_value() || !m_pipelines->particles.exists()) {
@@ -2448,6 +2570,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         }
         draw_meshes(commands, frame.meshes, Pass::Blend, bounds, stats);
         draw_particles(commands, frame, stats);
+        draw_trails(commands, frame, stats);
     };
     if (hdr && m_hdr_color.exists()) {
         // The scene in HDR, then tone-mapped onto the window, with the lines and interface over it.

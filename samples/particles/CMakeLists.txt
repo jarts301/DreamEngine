@@ -5,6 +5,6 @@ dream_add_feature_sample(particles
     ASSETS assets ../assets ../assets_3d
     APPLICATION_ID org.dreamengine.particles
     DISPLAY_NAME "Dream Particles"
-    NULL_PASS "frames=5 draws=[1-9][0-9]* particles=[1-9][0-9]+"
+    NULL_PASS "frames=5 draws=[1-9][0-9]* particles=[1-9][0-9]+ trails=[1-9][0-9]*"
     WARP
 )

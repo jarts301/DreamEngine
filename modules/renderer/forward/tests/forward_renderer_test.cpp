@@ -883,6 +883,47 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws particles after the scene
     CHECK(particles->cull == rhi::CullMode::None);
 }
 
+TEST_CASE_FIXTURE(Fixture, "The forward renderer draws trails as ribbons facing the camera") {
+    // Without HDR, so the trails are the frame's last vertices, with no tone mapping after them.
+    start("[renderer]\nhdr = \"off\"");
+    // A trail of three points along X, in front of the camera, and one too short to draw.
+    const std::array points{
+        TrailPoint{.position = {-1.0f, 0.0f, 0.0f}, .width = 0.2f},
+        TrailPoint{.position = {0.0f, 0.0f, 0.0f}, .width = 0.4f},
+        TrailPoint{.position = {1.0f, 0.0f, 0.0f}, .width = 0.4f},
+        TrailPoint{.position = {5.0f, 0.0f, 0.0f}},
+    };
+    const std::array<std::uint32_t, 2> lengths{3, 1};
+    const std::array batches{TrailBatch{.points = points, .lengths = lengths}};
+    FrameStats stats;
+    const Calls calls = draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .trails = batches},
+                             &stats);
+    CHECK(stats.trails == 1);
+    CHECK(stats.trail_segments == 2);
+    // Two triangles a segment, sent as they are.
+    CHECK(std::ranges::find(calls, "vertices 12") != calls.end());
+    std::vector<std::array<float, 9>> vertices(state.last_vertices.size() / 36);
+    std::memcpy(vertices.data(), state.last_vertices.data(), vertices.size() * 36);
+    REQUIRE(vertices.size() == 12);
+    // Seen from +Z, the ribbon goes along X and spreads along Y: half the width each way.
+    CHECK(std::abs(vertices[0][1]) == Approx(0.1f));
+    CHECK(vertices[0][2] == Approx(0.0f));
+    CHECK(std::abs(vertices[2][1]) == Approx(0.2f));
+    // Along the trail from 0 to 1, and across it from 0 to 1.
+    CHECK(vertices[0][3] == Approx(0.0f));
+    CHECK(vertices[0][4] == Approx(0.0f));
+    CHECK(vertices[1][4] == Approx(1.0f));
+    CHECK(vertices[2][3] == Approx(0.5f));
+
+    const auto trails = std::ranges::find_if(state.pipelines, [](const rhi::PipelineDesc& desc) {
+        return desc.vertex_stride == 36;
+    });
+    REQUIRE(trails != state.pipelines.end());
+    CHECK(trails->blend == rhi::BlendMode::PremultipliedAlpha);
+    CHECK(trails->depth_test);
+    CHECK_FALSE(trails->depth_write);
+}
+
 TEST_CASE_FIXTURE(Fixture, "The forward renderer sorts blended particles farthest first") {
     start();
     const std::array smoke{

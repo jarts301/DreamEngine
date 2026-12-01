@@ -36,6 +36,48 @@ struct ParticleEmitter {
 
     // Its live particles in world space, as the last update left them: what the renderer draws.
     std::vector<renderer::ParticleQuad> particles;
+    // With trail_seconds, each particle's trail, as the renderer draws them (ADR 0057).
+    std::vector<renderer::TrailPoint> trail_points;
+    std::vector<std::uint32_t> trail_lengths;
+};
+
+// A ribbon left behind its entity as it moves (ADR 0057): a sword's swipe, a comet's tail, a
+// rocket's exhaust. Particles::update keeps where the entity was over the last `seconds`, and the
+// renderer draws a ribbon facing the camera through those points, `width` and `color` at the
+// entity, changing evenly to `end_width` and `end_color` at the oldest. A scene writes it as
+//
+//     [entities.comet.trail]
+//     seconds = 0.6              # All optional.
+//     width = 0.3
+//     end_width = 0.0
+//     color = [1.0, 0.8, 0.4]
+//     alpha = 1.0
+//     end_color = [1.0, 0.3, 0.1]
+//     end_alpha = 0.0
+//     min_distance = 0.05        # A new point once the entity has moved this far.
+//     texture = "assets:/textures/streak.png"   # Optional: soft-edged without one.
+//     blend = "additive"         # Or "alpha".
+//     emitting = true            # Off, it adds no points, and fades away as they age.
+struct Trail {
+    float seconds = 0.5f;
+    float width = 0.2f;
+    float end_width = 0.0f;
+    core::Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    core::Vec4 end_color{1.0f, 1.0f, 1.0f, 0.0f};
+    float min_distance = 0.05f;
+    AssetRef<TextureAsset> texture;
+    renderer::ParticleBlend blend = renderer::ParticleBlend::Additive;
+    bool emitting = true;
+
+    // Where it was, oldest first, and how long ago, kept by Particles::update.
+    struct Point {
+        core::Vec3 position;
+        float age = 0.0f;
+    };
+    std::vector<Point> history;
+    // What the renderer draws: the history and where the entity is now.
+    std::vector<renderer::TrailPoint> points;
+    std::uint32_t length = 0;
 };
 
 // A particle effect kept in a file of its own (ADR 0056), such as "assets:/effects/campfire.effect",
@@ -95,9 +137,9 @@ struct ParticleEffect {
 //     on_update:  world->update_transforms();
 //                 particles.update(*world, time.delta_seconds);
 //
-// initialize lets scene files use the components "particle_emitter" and "particle_effect", and loads
-// effect files (ADR 0056); docs/guides/particles.md lists their settings and explains how to make
-// effects:
+// initialize lets scene files use the components "particle_emitter", "particle_effect" and "trail",
+// and loads effect files (ADR 0056); docs/guides/particles.md lists their settings and explains how
+// to make effects:
 //
 //     [entities.campfire.particle_emitter]
 //     texture = "assets:/textures/flame.png"   # Optional: soft dots without one.
@@ -169,6 +211,12 @@ private:
     std::map<Key, Live> m_live;
     WorldLifetimes m_worlds;
     std::uint64_t m_update = 0;
+    // Moves Trail components on: their points age and go, and new ones are added where their
+    // entities have moved.
+    void update_trails(World& world, double seconds);
+    // The most points a Trail keeps; with more, the oldest go first.
+    static constexpr std::size_t k_max_trail_history = 256;
+
     // Effects to make again this update, kept to avoid allocating.
     std::vector<Entity> m_reloaded_effects;
 };
