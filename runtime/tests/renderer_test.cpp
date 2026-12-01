@@ -505,7 +505,8 @@ TEST_CASE_FIXTURE(RenderFixture, "Renderer gives point and spot lights where the
         add_camera(world);
         const Entity bulb = world.create_entity();
         world.registry().get<Transform>(bulb).position = Vec3{1.0f, 2.0f, 3.0f};
-        world.registry().emplace<PointLight>(bulb, PointLight{.intensity = 4.0f, .range = 5.0f});
+        world.registry().emplace<PointLight>(
+            bulb, PointLight{.intensity = 4.0f, .range = 5.0f, .casts_shadows = true});
         // A spot turned to point down: its -Z axis, a quarter turn about X.
         const Entity torch = world.create_entity();
         world.registry().get<Transform>(torch).rotation =
@@ -531,5 +532,5 @@ TEST_CASE_FIXTURE(RenderFixture, "Renderer gives point and spot lights where the
     CHECK(spot->direction.y == Approx(-1.0f));
     CHECK(spot->outer_angle == Approx(20.0f * 3.14159265f / 180.0f));
     CHECK(spot->casts_shadows);
-    CHECK_FALSE(point->casts_shadows);
+    CHECK(point->casts_shadows);
 }

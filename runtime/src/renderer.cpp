@@ -106,7 +106,12 @@ void register_components(SceneLoader& scenes) {
                   .minimum = 0.1f,
                   .maximum = 100.0f,
                   .help = "Meters"}};
-    scenes.register_component("point_light", &read_point_light, light);
+    std::vector<FieldInfo> point = light;
+    point.push_back(FieldInfo{.name = "casts_shadows",
+                              .kind = FieldKind::Flag,
+                              .fallback = false,
+                              .help = "Each one draws the scene's shadow casters six times"});
+    scenes.register_component("point_light", &read_point_light, std::move(point));
     std::vector<FieldInfo> spot = light;
     spot.push_back(FieldInfo{.name = "inner_angle",
                              .kind = FieldKind::Number,
@@ -235,7 +240,8 @@ core::Result<LightFields> read_light_fields(const ComponentContext& context) {
 }
 
 core::Result<void> read_point_light(ComponentContext& context) {
-    if (core::Result<void> known = context.data.check_keys({"color", "intensity", "range"});
+    if (core::Result<void> known =
+            context.data.check_keys({"color", "intensity", "range", "casts_shadows"});
         !known.has_value()) {
         return known;
     }
@@ -243,10 +249,15 @@ core::Result<void> read_point_light(ComponentContext& context) {
     if (!fields.has_value()) {
         return fields.error();
     }
+    const core::Result<bool> casts_shadows = context.data.flag("casts_shadows", false);
+    if (!casts_shadows.has_value()) {
+        return casts_shadows.error();
+    }
     context.world.registry().emplace_or_replace<PointLight>(
         context.entity, PointLight{.color = fields.value().color,
                                    .intensity = fields.value().intensity,
-                                   .range = fields.value().range});
+                                   .range = fields.value().range,
+                                   .casts_shadows = casts_shadows.value()});
     return {};
 }
 
@@ -819,7 +830,8 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                 .position = core::transform_point(transform.matrix, Vec3{}),
                 .color = light.color,
                 .intensity = light.intensity,
-                .range = light.range});
+                .range = light.range,
+                .casts_shadows = light.casts_shadows});
         }
         for (const auto [entity, transform, light] :
              world.registry().view<const WorldTransform, const SpotLight>().each()) {

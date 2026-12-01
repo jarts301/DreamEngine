@@ -260,9 +260,18 @@ constexpr std::array<ScreenVertex, 3> k_screen_triangle{{
 // The scene's depth, beside the HDR color target, and the shadow map's.
 constexpr rhi::TextureFormat k_depth_format = rhi::TextureFormat::Depth32Float;
 constexpr std::uint32_t k_max_cascades = 4;
-// Spot lights that cast shadows: at most, and unless the game says otherwise (ADR 0059).
+// Spot and point lights that cast shadows: at most, and unless the game says otherwise (ADR 0059,
+// 0060). A spot's shadow is one view of the scene, a point light's six, one along each axis.
 constexpr std::uint32_t k_max_spot_shadows = 8;
 constexpr std::uint32_t k_default_spot_shadows = 4;
+constexpr std::uint32_t k_max_point_shadows = 4;
+constexpr std::uint32_t k_default_point_shadows = 2;
+constexpr std::uint32_t k_point_faces = 6;
+constexpr std::uint32_t k_max_shadow_views =
+    k_max_spot_shadows + k_max_point_shadows * k_point_faces;
+// Each view takes five texels of the lights' texture: its matrix's columns, then where its square
+// of the shadow map is.
+constexpr std::uint32_t k_texels_per_shadow_view = 5;
 
 enum class ToneMapping : std::uint8_t { PbrNeutral, Clamp };
 
@@ -339,13 +348,14 @@ using OwnedBuffer = Owned<rhi::BufferHandle, &rhi::Device::destroy_buffer>;
 //   1: the camera's near plane, the slices' logarithmic scale, where the clusters and the lists
 //      start
 //   2: the camera's forward direction
-//   3: where the spot lights' shadow matrices start; for their part of the shadow map, the size
-//      of each square, where their rows start, and how many squares to a row (ADR 0059)
+//   3: where the shadow views start (ADR 0059, 0060)
 //
 // From texel 4, each light takes four: position and range; color times intensity, and 1 for a
 // spot; the spot's direction and the cosine of its outer angle; the cosine of its inner one, its
-// shadow's number plus one (0 for none), and how far to move a point along its normal for each
-// meter from the light. Then four texels for each spot light's shadow matrix, its columns. Each
+// first shadow view's number plus one (0 for none), and how far to move a point along its normal
+// for each meter from the light. Then five texels for each shadow view: a spot's one, or a point
+// light's six, along +X, -X, +Y, -Y, +Z and -Z: its matrix's columns, then the top left corner and
+// size of its square of the shadow map, in texels. Each
 // cluster has two floats, where its list starts and how many lights it has, two clusters a texel,
 // and the lists hold four light indices a texel.
 constexpr std::uint32_t k_light_texture_width = 256;
@@ -373,7 +383,8 @@ constexpr std::array<std::uint32_t, 3> k_clusters{1, 1, 1};
 #if !defined(DREAM_SPRITES_RENDERER)
 constexpr bool k_sprites_only = false;
 #endif
-static_assert(k_light_header_texels + k_max_lights * k_texels_per_light + k_max_spot_shadows * 4 +
+static_assert(k_light_header_texels + k_max_lights * k_texels_per_light +
+                  k_max_shadow_views * k_texels_per_shadow_view +
                   (k_clusters[0] * k_clusters[1] * k_clusters[2] + 1) / 2 <
               k_light_texture_width * k_light_texture_height);
 
@@ -390,6 +401,9 @@ struct Settings {
     // this size in a row below the cascades (ADR 0059). 0 without shadows.
     std::uint32_t spot_shadows = 0;
     std::uint32_t spot_shadow_resolution = 0;
+    // The same for point lights, six squares each, below the spots' (ADR 0060).
+    std::uint32_t point_shadows = 0;
+    std::uint32_t point_shadow_resolution = 0;
     bool culling = true;
     // How many pixels a simpler version of a part may stray on screen; 0 always draws the full one.
     float lod_error = 1.0f;
@@ -460,11 +474,13 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     constexpr std::uint32_t k_default_shadow_resolution = 1024;
     constexpr std::uint32_t k_default_cascades = 3;
     constexpr std::uint32_t k_default_spot_resolution = 512;
+    constexpr std::uint32_t k_default_point_resolution = 256;
     constexpr bool k_phone = true;
 #else
     constexpr std::uint32_t k_default_shadow_resolution = 2048;
     constexpr std::uint32_t k_default_cascades = 4;
     constexpr std::uint32_t k_default_spot_resolution = 1024;
+    constexpr std::uint32_t k_default_point_resolution = 512;
     constexpr bool k_phone = false;
 #endif
     const std::int64_t cascades = config.get_int("renderer.shadows.cascades").value_or(0);
@@ -543,6 +559,27 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     settings.spot_shadow_resolution = spot_resolution.value_or(0) != 0
                                           ? static_cast<std::uint32_t>(*spot_resolution)
                                           : k_default_spot_resolution;
+    const std::optional<std::int64_t> point_lights =
+        config.get_int("renderer.shadows.point_lights");
+    if (config.contains("renderer.shadows.point_lights") &&
+        (!point_lights.has_value() || *point_lights < 0 || *point_lights > k_max_point_shadows)) {
+        return setting_error(std::format("Setting 'renderer.shadows.point_lights' must be a whole "
+                                         "number from 0 to {}",
+                                         k_max_point_shadows));
+    }
+    settings.point_shadows =
+        static_cast<std::uint32_t>(point_lights.value_or(k_default_point_shadows));
+    const std::optional<std::int64_t> point_resolution =
+        config.get_int("renderer.shadows.point_resolution");
+    if (config.contains("renderer.shadows.point_resolution") &&
+        (!point_resolution.has_value() ||
+         (*point_resolution != 0 && (*point_resolution < 64 || *point_resolution > 2048)))) {
+        return setting_error("Setting 'renderer.shadows.point_resolution' must be 0 or a whole "
+                             "number from 64 to 2048");
+    }
+    settings.point_shadow_resolution = point_resolution.value_or(0) != 0
+                                           ? static_cast<std::uint32_t>(*point_resolution)
+                                           : k_default_point_resolution;
 
     const double lod_error = config.get_float("renderer.lod_error").value_or(1.0);
     if (!(lod_error >= 0.0 && lod_error <= 100.0)) {
@@ -560,9 +597,13 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     if (settings.shadow_resolution == 0) {
         settings.shadow_cascades = 0;
         settings.spot_shadows = 0;
+        settings.point_shadows = 0;
     }
     if (settings.spot_shadows == 0) {
         settings.spot_shadow_resolution = 0;
+    }
+    if (settings.point_shadows == 0) {
+        settings.point_shadow_resolution = 0;
     }
     if (config.contains("renderer.max_lights")) {
         const std::optional<std::int64_t> max_lights = config.get_int("renderer.max_lights");
@@ -610,26 +651,36 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
 }
 
 // Where each part of the shadow map lies, in texels from its top left: the sun's cascades two
-// across, then two down, and below them the spot lights' squares, as many to a row as fit
-// (ADR 0029, 0059). Shaders read one shadow texture, so they all share it.
+// across, then two down; below them the spot lights' squares, as many to a row as fit; and below
+// those the point lights', six each (ADR 0029, 0059, 0060). Shaders read one shadow texture, so
+// they all share it.
 struct ShadowAtlas {
     std::uint32_t cascade_size = 0;
     std::uint32_t cascades = 0;
     std::uint32_t spot_size = 0;
     std::uint32_t spots = 0;
+    std::uint32_t point_size = 0;
+    std::uint32_t points = 0;
 
     [[nodiscard]] std::uint32_t cascades_height() const {
         return cascade_size * (cascades > 2 ? 2 : 1);
     }
     [[nodiscard]] std::uint32_t width() const {
-        return std::max(cascade_size * (cascades > 1 ? 2 : 1), spot_size);
+        return std::max({cascade_size * (cascades > 1 ? 2 : 1), spot_size, point_size});
     }
     [[nodiscard]] std::uint32_t spots_per_row() const {
         return spot_size > 0 ? width() / spot_size : 1;
     }
+    [[nodiscard]] std::uint32_t spots_height() const {
+        return (spots + spots_per_row() - 1) / spots_per_row() * spot_size;
+    }
+    [[nodiscard]] std::uint32_t faces_per_row() const {
+        return point_size > 0 ? width() / point_size : 1;
+    }
     [[nodiscard]] std::uint32_t height() const {
-        const std::uint32_t spot_rows = (spots + spots_per_row() - 1) / spots_per_row();
-        return cascades_height() + spot_rows * spot_size;
+        const std::uint32_t faces = points * k_point_faces;
+        return cascades_height() + spots_height() +
+               (faces + faces_per_row() - 1) / faces_per_row() * point_size;
     }
     [[nodiscard]] rhi::ScissorRect cascade(std::uint32_t index) const {
         return rhi::ScissorRect{.x = static_cast<std::int32_t>(index % 2 * cascade_size),
@@ -643,6 +694,16 @@ struct ShadowAtlas {
             .y = static_cast<std::int32_t>(cascades_height() + index / spots_per_row() * spot_size),
             .width = spot_size,
             .height = spot_size};
+    }
+    // Face `face` of point light shadow `index`.
+    [[nodiscard]] rhi::ScissorRect point_face(std::uint32_t index, std::uint32_t face) const {
+        const std::uint32_t square = index * k_point_faces + face;
+        return rhi::ScissorRect{
+            .x = static_cast<std::int32_t>(square % faces_per_row() * point_size),
+            .y = static_cast<std::int32_t>(cascades_height() + spots_height() +
+                                           square / faces_per_row() * point_size),
+            .width = point_size,
+            .height = point_size};
     }
     // `view_projection` squeezed into `cell` of clip space, so what it sees lands there.
     [[nodiscard]] Mat4 into(const rhi::ScissorRect& cell, const Mat4& view_projection) const {
@@ -663,7 +724,9 @@ ShadowAtlas shadow_atlas(const Settings& settings) {
     return ShadowAtlas{.cascade_size = settings.shadow_resolution,
                        .cascades = settings.shadow_cascades,
                        .spot_size = settings.spot_shadow_resolution,
-                       .spots = settings.spot_shadows};
+                       .spots = settings.spot_shadows,
+                       .point_size = settings.point_shadow_resolution,
+                       .points = settings.point_shadows};
 }
 
 // The depth, in clip space, at `distance` in front of the camera, as perspective() maps it.
@@ -784,22 +847,16 @@ void fit_cascades(FrameUniforms& frame, const View& camera, Vec3 light_direction
     }
 }
 
-// What a spot light sees for its shadow: a square view down its cone, out to its range, and how far
-// a point moves along its normal, for each meter from the light, to keep lit surfaces from
-// shadowing themselves: one and a half texels of its square at that distance (ADR 0059).
-struct SpotView {
+// What a light sees for one view of its shadow: a square perspective from it along `direction`,
+// `field` radians across, out to its range, and how far a point moves along its normal, for each
+// meter from the light, to keep lit surfaces from shadowing themselves: one and a half texels of
+// its square at that distance (ADR 0059).
+struct LightView {
     Mat4 view_projection;
     float normal_offset = 0.0f;
 };
 
-SpotView spot_view(const Light& light, std::uint32_t resolution) {
-    // A little wider than the cone, so the filtered samples at its edge stay inside; never so wide
-    // that the projection breaks down.
-    constexpr float k_widest = 2.9f;
-    const float field = std::min(2.0f * std::max(light.outer_angle, light.inner_angle) + 0.05f,
-                                 k_widest);
-    const Vec3 direction = core::length(light.direction) > 0.0f ? core::normalized(light.direction)
-                                                               : Vec3{0.0f, 0.0f, -1.0f};
+LightView light_view(const Light& light, Vec3 direction, float field, std::uint32_t resolution) {
     const Vec3 up = std::abs(direction.y) > 0.99f ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
     const float far = std::max(light.range, 0.2f);
     const float near = std::clamp(far * 0.005f, 0.02f, 0.1f);
@@ -807,7 +864,32 @@ SpotView spot_view(const Light& light, std::uint32_t resolution) {
     const Mat4 projection = core::perspective(field, 1.0f, near, far);
     const float texel_per_meter =
         2.0f * std::tan(field * 0.5f) / static_cast<float>(std::max(resolution, 1u));
-    return SpotView{projection * view, texel_per_meter * 1.5f};
+    return LightView{projection * view, texel_per_meter * 1.5f};
+}
+
+// A spot's one view, down its cone: a little wider than it, so the filtered samples at its edge
+// stay inside, but never so wide that the projection breaks down.
+LightView spot_view(const Light& light, std::uint32_t resolution) {
+    constexpr float k_widest = 2.9f;
+    const float field = std::min(2.0f * std::max(light.outer_angle, light.inner_angle) + 0.05f,
+                                 k_widest);
+    const Vec3 direction = core::length(light.direction) > 0.0f ? core::normalized(light.direction)
+                                                               : Vec3{0.0f, 0.0f, -1.0f};
+    return light_view(light, direction, field, resolution);
+}
+
+// The ways a point light's six views look, in the order the shader picks them by: +X, -X, +Y, -Y,
+// +Z, -Z (ADR 0060).
+constexpr std::array<Vec3, k_point_faces> k_point_face_directions{
+    Vec3{1.0f, 0.0f, 0.0f}, Vec3{-1.0f, 0.0f, 0.0f}, Vec3{0.0f, 1.0f, 0.0f},
+    Vec3{0.0f, -1.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f}, Vec3{0.0f, 0.0f, -1.0f}};
+
+// One of a point light's views. Each sees a little more than its quarter of the way around, a
+// fraction past 90 degrees, so the filtered samples near where two meet stay inside the one the
+// shader picks.
+LightView point_face_view(const Light& light, std::uint32_t face, std::uint32_t resolution) {
+    const float margin = 1.0f + 4.0f / static_cast<float>(std::max(resolution, 1u));
+    return light_view(light, k_point_face_directions[face], 2.0f * std::atan(margin), resolution);
 }
 
 // Every shader and pipeline, made from the compiled shader files together, and replaced together.
@@ -981,14 +1063,16 @@ private:
         } else {
             description = "The scene is drawn straight to the window, without HDR";
         }
-        // Spot lights' shadows need the lights' texture, which carries their matrices.
+        // Spot and point lights' shadows need the lights' texture, which carries their views.
         if (!m_light_texture.exists()) {
             m_settings.spot_shadows = 0;
             m_settings.spot_shadow_resolution = 0;
+            m_settings.point_shadows = 0;
+            m_settings.point_shadow_resolution = 0;
         }
         if (m_settings.shadow_resolution > 0) {
-            // The cascades and the spot lights' squares in one map, since shaders read one shadow
-            // texture.
+            // The cascades and the spot and point lights' squares in one map, since shaders read
+            // one shadow texture.
             const ShadowAtlas atlas = shadow_atlas(m_settings);
             const core::Result<rhi::TextureHandle> shadow_map = device.create_texture(
                 rhi::TextureDesc{.width = atlas.width(),
@@ -1003,6 +1087,8 @@ private:
                 m_settings.shadow_cascades = 0;
                 m_settings.spot_shadows = 0;
                 m_settings.spot_shadow_resolution = 0;
+                m_settings.point_shadows = 0;
+                m_settings.point_shadow_resolution = 0;
             } else {
                 m_shadow_map = OwnedTexture(device, shadow_map.value());
             }
@@ -1017,6 +1103,11 @@ private:
                                              m_settings.spot_shadows,
                                              m_settings.spot_shadow_resolution)
                                : std::string(", and none from spot lights");
+            description += m_settings.point_shadows > 0
+                               ? std::format(", and up to {0} point lights' of six {1}x{1}",
+                                             m_settings.point_shadows,
+                                             m_settings.point_shadow_resolution)
+                               : std::string(", and none from point lights");
         } else {
             description += "; shadows are off";
         }
@@ -1119,13 +1210,14 @@ private:
     std::vector<std::uint32_t> m_cluster_starts;
     std::vector<std::uint32_t> m_cluster_limits;
     std::vector<std::pair<float, std::uint32_t>> m_light_order;
-    // The spot lights whose shadows the frame draws: what each sees, and the same squeezed into its
-    // square of the shadow map (ADR 0059).
-    struct SpotShadow {
+    // The views of the spot and point lights whose shadows the frame draws: what each sees, the
+    // same squeezed into its square of the shadow map, and the square (ADR 0059, 0060).
+    struct ShadowView {
         Mat4 view_projection;
         Mat4 in_atlas;
+        rhi::ScissorRect square;
     };
-    std::vector<SpotShadow> m_spot_shadows;
+    std::vector<ShadowView> m_shadow_views;
     // One texel pointing straight out of the surface, for parts without a normal map.
     OwnedTexture m_flat_normal;
     // The square every particle is drawn as, and what draw_particles reuses between frames.
@@ -1964,9 +2056,9 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
     stats.lights_dropped = static_cast<std::uint32_t>(m_light_order.size()) - count;
 
     const std::uint32_t cluster_count = k_clusters[0] * k_clusters[1] * k_clusters[2];
-    const std::uint32_t spot_matrix_start =
-        k_light_header_texels + k_max_lights * k_texels_per_light;
-    const std::uint32_t cluster_start = spot_matrix_start + k_max_spot_shadows * 4;
+    const std::uint32_t views_start = k_light_header_texels + k_max_lights * k_texels_per_light;
+    const std::uint32_t cluster_start =
+        views_start + k_max_shadow_views * k_texels_per_shadow_view;
     const std::uint32_t index_start = cluster_start + (cluster_count + 1) / 2;
     const float near = std::max(view.z_near, 0.001f);
     const float far = std::max(view.z_far, near * 2.0f);
@@ -2052,12 +2144,25 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
                            static_cast<float>(index_start)};
     m_light_data[2] = extend(forward, 0.0f);
     const ShadowAtlas atlas = shadow_atlas(m_settings);
-    m_light_data[3] = Vec4{static_cast<float>(spot_matrix_start),
-                           static_cast<float>(atlas.spot_size),
-                           static_cast<float>(atlas.cascades_height()),
-                           static_cast<float>(atlas.spots_per_row())};
-    m_spot_shadows.clear();
+    m_light_data[3] = Vec4{static_cast<float>(views_start), 0.0f, 0.0f, 0.0f};
+    m_shadow_views.clear();
     stats.spot_shadows_dropped = 0;
+    stats.point_shadows_dropped = 0;
+    std::uint32_t spots_shadowed = 0;
+    std::uint32_t points_shadowed = 0;
+    // Adds a view of a light's shadow, in `square` of the map.
+    const auto add_view = [&](const LightView& seen, const rhi::ScissorRect& square) {
+        const auto index = static_cast<std::uint32_t>(m_shadow_views.size());
+        const Mat4 in_atlas = atlas.into(square, seen.view_projection);
+        m_shadow_views.push_back(ShadowView{seen.view_projection, in_atlas, square});
+        const std::size_t first = views_start + std::size_t{index} * k_texels_per_shadow_view;
+        for (std::size_t column = 0; column < 4; ++column) {
+            m_light_data[first + column] = in_atlas.columns[column];
+        }
+        m_light_data[first + 4] = Vec4{static_cast<float>(square.x), static_cast<float>(square.y),
+                                       static_cast<float>(square.width), 0.0f};
+        return index;
+    };
     for (std::uint32_t order = 0; order < count; ++order) {
         const Light& light = frame.lights[m_light_order[order].second];
         const bool spot = light.type == LightType::Spot;
@@ -2067,25 +2172,37 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
         m_light_data[at + 2] = extend(spot ? core::normalized(light.direction) : Vec3{},
                                       std::cos(std::max(light.outer_angle, light.inner_angle)));
         m_light_data[at + 3] = Vec4{std::cos(light.inner_angle), 0.0f, 0.0f, 0.0f};
-        if (!spot || !light.casts_shadows) {
+        if (!light.casts_shadows) {
             continue;
         }
-        // The nearest spots that cast shadows get them, as many as the map has squares for.
-        const auto shadow = static_cast<std::uint32_t>(m_spot_shadows.size());
-        if (shadow >= m_settings.spot_shadows) {
-            ++stats.spot_shadows_dropped;
-            continue;
-        }
-        const SpotView seen = spot_view(light, atlas.spot_size);
-        const Mat4 in_atlas = atlas.into(atlas.spot(shadow), seen.view_projection);
-        m_spot_shadows.push_back(SpotShadow{seen.view_projection, in_atlas});
-        m_light_data[at + 3].y = static_cast<float>(shadow + 1);
-        m_light_data[at + 3].z = seen.normal_offset;
-        for (std::size_t column = 0; column < 4; ++column) {
-            m_light_data[spot_matrix_start + shadow * 4 + column] = in_atlas.columns[column];
+        // The nearest lights that cast shadows get them, as many as the map has squares for.
+        if (spot) {
+            if (spots_shadowed >= m_settings.spot_shadows) {
+                ++stats.spot_shadows_dropped;
+                continue;
+            }
+            const LightView seen = spot_view(light, atlas.spot_size);
+            const std::uint32_t added = add_view(seen, atlas.spot(spots_shadowed++));
+            m_light_data[at + 3].y = static_cast<float>(added + 1);
+            m_light_data[at + 3].z = seen.normal_offset;
+        } else {
+            if (points_shadowed >= m_settings.point_shadows) {
+                ++stats.point_shadows_dropped;
+                continue;
+            }
+            const std::uint32_t shadow = points_shadowed++;
+            for (std::uint32_t face = 0; face < k_point_faces; ++face) {
+                const LightView seen = point_face_view(light, face, atlas.point_size);
+                const std::uint32_t added = add_view(seen, atlas.point_face(shadow, face));
+                if (face == 0) {
+                    m_light_data[at + 3].y = static_cast<float>(added + 1);
+                    m_light_data[at + 3].z = seen.normal_offset;
+                }
+            }
         }
     }
-    stats.spot_shadows = static_cast<std::uint32_t>(m_spot_shadows.size());
+    stats.spot_shadows = spots_shadowed;
+    stats.point_shadows = points_shadowed;
     for (std::uint32_t cluster = 0; cluster < cluster_count; ++cluster) {
         Vec4& entry = m_light_data[cluster_start + cluster / 2];
         const auto start = static_cast<float>(m_cluster_starts[cluster]);
@@ -2705,7 +2822,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         }
     }
     // Before any pass, as textures are only updated between them.
-    m_spot_shadows.clear();
+    m_shadow_views.clear();
     if (frame.view.has_value() && m_light_texture.exists()) {
         DREAM_PROFILE_ZONE("Prepare lights");
         prepare_lights(frame, stats);
@@ -2715,11 +2832,11 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                                                         k_light_texture_width)));
     }
 
-    const bool spot_shadows = !m_spot_shadows.empty() && m_shadow_map.exists() &&
-                              m_pipelines->shadow.exists() && uniforms.has_value();
-    if (shadows || spot_shadows) {
-        // Each cascade, then each spot light, into its own part of the map, kept there by a
-        // scissor. Parts nothing is drawn into stay cleared to the far plane: lit.
+    const bool light_shadows = !m_shadow_views.empty() && m_shadow_map.exists() &&
+                               m_pipelines->shadow.exists() && uniforms.has_value();
+    if (shadows || light_shadows) {
+        // Each cascade, then each view of a spot or point light, into its own part of the map, kept
+        // there by a scissor. Parts nothing is drawn into stay cleared to the far plane: lit.
         DREAM_PROFILE_ZONE("Shadow map");
         commands.begin_render_pass(rhi::RenderTargets{.depth = m_shadow_map.get()});
         const ShadowAtlas atlas = shadow_atlas(m_settings);
@@ -2739,10 +2856,12 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             commands.set_scissor(atlas.cascade(cascade));
             draw_casters(uniforms->cascades[cascade], culling ? &cascade_bounds[cascade] : nullptr);
         }
-        for (std::uint32_t spot = 0; spot_shadows && spot < m_spot_shadows.size(); ++spot) {
-            commands.set_scissor(atlas.spot(spot));
-            const core::Frustum seen = core::frustum_from(m_spot_shadows[spot].view_projection);
-            draw_casters(m_spot_shadows[spot].in_atlas, culling ? &seen : nullptr);
+        if (light_shadows) {
+            for (const ShadowView& view : m_shadow_views) {
+                commands.set_scissor(view.square);
+                const core::Frustum seen = core::frustum_from(view.view_projection);
+                draw_casters(view.in_atlas, culling ? &seen : nullptr);
+            }
         }
         commands.end_render_pass();
     }
@@ -2767,7 +2886,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         if (uniforms->environment.x > 0.0f) {
             commands.bind_texture(k_environment_slot, frame.environment->radiance);
         }
-        if (shadows || spot_shadows) {
+        if (shadows || light_shadows) {
             commands.bind_texture(rhi::k_shadow_slot, m_shadow_map.get());
         }
         // Without a lights' texture the slot keeps its default, which reads as no lights.

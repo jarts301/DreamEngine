@@ -2,7 +2,8 @@
 // entities with a PointLight or SpotLight and a Transform, then moves them every frame. 240 point
 // lights in rings and four spot lights are more than `forward` draws, so dream.toml lists
 // `forward_plus`, which sorts up to 256 into clusters. The spot lights cast shadows (ADR 0059): as
-// they sweep past the pillars, each pillar's shadow stretches out across the ground.
+// they sweep past the pillars, each pillar's shadow stretches out across the ground. The scene's
+// lantern, a point light, casts them every way (ADR 0060).
 //
 // Controls: turn and zoom with A/D and W/S, the arrows, a gamepad's left stick and triggers, or by
 // dragging with a finger or the mouse. Space, or a gamepad's south button, stops the lights. Escape

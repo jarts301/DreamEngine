@@ -10,7 +10,7 @@ Each compares a picture with a reference on all five PC graphics backends, and o
 | Feature sample | Shows | Guide |
 |---|---|---|
 | [materials](materials) | Plastic and metal from mirror-smooth to fully rough, a normal-mapped wall, gold, blended glass, a cut-out fence and a glowing lamp | [Materials](../docs/guides/materials.md) |
-| [lights](lights) | 240 colored point lights circling over a courtyard at night and spot lights sweeping it, the pillars casting their shadows, with `forward_plus` | [Lighting](../docs/guides/lighting.md) |
+| [lights](lights) | 240 colored point lights circling over a courtyard at night and spot lights sweeping it, the pillars casting their shadows, and a lantern whose shadows fall every way, with `forward_plus` | [Lighting](../docs/guides/lighting.md) |
 | [shadows](shadows) | A low sun turning over a long avenue, shadowed to 60 m in four cascades, with a cut-out fence's lattice in its shadow | [ADR 0029](../docs/adr/0029-directional-shadows.md) |
 | [environment](environment) | Spheres lit and reflecting an HDR sky, glowing lamps with bloom, and day, dusk and night | [Environment](../docs/guides/environment.md) |
 | [particles](particles) | A campfire of flipbook flames from an effect file, a fountain, sparkles, snow, explosions of streaking sparks set off from code, a comet with a trail, and a low mist fading into the ground with soft particles | [Particles](../docs/guides/particles.md) |
