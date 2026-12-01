@@ -140,6 +140,9 @@ at 0, freezes an effect.
 | `frame_count` | all | How many of the grid's frames are used, from the top left, row by row. |
 | `frame_rate` | 0 | Frames a second, looping; 0 plays them once over the particle's life. |
 | `random_start_frame` | false | Each particle starts at a frame of its own. |
+| `trail_seconds` | 0 | A trail behind each particle, of where it was this long ago; see "Trails". 0 leaves none. |
+| `trail_points` | 8 | How many points each trail keeps, from 2 to 32, evenly spaced over `trail_seconds`. |
+| `trail_width` | 0 | How wide a trail is at its particle, narrowing to its end; 0 takes the particle's size. |
 | `gravity` | [0, 0, 0] | Acceleration in meters per second squared: `[0, -9.8, 0]` falls, a small upward value rises like hot smoke. In the world's axes, or the emitter's with `local_space`. |
 | `drag` | 0 | How quickly it slows: each second its speed is multiplied by e^-drag. 1 loses about two thirds a second. |
 | `local_space` | false | Particles move with the emitter, as a jet's flame; otherwise they stay where they were born, as a trail of smoke behind a moving torch. |
@@ -210,6 +213,47 @@ blend = "additive"
   edge: the texture's smaller mip levels blend neighboring frames together at their borders.
 - `tools/make_particle_textures.py` draws the particles sample's flame flipbook,
   `flame_sheet.png`.
+
+## Trails
+
+A trail is a ribbon facing the camera through where something has been
+([ADR 0057](../adr/0057-trails.md)). There are two kinds.
+
+**Particle trails** follow each particle of an emitter: sparks that streak, fireworks, magic.
+
+```toml
+[entities.sparks.particle_emitter]
+trail_seconds = 0.12   # Where each spark was over the last 0.12 s,
+trail_points = 6       # kept as 6 points.
+trail_width = 0.05     # As wide at the spark, narrowing to nothing at the trail's end.
+```
+
+Each trail has its particle's color, fading out toward its end, and is drawn with the emitter's
+`blend`. Keep them short and thin: a trail as wide as a big particle draws a smear, not a streak.
+
+**Entity trails** follow any moving entity, such as a sword's tip, a comet or a rocket, with the
+`trail` component:
+
+```toml
+[entities.comet.trail]
+seconds = 0.7                  # How long a point lasts.
+width = 0.16                   # At the entity,
+end_width = 0.02               # and at the oldest point.
+color = [0.6, 1.4, 3.0]        # The same; colors above 1 glow.
+end_color = [0.6, 0.2, 1.5]
+end_alpha = 0.0
+min_distance = 0.03            # A new point once it has moved this far.
+texture = "assets:/textures/streak.png"   # Optional: soft-edged without one.
+blend = "additive"             # Or "alpha".
+emitting = true                # Off, it adds no points, and the trail fades away.
+```
+
+- Particles::update keeps a trail's points, so a game whose entities move updates particles after
+  moving them, then draws.
+- An entity standing still adds no points, and its trail shortens as the old ones age away.
+- A trail's texture runs along it, from its end (left of the image) to its entity (right), and
+  across it from one edge to the other.
+- The particles sample's explosion streaks, and its comet circles the crystal with a trail.
 
 ## Effect files
 
@@ -359,7 +403,6 @@ Each of these is a later step on the roadmap:
 - Soft particles that fade where they meet surfaces.
 - Lit particles, and particles casting shadows.
 - Blending between a flipbook's frames, for smoother slow animations.
-- Trails and ribbons.
 - Collisions with the world.
 - An editor for effects; effect files are edited as text, and hot reloading shows each change.
 

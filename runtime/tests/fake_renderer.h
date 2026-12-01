@@ -25,6 +25,13 @@ struct FakeParticleBatch {
     renderer::ParticleBlend blend = renderer::ParticleBlend::Alpha;
 };
 
+// One batch of trails, copied.
+struct FakeTrailBatch {
+    std::vector<renderer::TrailPoint> points;
+    std::vector<std::uint32_t> lengths;
+    renderer::ParticleBlend blend = renderer::ParticleBlend::Additive;
+};
+
 // A copy of one frame, which only lives during render.
 struct FakeFrame {
     platform::SurfaceSize size;
@@ -34,6 +41,7 @@ struct FakeFrame {
     std::vector<renderer::MeshDraw> meshes;
     std::vector<renderer::Light> lights;
     std::vector<FakeParticleBatch> particles;
+    std::vector<FakeTrailBatch> trails;
     std::optional<core::Mat4> sprite_view;
     std::vector<std::vector<renderer::SpriteQuad>> sprites;
     std::vector<renderer::LineVertex> lines;
@@ -85,6 +93,12 @@ public:
                 FakeParticleBatch{.particles = {batch.particles.begin(), batch.particles.end()},
                                   .texture = batch.texture,
                                   .blend = batch.blend});
+        }
+        for (const renderer::TrailBatch& batch : frame.trails) {
+            copy.trails.push_back(
+                FakeTrailBatch{.points = {batch.points.begin(), batch.points.end()},
+                               .lengths = {batch.lengths.begin(), batch.lengths.end()},
+                               .blend = batch.blend});
         }
         for (const renderer::SpriteBatch& batch : frame.sprites) {
             copy.sprites.emplace_back(batch.sprites.begin(), batch.sprites.end());

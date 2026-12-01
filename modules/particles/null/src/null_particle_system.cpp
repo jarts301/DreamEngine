@@ -33,6 +33,14 @@ public:
     }
 
     // An emitter that doesn't loop is over at once, so games waiting for one to end go on.
+    std::span<const core::Vec3> trail_points(EmitterHandle) const override {
+        return {};
+    }
+
+    std::span<const std::uint32_t> trail_lengths(EmitterHandle) const override {
+        return {};
+    }
+
     bool finished(EmitterHandle emitter) const override {
         const bool* const ends = m_emitters.get(
             core::Handle<bool>{.index = emitter.index, .generation = emitter.generation});

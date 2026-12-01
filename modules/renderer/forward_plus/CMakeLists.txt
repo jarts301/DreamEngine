@@ -19,6 +19,7 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/bloom_up.slang
         ${forward_dir}/shaders/debug_lines.slang
         ${forward_dir}/shaders/particles.slang
+        ${forward_dir}/shaders/trails.slang
         ${forward_dir}/shaders/sprites.slang
         ${forward_dir}/shaders/ui.slang
 )

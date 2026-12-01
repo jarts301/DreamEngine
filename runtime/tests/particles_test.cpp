@@ -57,6 +57,13 @@ public:
         Emitter& emitter = m_emitters[handle.index];
         emitter.age += seconds;
         emitter.drawn.clear();
+        emitter.trail.clear();
+        emitter.trail_lengths.clear();
+        if (emitting && m_state.created[handle.index].trail_seconds > 0.0f) {
+            const Vec3 at = core::transform_point(transform, Vec3{});
+            emitter.trail = {at - Vec3{2.0f, 0.0f, 0.0f}, at - Vec3{1.0f, 0.0f, 0.0f}};
+            emitter.trail_lengths = {2};
+        }
         if (emitting) {
             emitter.drawn.push_back(particles::Particle{
                 .position = core::transform_point(transform, Vec3{}),
@@ -76,6 +83,13 @@ public:
     std::span<const particles::Particle> particles(particles::EmitterHandle handle) const override {
         return m_emitters[handle.index].drawn;
     }
+    // Its particle's trail: two points behind it along -X, when the emitter has trails.
+    std::span<const Vec3> trail_points(particles::EmitterHandle handle) const override {
+        return m_emitters[handle.index].trail;
+    }
+    std::span<const std::uint32_t> trail_lengths(particles::EmitterHandle handle) const override {
+        return m_emitters[handle.index].trail_lengths;
+    }
     bool finished(particles::EmitterHandle handle) const override {
         return m_emitters[handle.index].age > 10.0f;
     }
@@ -84,6 +98,8 @@ private:
     struct Emitter {
         float age = 0.0f;
         std::vector<particles::Particle> drawn;
+        std::vector<Vec3> trail;
+        std::vector<std::uint32_t> trail_lengths;
     };
     FakeParticleState& m_state;
     std::vector<Emitter> m_emitters;
@@ -563,4 +579,133 @@ TEST_CASE_FIXTURE(ParticleFixture, "Effect files and effects with a wrong settin
     CHECK(errors[2].find("no [emitters.<name>] tables") != std::string::npos);
     CHECK(errors[3].find("needs a `file`") != std::string::npos);
     CHECK_FALSE(errors[4].empty());
+}
+
+TEST_CASE_FIXTURE(ParticleFixture, "Particle trails narrow and fade from the particle to its end") {
+    World world;
+    in_frame([&](App&, Renderer& renderer, Particles& particles, rhi::CommandList& commands) {
+        const Entity camera = world.create_entity();
+        world.registry().emplace<Camera>(camera);
+        const Entity sparks = world.create_entity();
+        world.registry().get<Transform>(sparks).position = Vec3{4.0f, 0.0f, 0.0f};
+        ParticleEmitter emitter{.blend = renderer::ParticleBlend::Additive};
+        emitter.desc.trail_seconds = 0.2f;
+        emitter.desc.trail_width = 0.3f;
+        world.registry().emplace<ParticleEmitter>(sparks, emitter);
+        world.update_transforms();
+        particles.update(world, 0.25);
+        renderer.render(world, commands, k_size);
+        world.registry().clear();
+    });
+    REQUIRE_FALSE(renderer_state.frames.empty());
+    const FakeFrame& frame = renderer_state.frames.back();
+    REQUIRE(frame.trails.size() == 1);
+    const FakeTrailBatch& batch = frame.trails[0];
+    CHECK(batch.blend == renderer::ParticleBlend::Additive);
+    // Its two points, then the particle.
+    REQUIRE(batch.lengths == std::vector<std::uint32_t>{3});
+    REQUIRE(batch.points.size() == 3);
+    CHECK(batch.points[0].position.x == Approx(2.0f));
+    CHECK(batch.points[2].position.x == Approx(4.0f));
+    CHECK(batch.points[0].width == Approx(0.1f));
+    CHECK(batch.points[2].width == Approx(0.3f));
+    CHECK(batch.points[0].color.w == Approx(1.0f / 3.0f));
+    CHECK(batch.points[2].color.w == Approx(1.0f));
+}
+
+TEST_CASE_FIXTURE(ParticleFixture, "Trails follow their entity, and their points age away") {
+    World world;
+    std::vector<std::size_t> history_sizes;
+    std::uint32_t length = 0;
+    Vec3 head;
+    float tail_alpha = 1.0f;
+    float tail_width = 1.0f;
+    in_frame([&](App&, Renderer& renderer, Particles& particles, rhi::CommandList& commands) {
+        const Entity camera = world.create_entity();
+        world.registry().emplace<Camera>(camera);
+        const Entity comet = world.create_entity();
+        world.registry().emplace<Trail>(comet, Trail{.seconds = 1.0f,
+                                                     .width = 0.5f,
+                                                     .end_width = 0.0f,
+                                                     .color = {1.0f, 1.0f, 1.0f, 1.0f},
+                                                     .end_color = {1.0f, 0.0f, 0.0f, 0.0f}});
+        // Moving a meter each tenth of a second, then standing still.
+        for (int step = 0; step < 4; ++step) {
+            world.registry().get<Transform>(comet).position = Vec3{static_cast<float>(step), 0, 0};
+            world.update_transforms();
+            particles.update(world, 0.1);
+            history_sizes.push_back(world.registry().get<Trail>(comet).history.size());
+        }
+        const Trail& trail = world.registry().get<Trail>(comet);
+        length = trail.length;
+        head = trail.points.back().position;
+        tail_alpha = trail.points.front().color.w;
+        tail_width = trail.points.front().width;
+        renderer.render(world, commands, k_size);
+        // Long after: every point has aged away.
+        for (int step = 0; step < 12; ++step) {
+            particles.update(world, 0.1);
+        }
+        history_sizes.push_back(world.registry().get<Trail>(comet).history.size());
+        world.registry().clear();
+    });
+    CHECK(history_sizes == std::vector<std::size_t>{1, 2, 3, 4, 1});
+    CHECK(length == 4);
+    CHECK(head.x == Approx(3.0f));
+    // The oldest point is 0.3 s old of the trail's 1 s.
+    CHECK(tail_alpha == Approx(0.7f));
+    CHECK(tail_width == Approx(0.35f));
+    REQUIRE_FALSE(renderer_state.frames.empty());
+    REQUIRE(renderer_state.frames.back().trails.size() == 1);
+    CHECK(renderer_state.frames.back().trails[0].lengths == std::vector<std::uint32_t>{4});
+}
+
+TEST_CASE_FIXTURE(ParticleFixture, "Scene files set up trails and particle trails") {
+    Trail trail;
+    particles::EmitterDesc desc;
+    std::vector<std::string> errors;
+    in_frame([&](App& app, Renderer&, Particles&, rhi::CommandList&) {
+        auto world = app.scenes().parse(R"(
+[entities.comet.trail]
+seconds = 0.6
+width = 0.3
+end_width = 0.1
+color = [1.0, 0.8, 0.4]
+end_alpha = 0.0
+min_distance = 0.1
+blend = "alpha"
+emitting = false
+
+[entities.sparks.particle_emitter]
+trail_seconds = 0.15
+trail_points = 6
+trail_width = 0.05
+)");
+        REQUIRE(world.has_value());
+        trail = world.value()->registry().get<Trail>(world.value()->find("comet"));
+        desc = world.value()->registry().get<ParticleEmitter>(world.value()->find("sparks")).desc;
+        for (const std::string_view scene :
+             {"[entities.a.trail]\nseconds = 0.0\n", "[entities.a.trail]\nblend = \"multiply\"\n",
+              "[entities.a.particle_emitter]\ntrail_points = 1\n",
+              "[entities.a.particle_emitter]\ntrail_seconds = -1.0\n"}) {
+            auto wrong = app.scenes().parse(scene);
+            errors.push_back(wrong.has_value() ? std::string() : wrong.error().message);
+        }
+    });
+    CHECK(trail.seconds == Approx(0.6f));
+    CHECK(trail.width == Approx(0.3f));
+    CHECK(trail.end_width == Approx(0.1f));
+    CHECK(trail.color.y == Approx(0.8f));
+    CHECK(trail.end_color.w == Approx(0.0f));
+    CHECK(trail.min_distance == Approx(0.1f));
+    CHECK(trail.blend == renderer::ParticleBlend::Alpha);
+    CHECK_FALSE(trail.emitting);
+    CHECK(desc.trail_seconds == Approx(0.15f));
+    CHECK(desc.trail_points == 6);
+    CHECK(desc.trail_width == Approx(0.05f));
+    REQUIRE(errors.size() == 4);
+    CHECK(errors[0].find("seconds must be above 0") != std::string::npos);
+    CHECK(errors[1].find("multiply") != std::string::npos);
+    CHECK(errors[2].find("2 to 32") != std::string::npos);
+    CHECK(errors[3].find("0 or more") != std::string::npos);
 }

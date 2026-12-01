@@ -841,6 +841,28 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
             }
         }
         frame.particles = m_particles;
+
+        // Trails, of particles and of moving entities (ADR 0057), as Particles::update left them.
+        m_trails.clear();
+        for (const auto [entity, emitter] : world.registry().view<const ParticleEmitter>().each()) {
+            if (!emitter.trail_lengths.empty()) {
+                m_trails.push_back(renderer::TrailBatch{
+                    .points = emitter.trail_points,
+                    .lengths = emitter.trail_lengths,
+                    .texture = rhi::TextureHandle{},
+                    .blend = emitter.blend});
+            }
+        }
+        for (const auto [entity, trail] : world.registry().view<const Trail>().each()) {
+            if (trail.length >= 2) {
+                m_trails.push_back(renderer::TrailBatch{
+                    .points = trail.points,
+                    .lengths = std::span(&trail.length, 1),
+                    .texture = trail.texture ? trail.texture->texture.get() : rhi::TextureHandle{},
+                    .blend = trail.blend});
+            }
+        }
+        frame.trails = m_trails;
         frame.lines = m_debug_lines.vertices();
     }
 

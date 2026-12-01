@@ -215,6 +215,30 @@ struct ParticleBatch {
     ParticleBlend blend = ParticleBlend::Alpha;
 };
 
+// One point of a trail (ADR 0057): a ribbon facing the camera that passes through its points in
+// order, as wide and colored as each point says, changing evenly in between.
+struct TrailPoint {
+    // In world space.
+    core::Vec3 position;
+    // Across, in meters.
+    float width = 0.1f;
+    // Linear, with its opacity in w. Not premultiplied.
+    core::Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+// Trails drawn with one texture and one way of blending, such as one emitter's.
+struct TrailBatch {
+    // Every trail's points, one trail after another, each from its tail to its head.
+    std::span<const TrailPoint> points;
+    // How many points each trail has, in order: the first takes points[0, lengths[0]), and so on.
+    // A trail of fewer than two points draws nothing.
+    std::span<const std::uint32_t> lengths;
+    // sRGB colors with straight alpha, along the trail from its tail (u = 0) to its head (u = 1)
+    // and across it. Invalid draws each trail brightest along its middle, fading to its edges.
+    rhi::TextureHandle texture;
+    ParticleBlend blend = ParticleBlend::Additive;
+};
+
 // How a sprite's texture is read (ADR 0039).
 enum class SpriteFilter : std::uint8_t {
     // Each screen pixel takes the nearest texel, so pixel art stays crisp at any size.
@@ -274,6 +298,8 @@ struct Frame {
     std::span<const MeshDraw> meshes;
     // Drawn over the scene's surfaces, blended ones included, and hidden behind opaque ones.
     std::span<const ParticleBatch> particles;
+    // Drawn with the particles, the same way (ADR 0057).
+    std::span<const TrailBatch> trails;
     // The 2D camera, from the 2D world's XY plane to clip space (ADR 0039). Without one, no sprites
     // are drawn.
     std::optional<core::Mat4> sprite_view;
@@ -313,6 +339,9 @@ struct FrameStats {
     std::uint32_t particles_dropped = 0;
     // Sprites drawn, tiles of tile maps included.
     std::uint32_t sprites = 0;
+    // Trails drawn, and their segments: the ribbon between two points.
+    std::uint32_t trails = 0;
+    std::uint32_t trail_segments = 0;
 };
 
 // Reads one of the game's files, such as "assets:/shaders/forward.vert.spv".

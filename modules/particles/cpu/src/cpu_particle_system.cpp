@@ -75,13 +75,26 @@ struct State {
     float spin = 0.0f;
     // Its first frame of the flipbook.
     std::uint32_t start_frame = 0;
+    // Its trail (ADR 0057): a ring of points in the emitter's trail store, how many it holds, where
+    // the next goes, and the time since the last.
+    std::uint32_t trail_count = 0;
+    std::uint32_t trail_next = 0;
+    float trail_clock = 0.0f;
 };
+
+// The most points one particle's trail keeps.
+constexpr std::uint32_t k_max_trail_points = 32;
 
 struct Emitter {
     EmitterDesc desc;
     Random random;
     std::vector<State> states;
     std::vector<Particle> drawn;
+    // Each particle's trail points, trail_points of room for each, in the order of `states`.
+    std::vector<Vec3> trail_store;
+    // Written out with `drawn`: every trail, oldest point first, and their lengths.
+    std::vector<Vec3> trail_out;
+    std::vector<std::uint32_t> trail_lengths;
     float cycle_time = 0.0f;
     // Particles owed by the rate but not born yet: a fraction of one.
     float owed = 0.0f;
@@ -184,6 +197,13 @@ core::Result<void> check(const EmitterDesc& desc) {
         return invalid("A particle emitter's flipbook has 1 to 4096 frames in its grid, and uses "
                        "no more than it has");
     }
+    if (!finite(desc.trail_seconds) || desc.trail_seconds < 0.0f || !finite(desc.trail_width) ||
+        desc.trail_width < 0.0f || desc.trail_points < 2 ||
+        desc.trail_points > k_max_trail_points) {
+        return invalid(std::format("A particle emitter's trail lasts 0 seconds or more, with 2 to "
+                                   "{} points, and a width of 0 or more",
+                                   k_max_trail_points));
+    }
     if (!finite(desc.frame_rate) || desc.frame_rate < 0.0f) {
         return invalid("A particle emitter's frame_rate must be 0 or more");
     }
@@ -265,6 +285,9 @@ void emit(Emitter& emitter, const Mat4& transform, std::uint32_t count, float st
             state.rotation += state.spin * age;
         }
         emitter.states.push_back(state);
+        if (desc.trail_seconds > 0.0f) {
+            emitter.trail_store.resize(emitter.states.size() * desc.trail_points);
+        }
     }
 }
 
@@ -308,6 +331,26 @@ void write_drawn(Emitter& emitter, const Mat4& transform) {
             .frame = frame_of(desc, state, t),
         });
     }
+
+    // Each particle's trail, oldest point first, in the world.
+    emitter.trail_out.clear();
+    emitter.trail_lengths.clear();
+    if (desc.trail_seconds <= 0.0f) {
+        return;
+    }
+    const std::uint32_t stride = desc.trail_points;
+    for (std::size_t index = 0; index < emitter.states.size(); ++index) {
+        const State& state = emitter.states[index];
+        const std::size_t base = index * stride;
+        // The oldest is where the next would go once the ring is full, and the first otherwise.
+        const std::uint32_t oldest = state.trail_count == stride ? state.trail_next : 0;
+        for (std::uint32_t step = 0; step < state.trail_count; ++step) {
+            const Vec3 point = emitter.trail_store[base + (oldest + step) % stride];
+            emitter.trail_out.push_back(desc.local_space ? core::transform_point(transform, point)
+                                                         : point);
+        }
+        emitter.trail_lengths.push_back(state.trail_count);
+    }
 }
 
 class CpuParticleSystem final : public ParticleSystem {
@@ -335,10 +378,29 @@ public:
 
         // The living move on, and the dead go, keeping the order of the rest.
         const float keep = std::exp(-desc.drag * step);
-        std::erase_if(emitter->states, [&](State& state) {
+        // The living move on, and the dead go, keeping the order of the rest and their trails.
+        const bool trails = desc.trail_seconds > 0.0f;
+        const std::uint32_t stride = desc.trail_points;
+        const float spacing = desc.trail_seconds / static_cast<float>(stride);
+        const auto trail_of = [&](std::size_t index) {
+            return emitter->trail_store.begin() + static_cast<std::ptrdiff_t>(index * stride);
+        };
+        std::size_t kept = 0;
+        for (std::size_t index = 0; index < emitter->states.size(); ++index) {
+            State& state = emitter->states[index];
             state.age += step;
             if (state.age >= state.lifetime) {
-                return true;
+                continue;
+            }
+            // Where it was, every `spacing` seconds, before it moves on.
+            if (trails) {
+                state.trail_clock += step;
+                if (state.trail_clock >= spacing) {
+                    state.trail_clock = std::fmod(state.trail_clock, spacing);
+                    *(trail_of(index) + state.trail_next) = state.position;
+                    state.trail_next = (state.trail_next + 1) % stride;
+                    state.trail_count = std::min(state.trail_count + 1, stride);
+                }
             }
             state.velocity = (state.velocity + desc.gravity * step) * keep;
             // Faster or slower over its life, when a curve says so.
@@ -348,8 +410,18 @@ public:
                                    : 1.0f;
             state.position = state.position + state.velocity * (pace * step);
             state.rotation += state.spin * step;
-            return false;
-        });
+            if (kept != index) {
+                emitter->states[kept] = state;
+                if (trails) {
+                    std::copy_n(trail_of(index), stride, trail_of(kept));
+                }
+            }
+            ++kept;
+        }
+        emitter->states.resize(kept);
+        if (trails) {
+            emitter->trail_store.resize(kept * stride);
+        }
 
         if (emitting && !emitter->ended) {
             if (!emitter->started) {
@@ -394,6 +466,9 @@ public:
         if (Emitter* const emitter = m_emitters.get(retag<Emitter>(handle))) {
             emitter->states.clear();
             emitter->drawn.clear();
+            emitter->trail_store.clear();
+            emitter->trail_out.clear();
+            emitter->trail_lengths.clear();
             emitter->random = Random(emitter->desc.seed);
             emitter->cycle_time = 0.0f;
             emitter->owed = 0.0f;
@@ -406,6 +481,18 @@ public:
         const Emitter* const emitter = m_emitters.get(retag<Emitter>(handle));
         return emitter != nullptr ? std::span<const Particle>(emitter->drawn)
                                   : std::span<const Particle>{};
+    }
+
+    std::span<const Vec3> trail_points(EmitterHandle handle) const override {
+        const Emitter* const emitter = m_emitters.get(retag<Emitter>(handle));
+        return emitter != nullptr ? std::span<const Vec3>(emitter->trail_out)
+                                  : std::span<const Vec3>{};
+    }
+
+    std::span<const std::uint32_t> trail_lengths(EmitterHandle handle) const override {
+        const Emitter* const emitter = m_emitters.get(retag<Emitter>(handle));
+        return emitter != nullptr ? std::span<const std::uint32_t>(emitter->trail_lengths)
+                                  : std::span<const std::uint32_t>{};
     }
 
     bool finished(EmitterHandle handle) const override {

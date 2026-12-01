@@ -128,6 +128,13 @@ struct EmitterDesc {
     float frame_rate = 0.0f;
     bool random_start_frame = false;
 
+    // A trail behind each particle (ADR 0057): where it was over the last trail_seconds, kept as
+    // up to trail_points points, evenly spaced in time. 0 seconds leaves none. trail_width is how
+    // wide it is drawn, at the particle; 0 takes the particle's size.
+    float trail_seconds = 0.0f;
+    std::uint32_t trail_points = 8;
+    float trail_width = 0.0f;
+
     // Acceleration in world space, such as {0, -9.8, 0} for falling sparks, or upward for smoke.
     core::Vec3 gravity{0.0f, 0.0f, 0.0f};
     // How quickly particles slow down: each second their speed is multiplied by exp(-drag).
@@ -184,6 +191,14 @@ public:
 
     // Whether an emitter that doesn't loop has ended its cycle and its last particle has died.
     [[nodiscard]] virtual bool finished(EmitterHandle emitter) const = 0;
+
+    // With trail_seconds, where each particle was (ADR 0057): every live particle's trail, in the
+    // order of particles(), one after another, each from its oldest point to its newest, without
+    // where the particle is now; and how many points each has. Empty without trails. Valid until
+    // the next call on the emitter.
+    [[nodiscard]] virtual std::span<const core::Vec3> trail_points(EmitterHandle emitter) const = 0;
+    [[nodiscard]] virtual std::span<const std::uint32_t> trail_lengths(
+        EmitterHandle emitter) const = 0;
 };
 
 } // namespace dream::particles

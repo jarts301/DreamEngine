@@ -216,6 +216,10 @@ public:
     [[nodiscard]] std::uint32_t last_particle_count() const noexcept {
         return m_last_stats.particles;
     }
+    // How many trails the last frame drew, of particles and of moving entities (ADR 0057).
+    [[nodiscard]] std::uint32_t last_trail_count() const noexcept {
+        return m_last_stats.trails;
+    }
     [[nodiscard]] std::uint32_t last_dropped_particle_count() const noexcept {
         return m_last_stats.particles_dropped;
     }
@@ -296,6 +300,7 @@ private:
     std::vector<renderer::MeshDraw> m_meshes;
     std::vector<renderer::Light> m_lights;
     std::vector<renderer::ParticleBatch> m_particles;
+    std::vector<renderer::TrailBatch> m_trails;
     std::vector<renderer::SpriteQuad> m_sprite_quads;
     std::vector<renderer::SpriteBatch> m_sprite_batches;
     std::unique_ptr<SpriteScratch> m_sprite_scratch = std::make_unique<SpriteScratch>();
