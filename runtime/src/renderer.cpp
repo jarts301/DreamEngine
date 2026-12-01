@@ -120,6 +120,10 @@ void register_components(SceneLoader& scenes) {
                              .minimum = 1.0f,
                              .maximum = 89.0f,
                              .help = "Degrees from the middle of the cone"});
+    spot.push_back(FieldInfo{.name = "casts_shadows",
+                             .kind = FieldKind::Flag,
+                             .fallback = false,
+                             .help = "Each one draws the scene's shadow casters again"});
     scenes.register_component("spot_light", &read_spot_light, std::move(spot));
 }
 
@@ -248,7 +252,7 @@ core::Result<void> read_point_light(ComponentContext& context) {
 
 core::Result<void> read_spot_light(ComponentContext& context) {
     if (core::Result<void> known = context.data.check_keys(
-            {"color", "intensity", "range", "inner_angle", "outer_angle"});
+            {"color", "intensity", "range", "inner_angle", "outer_angle", "casts_shadows"});
         !known.has_value()) {
         return known;
     }
@@ -273,6 +277,11 @@ core::Result<void> read_spot_light(ComponentContext& context) {
     }
     light.inner_angle = inner.value();
     light.outer_angle = outer.value();
+    const core::Result<bool> casts_shadows = context.data.flag("casts_shadows", false);
+    if (!casts_shadows.has_value()) {
+        return casts_shadows.error();
+    }
+    light.casts_shadows = casts_shadows.value();
     context.world.registry().emplace_or_replace<SpotLight>(context.entity, light);
     return {};
 }
@@ -825,7 +834,8 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                 .intensity = light.intensity,
                 .range = light.range,
                 .inner_angle = core::radians(light.inner_angle),
-                .outer_angle = core::radians(light.outer_angle)});
+                .outer_angle = core::radians(light.outer_angle),
+                .casts_shadows = light.casts_shadows});
         }
         frame.lights = m_lights;
 

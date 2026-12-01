@@ -1,5 +1,6 @@
 // The renderer's standard opaque surface, in glTF's metallic-roughness model (ADR 0033): one
-// directional light, which the shadow map can hide, and even ambient light from every side. A
+// directional light, which the shadow map can hide, point and spot lights, the spots' shadows from
+// the same map (ADR 0059), and even ambient light from every side. A
 // material has a base color, metallic and roughness, a normal map, ambient occlusion and emitted
 // light, each a factor times a texture. Output is linear, into the HDR target or the window.
 //
@@ -19,7 +20,7 @@ struct FrameUniforms {
     float4 camera_position;
     float4 direction_to_light;
     float4 light_color_and_ambient;
-    // The cascade the shadow pass draws, which this shader doesn't read (ADR 0029).
+    // The cascade or spot light the shadow pass draws, which this shader doesn't read (ADR 0029).
     float4x4 light_view_projection;
     // From world space to each cascade's part of the shadow map, in its clip space: four columns
     // per cascade. Not an array of matrices, which Adreno drivers read wrongly from uniform blocks.
@@ -28,8 +29,8 @@ struct FrameUniforms {
     float4 cascade_far;
     // How far to move a surface along its normal before looking it up, per cascade, in world units.
     float4 cascade_normal_offset;
-    // x: how many cascades, 0 without shadows. y and w: one texel of the shadow map, across and
-    // down, in texture coordinates. z: a depth bias.
+    // x: how many cascades, 0 without the sun's shadows. y and w: one texel of the shadow map,
+    // across and down, in texture coordinates. z: each cascade's size, in texels.
     float4 shadow_settings;
     float4 camera_forward;
     // The environment (ADR 0040). x: its intensity, 0 without one, when the sun's flat ambient
@@ -155,12 +156,26 @@ VertexOutput vertex_main(VertexInput input) {
     return output;
 }
 
-// How much of the sun reaches a point: 1 lit, 0 in shadow, and between at the edges, from nine
-// filtered comparisons around it in the nearest cascade that covers it, blended into the next near
-// the cascade's end. Past the last cascade, and without shadows, everything is lit.
-// How much of the sun reaches a point by one cascade's part of the shadow map: nine filtered
-// comparisons around it, staying inside that part.
-float cascade_light(int cascade, int count, float3 world_position, float3 normal) {
+// How much light reaches a point by one square of the shadow map, whose top left is `corner`
+// texels in and which is `size` texels across: nine filtered comparisons around `uv`, staying
+// inside the square. 1 lit, 0 in shadow, and between at the edges.
+float filtered_shadow(float2 uv, float reference, float2 corner, float size) {
+    const float2 texel = frame.shadow_settings.yw;
+    const float2 low = corner * texel + texel * 1.5;
+    const float2 high = (corner + size) * texel - texel * 1.5;
+    float lit = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const float2 at = clamp(uv + float2(x, y) * texel, low, high);
+            lit += shadow_map.SampleCmpLevelZero(at, reference);
+        }
+    }
+    return lit / 9.0;
+}
+
+// How much of the sun reaches a point by one cascade's part of the shadow map. The cascades lie
+// side by side at its top left, two across and then two down.
+float cascade_light(int cascade, float3 world_position, float3 normal) {
     // Moved a little along the normal, which keeps lit surfaces from shadowing themselves.
     const float3 moved = world_position + normal * frame.cascade_normal_offset[cascade];
     const int column = cascade * 4;
@@ -173,27 +188,14 @@ float cascade_light(int cascade, int count, float3 world_position, float3 normal
     if (position.z > 1.0) {
         return 1.0;
     }
-
-    // The cascades lie side by side in the map, two across and then two down. The samples stay
-    // inside this one's part.
-    const float columns = count > 1 ? 2.0 : 1.0;
-    const float rows = count > 2 ? 2.0 : 1.0;
-    const float2 cell = float2(float(cascade % 2), float(cascade / 2));
-    const float2 texel = frame.shadow_settings.yw;
-    const float2 low = cell / float2(columns, rows) + texel * 1.5;
-    const float2 high = (cell + 1.0) / float2(columns, rows) - texel * 1.5;
-
-    const float reference = position.z - frame.shadow_settings.z;
-    float lit = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            const float2 at = clamp(uv + float2(x, y) * texel, low, high);
-            lit += shadow_map.SampleCmpLevelZero(at, reference);
-        }
-    }
-    return lit / 9.0;
+    const float size = frame.shadow_settings.z;
+    const float2 corner = float2(float(cascade % 2), float(cascade / 2)) * size;
+    return filtered_shadow(uv, position.z - 0.0005, corner, size);
 }
 
+// How much of the sun reaches a point: 1 lit, 0 in shadow, and between at the edges, in the nearest
+// cascade that covers it, blended into the next near the cascade's end. Past the last cascade, and
+// without shadows, everything is lit.
 float sunlight(float3 world_position, float3 normal) {
     const int count = int(frame.shadow_settings.x + 0.5);
     if (count == 0) {
@@ -209,7 +211,7 @@ float sunlight(float3 world_position, float3 normal) {
     if (cascade < 0) {
         return 1.0;
     }
-    const float lit = cascade_light(cascade, count, world_position, normal);
+    const float lit = cascade_light(cascade, world_position, normal);
 
     // Over the last part of its range, each cascade gives way to the next, and the last to full
     // sunlight, so no line shows where one ends. camera_forward.w is how much of the range that is.
@@ -220,7 +222,7 @@ float sunlight(float3 world_position, float3 normal) {
         return lit;
     }
     const float next = cascade + 1 < count
-                           ? cascade_light(cascade + 1, count, world_position, normal)
+                           ? cascade_light(cascade + 1, world_position, normal)
                            : 1.0;
     return lerp(lit, next, saturate((depth - (far - band)) / band));
 }
@@ -278,12 +280,35 @@ float4 light_texel(int index) {
     return light_data.Load(int3(index % k_light_texture_width, index / k_light_texture_width, 0));
 }
 
+// How much of a spot light reaches a point by its square of the shadow map (ADR 0059): `shadow`
+// is its number among the frame's spot shadows, `distance` the point's from the light, and
+// `offset` how far to move it along its normal for each meter of that.
+float spot_shadow(int shadow, float3 world_position, float3 normal, float distance, float offset) {
+    // Where the matrices start; each square's size; where the squares' rows start; and how many
+    // squares to a row.
+    const float4 layout = light_texel(3);
+    const int matrix = int(layout.x + 0.5) + shadow * 4;
+    const float3 moved = world_position + normal * (offset * distance);
+    const float4 clip = light_texel(matrix) * moved.x + light_texel(matrix + 1) * moved.y +
+                        light_texel(matrix + 2) * moved.z + light_texel(matrix + 3);
+    if (clip.w <= 0.0) {
+        return 1.0;
+    }
+    const float3 position = clip.xyz / clip.w;
+    const float2 uv = float2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
+    const int per_row = max(int(layout.w + 0.5), 1);
+    const float2 corner =
+        float2(float(shadow % per_row) * layout.y, layout.z + float(shadow / per_row) * layout.y);
+    return filtered_shadow(uv, position.z - 0.00002, corner, layout.y);
+}
+
 // Adds the point and spot lights of the pixel's cluster: the box of the screen it is in, at its
 // depth. Their light falls off with the square of the distance, smoothly to nothing at their
-// range, and a spot's across the edge of its cone. They cast no shadows.
-void add_lights(float3 world_position, float3 normal, float3 to_camera, float n_dot_v, float3 f0,
-                float3 diffuse_color, float alpha, inout float3 diffuse_light,
-                inout float3 specular_light) {
+// range, and a spot's across the edge of its cone; spots that cast shadows are hidden by them.
+// `geometric` is the mesh's normal, which shadow lookups move along.
+void add_lights(float3 world_position, float3 normal, float3 geometric, float3 to_camera,
+                float n_dot_v, float3 f0, float3 diffuse_color, float alpha,
+                inout float3 diffuse_light, inout float3 specular_light) {
     const float4 counts = light_texel(0);
     if (counts.x < 0.5) {
         return;
@@ -333,8 +358,14 @@ void add_lights(float3 world_position, float3 normal, float3 to_camera, float n_
         float falloff = window * window / max(distance2, 1e-4);
         if (color_type.w > 0.5) {
             const float4 direction_outer = light_texel(base + 2);
-            const float inner = light_texel(base + 3).x;
-            falloff *= smoothstep(direction_outer.w, inner, dot(-to_light, direction_outer.xyz));
+            // The cosine of the inner angle, the shadow's number plus one, and its normal offset.
+            const float4 inner_shadow = light_texel(base + 3);
+            falloff *= smoothstep(direction_outer.w, inner_shadow.x,
+                                  dot(-to_light, direction_outer.xyz));
+            if (inner_shadow.y > 0.5 && falloff > 0.0) {
+                falloff *= spot_shadow(int(inner_shadow.y - 0.5), world_position, geometric,
+                                       sqrt(distance2), inner_shadow.z);
+            }
         }
 
         const float3 halfway = normalize(to_light + to_camera);
@@ -412,8 +443,8 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         specular_light = specular * lit;
     }
 
-    add_lights(input.world_position, normal, to_camera, n_dot_v, f0, diffuse_color, alpha,
-               diffuse_light, specular_light);
+    add_lights(input.world_position, normal, geometric, to_camera, n_dot_v, f0, diffuse_color,
+               alpha, diffuse_light, specular_light);
 
     if (frame.environment.x > 0.0) {
         // Light from the surroundings, which occlusion darkens: the matte level toward the normal,

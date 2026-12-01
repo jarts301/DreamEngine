@@ -210,6 +210,19 @@ TEST_CASE("The forward renderer gives shadows per device, unless it can't draw d
     CHECK(contains(describe("[renderer.shadows]\nmode = \"maybe\""), "error:"));
     CHECK(contains(describe("[renderer.shadows]\nresolution = 100"), "error:"));
     CHECK(contains(describe("[renderer.shadows]\ndistance = 0.5"), "error:"));
+
+    // Spot lights' shadows (ADR 0059).
+#if defined(__ANDROID__)
+    CHECK(contains(describe(""), "up to 4 spot lights' of 512x512"));
+#else
+    CHECK(contains(describe(""), "up to 4 spot lights' of 1024x1024"));
+#endif
+    CHECK(contains(describe("[renderer.shadows]\nspot_lights = 2\nspot_resolution = 256"),
+                   "up to 2 spot lights' of 256x256"));
+    CHECK(contains(describe("[renderer.shadows]\nspot_lights = 0"), "none from spot lights"));
+    CHECK(contains(describe("[renderer.shadows]\nspot_lights = 9"), "error:"));
+    CHECK(contains(describe("[renderer.shadows]\nspot_lights = \"yes\""), "error:"));
+    CHECK(contains(describe("[renderer.shadows]\nspot_resolution = 100"), "error:"));
 }
 
 TEST_CASE("The forward renderer explains what's wrong when its shaders are missing") {
@@ -335,9 +348,10 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws shadow casters into the s
     CHECK(shadow_pass < shadow_read);
     CHECK(std::ranges::count(calls, "scissor 2048 2048 2048 2048") == 1);
 
+    // The cascades, and below them a row of four spot lights' squares of 1024 (ADR 0059).
     const auto shadow_map = std::ranges::find_if(state.textures, [](const auto& desc) {
         return desc.render_target && desc.format == rhi::TextureFormat::Depth32Float &&
-               desc.width == 4096 && desc.height == 4096;
+               desc.width == 4096 && desc.height == 4096 + 1024;
     });
     CHECK(shadow_map != state.textures.end());
 }
@@ -798,6 +812,114 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer's light limit comes from the co
          &stats);
     CHECK(stats.lights == 1);
     CHECK_FALSE(make("[renderer]\nmax_lights = 17").value()->start(device).has_value());
+}
+
+Light shadowed_spot(Vec3 position) {
+    return Light{.type = LightType::Spot,
+                 .position = position,
+                 .direction = Vec3{0.0f, -1.0f, 0.0f},
+                 .intensity = 5.0f,
+                 .range = 10.0f,
+                 .casts_shadows = true};
+}
+
+TEST_CASE_FIXTURE(Fixture, "Spot lights cast shadows into squares below the cascades") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 4\nresolution = 2048");
+    const std::array meshes{mesh(0), mesh(3)};
+    // Two spots that cast shadows over the parts, and one that doesn't.
+    const std::array lights{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f}),
+                            shadowed_spot(Vec3{0.5f, 3.0f, 0.0f}),
+                            Light{.type = LightType::Spot, .position = Vec3{0.0f, 3.0f, 1.0f},
+                                  .direction = Vec3{0.0f, -1.0f, 0.0f}}};
+    FrameStats stats;
+    const Calls calls = draw(Frame{.size = k_size,
+                                   .view = view_from({0, 3, 8}),
+                                   .sun = Sunlight{},
+                                   .lights = lights,
+                                   .meshes = meshes},
+                             &stats);
+
+    CHECK(stats.spot_shadows == 2);
+    CHECK(stats.spot_shadows_dropped == 0);
+    // Both casters into each cascade, then into each spot's square.
+    CHECK(stats.shadow_casters == 2 * 4 + 2 * 2);
+    CHECK(std::ranges::count(calls, "scissor 0 4096 1024 1024") == 1);
+    CHECK(std::ranges::count(calls, "scissor 1024 4096 1024 1024") == 1);
+    CHECK(std::ranges::count(calls, "scissor 2048 4096 1024 1024") == 0);
+
+    // The header says where the matrices are and how the squares lie; the shadowed spots, the
+    // nearest first, have shadows 1 and 2, and the other none.
+    const std::vector<float> texels = light_texels(state);
+    const std::size_t layout = 3 * 4;
+    const auto matrices = static_cast<std::size_t>(texels[layout]);
+    CHECK(texels[layout + 1] == 1024.0f);
+    CHECK(texels[layout + 2] == 4096.0f);
+    CHECK(texels[layout + 3] == 4.0f);
+    std::vector<float> shadows;
+    for (std::size_t light = 0; light < 3; ++light) {
+        shadows.push_back(texels[(4 + light * 4 + 3) * 4 + 1]);
+    }
+    std::ranges::sort(shadows);
+    CHECK(shadows == std::vector{0.0f, 1.0f, 2.0f});
+    // Each matrix takes a point under its spot into its square: the first's, in the bottom-left
+    // fifth of clip space, across the first quarter.
+    const auto clip_of = [&](std::size_t shadow, Vec3 point) {
+        std::array<float, 4> clip{};
+        for (std::size_t column = 0; column < 4; ++column) {
+            const float factor = column == 0   ? point.x
+                                 : column == 1 ? point.y
+                                 : column == 2 ? point.z
+                                               : 1.0f;
+            for (std::size_t row = 0; row < 4; ++row) {
+                clip[row] += texels[(matrices + shadow * 4 + column) * 4 + row] * factor;
+            }
+        }
+        return clip;
+    };
+    const std::array<float, 4> below = clip_of(0, Vec3{0.0f, 0.0f, 0.0f});
+    REQUIRE(below[3] > 0.0f);
+    CHECK(below[0] / below[3] == Approx(-0.75f).epsilon(0.01));
+    CHECK(below[1] / below[3] == Approx(-0.8f).epsilon(0.01));
+    CHECK(below[2] / below[3] > 0.0f);
+    CHECK(below[2] / below[3] < 1.0f);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Spot lights cast shadows without the sun's, up to the limit") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024\nspot_lights = 1");
+    const std::array meshes{mesh(0)};
+    const std::array lights{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f}),
+                            shadowed_spot(Vec3{0.0f, 3.0f, -3.0f})};
+    FrameStats stats;
+    const Calls calls = draw(Frame{.size = k_size,
+                                   .view = view_from({0, 3, 8}),
+                                   .sun = Sunlight{.casts_shadows = false},
+                                   .lights = lights,
+                                   .meshes = meshes},
+                             &stats);
+
+    // The nearest spot's square only, below the one cascade, which nothing is drawn into.
+    CHECK(stats.spot_shadows == 1);
+    CHECK(stats.spot_shadows_dropped == 1);
+    CHECK(stats.shadow_casters == 1);
+    CHECK(std::ranges::count(calls, "scissor 0 1024 1024 1024") == 1);
+    CHECK(std::ranges::count(calls, "scissor 0 0 1024 1024") == 0);
+    // The scene reads the map.
+    CHECK(std::ranges::any_of(calls, [](const std::string& c) { return c.ends_with(" at 2"); }));
+
+    // Without shadows, spot lights cast none either.
+    Fixture off;
+    off.state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    off.start("[renderer.shadows]\nmode = \"off\"");
+    FrameStats off_stats;
+    const Calls off_calls = off.draw(Frame{.size = k_size,
+                                           .view = view_from({0, 3, 8}),
+                                           .lights = lights,
+                                           .meshes = meshes},
+                                     &off_stats);
+    CHECK(off_stats.spot_shadows == 0);
+    CHECK(std::ranges::find(off_calls, "render_targets") == off_calls.end());
 }
 
 // The instances a particle draw sent, as particles.slang reads them: middle and size, color, the
