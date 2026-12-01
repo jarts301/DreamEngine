@@ -181,6 +181,8 @@ struct Light {
     // to nothing at the outer one.
     float inner_angle = 0.35f;
     float outer_angle = 0.6f;
+    // Whether a spot casts shadows, where the renderer draws them (ADR 0059). Point lights don't.
+    bool casts_shadows = false;
 };
 
 // How a batch of particles combines with what is behind it (ADR 0038).
@@ -320,7 +322,8 @@ struct FrameStats {
     std::uint32_t ui_commands = 0;
     // Parts skipped because they were out of the camera's view.
     std::uint32_t culled = 0;
-    // Parts skipped in shadow cascades they were outside of, once for each cascade.
+    // Parts skipped in shadow cascades and spot lights' shadows they were outside of, once for
+    // each.
     std::uint32_t shadow_culled = 0;
     // Draw commands recorded for the scene and its shadows, each drawing one or more parts.
     std::uint32_t draw_calls = 0;
@@ -334,6 +337,10 @@ struct FrameStats {
     // more than the renderer takes.
     std::uint32_t lights = 0;
     std::uint32_t lights_dropped = 0;
+    // Spot lights whose shadows were drawn, and those that cast shadows but were left out for
+    // being more than the renderer draws.
+    std::uint32_t spot_shadows = 0;
+    std::uint32_t spot_shadows_dropped = 0;
     // Particles drawn, and those left out for being more than the renderer takes in a frame.
     std::uint32_t particles = 0;
     std::uint32_t particles_dropped = 0;

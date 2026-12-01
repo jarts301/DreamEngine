@@ -3,7 +3,8 @@
 This guide explains the lights DreamEngine draws, how to place them, how bright to make them, and
 which renderer to choose for many of them. The design is in
 [ADR 0037](../adr/0037-point-and-spot-lights.md); shadows are in
-[ADR 0029](../adr/0029-directional-shadows.md), and how surfaces answer light is in the
+[ADR 0029](../adr/0029-directional-shadows.md) and, for spot lights,
+[ADR 0059](../adr/0059-spot-light-shadows.md), and how surfaces answer light is in the
 [materials guide](materials.md).
 
 ## In short
@@ -12,7 +13,8 @@ which renderer to choose for many of them. The design is in
   casts soft shadows.
 - **Point lights** (`point_light`): shine every way from a point, out to a range.
 - **Spot lights** (`spot_light`): shine in a cone along their entity's -Z axis.
-- Point and spot lights cast **no shadows** yet.
+- **Spot lights cast shadows** with `casts_shadows = true`: up to four at once, the nearest. Point
+  lights cast none yet.
 - `renderer = ["forward_plus", "forward", "null"]` lets a scene have up to **256** point and spot
   lights; `forward` draws the **16** nearest.
 
@@ -76,6 +78,38 @@ world.registry().emplace<runtime::PointLight>(
     lamp, runtime::PointLight{.color = {1.0f, 0.6f, 0.3f}, .intensity = 3.0f, .range = 6.0f});
 ```
 
+## Shadows from spot lights
+
+A spot light casts shadows when asked to:
+
+```toml
+[entities.torch.spot_light]
+intensity = 15.0
+range = 10.0
+outer_angle = 30.0
+casts_shadows = true      # Off by default.
+```
+
+In code, `runtime::SpotLight{..., .casts_shadows = true}`. Its shadows have the same soft edges as
+the sun's, and work with or without the sun's.
+
+```toml
+[renderer.shadows]
+spot_lights = 4           # At most this many spots cast shadows at once, from 0 to 8.
+spot_resolution = 0       # Each one's shadow map size; 0 picks 1024 on PCs, 512 on phones.
+```
+
+- **Which ones:** of the spots in view that ask for shadows, the nearest to the camera, up to
+  `spot_lights`. The others still light, without shadows. `FrameStats::spot_shadows` and
+  `spot_shadows_dropped` say how many got them and how many were left out.
+- **Cost:** each shadowed spot draws the scene's shadow casters again, as each sun cascade does,
+  and every pixel in its cone reads its map. Four in the lights sample cost a Galaxy A57 0.28 ms a
+  frame, and a Mali-G76 phone 3.6 ms. Keep them to the lights where shadows matter, and keep their
+  `range` and `outer_angle` tight: a narrow cone draws fewer casters, and spends its map on less
+  ground, so its shadows are sharper.
+- They need shadows on (`[renderer.shadows] mode`), so a phone with less than 4 GB, which has no
+  shadows by default, has none from spot lights either.
+
 ## How bright
 
 All lights share one unit: what a white, fully rough, non-metal surface **facing the light**
@@ -119,8 +153,9 @@ shrinks. Keep lights at least 0.3–0.5 m from the surfaces they light, or lower
 - **Phones:** each light in reach costs a few texture reads and the lighting math per pixel. On a
   mid-range phone, keep the lights covering most of the screen to a handful; many small lights in
   separate places are cheap with `forward_plus`.
-- **No shadows yet:** a point light behind a wall lights the far side of the wall too. Place lights
-  where that doesn't show, or keep their range from reaching through walls.
+- **Point lights cast no shadows yet:** one behind a wall lights the far side of the wall too.
+  Place them where that doesn't show, or keep their range from reaching through walls. A spot
+  light that casts shadows doesn't leak.
 
 ## Checking
 
@@ -129,8 +164,10 @@ eight small colored lights around the tentacle, drawn with `forward_plus`.
 
 [samples/lights](../../samples/lights) adds 240 point lights and four spot lights from code, in a
 courtyard at night, and moves them every frame; its report prints how many were drawn and left
-out. [samples/shadows](../../samples/shadows) turns a low sun over a long avenue, to see the
-cascades reach 60 m.
+out. The spots cast shadows: as they sweep past the pillars, each pillar's shadow stretches across
+the ground, and its checks hold the moment each spot points at one.
+[samples/shadows](../../samples/shadows) turns a low sun over a long avenue, to see the cascades
+reach 60 m.
 
 | You see | Likely cause | Fix |
 |---|---|---|
@@ -138,12 +175,14 @@ cascades reach 60 m.
 | A bright spot on the floor under a light | The light is very close to the surface | Raise it, or lower its intensity |
 | A light's edge cuts off sharply | Its range ends where it is still bright | Raise the range |
 | Lights pop in and out as the camera moves | More lights in view than the renderer takes | Use `forward_plus`, raise `max_lights`, or use fewer lights |
-| Light leaks through a wall | Point and spot lights cast no shadows | Shorten the range, or move the light |
+| Light leaks through a wall | Point lights, and spots without `casts_shadows`, cast no shadows | Use a spot that casts shadows, shorten the range, or move the light |
+| A spot that casts shadows has none | More shadowed spots in view than `spot_lights`, the nearest taking them, or shadows are off | Raise `spot_lights`, or turn shadows off for spots that don't need them |
+| Blocky spot shadows | A wide cone, or a long range, spreads the map thin | Narrow `outer_angle`, shorten `range`, or raise `spot_resolution` |
 | A spot shines the wrong way | It points along its entity's -Z axis | Rotate the entity; `rotation = [-90, 0, 0]` points straight down |
 
 ## Limits
 
-- Point and spot lights cast no shadows.
+- Point lights cast no shadows; spot lights cast them, up to 8 at once.
 - At most 256 lights in view with `forward_plus`, and 16 with `forward`.
 - Lights are sorted into clusters on the CPU; there are no compute shaders yet.
 - No area lights, light cookies or volumetric light.
@@ -159,3 +198,7 @@ cascades reach 60 m.
 3. **`forward.slang`** finds each pixel's cluster from its world position and depth, and adds the
    light of each light in its list with the same GGX lighting as the sun's, falling off with
    distance and, for spots, across the cone's edge.
+4. **Spot shadows:** the renderer gives the nearest shadowed spots a square each in a row below the
+   sun's cascades, in the same shadow map, draws the casters into it as the spot sees them, and
+   writes each one's matrix into the lights' texture. The shader looks a point up in its spot's
+   square with nine filtered comparisons, as for the sun.

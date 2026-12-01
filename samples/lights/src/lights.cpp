@@ -1,7 +1,8 @@
 // Lights (docs/guides/lighting.md): the scene is a dark courtyard, and the game adds its lights as
 // entities with a PointLight or SpotLight and a Transform, then moves them every frame. 240 point
 // lights in rings and four spot lights are more than `forward` draws, so dream.toml lists
-// `forward_plus`, which sorts up to 256 into clusters.
+// `forward_plus`, which sorts up to 256 into clusters. The spot lights cast shadows (ADR 0059): as
+// they sweep past the pillars, each pillar's shadow stretches out across the ground.
 //
 // Controls: turn and zoom with A/D and W/S, the arrows, a gamepad's left stick and triggers, or by
 // dragging with a finger or the mouse. Space, or a gamepad's south button, stops the lights. Escape
@@ -72,7 +73,8 @@ public:
                                          .height = 0.25f + 0.1f * static_cast<float>(ring % 3)});
             }
         }
-        // Spot lights high up, each sweeping a circle on the ground.
+        // Spot lights high up, each sweeping a circle on the ground just outside the pillars, and
+        // casting shadows.
         for (int index = 0; index < 4; ++index) {
             const runtime::Entity entity = m_world->create_entity();
             registry.emplace<runtime::SpotLight>(
@@ -80,7 +82,8 @@ public:
                                            .intensity = 250.0f,
                                            .range = 16.0f,
                                            .inner_angle = 10.0f,
-                                           .outer_angle = 13.0f});
+                                           .outer_angle = 13.0f,
+                                           .casts_shadows = true});
             m_spots.push_back(entity);
         }
 
@@ -144,7 +147,7 @@ private:
             registry.get<runtime::Transform>(orbit.entity).position =
                 Vec3{std::sin(angle) * orbit.radius, orbit.height, std::cos(angle) * orbit.radius};
         }
-        // Spot lights shine along their -Z axis: each leans 30 degrees from straight down, and
+        // Spot lights shine along their -Z axis: each leans 48 degrees from straight down, and
         // turns around the vertical.
         for (std::size_t index = 0; index < m_spots.size(); ++index) {
             const float turn = 0.6f * time + k_tau * static_cast<float>(index) / 4.0f;
@@ -152,7 +155,7 @@ private:
             transform.position = Vec3{0.0f, 9.0f, 0.0f};
             transform.rotation =
                 core::quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, turn) *
-                core::quat_from_axis_angle(Vec3{1.0f, 0.0f, 0.0f}, -(90.0f - 30.0f) * k_tau / 360.0f);
+                core::quat_from_axis_angle(Vec3{1.0f, 0.0f, 0.0f}, -(90.0f - 42.0f) * k_tau / 360.0f);
         }
     }
 

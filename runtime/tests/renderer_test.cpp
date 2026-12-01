@@ -510,8 +510,8 @@ TEST_CASE_FIXTURE(RenderFixture, "Renderer gives point and spot lights where the
         const Entity torch = world.create_entity();
         world.registry().get<Transform>(torch).rotation =
             core::quat_from_axis_angle(Vec3{1.0f, 0.0f, 0.0f}, -1.5707963f);
-        world.registry().emplace<SpotLight>(torch, SpotLight{.inner_angle = 10.0f,
-                                                             .outer_angle = 20.0f});
+        world.registry().emplace<SpotLight>(
+            torch, SpotLight{.inner_angle = 10.0f, .outer_angle = 20.0f, .casts_shadows = true});
         world.update_transforms();
         renderer.render(world, commands, k_size);
         world.registry().clear();
@@ -530,4 +530,6 @@ TEST_CASE_FIXTURE(RenderFixture, "Renderer gives point and spot lights where the
     CHECK(point->range == Approx(5.0f));
     CHECK(spot->direction.y == Approx(-1.0f));
     CHECK(spot->outer_angle == Approx(20.0f * 3.14159265f / 180.0f));
+    CHECK(spot->casts_shadows);
+    CHECK_FALSE(point->casts_shadows);
 }

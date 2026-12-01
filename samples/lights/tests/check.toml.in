@@ -7,7 +7,8 @@ height = 540
 max_fps = 0
 
 [demo]
-time = 2.0
+# When each spot light points straight at a pillar, so its shadow shows (ADR 0059).
+time = 1.309
 quit_after_frames = @QUIT_AFTER@
 
 [input.actions]

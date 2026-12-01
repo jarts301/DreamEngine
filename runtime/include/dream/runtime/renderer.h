@@ -84,6 +84,9 @@ struct SpotLight {
     // From the cone's middle, in degrees: full inside the inner angle, fading out to the outer.
     float inner_angle = 20.0f;
     float outer_angle = 35.0f;
+    // Whether it casts shadows, where the renderer draws them (ADR 0059). Off by default: each
+    // one draws the scene's casters again.
+    bool casts_shadows = false;
 };
 
 // The field of view to use so that `vertical_fov_radians` also fits on a narrow screen. On a
@@ -159,6 +162,7 @@ struct RendererShaders {};
 //     range = 12.0
 //     inner_angle = 20.0                # Degrees.
 //     outer_angle = 35.0
+//     casts_shadows = true              # Off by default (ADR 0059).
 //
 // Entities with a ParticleEmitter, which runtime::Particles moves on, are drawn too (ADR 0038), and
 // 2D sprites and tile maps through a Camera2D, over the 3D scene (ADR 0039, dream/runtime/sprites.h):
