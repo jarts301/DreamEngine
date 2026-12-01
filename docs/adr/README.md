@@ -64,6 +64,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0057](0057-trails.md) | Trails: ribbons facing the camera behind particles (`trail_seconds`) and moving entities (`trail`), built by the renderer each frame and drawn with `trails.slang` |
 | [0058](0058-soft-particles.md) | Soft particles: slot 1 reads a depth texture, particles drawn in a second HDR pass fade before surfaces; `[renderer] soft_particles`, on for PCs, off for phones |
 | [0059](0059-spot-light-shadows.md) | Spot light shadows: `casts_shadows` on spot lights, the nearest up to `[renderer.shadows] spot_lights` drawn into squares below the sun's cascades in the one shadow map, their matrices in the lights' texture |
+| [0060](0060-point-light-shadows.md) | Point light shadows: `casts_shadows` on point lights, six views each along the axes, in squares below the spots'; every light's shadow view carries its matrix and square in the lights' texture; `[renderer.shadows] point_lights` |
 
 ## Template
 

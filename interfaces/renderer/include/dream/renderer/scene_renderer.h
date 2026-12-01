@@ -181,7 +181,7 @@ struct Light {
     // to nothing at the outer one.
     float inner_angle = 0.35f;
     float outer_angle = 0.6f;
-    // Whether a spot casts shadows, where the renderer draws them (ADR 0059). Point lights don't.
+    // Whether it casts shadows, where the renderer draws them (ADR 0059, 0060).
     bool casts_shadows = false;
 };
 
@@ -341,6 +341,9 @@ struct FrameStats {
     // being more than the renderer draws.
     std::uint32_t spot_shadows = 0;
     std::uint32_t spot_shadows_dropped = 0;
+    // The same for point lights.
+    std::uint32_t point_shadows = 0;
+    std::uint32_t point_shadows_dropped = 0;
     // Particles drawn, and those left out for being more than the renderer takes in a frame.
     std::uint32_t particles = 0;
     std::uint32_t particles_dropped = 0;

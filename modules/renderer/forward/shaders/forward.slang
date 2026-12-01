@@ -1,6 +1,6 @@
 // The renderer's standard opaque surface, in glTF's metallic-roughness model (ADR 0033): one
-// directional light, which the shadow map can hide, point and spot lights, the spots' shadows from
-// the same map (ADR 0059), and even ambient light from every side. A
+// directional light, which the shadow map can hide, point and spot lights, their shadows from the
+// same map (ADR 0059, 0060), and even ambient light from every side. A
 // material has a base color, metallic and roughness, a normal map, ambient occlusion and emitted
 // light, each a factor times a texture. Output is linear, into the HDR target or the window.
 //
@@ -20,7 +20,7 @@ struct FrameUniforms {
     float4 camera_position;
     float4 direction_to_light;
     float4 light_color_and_ambient;
-    // The cascade or spot light the shadow pass draws, which this shader doesn't read (ADR 0029).
+    // The cascade or light's view the shadow pass draws, which this shader doesn't read (ADR 0029).
     float4x4 light_view_projection;
     // From world space to each cascade's part of the shadow map, in its clip space: four columns
     // per cascade. Not an array of matrices, which Adreno drivers read wrongly from uniform blocks.
@@ -280,31 +280,41 @@ float4 light_texel(int index) {
     return light_data.Load(int3(index % k_light_texture_width, index / k_light_texture_width, 0));
 }
 
-// How much of a spot light reaches a point by its square of the shadow map (ADR 0059): `shadow`
-// is its number among the frame's spot shadows, `distance` the point's from the light, and
-// `offset` how far to move it along its normal for each meter of that.
-float spot_shadow(int shadow, float3 world_position, float3 normal, float distance, float offset) {
-    // Where the matrices start; each square's size; where the squares' rows start; and how many
-    // squares to a row.
-    const float4 layout = light_texel(3);
-    const int matrix = int(layout.x + 0.5) + shadow * 4;
+// How much of a spot or point light reaches a point by its shadow (ADR 0059, 0060). `first_view`
+// is the light's first view of its shadow: a spot's only one, or the first of a point light's six,
+// along +X, -X, +Y, -Y, +Z and -Z, of which the one the point lies along is read. `distance` is
+// the point's from the light, and `offset` how far to move it along its normal for each meter.
+float light_shadow(int first_view, bool point_light, float3 light_position, float3 world_position,
+                   float3 normal, float distance, float offset) {
     const float3 moved = world_position + normal * (offset * distance);
-    const float4 clip = light_texel(matrix) * moved.x + light_texel(matrix + 1) * moved.y +
-                        light_texel(matrix + 2) * moved.z + light_texel(matrix + 3);
+    int view = first_view;
+    if (point_light) {
+        const float3 away = moved - light_position;
+        const float3 size = abs(away);
+        if (size.x >= size.y && size.x >= size.z) {
+            view += away.x >= 0.0 ? 0 : 1;
+        } else if (size.y >= size.z) {
+            view += away.y >= 0.0 ? 2 : 3;
+        } else {
+            view += away.z >= 0.0 ? 4 : 5;
+        }
+    }
+    // Each view's five texels: its matrix's columns, then its square's corner and size.
+    const int texel = int(light_texel(3).x + 0.5) + view * 5;
+    const float4 clip = light_texel(texel) * moved.x + light_texel(texel + 1) * moved.y +
+                        light_texel(texel + 2) * moved.z + light_texel(texel + 3);
     if (clip.w <= 0.0) {
         return 1.0;
     }
     const float3 position = clip.xyz / clip.w;
     const float2 uv = float2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
-    const int per_row = max(int(layout.w + 0.5), 1);
-    const float2 corner =
-        float2(float(shadow % per_row) * layout.y, layout.z + float(shadow / per_row) * layout.y);
-    return filtered_shadow(uv, position.z - 0.00002, corner, layout.y);
+    const float4 square = light_texel(texel + 4);
+    return filtered_shadow(uv, position.z - 0.00002, square.xy, square.z);
 }
 
 // Adds the point and spot lights of the pixel's cluster: the box of the screen it is in, at its
 // depth. Their light falls off with the square of the distance, smoothly to nothing at their
-// range, and a spot's across the edge of its cone; spots that cast shadows are hidden by them.
+// range, and a spot's across the edge of its cone; lights that cast shadows are hidden by them.
 // `geometric` is the mesh's normal, which shadow lookups move along.
 void add_lights(float3 world_position, float3 normal, float3 geometric, float3 to_camera,
                 float n_dot_v, float3 f0, float3 diffuse_color, float alpha,
@@ -356,16 +366,18 @@ void add_lights(float3 world_position, float3 normal, float3 geometric, float3 t
         const float ratio = distance2 / (range * range);
         const float window = saturate(1.0 - ratio * ratio);
         float falloff = window * window / max(distance2, 1e-4);
-        if (color_type.w > 0.5) {
+        // A spot's inner angle's cosine, the light's first shadow view plus one, and its normal
+        // offset.
+        const float4 inner_shadow = light_texel(base + 3);
+        const bool spot = color_type.w > 0.5;
+        if (spot) {
             const float4 direction_outer = light_texel(base + 2);
-            // The cosine of the inner angle, the shadow's number plus one, and its normal offset.
-            const float4 inner_shadow = light_texel(base + 3);
             falloff *= smoothstep(direction_outer.w, inner_shadow.x,
                                   dot(-to_light, direction_outer.xyz));
-            if (inner_shadow.y > 0.5 && falloff > 0.0) {
-                falloff *= spot_shadow(int(inner_shadow.y - 0.5), world_position, geometric,
-                                       sqrt(distance2), inner_shadow.z);
-            }
+        }
+        if (inner_shadow.y > 0.5 && falloff > 0.0) {
+            falloff *= light_shadow(int(inner_shadow.y - 0.5), !spot, position_range.xyz,
+                                    world_position, geometric, sqrt(distance2), inner_shadow.z);
         }
 
         const float3 halfway = normalize(to_light + to_camera);

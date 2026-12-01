@@ -74,6 +74,9 @@ struct PointLight {
     // the square of the distance.
     float intensity = 1.0f;
     float range = 10.0f;
+    // Whether it casts shadows, where the renderer draws them (ADR 0060). Off by default: each one
+    // draws the scene's casters six times, once along each axis.
+    bool casts_shadows = false;
 };
 
 // A light that shines in a cone along its entity's -Z axis, as cameras look (ADR 0037).
@@ -155,6 +158,7 @@ struct RendererShaders {};
 //     color = [1.0, 0.6, 0.3]           # All optional.
 //     intensity = 2.0
 //     range = 6.0
+//     casts_shadows = true              # Off by default (ADR 0060).
 //
 //     [entities.torch.spot_light]       # Points along the entity's -Z axis.
 //     color = [1.0, 1.0, 1.0]           # All optional.

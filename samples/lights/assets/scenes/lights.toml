@@ -1,7 +1,8 @@
 # A courtyard at night (docs/guides/lighting.md): a faint moon, pillars and a fountain of crates. The
 # game adds the lights: 240 small colored point lights circling in rings, and four spot lights
 # sweeping the ground and casting the pillars' shadows, more than the 16 that `forward` draws, so it
-# uses `forward_plus`.
+# uses `forward_plus`. A lantern inside the ring casts shadows every way: the front pillar's
+# stretches out across the dark ground (ADR 0060).
 
 [entities.camera.transform]
 position = [0.0, 9.0, 15.0]
@@ -15,6 +16,15 @@ direction = [0.3, -1.0, -0.4]
 color = [0.55, 0.65, 1.0]
 intensity = 0.08
 ambient = 0.03
+
+[entities.lantern.transform]
+position = [0.0, 1.0, 4.6]
+
+[entities.lantern.point_light]
+color = [1.0, 0.72, 0.45]
+intensity = 12.0
+range = 9.0
+casts_shadows = true
 
 [entities.ground.transform]
 scale = [12.0, 1.0, 12.0]
