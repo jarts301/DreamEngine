@@ -86,6 +86,8 @@ struct ShaderResource {
 
 struct PipelineResource {
     VkPipeline pipeline = VK_NULL_HANDLE;
+    // A compute pipeline, for dispatch, not drawing (ADR 0064).
+    bool compute = false;
     std::optional<TextureFormat> color_target;
     std::optional<TextureFormat> depth_target;
 };
@@ -120,7 +122,9 @@ struct TargetFramebuffer {
 };
 
 // The textures of every slot, by handle, which picks the descriptor set a draw uses.
-using TextureSlotsKey = std::array<std::uint64_t, k_texture_slots>;
+// What a descriptor set holds: the texture in each slot, then the storage buffer in each storage
+// slot (ADR 0064).
+using TextureSlotsKey = std::array<std::uint64_t, k_texture_slots + k_storage_slots>;
 
 struct FrameResources {
     VkCommandPool pool = VK_NULL_HANDLE;
@@ -242,6 +246,10 @@ public:
             }
             destroy_texture_resource(m_white_texture);
             destroy_texture_resource(m_far_depth_texture);
+            if (m_placeholder_storage.buffer != VK_NULL_HANDLE) {
+                vmaDestroyBuffer(m_allocator, m_placeholder_storage.buffer,
+                                 m_placeholder_storage.allocation);
+            }
             for (const TargetFramebuffer& target : m_target_framebuffers) {
                 vkDestroyFramebuffer(m_device, target.framebuffer, nullptr);
             }
@@ -293,6 +301,17 @@ public:
             return white.error();
         }
         m_white_texture = white.value();
+
+        // What an unbound storage slot holds, so every descriptor is valid (ADR 0064).
+        const std::array<std::byte, k_storage_element_size> zeros{};
+        core::Result<BufferHandle> placeholder = create_buffer(BufferUsage::Storage, zeros);
+        if (!placeholder.has_value()) {
+            return placeholder.error();
+        }
+        // The device's own, not the game's: out of the pool, so it isn't counted as left over.
+        const auto placeholder_key = handle_cast<BufferResource>(placeholder.value());
+        m_placeholder_storage = *m_buffers.get(placeholder_key);
+        m_buffers.destroy(placeholder_key);
 
         // The shadow slot's default: a depth at the far plane, so every comparison passes.
         core::Result<TextureResource> far_depth = create_render_target(
@@ -395,9 +414,13 @@ public:
             return invalid("A buffer can't be empty");
         }
 
-        const VkBufferUsageFlags kind = usage == BufferUsage::Vertex
-                                            ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
-                                            : VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        if (usage == BufferUsage::Storage && contents.size() % k_storage_element_size != 0) {
+            return invalid("A storage buffer holds 16-byte elements");
+        }
+        const VkBufferUsageFlags kind =
+            usage == BufferUsage::Vertex  ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+            : usage == BufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+                                          : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         const VkBufferCreateInfo buffer_info{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = contents.size(),
@@ -527,6 +550,37 @@ public:
             return vulkan_error("Creating a shader", result);
         }
         return handle_cast<ShaderTag>(m_shaders.create(resource));
+    }
+
+    bool supports_compute() const override {
+        return true;
+    }
+
+    core::Result<PipelineHandle> create_compute_pipeline(ShaderHandle compute_shader) override {
+        const ShaderResource* const shader =
+            m_shaders.get(handle_cast<ShaderResource>(compute_shader));
+        if (shader == nullptr) {
+            return invalid("A compute pipeline needs a compute shader");
+        }
+        // The same layout as every other pipeline (ADR 0064).
+        const VkComputePipelineCreateInfo info{
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .stage =
+                VkPipelineShaderStageCreateInfo{
+                    .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                    .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                    .module = shader->module,
+                    .pName = "main",
+                },
+            .layout = m_pipeline_layout,
+        };
+        PipelineResource resource{.compute = true};
+        if (const VkResult result = vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &info,
+                                                             nullptr, &resource.pipeline);
+            result != VK_SUCCESS) {
+            return vulkan_error("Creating a compute pipeline", result);
+        }
+        return handle_cast<PipelineTag>(m_pipelines.create(resource));
     }
 
     core::Result<PipelineHandle> create_pipeline(const PipelineDesc& desc) override {
@@ -790,6 +844,8 @@ public:
         m_draw_uniform_offset = 0;
         m_bound_textures = {};
         m_bound_texture_keys = {};
+        m_bound_storage = {};
+        m_bound_storage_keys = {};
         m_descriptors_dirty = false;
 
         const VkCommandBufferBeginInfo begin_info{
@@ -1265,19 +1321,30 @@ private:
         // One layout for every pipeline: a uniform block, a texture per slot at bindings 1 to 7 and
         // 9 (ADR 0027, 0033, 0040), the per-draw block at binding 8 (ADR 0036), and push
         // constants.
-        std::array<VkDescriptorSetLayoutBinding, 2 + k_texture_slots> bindings{};
+        // Compute shaders see them too, and storage buffers are at bindings 10 to 13 (ADR 0064).
+        constexpr VkShaderStageFlags k_all_stages =
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+        std::array<VkDescriptorSetLayoutBinding, 2 + k_texture_slots + k_storage_slots> bindings{};
         bindings[0] = VkDescriptorSetLayoutBinding{
             .binding = 0,
             .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
             .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            .stageFlags = k_all_stages,
         };
         for (std::uint32_t slot = 0; slot < k_texture_slots; ++slot) {
             bindings[1 + slot] = VkDescriptorSetLayoutBinding{
                 .binding = texture_binding(slot),
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                .stageFlags = k_all_stages,
+            };
+        }
+        for (std::uint32_t slot = 0; slot < k_storage_slots; ++slot) {
+            bindings[2 + k_texture_slots + slot] = VkDescriptorSetLayoutBinding{
+                .binding = storage_binding(slot),
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .descriptorCount = 1,
+                .stageFlags = k_all_stages,
             };
         }
         static_assert(texture_binding(6) + 1 == k_draw_uniform_binding &&
@@ -1286,7 +1353,7 @@ private:
             .binding = k_draw_uniform_binding,
             .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
             .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            .stageFlags = k_all_stages,
         };
         const VkDescriptorSetLayoutCreateInfo descriptor_layout{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -1914,6 +1981,8 @@ private:
                                      k_max_descriptor_sets_per_frame * 2},
                 VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                      k_max_descriptor_sets_per_frame * k_texture_slots},
+                VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                     k_max_descriptor_sets_per_frame * k_storage_slots},
             };
             const VkDescriptorPoolCreateInfo descriptor_pool{
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -2453,6 +2522,7 @@ private:
         const PipelineResource* const resource =
             m_pipelines.get(handle_cast<PipelineResource>(handle));
         DREAM_VERIFY(resource != nullptr, "Binding a pipeline that doesn't exist");
+        DREAM_VERIFY(!resource->compute, "A compute pipeline is run with dispatch, not bound");
         DREAM_VERIFY(resource->color_target == m_pass_color &&
                          resource->depth_target == m_pass_depth,
                      "The pipeline was made for other render targets than this pass has");
@@ -2541,15 +2611,19 @@ private:
         m_descriptors_dirty = true;
     }
 
-    // Binds the current uniforms and texture, if either changed since the last draw.
-    void flush_descriptors() {
+    // Binds the current uniforms, textures and storage buffers, if any changed since the last draw,
+    // for drawing or, with VK_PIPELINE_BIND_POINT_COMPUTE, a dispatch.
+    void flush_descriptors(VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS) {
         if (!m_descriptors_dirty) {
             return;
         }
         m_descriptors_dirty = false;
 
         FrameResources& frame = m_frames[m_frame_index];
-        FrameResources::CachedSet& cached = frame.descriptor_sets[m_bound_texture_keys];
+        TextureSlotsKey key = m_bound_texture_keys;
+        std::copy(m_bound_storage_keys.begin(), m_bound_storage_keys.end(),
+                  key.begin() + k_texture_slots);
+        FrameResources::CachedSet& cached = frame.descriptor_sets[key];
         VkDescriptorSet& set = cached.set;
         if (cached.made_after_reset != frame.pool_resets || set == VK_NULL_HANDLE) {
             cached.made_after_reset = frame.pool_resets;
@@ -2575,7 +2649,14 @@ private:
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 };
             }
-            std::array<VkWriteDescriptorSet, 2 + k_texture_slots> writes{};
+            std::array<VkDescriptorBufferInfo, k_storage_slots> storage{};
+            for (std::uint32_t slot = 0; slot < k_storage_slots; ++slot) {
+                storage[slot] = VkDescriptorBufferInfo{
+                    m_bound_storage[slot] != VK_NULL_HANDLE ? m_bound_storage[slot]
+                                                            : m_placeholder_storage.buffer,
+                    0, VK_WHOLE_SIZE};
+            }
+            std::array<VkWriteDescriptorSet, 2 + k_texture_slots + k_storage_slots> writes{};
             writes[0] = VkWriteDescriptorSet{
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = set,
@@ -2602,15 +2683,72 @@ private:
                 .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
                 .pBufferInfo = &draw_buffer,
             };
+            for (std::uint32_t slot = 0; slot < k_storage_slots; ++slot) {
+                writes[2 + k_texture_slots + slot] = VkWriteDescriptorSet{
+                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                    .dstSet = set,
+                    .dstBinding = storage_binding(slot),
+                    .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                    .pBufferInfo = &storage[slot],
+                };
+            }
             vkUpdateDescriptorSets(m_device, static_cast<std::uint32_t>(writes.size()), writes.data(),
                                    0, nullptr);
         }
 
         // Dynamic offsets go in binding order: the frame's block, then the per-draw one.
         const std::array<std::uint32_t, 2> offsets{m_uniform_offset, m_draw_uniform_offset};
-        vkCmdBindDescriptorSets(m_recording, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline_layout, 0,
-                                1, &set, static_cast<std::uint32_t>(offsets.size()),
-                                offsets.data());
+        vkCmdBindDescriptorSets(m_recording, bind_point, m_pipeline_layout, 0, 1, &set,
+                                static_cast<std::uint32_t>(offsets.size()), offsets.data());
+    }
+
+    void bind_storage_buffer(std::uint32_t slot, BufferHandle handle) override {
+        DREAM_VERIFY(slot < k_storage_slots, "There is no such storage slot");
+        if (!handle.is_valid()) {
+            m_bound_storage[slot] = VK_NULL_HANDLE;
+            m_bound_storage_keys[slot] = 0;
+        } else {
+            const BufferResource* const resource =
+                m_buffers.get(handle_cast<BufferResource>(handle));
+            DREAM_VERIFY(resource != nullptr, "Binding a buffer that doesn't exist");
+            m_bound_storage[slot] = resource->buffer;
+            m_bound_storage_keys[slot] = (std::uint64_t{handle.index} << 32) | handle.generation;
+        }
+        m_descriptors_dirty = true;
+    }
+
+    void dispatch(PipelineHandle handle, std::array<std::uint32_t, 3> groups) override {
+        DREAM_VERIFY(!m_in_pass, "Dispatching inside a render pass");
+        const PipelineResource* const resource =
+            m_pipelines.get(handle_cast<PipelineResource>(handle));
+        DREAM_VERIFY(resource != nullptr && resource->compute,
+                     "Dispatching a pipeline that isn't a compute pipeline");
+        // Waits for earlier draws and dispatches that read or wrote what this one writes, runs it,
+        // and makes later ones wait for what it wrote (ADR 0064).
+        const auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags from_access,
+                                 VkPipelineStageFlags to, VkAccessFlags to_access) {
+            const VkMemoryBarrier memory{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = from_access,
+                .dstAccessMask = to_access,
+            };
+            vkCmdPipelineBarrier(m_recording, from, to, 0, 1, &memory, 0, nullptr, 0, nullptr);
+        };
+        constexpr VkPipelineStageFlags k_shaders = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                                                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                                                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        barrier(k_shaders, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        vkCmdBindPipeline(m_recording, VK_PIPELINE_BIND_POINT_COMPUTE, resource->pipeline);
+        m_descriptors_dirty = true;
+        flush_descriptors(VK_PIPELINE_BIND_POINT_COMPUTE);
+        vkCmdDispatch(m_recording, groups[0], groups[1], groups[2]);
+        barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, k_shaders,
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        // The next draw binds the descriptors for drawing again.
+        m_descriptors_dirty = true;
     }
 
     void draw_indexed(std::uint32_t index_count) override {
@@ -2762,6 +2900,11 @@ private:
     bool m_in_pass = false;
     std::array<VkImageView, k_texture_slots> m_bound_textures{};
     TextureSlotsKey m_bound_texture_keys{};
+    // The storage buffers bound for draws and dispatches, which last the whole frame (ADR 0064),
+    // and what stands in for an unbound one.
+    std::array<VkBuffer, k_storage_slots> m_bound_storage{};
+    std::array<std::uint64_t, k_storage_slots> m_bound_storage_keys{};
+    BufferResource m_placeholder_storage;
     bool m_descriptors_dirty = false;
     VkExtent2D m_pass_extent{};
     bool m_pass_into_window = false;

@@ -112,6 +112,38 @@ TEST_CASE("Null device accepts textures and uniforms in a frame") {
     device->destroy_texture(texture);
 }
 
+TEST_CASE("Null device runs compute pipelines on storage buffers") {
+    const auto device = make_device();
+    REQUIRE(device->attach_surface({}, k_size).has_value());
+    CHECK(device->supports_compute());
+
+    // Storage buffers hold whole 16-byte elements (ADR 0064).
+    CHECK_FALSE(device->create_buffer(BufferUsage::Storage, k_bytes).has_value());
+    constexpr std::array<std::byte, 2 * k_storage_element_size> k_two_elements{};
+    const BufferHandle cells = device->create_buffer(BufferUsage::Storage, k_two_elements).value();
+
+    CHECK_FALSE(device->create_compute_pipeline(ShaderHandle{}).has_value());
+    const ShaderHandle fill = device->create_shader(ShaderStage::Compute, k_bytes).value();
+    const PipelineHandle compute = device->create_compute_pipeline(fill).value();
+    const PipelineHandle draw = make_pipeline(*device);
+
+    // A dispatch outside passes, then a draw reading what it wrote.
+    CommandList* const commands = device->begin_frame().value();
+    REQUIRE(commands != nullptr);
+    commands->set_uniforms(k_bytes);
+    commands->bind_storage_buffer(0, cells);
+    commands->dispatch(compute, {2, 1, 1});
+    commands->begin_render_pass(ClearColor{});
+    commands->bind_pipeline(draw);
+    commands->draw_indexed(3);
+    commands->end_render_pass();
+    commands->bind_storage_buffer(0, BufferHandle{});
+    CHECK(device->end_frame().has_value());
+
+    device->destroy_pipeline(compute);
+    device->destroy_buffer(cells);
+}
+
 TEST_CASE("Null device limits the vertex data drawn in one frame") {
     const auto device = make_device();
     REQUIRE(device->attach_surface({}, k_size).has_value());

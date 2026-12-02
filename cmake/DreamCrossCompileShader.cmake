@@ -2,8 +2,8 @@
 # `cmake -P` by _dream_compile_shaders. Slang has no GLSL ES output, so both kinds go through
 # SPIR-V, and SPIRV-Cross turns that into GLSL for desktop OpenGL or OpenGL ES.
 #
-# Expects: SLANGC, SPIRV_CROSS, SOURCE, STAGE (vertex or fragment), OUTPUT, LANGUAGE (glsl or
-# essl), VERSION (such as 430 or 310).
+# Expects: SLANGC, SPIRV_CROSS, SOURCE, STAGE (vertex, fragment or compute), OUTPUT, LANGUAGE (glsl
+# or essl), VERSION (such as 430 or 310).
 
 foreach(variable IN ITEMS SLANGC SPIRV_CROSS SOURCE STAGE OUTPUT LANGUAGE VERSION)
     if(NOT DEFINED ${variable})
@@ -67,6 +67,13 @@ if(unbound_count EQUAL 1)
     string(REPLACE "layout(std140) uniform" "layout(binding = 2, std140) uniform" block "${block}")
     set(glsl "${before}${block}${after}")
 endif()
+# Storage buffers have Vulkan's bindings 10 to 13 (ADR 0064), but OpenGL ES promises only 4 binding
+# points for them, so they take 0 to 3, where the OpenGL backends bind them.
+foreach(slot RANGE 3)
+    math(EXPR binding "10 + ${slot}")
+    string(REPLACE "layout(binding = ${binding}, std430)" "layout(binding = ${slot}, std430)" glsl
+        "${glsl}")
+endforeach()
 # OpenGL stores a texture's rows from the bottom, and the other APIs from the top, so the device
 # turns the picture upside down when it draws into a texture, through this uniform (ADR 0027): 1
 # for the window and -1 for textures.

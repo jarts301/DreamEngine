@@ -26,6 +26,8 @@ struct TextureInfo {
 struct PipelineInfo {
     std::optional<TextureFormat> color;
     std::optional<TextureFormat> depth;
+    // A compute pipeline, for dispatch, not drawing (ADR 0064).
+    bool compute = false;
 };
 
 core::Error invalid(std::string_view message) {
@@ -56,10 +58,13 @@ public:
         return ".spv";
     }
 
-    core::Result<BufferHandle> create_buffer(BufferUsage /*usage*/,
+    core::Result<BufferHandle> create_buffer(BufferUsage usage,
                                              std::span<const std::byte> contents) override {
         if (contents.empty()) {
             return invalid("A buffer can't be empty");
+        }
+        if (usage == BufferUsage::Storage && contents.size() % k_storage_element_size != 0) {
+            return invalid("A storage buffer holds 16-byte elements");
         }
         return handle_cast<BufferTag>(m_buffers.create());
     }
@@ -88,6 +93,20 @@ public:
             return invalid("A shader can't be empty");
         }
         return handle_cast<ShaderTag>(m_shaders.create());
+    }
+
+    // Compute runs nothing here, but checks its use as the other backends do, so a game's whole
+    // path runs without a GPU (ADR 0064).
+    bool supports_compute() const override {
+        return true;
+    }
+
+    core::Result<PipelineHandle> create_compute_pipeline(ShaderHandle compute_shader) override {
+        if (!m_shaders.contains(handle_cast<Resource>(compute_shader))) {
+            return invalid("A compute pipeline needs a compute shader");
+        }
+        return handle_cast<PipelineTag>(
+            m_pipelines.create(PipelineInfo{std::nullopt, std::nullopt, true}));
     }
 
     core::Result<PipelineHandle> create_pipeline(const PipelineDesc& desc) override {
@@ -179,9 +198,23 @@ private:
     void bind_pipeline(PipelineHandle pipeline) override {
         const PipelineInfo* const info = m_pipelines.get(handle_cast<PipelineInfo>(pipeline));
         DREAM_VERIFY(info != nullptr, "Binding a pipeline that doesn't exist");
+        DREAM_VERIFY(!info->compute, "A compute pipeline is run with dispatch, not bound");
         DREAM_VERIFY(info->color == m_pass.color && info->depth == m_pass.depth,
                      "The pipeline was made for other render targets than this pass has");
         m_pipeline_bound = true;
+    }
+
+    void bind_storage_buffer(std::uint32_t slot, BufferHandle buffer) override {
+        DREAM_VERIFY(slot < k_storage_slots, "There is no such storage slot");
+        DREAM_VERIFY(!buffer.is_valid() || m_buffers.contains(handle_cast<Resource>(buffer)),
+                     "Binding a buffer that doesn't exist");
+    }
+
+    void dispatch(PipelineHandle pipeline, std::array<std::uint32_t, 3> /*groups*/) override {
+        DREAM_VERIFY(!m_in_pass, "Dispatching inside a render pass");
+        const PipelineInfo* const info = m_pipelines.get(handle_cast<PipelineInfo>(pipeline));
+        DREAM_VERIFY(info != nullptr && info->compute,
+                     "Dispatching a pipeline that isn't a compute pipeline");
     }
 
     void bind_vertex_buffer(BufferHandle buffer) override {

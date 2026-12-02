@@ -50,6 +50,14 @@ constexpr UINT k_root_uniforms = 0;
 constexpr UINT k_root_push_constants = 1;
 constexpr UINT k_root_texture = 2; // Slot n's table is k_root_texture + n.
 constexpr UINT k_root_draw_uniforms = k_root_texture + k_texture_slots;
+// Storage slot n is read at register t(8 + n) through root parameter k_root_storage_read + n, and
+// a compute shader writes it at register un through k_root_storage_write + n (ADR 0064).
+constexpr UINT k_storage_read_register = 8;
+constexpr UINT k_storage_write_register = 0;
+constexpr UINT k_root_storage_read = k_root_draw_uniforms + 1;
+constexpr UINT k_root_storage_write = k_root_storage_read + k_storage_slots;
+constexpr UINT k_root_parameters = k_root_storage_write + k_storage_slots;
+static_assert(k_texture_register + k_texture_slots <= k_storage_read_register);
 
 // Textures not being drawn into wait in this state, ready for any shader to read.
 constexpr D3D12_RESOURCE_STATES k_shader_read =
@@ -265,6 +273,8 @@ std::vector<MipLevel> make_mipmaps(UINT width, UINT height, std::span<const std:
 struct BufferResource {
     ComPtr<ID3D12Resource> buffer;
     UINT size = 0;
+    // A storage buffer's state: readable by any shader, or written by a compute shader (ADR 0064).
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
 };
 
 struct ShaderResource {
@@ -277,6 +287,8 @@ struct ShaderResource {
 // are destroyed, as it does on Vulkan.
 struct PipelineResource {
     ComPtr<ID3D12PipelineState> state;
+    // A compute pipeline, for dispatch, not drawing (ADR 0064).
+    bool compute = false;
     D3D12_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
     UINT vertex_stride = 0;
     UINT instance_stride = 0;
@@ -524,10 +536,17 @@ public:
             return invalid("A buffer can't be larger than 4 GB");
         }
 
+        const bool storage = usage == BufferUsage::Storage;
+        if (storage && contents.size() % k_storage_element_size != 0) {
+            return invalid("A storage buffer holds 16-byte elements");
+        }
         BufferResource resource;
         resource.size = static_cast<UINT>(contents.size());
         const D3D12_HEAP_PROPERTIES heap{.Type = D3D12_HEAP_TYPE_DEFAULT};
-        const D3D12_RESOURCE_DESC desc = buffer_desc(contents.size());
+        D3D12_RESOURCE_DESC desc = buffer_desc(contents.size());
+        if (storage) {
+            desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        }
         HRESULT result = m_device->CreateCommittedResource(
             &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
             IID_PPV_ARGS(&resource.buffer));
@@ -541,9 +560,11 @@ public:
         }
         std::memcpy(staging.value().mapped, contents.data(), contents.size());
 
-        const D3D12_RESOURCE_STATES final_state = usage == BufferUsage::Vertex
-                                                      ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                                                      : D3D12_RESOURCE_STATE_INDEX_BUFFER;
+        const D3D12_RESOURCE_STATES final_state =
+            usage == BufferUsage::Vertex  ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+            : usage == BufferUsage::Index ? D3D12_RESOURCE_STATE_INDEX_BUFFER
+                                          : k_shader_read;
+        resource.state = final_state;
         auto copied = run_upload([&](ID3D12GraphicsCommandList& list) {
             const D3D12_RESOURCE_BARRIER to_copy = transition(
                 resource.buffer.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -588,11 +609,13 @@ public:
             return directx_error("Reading a shader's layout", result);
         }
         const UINT kind = D3D11_SHVER_GET_TYPE(shader.Version);
-        const UINT expected = stage == ShaderStage::Vertex ? D3D11_SHVER_VERTEX_SHADER
-                                                           : D3D11_SHVER_PIXEL_SHADER;
+        const UINT expected = stage == ShaderStage::Vertex    ? D3D11_SHVER_VERTEX_SHADER
+                              : stage == ShaderStage::Compute ? D3D11_SHVER_COMPUTE_SHADER
+                                                              : D3D11_SHVER_PIXEL_SHADER;
         if (kind != expected) {
-            return invalid(stage == ShaderStage::Vertex ? "The code is not a vertex shader"
-                                                        : "The code is not a pixel shader");
+            return invalid(stage == ShaderStage::Vertex    ? "The code is not a vertex shader"
+                           : stage == ShaderStage::Compute ? "The code is not a compute shader"
+                                                           : "The code is not a pixel shader");
         }
         if (auto checked = check_bindings(*reflection.value().Get()); !checked.has_value()) {
             return checked.error();
@@ -600,6 +623,29 @@ public:
 
         ShaderResource resource{.stage = stage, .code = {code.begin(), code.end()}};
         return handle_cast<ShaderTag>(m_shaders.create(std::move(resource)));
+    }
+
+    bool supports_compute() const override {
+        return true;
+    }
+
+    core::Result<PipelineHandle> create_compute_pipeline(ShaderHandle compute_shader) override {
+        const ShaderResource* const shader =
+            m_shaders.get(handle_cast<ShaderResource>(compute_shader));
+        if (shader == nullptr || shader->stage != ShaderStage::Compute) {
+            return invalid("A compute pipeline needs a compute shader");
+        }
+        // The same root signature as every other pipeline (ADR 0064).
+        D3D12_COMPUTE_PIPELINE_STATE_DESC state{};
+        state.pRootSignature = m_root_signature.Get();
+        state.CS = {shader->code.data(), shader->code.size()};
+        PipelineResource resource{.compute = true};
+        if (const HRESULT result =
+                m_device->CreateComputePipelineState(&state, IID_PPV_ARGS(&resource.state));
+            FAILED(result)) {
+            return directx_error("Creating a compute pipeline", result);
+        }
+        return handle_cast<PipelineTag>(m_pipelines.create(std::move(resource)));
     }
 
     core::Result<PipelineHandle> create_pipeline(const PipelineDesc& desc) override {
@@ -787,6 +833,8 @@ public:
         ID3D12DescriptorHeap* const heaps[] = {m_texture_heap.Get()};
         m_list->SetDescriptorHeaps(1, heaps);
         m_list->SetGraphicsRootSignature(m_root_signature.Get());
+        m_list->SetComputeRootSignature(m_root_signature.Get());
+        m_storage = {};
         if (m_timing_available) {
             m_list->EndQuery(m_timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, timestamp_index(0));
         }
@@ -1053,7 +1101,17 @@ private:
                 .OffsetInDescriptorsFromTableStart = 0};
         }
 
-        std::array<D3D12_ROOT_PARAMETER, k_root_draw_uniforms + 1> parameters{};
+        std::array<D3D12_ROOT_PARAMETER, k_root_parameters> parameters{};
+        for (UINT slot = 0; slot < k_storage_slots; ++slot) {
+            D3D12_ROOT_PARAMETER& read = parameters[k_root_storage_read + slot];
+            read.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+            read.Descriptor = {k_storage_read_register + slot, 0};
+            read.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            D3D12_ROOT_PARAMETER& write = parameters[k_root_storage_write + slot];
+            write.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+            write.Descriptor = {k_storage_write_register + slot, 0};
+            write.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        }
         parameters[k_root_draw_uniforms].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         parameters[k_root_draw_uniforms].Descriptor = {k_draw_uniform_register, 0};
         parameters[k_root_draw_uniforms].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -1321,6 +1379,26 @@ private:
                     return invalid(std::format("Texture '{}' is at register t{}; textures go at "
                                                "t0 to t{}, see ADR 0027",
                                                name, binding.BindPoint, k_texture_slots - 1));
+                }
+                break;
+            case D3D_SIT_STRUCTURED:
+                if (binding.BindPoint < k_storage_read_register ||
+                    binding.BindPoint >= k_storage_read_register + k_storage_slots ||
+                    binding.BindCount != 1) {
+                    return invalid(std::format("Storage buffer '{}' is read at register t{}; "
+                                               "storage buffers are read at t{} to t{}, see "
+                                               "ADR 0064",
+                                               name, binding.BindPoint, k_storage_read_register,
+                                               k_storage_read_register + k_storage_slots - 1));
+                }
+                break;
+            case D3D_SIT_UAV_RWSTRUCTURED:
+                if (binding.BindPoint >= k_storage_write_register + k_storage_slots ||
+                    binding.BindCount != 1) {
+                    return invalid(std::format("Storage buffer '{}' is written at register u{}; "
+                                               "storage buffers are written at u0 to u{}, see "
+                                               "ADR 0064",
+                                               name, binding.BindPoint, k_storage_slots - 1));
                 }
                 break;
             case D3D_SIT_SAMPLER: {
@@ -1808,7 +1886,8 @@ private:
     // Writes the uniform block to this frame's upload memory and points the root signature at it.
     // Copies `data` into this frame's constant memory, keeping `reserved` bytes from where it
     // starts, and binds it at a root parameter.
-    void upload_constants(std::span<const std::byte> data, UINT64 reserved, UINT root_parameter) {
+    void upload_constants(std::span<const std::byte> data, UINT64 reserved, UINT root_parameter,
+                          bool compute = false) {
         FrameSlot& frame = m_frames[m_frame_index];
         if (frame.constant_chunk < frame.constant_chunks.size() &&
             frame.constant_offset + reserved > k_constant_chunk_bytes) {
@@ -1828,13 +1907,76 @@ private:
         }
         const UploadBuffer& chunk = frame.constant_chunks[frame.constant_chunk];
         std::memcpy(chunk.mapped + frame.constant_offset, data.data(), data.size());
-        m_list->SetGraphicsRootConstantBufferView(root_parameter,
-                                                  chunk.address + frame.constant_offset);
+        if (compute) {
+            m_list->SetComputeRootConstantBufferView(root_parameter,
+                                                     chunk.address + frame.constant_offset);
+        } else {
+            m_list->SetGraphicsRootConstantBufferView(root_parameter,
+                                                      chunk.address + frame.constant_offset);
+        }
         frame.constant_offset += reserved;
     }
 
     void upload_uniforms() {
         upload_constants(m_uniforms, k_constant_block_bytes, k_root_uniforms);
+    }
+
+    void bind_storage_buffer(std::uint32_t slot, BufferHandle handle) override {
+        DREAM_VERIFY(slot < k_storage_slots, "There is no such storage slot");
+        if (handle.is_valid()) {
+            const BufferResource* const resource =
+                m_buffers.get(handle_cast<BufferResource>(handle));
+            DREAM_VERIFY(resource != nullptr &&
+                             (resource->state == k_shader_read ||
+                              resource->state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                         "Binding a storage buffer that doesn't exist");
+            m_list->SetGraphicsRootShaderResourceView(k_root_storage_read + slot,
+                                                      resource->buffer->GetGPUVirtualAddress());
+        }
+        m_storage[slot] = handle;
+    }
+
+    // Moves every bound storage buffer into `state`, for drawing or a dispatch (ADR 0064).
+    void move_storage(D3D12_RESOURCE_STATES state) {
+        std::array<D3D12_RESOURCE_BARRIER, k_storage_slots> barriers{};
+        UINT count = 0;
+        for (const BufferHandle handle : m_storage) {
+            BufferResource* const buffer =
+                handle.is_valid() ? m_buffers.get(handle_cast<BufferResource>(handle)) : nullptr;
+            if (buffer == nullptr || buffer->state == state) {
+                continue;
+            }
+            barriers[count++] = transition(buffer->buffer.Get(), buffer->state, state);
+            buffer->state = state;
+        }
+        if (count > 0) {
+            m_list->ResourceBarrier(count, barriers.data());
+        }
+    }
+
+    void dispatch(PipelineHandle handle, std::array<std::uint32_t, 3> groups) override {
+        DREAM_VERIFY(!m_in_pass, "Dispatching inside a render pass");
+        const PipelineResource* const resource =
+            m_pipelines.get(handle_cast<PipelineResource>(handle));
+        DREAM_VERIFY(resource != nullptr && resource->compute,
+                     "Dispatching a pipeline that isn't a compute pipeline");
+        // The buffers become writable, which also waits for the draws that read them, and readable
+        // again after, which makes later draws and dispatches wait for what this one wrote.
+        move_storage(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        m_list->SetPipelineState(resource->state.Get());
+        upload_constants(m_uniforms, k_constant_block_bytes, k_root_uniforms, true);
+        for (UINT slot = 0; slot < k_storage_slots; ++slot) {
+            const BufferResource* const buffer =
+                m_storage[slot].is_valid()
+                    ? m_buffers.get(handle_cast<BufferResource>(m_storage[slot]))
+                    : nullptr;
+            if (buffer != nullptr) {
+                m_list->SetComputeRootUnorderedAccessView(k_root_storage_write + slot,
+                                                          buffer->buffer->GetGPUVirtualAddress());
+            }
+        }
+        m_list->Dispatch(groups[0], groups[1], groups[2]);
+        move_storage(k_shader_read);
     }
 
     // Only what was last set is copied, but the block's whole size is kept, as shaders may read
@@ -1991,6 +2133,7 @@ private:
         const PipelineResource* const resource =
             m_pipelines.get(handle_cast<PipelineResource>(handle));
         DREAM_VERIFY(resource != nullptr, "Binding a pipeline that doesn't exist");
+        DREAM_VERIFY(!resource->compute, "A compute pipeline is run with dispatch, not bound");
         DREAM_VERIFY(resource->color_target == m_pass_color &&
                          resource->depth_target == m_pass_depth,
                      "The pipeline was made for other render targets than this pass has");
@@ -2314,6 +2457,8 @@ private:
     UINT m_bound_instance_stride = 0;
     std::optional<D3D12_VERTEX_BUFFER_VIEW> m_instance_view;
     std::array<std::byte, k_constant_block_bytes> m_uniforms{};
+    // The storage buffers bound for the frame (ADR 0064).
+    std::array<BufferHandle, k_storage_slots> m_storage{};
     std::array<std::byte, k_max_draw_uniform_size> m_draw_uniforms{};
     std::size_t m_draw_uniform_size = 0;
     std::array<std::byte, k_max_push_constant_size> m_push_constants{};

@@ -216,6 +216,13 @@ private:
         m_state.calls.push_back(std::format("draw {}+{} x{}", first, count, instances));
     }
 
+    void bind_storage_buffer(std::uint32_t slot, rhi::BufferHandle buffer) override {
+        m_state.calls.push_back(std::format("storage {} at {}", buffer.index, slot));
+    }
+    void dispatch(rhi::PipelineHandle pipeline, std::array<std::uint32_t, 3> groups) override {
+        m_state.calls.push_back(std::format("dispatch {} {}x{}x{}", pipeline.index, groups[0],
+                                            groups[1], groups[2]));
+    }
     void set_scissor(std::optional<rhi::ScissorRect> rect) override {
         m_state.calls.push_back(rect.has_value() ? std::format("scissor {} {} {} {}", rect->x,
                                                                rect->y, rect->width, rect->height)
