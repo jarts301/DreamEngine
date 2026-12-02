@@ -938,8 +938,8 @@ struct SidedPipelines {
     OwnedPipeline double_sided;
 };
 
-struct Pipelines {
-    std::vector<OwnedShader> shaders;
+// The pipelines that draw lit parts.
+struct LitPipelines {
     SidedPipelines forward;
     // Cut-out materials, with forward_masked.slang's discard.
     SidedPipelines masked;
@@ -949,6 +949,15 @@ struct Pipelines {
     SidedPipelines forward_skinned;
     SidedPipelines masked_skinned;
     SidedPipelines blended_skinned;
+};
+
+struct Pipelines {
+    std::vector<OwnedShader> shaders;
+    // Lit parts without spot and point lights' shadows, and, only where lights may cast shadows,
+    // with them: the shaders that read them are slower on a Mali GPU for every pixel, so frames
+    // with no light's shadow in view draw without (ADR 0063).
+    LitPipelines lit;
+    std::optional<LitPipelines> lit_light_shadows;
     OwnedPipeline lines;
     // Particles: premultiplied alpha, testing depth without writing it (ADR 0038).
     OwnedPipeline particles;
@@ -1301,6 +1310,9 @@ private:
     std::vector<ShadowLight> m_shadow_lights;
     // Whether the shadow map holds nothing yet, so the next shadow pass clears it and draws all.
     bool m_shadow_map_fresh = true;
+    // Whether the frame draws lit parts with the shaders that read lights' shadows: only when one
+    // is in view (ADR 0063).
+    bool m_light_shadows_in_frame = false;
     // One texel pointing straight out of the surface, for parts without a normal map.
     OwnedTexture m_flat_normal;
     // The square every particle is drawn as, and what draw_particles reuses between frames.
@@ -1499,11 +1511,6 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
     if (!vertex.has_value()) {
         return vertex.error();
     }
-    const core::Result<rhi::ShaderHandle> fragment =
-        shader("forward.frag", rhi::ShaderStage::Fragment);
-    if (!fragment.has_value()) {
-        return fragment.error();
-    }
     constexpr std::array k_attributes{
         rhi::VertexAttribute{0, rhi::VertexFormat::Float3, offsetof(MeshVertex, position)},
         rhi::VertexAttribute{1, rhi::VertexFormat::Float3, offsetof(MeshVertex, normal)},
@@ -1523,11 +1530,6 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
     };
     static constexpr std::array k_instance_attributes = instance_attributes(4, k_instance_vec4s);
     static constexpr std::array k_shadow_instance_attributes = instance_attributes(1, 4);
-    const core::Result<rhi::ShaderHandle> masked_fragment =
-        shader("forward_masked.frag", rhi::ShaderStage::Fragment);
-    if (!masked_fragment.has_value()) {
-        return masked_fragment.error();
-    }
     // Skinned parts' vertices also have their joints and weights, after the instance's inputs.
     static constexpr std::array k_skinned_attributes{
         k_attributes[0], k_attributes[1], k_attributes[2], k_attributes[3],
@@ -1538,16 +1540,6 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         shader("forward_skinned.vert", rhi::ShaderStage::Vertex);
     if (!skinned_vertex.has_value()) {
         return skinned_vertex.error();
-    }
-    const core::Result<rhi::ShaderHandle> skinned_fragment =
-        shader("forward_skinned.frag", rhi::ShaderStage::Fragment);
-    if (!skinned_fragment.has_value()) {
-        return skinned_fragment.error();
-    }
-    const core::Result<rhi::ShaderHandle> masked_skinned_fragment =
-        shader("forward_masked_skinned.frag", rhi::ShaderStage::Fragment);
-    if (!masked_skinned_fragment.has_value()) {
-        return masked_skinned_fragment.error();
     }
     // One-sided and double-sided versions of a lit pipeline (ADR 0034), for static or skinned
     // parts.
@@ -1580,25 +1572,49 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         out.double_sided = std::move(double_sided).value();
         return {};
     };
-    struct LitKind {
-        rhi::ShaderHandle fragment;
-        rhi::BlendMode blend;
-        bool skinned;
-        SidedPipelines* out;
+    // Every lit pipeline, from the forward fragment shaders whose files end in `suffix`.
+    const auto lit = [&](std::string_view suffix, LitPipelines& out) -> core::Result<void> {
+        std::array<rhi::ShaderHandle, 4> fragments{};
+        const std::array<std::string_view, 4> names{"forward", "forward_masked", "forward_skinned",
+                                                    "forward_masked_skinned"};
+        for (std::size_t index = 0; index < names.size(); ++index) {
+            const core::Result<rhi::ShaderHandle> fragment = shader(
+                std::format("{}{}.frag", names[index], suffix), rhi::ShaderStage::Fragment);
+            if (!fragment.has_value()) {
+                return fragment.error();
+            }
+            fragments[index] = fragment.value();
+        }
+        struct LitKind {
+            rhi::ShaderHandle fragment;
+            rhi::BlendMode blend;
+            bool skinned;
+            SidedPipelines* out;
+        };
+        for (const LitKind& kind : {
+                 LitKind{fragments[0], rhi::BlendMode::Opaque, false, &out.forward},
+                 LitKind{fragments[1], rhi::BlendMode::Opaque, false, &out.masked},
+                 LitKind{fragments[0], rhi::BlendMode::PremultipliedAlpha, false, &out.blended},
+                 LitKind{fragments[2], rhi::BlendMode::Opaque, true, &out.forward_skinned},
+                 LitKind{fragments[3], rhi::BlendMode::Opaque, true, &out.masked_skinned},
+                 LitKind{fragments[2], rhi::BlendMode::PremultipliedAlpha, true,
+                         &out.blended_skinned},
+             }) {
+            if (auto made_kind = sided(kind.fragment, kind.blend, kind.skinned, *kind.out);
+                !made_kind.has_value()) {
+                return made_kind.error();
+            }
+        }
+        return {};
     };
-    for (const LitKind& kind : {
-             LitKind{fragment.value(), rhi::BlendMode::Opaque, false, &made.forward},
-             LitKind{masked_fragment.value(), rhi::BlendMode::Opaque, false, &made.masked},
-             LitKind{fragment.value(), rhi::BlendMode::PremultipliedAlpha, false, &made.blended},
-             LitKind{skinned_fragment.value(), rhi::BlendMode::Opaque, true, &made.forward_skinned},
-             LitKind{masked_skinned_fragment.value(), rhi::BlendMode::Opaque, true,
-                     &made.masked_skinned},
-             LitKind{skinned_fragment.value(), rhi::BlendMode::PremultipliedAlpha, true,
-                     &made.blended_skinned},
-         }) {
-        if (auto made_kind = sided(kind.fragment, kind.blend, kind.skinned, *kind.out);
-            !made_kind.has_value()) {
-            return made_kind.error();
+    if (core::Result<void> made_lit = lit("", made.lit); !made_lit.has_value()) {
+        return made_lit.error();
+    }
+    if (m_settings.spot_shadows > 0 || m_settings.point_shadows > 0) {
+        made.lit_light_shadows.emplace();
+        if (core::Result<void> made_lit = lit("_light_shadows", *made.lit_light_shadows);
+            !made_lit.has_value()) {
+            return made_lit.error();
         }
     }
 
@@ -2525,6 +2541,9 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
     const auto pipeline_for = [&](const MeshDraw& mesh) {
         const bool skinned = !mesh.joint_matrices.empty();
         const Pipelines& made = *m_pipelines;
+        const LitPipelines& lit = m_light_shadows_in_frame && made.lit_light_shadows.has_value()
+                                      ? *made.lit_light_shadows
+                                      : made.lit;
         const SidedPipelines* sided = nullptr;
         switch (pass) {
         case Pass::Shadow:
@@ -2532,13 +2551,13 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         case Pass::ShadowMasked:
             return (skinned ? made.shadow_masked_skinned : made.shadow_masked).get();
         case Pass::Opaque:
-            sided = skinned ? &made.forward_skinned : &made.forward;
+            sided = skinned ? &lit.forward_skinned : &lit.forward;
             break;
         case Pass::Masked:
-            sided = skinned ? &made.masked_skinned : &made.masked;
+            sided = skinned ? &lit.masked_skinned : &lit.masked;
             break;
         case Pass::Blend:
-            sided = skinned ? &made.blended_skinned : &made.blended;
+            sided = skinned ? &lit.blended_skinned : &lit.blended;
             break;
         }
         return (mesh.material.double_sided ? sided->double_sided : sided->one_sided).get();
@@ -3044,6 +3063,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
 
     const bool light_shadows = !m_shadow_views.empty() && m_shadow_map.exists() &&
                                m_pipelines->shadow.exists() && uniforms.has_value();
+    m_light_shadows_in_frame = light_shadows;
     // Without keeping shadows, or the first time, the whole map is cleared and drawn. Otherwise it
     // keeps what it holds, and only the squares drawn again are cleared first (ADR 0061). On
     // phones, a frame that draws the sun's cascades anyway clears and draws the whole map too.
@@ -3117,7 +3137,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         if (!uniforms.has_value()) {
             return;
         }
-        commands.bind_pipeline(m_pipelines->forward.one_sided.get());
+        commands.bind_pipeline(m_pipelines->lit.forward.one_sided.get());
         commands.set_uniforms(uniform_bytes());
         if (uniforms->environment.x > 0.0f) {
             commands.bind_texture(k_environment_slot, frame.environment->radiance);

@@ -5,9 +5,10 @@
 // light, each a factor times a texture. Output is linear, into the HDR target or the window.
 //
 // The same code is forward_masked.slang's, with DREAM_ALPHA_MASK defined, for materials whose
-// alpha cuts holes in them (ADR 0034), and the _skinned files', with DREAM_SKINNED defined, for
-// parts that a skeleton moves (ADR 0036). Only that one has a discard, which can stop phone GPUs
-// from testing depth before shading, so opaque parts are drawn without it.
+// alpha cuts holes in them (ADR 0034); only the masked files have a discard, which can stop phone
+// GPUs from testing depth before shading, so opaque parts are drawn without it. The _skinned
+// files define DREAM_SKINNED, for parts that a skeleton moves (ADR 0036), and the _light_shadows
+// files DREAM_LIGHT_SHADOWS, to read spot and point lights' shadows (ADR 0063).
 //
 // Every shader uses the same bindings, for both graphics APIs (ADR 0013): the uniform block is
 // binding 0 / register b0, the base color texture is binding 1 / registers t0 and s0. The shadow
@@ -391,10 +392,14 @@ void add_lights(float3 world_position, float3 normal, float3 geometric, float3 t
             falloff *= smoothstep(direction_outer.w, inner_shadow.x,
                                   dot(-to_light, direction_outer.xyz));
         }
+#if defined(DREAM_LIGHT_SHADOWS)
+        // Only in the _light_shadows files' shaders: on a Mali GPU, this code makes the shader
+        // slower for every pixel, even where no light casts a shadow (ADR 0063).
         if (inner_shadow.y > 0.5 && falloff > 0.0) {
             falloff *= light_shadow(int(inner_shadow.y - 0.5), !spot, position_range.xyz,
                                     world_position, geometric, sqrt(distance2), inner_shadow.z);
         }
+#endif
 
         const float3 halfway = normalize(to_light + to_camera);
         const float n_dot_h = saturate(dot(normal, halfway));

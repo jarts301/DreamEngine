@@ -67,6 +67,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0060](0060-point-light-shadows.md) | Point light shadows: `casts_shadows` on point lights, six views each along the axes, in squares below the spots'; every light's shadow view carries its matrix and square in the lights' texture; `[renderer.shadows] point_lights` |
 | [0061](0061-keeping-light-shadows.md) | Keeping lights' shadows: each view redrawn only when a signature of its casters changes, squares cleared with `DepthCompare::Always`; phones redraw beside the sun's cascades; `[renderer.shadows] keep_unchanged` |
 | [0062](0062-fewer-light-shadow-samples.md) | Fewer samples of lights' shadows: `[renderer.shadows] light_samples`, 9, 4 or 1 filtered comparisons a pixel, 4 on phones; measured, it saves little on a Mali |
+| [0063](0063-light-shadow-shader-variants.md) | Lit shaders without lights' shadows: `forward_*_light_shadows.slang` only for frames with one in view; the Mali cost found to be the shader's size, and viewports and computed point views measured and dropped |
 
 ## Template
 

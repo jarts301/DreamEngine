@@ -1088,6 +1088,54 @@ TEST_CASE_FIXTURE(Fixture, "Without the sun's shadows, a frame with nothing to d
     CHECK(std::ranges::any_of(calls, [](const std::string& c) { return c.ends_with(" at 2"); }));
 }
 
+namespace {
+
+// The pipeline bound before the last draw of a frame's calls: the lit pass's, after the shadows'.
+std::string last_pipeline(const Calls& calls) {
+    const auto draw = std::find_if(calls.rbegin(), calls.rend(), [](const std::string& c) {
+        return c.starts_with("draw 0+3");
+    });
+    REQUIRE(draw != calls.rend());
+    const auto bound = std::find_if(draw, calls.rend(), [](const std::string& c) {
+        return c.starts_with("pipeline");
+    });
+    REQUIRE(bound != calls.rend());
+    return *bound;
+}
+
+} // namespace
+
+TEST_CASE_FIXTURE(Fixture, "Lit parts read lights' shadows only in frames with one in view") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024");
+    const std::array meshes{mesh(0)};
+    const std::array shadowed{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f})};
+    const std::array plain{point_at(Vec3{0.0f, 2.0f, 0.0f})};
+    const auto frame = [&](std::span<const Light> lights) {
+        return Frame{.size = k_size,
+                     .view = view_from({0, 3, 8}),
+                     .sun = Sunlight{},
+                     .lights = lights,
+                     .meshes = meshes};
+    };
+
+    // Without a light's shadow in view, the lighter shaders; with one, those that read it; and
+    // the lighter ones again after (ADR 0063).
+    const std::string without = last_pipeline(draw(frame(plain)));
+    const std::string with = last_pipeline(draw(frame(shadowed)));
+    CHECK(without != with);
+    CHECK(last_pipeline(draw(frame(plain))) == without);
+
+    // Where no light may cast a shadow, the shaders that read them aren't made: 12 pipelines
+    // fewer, each lit kind one- and double-sided.
+    const std::size_t made = state.pipelines.size();
+    Fixture none;
+    none.state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    none.start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024\n"
+               "spot_lights = 0\npoint_lights = 0");
+    CHECK(none.state.pipelines.size() + 12 == made);
+}
+
 TEST_CASE_FIXTURE(Fixture, "Shadows of lights can be drawn every frame instead") {
     state.render_target_formats = {rhi::TextureFormat::Depth32Float};
     start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024\n"

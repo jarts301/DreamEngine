@@ -133,6 +133,11 @@ light_samples = 4         # Filtered samples a pixel takes of a light's shadow: 
   no sun's shadows, a room where nothing moves draws no shadows at all.
 - They need shadows on (`[renderer.shadows] mode`), so a phone with less than 4 GB, which has no
   shadows by default, has none from spot or point lights either.
+- **On Mali phones, the first shadowed light is the dearest:** while any spot or point light's
+  shadow is in view, lit surfaces are drawn with shaders that can read them, which on a Mali GPU
+  are slower for every pixel, about 7 ms a frame in the lights sample on a Mali-G76 (ADR 0063).
+  Frames with none in view use lighter shaders. Where a phone game doesn't need lights' shadows,
+  `spot_lights = 0` and `point_lights = 0` keep it on those.
 
 ## How bright
 
