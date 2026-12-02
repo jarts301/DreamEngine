@@ -268,7 +268,7 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 | # | Area | What is missing | Builds on |
 |---|---|---|---|
 | 1 | Effects | A `gpu` module, moving particles with compute shaders; soft particles cheap enough for Mali phones | ADR 0038, 0058, 0064 |
-| 2 | Lights | Making the shaders that read lights' shadows lighter on Mali GPUs, where their size costs every pixel (ADR 0063); sorting lights into clusters on the GPU, with compute shaders (ADR 0064) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0064 |
+| 2 | Lights | Making the shaders that read lights' shadows lighter on Mali GPUs, where their size costs every pixel (ADR 0063). Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065 |
 | 3 | Characters | Root motion, animation events, joints sent once per frame for crowds, clips built at build time; then inverse kinematics, blend trees and morph targets | ADR 0036 |
 | 4 | Input | Focus navigation in `ui` menus for gamepads, an on-screen aiming cursor for pointer-aimed games such as Toppler, rebinding in a settings menu, a check with a real gamepad on a phone | ADR 0035 |
 | 5 | Materials and environment | Reflection probes for interiors, environments prepared at build time, order-independent transparency, antialiased cut-outs, reading `.gltf` files so Blender's images are cooked, half-precision lighting math for phones (PBR costs 1.4 ms of GPU time per frame on the A52s at full screen) | ADR 0033, 0034, 0040 |
