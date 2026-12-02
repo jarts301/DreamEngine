@@ -157,20 +157,34 @@ VertexOutput vertex_main(VertexInput input) {
 }
 
 // How much light reaches a point by one square of the shadow map, whose top left is `corner`
-// texels in and which is `size` texels across: nine filtered comparisons around `uv`, staying
-// inside the square. 1 lit, 0 in shadow, and between at the edges.
-float filtered_shadow(float2 uv, float reference, float2 corner, float size) {
+// texels in and which is `size` texels across, from `samples` filtered comparisons around `uv`,
+// staying inside the square: 9, a texel apart; 4, half a texel apart, each a 2x2 comparison of its
+// own, so they cover as much; or 1 (ADR 0062). 1 lit, 0 in shadow, and between at the edges.
+float filtered_shadow(float2 uv, float reference, float2 corner, float size, int samples) {
     const float2 texel = frame.shadow_settings.yw;
     const float2 low = corner * texel + texel * 1.5;
     const float2 high = (corner + size) * texel - texel * 1.5;
-    float lit = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            const float2 at = clamp(uv + float2(x, y) * texel, low, high);
-            lit += shadow_map.SampleCmpLevelZero(at, reference);
+    if (samples >= 9) {
+        float lit = 0.0;
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                const float2 at = clamp(uv + float2(x, y) * texel, low, high);
+                lit += shadow_map.SampleCmpLevelZero(at, reference);
+            }
         }
+        return lit / 9.0;
     }
-    return lit / 9.0;
+    if (samples >= 4) {
+        float lit = 0.0;
+        for (int y = 0; y < 2; ++y) {
+            for (int x = 0; x < 2; ++x) {
+                const float2 at = clamp(uv + (float2(x, y) - 0.5) * texel, low, high);
+                lit += shadow_map.SampleCmpLevelZero(at, reference);
+            }
+        }
+        return lit * 0.25;
+    }
+    return shadow_map.SampleCmpLevelZero(clamp(uv, low, high), reference);
 }
 
 // How much of the sun reaches a point by one cascade's part of the shadow map. The cascades lie
@@ -190,7 +204,7 @@ float cascade_light(int cascade, float3 world_position, float3 normal) {
     }
     const float size = frame.shadow_settings.z;
     const float2 corner = float2(float(cascade % 2), float(cascade / 2)) * size;
-    return filtered_shadow(uv, position.z - 0.0005, corner, size);
+    return filtered_shadow(uv, position.z - 0.0005, corner, size, 9);
 }
 
 // How much of the sun reaches a point: 1 lit, 0 in shadow, and between at the edges, in the nearest
@@ -299,8 +313,10 @@ float light_shadow(int first_view, bool point_light, float3 light_position, floa
             view += away.z >= 0.0 ? 4 : 5;
         }
     }
-    // Each view's five texels: its matrix's columns, then its square's corner and size.
-    const int texel = int(light_texel(3).x + 0.5) + view * 5;
+    // Where the views start, and how many samples lights' shadows take. Each view's five texels:
+    // its matrix's columns, then its square's corner and size.
+    const float4 header = light_texel(3);
+    const int texel = int(header.x + 0.5) + view * 5;
     const float4 clip = light_texel(texel) * moved.x + light_texel(texel + 1) * moved.y +
                         light_texel(texel + 2) * moved.z + light_texel(texel + 3);
     if (clip.w <= 0.0) {
@@ -309,7 +325,7 @@ float light_shadow(int first_view, bool point_light, float3 light_position, floa
     const float3 position = clip.xyz / clip.w;
     const float2 uv = float2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
     const float4 square = light_texel(texel + 4);
-    return filtered_shadow(uv, position.z - 0.00002, square.xy, square.z);
+    return filtered_shadow(uv, position.z - 0.00002, square.xy, square.z, int(header.y + 0.5));
 }
 
 // Adds the point and spot lights of the pixel's cluster: the box of the screen it is in, at its

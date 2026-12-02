@@ -349,7 +349,8 @@ using OwnedBuffer = Owned<rhi::BufferHandle, &rhi::Device::destroy_buffer>;
 //   1: the camera's near plane, the slices' logarithmic scale, where the clusters and the lists
 //      start
 //   2: the camera's forward direction
-//   3: where the shadow views start (ADR 0059, 0060)
+//   3: where the shadow views start (ADR 0059, 0060), and how many samples a pixel takes of
+//      a light's shadow (ADR 0062)
 //
 // From texel 4, each light takes four: position and range; color times intensity, and 1 for a
 // spot; the spot's direction and the cosine of its outer angle; the cosine of its inner one, its
@@ -412,6 +413,9 @@ struct Settings {
     // whose GPUs then load the whole map instead of clearing it, which cost a Mali-G76 more than
     // drawing the lights' squares again saved.
     bool keep_beside_cascades = true;
+    // How many filtered samples a pixel takes of a spot or point light's shadow: 9, 4 or 1. Fewer
+    // on phones, where reading the maps is most of what lights' shadows cost (ADR 0062).
+    std::uint32_t light_shadow_samples = 9;
     bool culling = true;
     // How many pixels a simpler version of a part may stray on screen; 0 always draws the full one.
     float lod_error = 1.0f;
@@ -614,6 +618,13 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
         settings.point_shadow_resolution = 0;
     }
     settings.keep_beside_cascades = !k_phone;
+    const std::optional<std::int64_t> samples = config.get_int("renderer.shadows.light_samples");
+    if (config.contains("renderer.shadows.light_samples") &&
+        (!samples.has_value() || (*samples != 1 && *samples != 4 && *samples != 9))) {
+        return setting_error("Setting 'renderer.shadows.light_samples' must be 1, 4 or 9");
+    }
+    settings.light_shadow_samples =
+        static_cast<std::uint32_t>(samples.value_or(k_phone ? 4 : 9));
     if (const std::optional<bool> keep = config.get_bool("renderer.shadows.keep_unchanged")) {
         settings.shadow_cache = *keep;
     } else if (config.contains("renderer.shadows.keep_unchanged")) {
@@ -1145,6 +1156,10 @@ private:
                 description += m_settings.shadow_cache
                                    ? ", kept while nothing they see changes"
                                    : ", drawn every frame";
+                description += m_settings.light_shadow_samples == 1
+                                   ? std::string(", read with one sample a pixel")
+                                   : std::format(", read with {} samples a pixel",
+                                                 m_settings.light_shadow_samples);
             }
         } else {
             description += "; shadows are off";
@@ -2280,7 +2295,8 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
                            static_cast<float>(index_start)};
     m_light_data[2] = extend(forward, 0.0f);
     const ShadowAtlas atlas = shadow_atlas(m_settings);
-    m_light_data[3] = Vec4{static_cast<float>(views_start), 0.0f, 0.0f, 0.0f};
+    m_light_data[3] = Vec4{static_cast<float>(views_start),
+                           static_cast<float>(m_settings.light_shadow_samples), 0.0f, 0.0f};
     m_shadow_views.clear();
     stats.spot_shadows_dropped = 0;
     stats.point_shadows_dropped = 0;

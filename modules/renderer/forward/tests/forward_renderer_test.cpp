@@ -233,6 +233,17 @@ TEST_CASE("The forward renderer gives shadows per device, unless it can't draw d
     CHECK(contains(describe("[renderer.shadows]\npoint_lights = 0"), "none from point lights"));
     CHECK(contains(describe("[renderer.shadows]\npoint_lights = 5"), "error:"));
     CHECK(contains(describe("[renderer.shadows]\npoint_resolution = 32"), "error:"));
+
+    // How many samples a pixel takes of a light's shadow (ADR 0062).
+#if defined(__ANDROID__)
+    CHECK(contains(describe(""), "read with 4 samples a pixel"));
+#else
+    CHECK(contains(describe(""), "read with 9 samples a pixel"));
+#endif
+    CHECK(contains(describe("[renderer.shadows]\nlight_samples = 1"), "read with one sample"));
+    CHECK(contains(describe("[renderer.shadows]\nlight_samples = 4"), "read with 4 samples"));
+    CHECK(contains(describe("[renderer.shadows]\nlight_samples = 2"), "error:"));
+    CHECK(contains(describe("[renderer.shadows]\nlight_samples = \"soft\""), "error:"));
 }
 
 TEST_CASE("The forward renderer explains what's wrong when its shaders are missing") {
@@ -883,6 +894,10 @@ TEST_CASE_FIXTURE(Fixture, "Spot lights cast shadows into squares below the casc
     const std::vector<float> texels = light_texels(state);
     CHECK(shadow_square(texels, 0) == std::array{0.0f, 4096.0f, 1024.0f});
     CHECK(shadow_square(texels, 1) == std::array{1024.0f, 4096.0f, 1024.0f});
+    // The header also says how many samples a pixel takes of them: on PCs, nine (ADR 0062).
+#if !defined(__ANDROID__)
+    CHECK(texels[3 * 4 + 1] == 9.0f);
+#endif
     std::vector<float> shadows;
     for (std::size_t light = 0; light < 3; ++light) {
         shadows.push_back(texels[(4 + light * 4 + 3) * 4 + 1]);
