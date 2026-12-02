@@ -233,6 +233,17 @@ TEST_CASE("The forward renderer gives shadows per device, unless it can't draw d
     CHECK(contains(describe("[renderer.shadows]\npoint_lights = 0"), "none from point lights"));
     CHECK(contains(describe("[renderer.shadows]\npoint_lights = 5"), "error:"));
     CHECK(contains(describe("[renderer.shadows]\npoint_resolution = 32"), "error:"));
+
+    // How many samples a pixel takes of a light's shadow (ADR 0062).
+#if defined(__ANDROID__)
+    CHECK(contains(describe(""), "read with 4 samples a pixel"));
+#else
+    CHECK(contains(describe(""), "read with 9 samples a pixel"));
+#endif
+    CHECK(contains(describe("[renderer.shadows]\nlight_samples = 1"), "read with one sample"));
+    CHECK(contains(describe("[renderer.shadows]\nlight_samples = 4"), "read with 4 samples"));
+    CHECK(contains(describe("[renderer.shadows]\nlight_samples = 2"), "error:"));
+    CHECK(contains(describe("[renderer.shadows]\nlight_samples = \"soft\""), "error:"));
 }
 
 TEST_CASE("The forward renderer explains what's wrong when its shaders are missing") {
@@ -883,6 +894,10 @@ TEST_CASE_FIXTURE(Fixture, "Spot lights cast shadows into squares below the casc
     const std::vector<float> texels = light_texels(state);
     CHECK(shadow_square(texels, 0) == std::array{0.0f, 4096.0f, 1024.0f});
     CHECK(shadow_square(texels, 1) == std::array{1024.0f, 4096.0f, 1024.0f});
+    // The header also says how many samples a pixel takes of them: on PCs, nine (ADR 0062).
+#if !defined(__ANDROID__)
+    CHECK(texels[3 * 4 + 1] == 9.0f);
+#endif
     std::vector<float> shadows;
     for (std::size_t light = 0; light < 3; ++light) {
         shadows.push_back(texels[(4 + light * 4 + 3) * 4 + 1]);
@@ -1071,6 +1086,54 @@ TEST_CASE_FIXTURE(Fixture, "Without the sun's shadows, a frame with nothing to d
     CHECK(std::ranges::find(calls, "render_targets") == calls.end());
     // The scene still reads the map.
     CHECK(std::ranges::any_of(calls, [](const std::string& c) { return c.ends_with(" at 2"); }));
+}
+
+namespace {
+
+// The pipeline bound before the last draw of a frame's calls: the lit pass's, after the shadows'.
+std::string last_pipeline(const Calls& calls) {
+    const auto draw = std::find_if(calls.rbegin(), calls.rend(), [](const std::string& c) {
+        return c.starts_with("draw 0+3");
+    });
+    REQUIRE(draw != calls.rend());
+    const auto bound = std::find_if(draw, calls.rend(), [](const std::string& c) {
+        return c.starts_with("pipeline");
+    });
+    REQUIRE(bound != calls.rend());
+    return *bound;
+}
+
+} // namespace
+
+TEST_CASE_FIXTURE(Fixture, "Lit parts read lights' shadows only in frames with one in view") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024");
+    const std::array meshes{mesh(0)};
+    const std::array shadowed{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f})};
+    const std::array plain{point_at(Vec3{0.0f, 2.0f, 0.0f})};
+    const auto frame = [&](std::span<const Light> lights) {
+        return Frame{.size = k_size,
+                     .view = view_from({0, 3, 8}),
+                     .sun = Sunlight{},
+                     .lights = lights,
+                     .meshes = meshes};
+    };
+
+    // Without a light's shadow in view, the lighter shaders; with one, those that read it; and
+    // the lighter ones again after (ADR 0063).
+    const std::string without = last_pipeline(draw(frame(plain)));
+    const std::string with = last_pipeline(draw(frame(shadowed)));
+    CHECK(without != with);
+    CHECK(last_pipeline(draw(frame(plain))) == without);
+
+    // Where no light may cast a shadow, the shaders that read them aren't made: 12 pipelines
+    // fewer, each lit kind one- and double-sided.
+    const std::size_t made = state.pipelines.size();
+    Fixture none;
+    none.state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    none.start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024\n"
+               "spot_lights = 0\npoint_lights = 0");
+    CHECK(none.state.pipelines.size() + 12 == made);
 }
 
 TEST_CASE_FIXTURE(Fixture, "Shadows of lights can be drawn every frame instead") {

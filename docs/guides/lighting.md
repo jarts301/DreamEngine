@@ -106,6 +106,8 @@ spot_resolution = 0       # Each one's shadow map size; 0 picks 1024 on PCs, 512
 point_lights = 2          # At most this many point lights cast shadows at once, from 0 to 4.
 point_resolution = 0      # Each of a point light's six maps; 0 picks 512 on PCs, 256 on phones.
 keep_unchanged = true     # Keep a light's shadow while nothing it sees changes (ADR 0061).
+light_samples = 4         # Filtered samples a pixel takes of a light's shadow: 9, 4 or 1.
+                          # Left out: 9 on PCs, 4 on phones (ADR 0062).
 ```
 
 - **Which ones:** of the lights in view that ask for shadows, the nearest to the camera, up to
@@ -116,7 +118,9 @@ keep_unchanged = true     # Keep a light's shadow while nothing it sees changes 
   a point light draws them six times, once along each axis, though each of the six draws only the
   casters on its side. Every pixel a shadowed light reaches reads its map. Four spots in the lights
   sample cost a Galaxy A57 0.28 ms a frame, and a Mali-G76 phone 3.6 ms; its lantern, one point
-  light, costs the A57 0.81 ms and the Mali phone 5.2 ms. On phones, give shadows to one or two
+  light, costs the A57 0.81 ms and the Mali phone 5.2 ms. Most of that is the pixels it reaches
+  reading its map, not drawing it; `light_samples = 1` saves a little more, with slightly harder
+  edges, as the measurements in ADR 0062 show. On phones, give shadows to one or two
   lights that matter, and keep their `range` tight, and a spot's `outer_angle`: they draw fewer
   casters, and spread their maps over less, so their shadows are sharper.
 - **Point or spot:** a lamp lighting a room every way needs a point light; a lamp under a shade, a
@@ -129,6 +133,11 @@ keep_unchanged = true     # Keep a light's shadow while nothing it sees changes 
   no sun's shadows, a room where nothing moves draws no shadows at all.
 - They need shadows on (`[renderer.shadows] mode`), so a phone with less than 4 GB, which has no
   shadows by default, has none from spot or point lights either.
+- **On Mali phones, the first shadowed light is the dearest:** while any spot or point light's
+  shadow is in view, lit surfaces are drawn with shaders that can read them, which on a Mali GPU
+  are slower for every pixel, about 7 ms a frame in the lights sample on a Mali-G76 (ADR 0063).
+  Frames with none in view use lighter shaders. Where a phone game doesn't need lights' shadows,
+  `spot_lights = 0` and `point_lights = 0` keep it on those.
 
 ## How bright
 

@@ -9,6 +9,10 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/forward_masked.slang
         ${forward_dir}/shaders/forward_skinned.slang
         ${forward_dir}/shaders/forward_masked_skinned.slang
+        ${forward_dir}/shaders/forward_light_shadows.slang
+        ${forward_dir}/shaders/forward_masked_light_shadows.slang
+        ${forward_dir}/shaders/forward_skinned_light_shadows.slang
+        ${forward_dir}/shaders/forward_masked_skinned_light_shadows.slang
         ${forward_dir}/shaders/shadow.slang
         ${forward_dir}/shaders/shadow_masked.slang
         ${forward_dir}/shaders/shadow_skinned.slang

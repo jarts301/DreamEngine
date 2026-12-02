@@ -7,6 +7,10 @@ dream_add_module(renderer forward
         shaders/forward_masked.slang
         shaders/forward_skinned.slang
         shaders/forward_masked_skinned.slang
+        shaders/forward_light_shadows.slang
+        shaders/forward_masked_light_shadows.slang
+        shaders/forward_skinned_light_shadows.slang
+        shaders/forward_masked_skinned_light_shadows.slang
         shaders/shadow.slang
         shaders/shadow_masked.slang
         shaders/shadow_skinned.slang
