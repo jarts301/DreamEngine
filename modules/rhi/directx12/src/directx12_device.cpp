@@ -676,7 +676,9 @@ public:
         depth.DepthEnable = depth_test ? TRUE : FALSE;
         depth.DepthWriteMask = depth_test && desc.depth_write ? D3D12_DEPTH_WRITE_MASK_ALL
                                                               : D3D12_DEPTH_WRITE_MASK_ZERO;
-        depth.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        depth.DepthFunc = desc.depth_compare == DepthCompare::Always
+                              ? D3D12_COMPARISON_FUNC_ALWAYS
+                              : D3D12_COMPARISON_FUNC_LESS;
 
         D3D12_RENDER_TARGET_BLEND_DESC& target = state.BlendState.RenderTarget[0];
         target.BlendEnable = desc.blend != BlendMode::Opaque ? TRUE : FALSE;

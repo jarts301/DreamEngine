@@ -105,6 +105,7 @@ spot_lights = 4           # At most this many spots cast shadows at once, from 0
 spot_resolution = 0       # Each one's shadow map size; 0 picks 1024 on PCs, 512 on phones.
 point_lights = 2          # At most this many point lights cast shadows at once, from 0 to 4.
 point_resolution = 0      # Each of a point light's six maps; 0 picks 512 on PCs, 256 on phones.
+keep_unchanged = true     # Keep a light's shadow while nothing it sees changes (ADR 0061).
 ```
 
 - **Which ones:** of the lights in view that ask for shadows, the nearest to the camera, up to
@@ -120,6 +121,12 @@ point_resolution = 0      # Each of a point light's six maps; 0 picks 512 on PCs
   casters, and spread their maps over less, so their shadows are sharper.
 - **Point or spot:** a lamp lighting a room every way needs a point light; a lamp under a shade, a
   torch or a headlight is a spot, which draws its casters once instead of six times.
+- **Still lights are cheaper:** a light's shadow is kept from frame to frame while neither the light
+  nor anything its shadow falls from moves, and only the views that changed are drawn again; a
+  skinned character in view is drawn every frame. `FrameStats::shadow_views_kept` counts the views
+  kept. This saves drawing, not reading the maps. On phones, a frame that draws the sun's shadows
+  draws the lights' again too, which costs their GPUs less than keeping beside them; indoors, with
+  no sun's shadows, a room where nothing moves draws no shadows at all.
 - They need shadows on (`[renderer.shadows] mode`), so a phone with less than 4 GB, which has no
   shadows by default, has none from spot or point lights either.
 
@@ -217,4 +224,7 @@ reach 60 m.
    squares each below those, one for each way along the axes. It draws the casters into each square
    as the light sees them that way, and writes each view's matrix and square into the lights'
    texture. The shader looks a point up in its spot's view, or in the one of its point light's six
-   that it lies along, with nine filtered comparisons, as for the sun.
+   that it lies along, with nine filtered comparisons, as for the sun. A light keeps its squares
+   from frame to frame, and each view is drawn again only when a signature of the casters it sees
+   changes; the square is cleared first by drawing at the far plane with a pipeline whose depth
+   test always passes.

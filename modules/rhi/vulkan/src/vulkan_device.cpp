@@ -650,7 +650,8 @@ public:
             .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
             .depthTestEnable = desc.depth_test ? VK_TRUE : VK_FALSE,
             .depthWriteEnable = desc.depth_test && desc.depth_write ? VK_TRUE : VK_FALSE,
-            .depthCompareOp = VK_COMPARE_OP_LESS,
+            .depthCompareOp = desc.depth_compare == DepthCompare::Always ? VK_COMPARE_OP_ALWAYS
+                                                                         : VK_COMPARE_OP_LESS,
         };
         const bool blends = desc.blend != BlendMode::Opaque;
         const VkPipelineColorBlendAttachmentState blend_attachment{

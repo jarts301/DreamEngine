@@ -282,6 +282,12 @@ struct ClearColor {
     float a = 1.0f;
 };
 
+// How a pipeline's depth test compares what it draws with what is there.
+enum class DepthCompare : std::uint8_t {
+    Less,
+    Always,
+};
+
 struct PipelineDesc {
     ShaderHandle vertex_shader;
     // May be left invalid for a pipeline that only writes depth, with a depth_target and no
@@ -301,6 +307,9 @@ struct PipelineDesc {
 
     // Whether drawing updates the depth buffer. Ignored without depth_test.
     bool depth_write = true;
+    // What passes the depth test: nearer than what is there, or anything, as for overwriting part
+    // of a depth target that a pass keeps (ADR 0061).
+    DepthCompare depth_compare = DepthCompare::Less;
 
     CullMode cull = CullMode::Back;
 

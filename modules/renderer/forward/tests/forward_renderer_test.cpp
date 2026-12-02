@@ -989,6 +989,111 @@ TEST_CASE_FIXTURE(Fixture, "Point lights cast shadows into six squares, one alon
     CHECK(map != state.textures.end());
 }
 
+TEST_CASE_FIXTURE(Fixture, "Shadows of lights are kept while nothing they see changes") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024\n"
+          "point_resolution = 256");
+    // A part below the lights.
+    std::array meshes{mesh(0)};
+    meshes[0].bounds.add(Vec3{-0.25f, -0.25f, -0.25f});
+    meshes[0].bounds.add(Vec3{0.25f, 0.25f, 0.25f});
+    Light lamp = point_at(Vec3{0.0f, 2.0f, 0.0f}, 6.0f);
+    lamp.casts_shadows = true;
+    std::array lights{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f}), lamp};
+    const auto frame = [&] {
+        return Frame{.size = k_size,
+                     .view = view_from({0, 3, 8}),
+                     .sun = Sunlight{},
+                     .lights = lights,
+                     .meshes = meshes};
+    };
+
+    // The first frame clears the whole map and draws all seven views of the two lights.
+    FrameStats stats;
+    draw(frame(), &stats);
+    CHECK(stats.shadow_views_kept == 0);
+    REQUIRE_FALSE(state.depth_clears.empty());
+    CHECK(state.depth_clears.front() == 1.0f);
+
+    // The same again: the map keeps what it has, the cascade alone is cleared and drawn, and the
+    // lights' views are kept. Phones draw the whole map again in a frame with the sun's cascades.
+    state.depth_clears.clear();
+    Calls calls = draw(frame(), &stats);
+#if defined(__ANDROID__)
+    CHECK(stats.shadow_views_kept == 0);
+    CHECK(std::ranges::count(calls, "scissor 0 1024 1024 1024") == 1);
+    REQUIRE_FALSE(state.depth_clears.empty());
+    CHECK(state.depth_clears.front() == 1.0f);
+#else
+    CHECK(stats.shadow_views_kept == 7);
+    REQUIRE_FALSE(state.depth_clears.empty());
+    CHECK_FALSE(state.depth_clears.front().has_value());
+    CHECK(stats.shadow_casters == 1);
+    CHECK(std::ranges::count(calls, "scissor 0 0 1024 1024") == 1);
+    CHECK(std::ranges::count(calls, "scissor 0 1024 1024 1024") == 0);
+    // The cascade's square is cleared to the far plane first, with a pipeline that always writes.
+    CHECK(std::ranges::count(calls, "vertices 3") >= 1);
+    CHECK(std::ranges::any_of(state.pipelines, [](const rhi::PipelineDesc& desc) {
+        return desc.depth_compare == rhi::DepthCompare::Always && desc.depth_write &&
+               !desc.color_target.has_value();
+    }));
+
+    // Moving the part redraws every view that sees it: the spot's, and the point light's view
+    // down.
+    meshes[0].model = core::translation(Vec3{0.0f, 0.1f, 0.0f});
+    calls = draw(frame(), &stats);
+    CHECK(stats.shadow_views_kept == 7 - 2);
+    CHECK(std::ranges::count(calls, "scissor 0 1024 1024 1024") == 1);
+
+    // Moving the spot redraws its view only.
+    draw(frame(), &stats);
+    CHECK(stats.shadow_views_kept == 7);
+    lights[0].position.x = 0.2f;
+    draw(frame(), &stats);
+    CHECK(stats.shadow_views_kept == 6);
+#endif
+}
+
+TEST_CASE_FIXTURE(Fixture, "Without the sun's shadows, a frame with nothing to draw skips the pass") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024");
+    const std::array meshes{mesh(0)};
+    const std::array lights{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f})};
+    const Frame frame{.size = k_size,
+                      .view = view_from({0, 3, 8}),
+                      .sun = Sunlight{.casts_shadows = false},
+                      .lights = lights,
+                      .meshes = meshes};
+    draw(frame);
+    FrameStats stats;
+    const Calls calls = draw(frame, &stats);
+    CHECK(stats.shadow_views_kept == 1);
+    CHECK(std::ranges::find(calls, "render_targets") == calls.end());
+    // The scene still reads the map.
+    CHECK(std::ranges::any_of(calls, [](const std::string& c) { return c.ends_with(" at 2"); }));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Shadows of lights can be drawn every frame instead") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024\n"
+          "keep_unchanged = false");
+    const std::array meshes{mesh(0)};
+    const std::array lights{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f})};
+    const Frame frame{.size = k_size,
+                      .view = view_from({0, 3, 8}),
+                      .sun = Sunlight{.casts_shadows = false},
+                      .lights = lights,
+                      .meshes = meshes};
+    draw(frame);
+    state.depth_clears.clear();
+    FrameStats stats;
+    draw(frame, &stats);
+    CHECK(stats.shadow_views_kept == 0);
+    REQUIRE(state.depth_clears.size() == 1);
+    CHECK(state.depth_clears.front() == 1.0f);
+    CHECK_FALSE(make("[renderer.shadows]\nkeep_unchanged = 1").value()->start(device).has_value());
+}
+
 // The instances a particle draw sent, as particles.slang reads them: middle and size, color, the
 // rotation's cosine and sine with 1 in z if additive, and the part of the texture shown.
 std::vector<std::array<float, 16>> particle_instances(const FakeDeviceState& state) {

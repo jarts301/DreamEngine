@@ -344,6 +344,9 @@ struct FrameStats {
     // The same for point lights.
     std::uint32_t point_shadows = 0;
     std::uint32_t point_shadows_dropped = 0;
+    // Views of spot and point lights' shadows kept from an earlier frame, not drawn again, as
+    // nothing they see changed (ADR 0061).
+    std::uint32_t shadow_views_kept = 0;
     // Particles drawn, and those left out for being more than the renderer takes in a frame.
     std::uint32_t particles = 0;
     std::uint32_t particles_dropped = 0;
