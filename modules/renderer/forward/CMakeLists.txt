@@ -11,6 +11,7 @@ dream_add_module(renderer forward
         shaders/shadow_masked.slang
         shaders/shadow_skinned.slang
         shaders/shadow_masked_skinned.slang
+        shaders/shadow_clear.slang
         shaders/tonemap.slang
         shaders/sky.slang
         shaders/bloom_down.slang

@@ -13,6 +13,7 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/shadow_masked.slang
         ${forward_dir}/shaders/shadow_skinned.slang
         ${forward_dir}/shaders/shadow_masked_skinned.slang
+        ${forward_dir}/shaders/shadow_clear.slang
         ${forward_dir}/shaders/tonemap.slang
         ${forward_dir}/shaders/sky.slang
         ${forward_dir}/shaders/bloom_down.slang

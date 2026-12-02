@@ -480,7 +480,8 @@ public:
         depth.DepthEnable = desc.depth_test ? TRUE : FALSE;
         depth.DepthWriteMask = desc.depth_test && desc.depth_write ? D3D11_DEPTH_WRITE_MASK_ALL
                                                                    : D3D11_DEPTH_WRITE_MASK_ZERO;
-        depth.DepthFunc = D3D11_COMPARISON_LESS;
+        depth.DepthFunc = desc.depth_compare == DepthCompare::Always ? D3D11_COMPARISON_ALWAYS
+                                                                     : D3D11_COMPARISON_LESS;
         result = m_device->CreateDepthStencilState(&depth, &resource.depth_stencil);
         if (FAILED(result)) {
             return directx_error("Creating a depth state", result);

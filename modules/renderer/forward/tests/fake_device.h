@@ -40,6 +40,8 @@ struct FakeDeviceState {
     // Each pipeline made, as it was described, without its spans. A pipeline's handle index is its
     // place here, and binding one records "pipeline <index>".
     std::vector<rhi::PipelineDesc> pipelines;
+    // What each pass into textures cleared its depth target to, or nothing for keeping it.
+    std::vector<std::optional<float>> depth_clears;
 };
 
 class FakeDevice final : public rhi::Device, private rhi::CommandList {
@@ -155,8 +157,9 @@ public:
 
 private:
     void begin_render_pass(const rhi::ClearColor&) override {}
-    void begin_render_pass(const rhi::RenderTargets&) override {
+    void begin_render_pass(const rhi::RenderTargets& targets) override {
         m_state.calls.emplace_back("render_targets");
+        m_state.depth_clears.push_back(targets.clear_depth);
     }
     void end_render_pass() override {}
     void bind_pipeline(rhi::PipelineHandle pipeline) override {

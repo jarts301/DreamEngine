@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -404,6 +405,13 @@ struct Settings {
     // The same for point lights, six squares each, below the spots' (ADR 0060).
     std::uint32_t point_shadows = 0;
     std::uint32_t point_shadow_resolution = 0;
+    // Whether spot and point lights' shadows are kept from frame to frame while nothing they see
+    // changes, instead of drawn again (ADR 0061).
+    bool shadow_cache = true;
+    // Whether they are kept even in frames that draw the sun's cascades anyway. Not on phones,
+    // whose GPUs then load the whole map instead of clearing it, which cost a Mali-G76 more than
+    // drawing the lights' squares again saved.
+    bool keep_beside_cascades = true;
     bool culling = true;
     // How many pixels a simpler version of a part may stray on screen; 0 always draws the full one.
     float lod_error = 1.0f;
@@ -604,6 +612,12 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     }
     if (settings.point_shadows == 0) {
         settings.point_shadow_resolution = 0;
+    }
+    settings.keep_beside_cascades = !k_phone;
+    if (const std::optional<bool> keep = config.get_bool("renderer.shadows.keep_unchanged")) {
+        settings.shadow_cache = *keep;
+    } else if (config.contains("renderer.shadows.keep_unchanged")) {
+        return setting_error("Setting 'renderer.shadows.keep_unchanged' must be true or false");
     }
     if (config.contains("renderer.max_lights")) {
         const std::optional<std::int64_t> max_lights = config.get_int("renderer.max_lights");
@@ -892,6 +906,20 @@ LightView point_face_view(const Light& light, std::uint32_t face, std::uint32_t 
     return light_view(light, k_point_face_directions[face], 2.0f * std::atan(margin), resolution);
 }
 
+// What a light's shadow depends on, besides what it casts onto: its kind, place, direction, reach
+// and cone. Two frames' lights with the same key draw the same views (ADR 0061).
+struct LightKey {
+    std::array<float, 10> values{};
+
+    friend bool operator==(const LightKey&, const LightKey&) = default;
+};
+
+LightKey light_key(const Light& light) {
+    return LightKey{{light.type == LightType::Spot ? 1.0f : 0.0f, light.position.x,
+                     light.position.y, light.position.z, light.direction.x, light.direction.y,
+                     light.direction.z, light.range, light.inner_angle, light.outer_angle}};
+}
+
 // Every shader and pipeline, made from the compiled shader files together, and replaced together.
 // A pipeline for parts drawn one side only, and one for double-sided parts.
 struct SidedPipelines {
@@ -925,6 +953,8 @@ struct Pipelines {
     OwnedPipeline shadow_masked; // Only with shadows.
     OwnedPipeline shadow_skinned;        // Only with shadows.
     OwnedPipeline shadow_masked_skinned; // Only with shadows.
+    // Clears a square of the shadow map to the far plane (ADR 0061). Only with shadows.
+    OwnedPipeline shadow_clear;
     OwnedPipeline tone_map;      // Only with HDR.
     // The environment behind the scene (ADR 0040).
     OwnedPipeline sky;
@@ -1091,6 +1121,9 @@ private:
                 m_settings.point_shadow_resolution = 0;
             } else {
                 m_shadow_map = OwnedTexture(device, shadow_map.value());
+                m_shadow_map_fresh = true;
+                m_spot_slots = {};
+                m_point_slots = {};
             }
         }
         if (m_settings.shadow_resolution > 0) {
@@ -1108,6 +1141,11 @@ private:
                                              m_settings.point_shadows,
                                              m_settings.point_shadow_resolution)
                                : std::string(", and none from point lights");
+            if (m_settings.spot_shadows > 0 || m_settings.point_shadows > 0) {
+                description += m_settings.shadow_cache
+                                   ? ", kept while nothing they see changes"
+                                   : ", drawn every frame";
+            }
         } else {
             description += "; shadows are off";
         }
@@ -1167,6 +1205,10 @@ private:
     void prepare_meshes(const Frame& frame, bool boxes);
     // Fills the lights' texture for this frame's view, and says whether any light reaches it.
     bool prepare_lights(const Frame& frame, FrameStats& stats);
+    // A signature of the shadow casters `view_projection` sees, as the shadow pass would draw them:
+    // equal signatures draw the same. None when one of them is skinned, as poses change each frame.
+    [[nodiscard]] std::optional<std::uint64_t> caster_signature(std::span<const MeshDraw> meshes,
+                                                                const Mat4& view_projection) const;
 
     // Draws the parts, or the shadow casters among them, that `view` sees, when one is given,
     // with one instanced draw for the parts that share a range of indices and a texture.
@@ -1216,8 +1258,34 @@ private:
         Mat4 view_projection;
         Mat4 in_atlas;
         rhi::ScissorRect square;
+        // Whether to draw it again this frame, or keep what its square holds (ADR 0061).
+        bool redraw = true;
     };
     std::vector<ShadowView> m_shadow_views;
+    // What each square of a light's shadow holds, kept from frame to frame: valid once drawn, with
+    // the signature of the casters it saw (ADR 0061).
+    struct CachedSquare {
+        bool valid = false;
+        std::uint64_t signature = 0;
+    };
+    // A slot of the map for one light's shadow, a spot's square or a point light's six, and the
+    // light it last held.
+    struct LightSlot {
+        std::optional<LightKey> light;
+        std::array<CachedSquare, k_point_faces> squares{};
+    };
+    std::array<LightSlot, k_max_spot_shadows> m_spot_slots{};
+    std::array<LightSlot, k_max_point_shadows> m_point_slots{};
+    // The lights given shadows this frame: their place among the frame's lights, what they are, and
+    // their slot.
+    struct ShadowLight {
+        std::uint32_t order = 0;
+        LightKey key;
+        std::optional<std::uint32_t> slot;
+    };
+    std::vector<ShadowLight> m_shadow_lights;
+    // Whether the shadow map holds nothing yet, so the next shadow pass clears it and draws all.
+    bool m_shadow_map_fresh = true;
     // One texel pointing straight out of the surface, for parts without a normal map.
     OwnedTexture m_flat_normal;
     // The square every particle is drawn as, and what draw_particles reuses between frames.
@@ -1732,6 +1800,28 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             return shadow_masked_skinned.error();
         }
         made.shadow_masked_skinned = std::move(shadow_masked_skinned).value();
+
+        // A square of the map cleared to the far plane, whatever it held, before it is drawn again
+        // while the rest of the map keeps what it has (ADR 0061).
+        const core::Result<rhi::ShaderHandle> clear_vertex =
+            shader("shadow_clear.vert", rhi::ShaderStage::Vertex);
+        if (!clear_vertex.has_value()) {
+            return clear_vertex.error();
+        }
+        static constexpr std::array k_clear_attributes{
+            rhi::VertexAttribute{0, rhi::VertexFormat::Float2, offsetof(ScreenVertex, position)}};
+        core::Result<OwnedPipeline> shadow_clear = pipeline(rhi::PipelineDesc{
+            .vertex_shader = clear_vertex.value(),
+            .vertex_stride = sizeof(ScreenVertex),
+            .attributes = k_clear_attributes,
+            .depth_compare = rhi::DepthCompare::Always,
+            .cull = rhi::CullMode::None,
+            .depth_target = k_depth_format,
+        });
+        if (!shadow_clear.has_value()) {
+            return shadow_clear.error();
+        }
+        made.shadow_clear = std::move(shadow_clear).value();
     }
 
     if (hdr.has_value()) {
@@ -2019,6 +2109,52 @@ void ForwardRenderer::prepare_meshes(const Frame& frame, bool boxes) {
     }
 }
 
+std::optional<std::uint64_t> ForwardRenderer::caster_signature(std::span<const MeshDraw> meshes,
+                                                               const Mat4& view_projection) const {
+    const bool cull = m_settings.culling && m_world_bounds.size() == meshes.size();
+    const core::Frustum seen = core::frustum_from(view_projection);
+    // FNV-1a over what decides each caster's drawing.
+    std::uint64_t hash = 14695981039346656037ULL;
+    const auto mix = [&](std::uint32_t value) {
+        for (int byte = 0; byte < 4; ++byte) {
+            hash ^= (value >> (byte * 8)) & 0xFFU;
+            hash *= 1099511628211ULL;
+        }
+    };
+    const auto mix_float = [&](float value) { mix(std::bit_cast<std::uint32_t>(value)); };
+    for (std::size_t index = 0; index < meshes.size(); ++index) {
+        const MeshDraw& mesh = meshes[index];
+        if (!in_pass(mesh, Pass::Shadow) && !in_pass(mesh, Pass::ShadowMasked)) {
+            continue;
+        }
+        if (cull && !core::intersects(seen, m_world_bounds[index])) {
+            continue;
+        }
+        if (!mesh.joint_matrices.empty()) {
+            return std::nullopt;
+        }
+        mix(static_cast<std::uint32_t>(index));
+        mix(mesh.vertices.index);
+        mix(mesh.vertices.generation);
+        mix(mesh.indices.index);
+        mix(mesh.indices.generation);
+        mix(m_chosen[index].first_index);
+        mix(m_chosen[index].index_count);
+        for (const Vec4& column : mesh.model.columns) {
+            mix_float(column.x);
+            mix_float(column.y);
+            mix_float(column.z);
+            mix_float(column.w);
+        }
+        mix(static_cast<std::uint32_t>(mesh.material.alpha_mode));
+        mix_float(mesh.material.alpha_cutoff);
+        mix_float(mesh.material.base_color.w);
+        mix(mesh.material.base_color_texture.index);
+        mix(mesh.material.base_color_texture.generation);
+    }
+    return hash;
+}
+
 bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
     const View& view = *frame.view;
     const core::Frustum bounds = core::frustum_from(view.view_projection);
@@ -2148,13 +2284,19 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
     m_shadow_views.clear();
     stats.spot_shadows_dropped = 0;
     stats.point_shadows_dropped = 0;
-    std::uint32_t spots_shadowed = 0;
-    std::uint32_t points_shadowed = 0;
-    // Adds a view of a light's shadow, in `square` of the map.
-    const auto add_view = [&](const LightView& seen, const rhi::ScissorRect& square) {
+    // Adds a view of a light's shadow, in `square` of the map, and whether to draw it again: not
+    // when the square already holds what it would draw (ADR 0061).
+    const auto add_view = [&](const LightView& seen, const rhi::ScissorRect& square,
+                              CachedSquare& cached) {
         const auto index = static_cast<std::uint32_t>(m_shadow_views.size());
         const Mat4 in_atlas = atlas.into(square, seen.view_projection);
-        m_shadow_views.push_back(ShadowView{seen.view_projection, in_atlas, square});
+        const std::optional<std::uint64_t> signature =
+            caster_signature(frame.meshes, seen.view_projection);
+        const bool keep = m_settings.shadow_cache && !m_shadow_map_fresh && cached.valid &&
+                          signature.has_value() && *signature == cached.signature;
+        cached.valid = signature.has_value();
+        cached.signature = signature.value_or(0);
+        m_shadow_views.push_back(ShadowView{seen.view_projection, in_atlas, square, !keep});
         const std::size_t first = views_start + std::size_t{index} * k_texels_per_shadow_view;
         for (std::size_t column = 0; column < 4; ++column) {
             m_light_data[first + column] = in_atlas.columns[column];
@@ -2163,6 +2305,9 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
                                        static_cast<float>(square.width), 0.0f};
         return index;
     };
+    m_shadow_lights.clear();
+    std::uint32_t spots_shadowed = 0;
+    std::uint32_t points_shadowed = 0;
     for (std::uint32_t order = 0; order < count; ++order) {
         const Light& light = frame.lights[m_light_order[order].second];
         const bool spot = light.type == LightType::Spot;
@@ -2176,24 +2321,75 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
             continue;
         }
         // The nearest lights that cast shadows get them, as many as the map has squares for.
-        if (spot) {
-            if (spots_shadowed >= m_settings.spot_shadows) {
-                ++stats.spot_shadows_dropped;
-                continue;
+        std::uint32_t& shadowed = spot ? spots_shadowed : points_shadowed;
+        if (shadowed >= (spot ? m_settings.spot_shadows : m_settings.point_shadows)) {
+            ++(spot ? stats.spot_shadows_dropped : stats.point_shadows_dropped);
+            continue;
+        }
+        ++shadowed;
+        m_shadow_lights.push_back(ShadowLight{.order = order, .key = light_key(light)});
+    }
+    stats.spot_shadows = spots_shadowed;
+    stats.point_shadows = points_shadowed;
+
+    // Each takes a slot of the map: the one it had, if it hasn't moved, so what the slot holds can
+    // be kept; then the others take the slots left, empty ones first.
+    std::array<bool, k_max_spot_shadows> spot_taken{};
+    std::array<bool, k_max_point_shadows> point_taken{};
+    const auto slots_for = [&](const ShadowLight& shadowed) {
+        const bool spot = shadowed.key.values[0] > 0.5f;
+        return spot ? std::pair{std::span<LightSlot>(m_spot_slots).first(m_settings.spot_shadows),
+                                std::span<bool>(spot_taken)}
+                    : std::pair{std::span<LightSlot>(m_point_slots).first(m_settings.point_shadows),
+                                std::span<bool>(point_taken)};
+    };
+    for (ShadowLight& shadowed : m_shadow_lights) {
+        const auto [slots, taken] = slots_for(shadowed);
+        for (std::uint32_t slot = 0; slot < slots.size(); ++slot) {
+            if (!taken[slot] && slots[slot].light == shadowed.key) {
+                taken[slot] = true;
+                shadowed.slot = slot;
+                break;
             }
+        }
+    }
+    for (ShadowLight& shadowed : m_shadow_lights) {
+        if (shadowed.slot.has_value()) {
+            continue;
+        }
+        const auto [slots, taken] = slots_for(shadowed);
+        std::optional<std::uint32_t> chosen;
+        for (std::uint32_t slot = 0; slot < slots.size(); ++slot) {
+            if (!taken[slot] && (!chosen.has_value() || !slots[slot].light.has_value())) {
+                chosen = slot;
+                if (!slots[slot].light.has_value()) {
+                    break;
+                }
+            }
+        }
+        // There are as many slots as lights may take them.
+        DREAM_ASSERT(chosen.has_value(), "A shadowed light found no slot of the shadow map");
+        taken[*chosen] = true;
+        shadowed.slot = chosen;
+        slots[*chosen] = LightSlot{.light = shadowed.key, .squares = {}};
+    }
+
+    for (const ShadowLight& shadowed : m_shadow_lights) {
+        const Light& light = frame.lights[m_light_order[shadowed.order].second];
+        const std::size_t at =
+            k_light_header_texels + std::size_t{shadowed.order} * k_texels_per_light;
+        const std::uint32_t slot = *shadowed.slot;
+        if (light.type == LightType::Spot) {
             const LightView seen = spot_view(light, atlas.spot_size);
-            const std::uint32_t added = add_view(seen, atlas.spot(spots_shadowed++));
+            const std::uint32_t added =
+                add_view(seen, atlas.spot(slot), m_spot_slots[slot].squares[0]);
             m_light_data[at + 3].y = static_cast<float>(added + 1);
             m_light_data[at + 3].z = seen.normal_offset;
         } else {
-            if (points_shadowed >= m_settings.point_shadows) {
-                ++stats.point_shadows_dropped;
-                continue;
-            }
-            const std::uint32_t shadow = points_shadowed++;
             for (std::uint32_t face = 0; face < k_point_faces; ++face) {
                 const LightView seen = point_face_view(light, face, atlas.point_size);
-                const std::uint32_t added = add_view(seen, atlas.point_face(shadow, face));
+                const std::uint32_t added = add_view(seen, atlas.point_face(slot, face),
+                                                     m_point_slots[slot].squares[face]);
                 if (face == 0) {
                     m_light_data[at + 3].y = static_cast<float>(added + 1);
                     m_light_data[at + 3].z = seen.normal_offset;
@@ -2201,8 +2397,6 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
             }
         }
     }
-    stats.spot_shadows = spots_shadowed;
-    stats.point_shadows = points_shadowed;
     for (std::uint32_t cluster = 0; cluster < cluster_count; ++cluster) {
         Vec4& entry = m_light_data[cluster_start + cluster / 2];
         const auto start = static_cast<float>(m_cluster_starts[cluster]);
@@ -2834,11 +3028,33 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
 
     const bool light_shadows = !m_shadow_views.empty() && m_shadow_map.exists() &&
                                m_pipelines->shadow.exists() && uniforms.has_value();
-    if (shadows || light_shadows) {
-        // Each cascade, then each view of a spot or point light, into its own part of the map, kept
-        // there by a scissor. Parts nothing is drawn into stay cleared to the far plane: lit.
+    // Without keeping shadows, or the first time, the whole map is cleared and drawn. Otherwise it
+    // keeps what it holds, and only the squares drawn again are cleared first (ADR 0061). On
+    // phones, a frame that draws the sun's cascades anyway clears and draws the whole map too.
+    const bool whole_map = !m_settings.shadow_cache || m_shadow_map_fresh ||
+                           !m_pipelines->shadow_clear.exists() ||
+                           (shadows && !m_settings.keep_beside_cascades);
+    const bool redraws_lights =
+        light_shadows && std::ranges::any_of(m_shadow_views, &ShadowView::redraw);
+    if (light_shadows && !whole_map) {
+        stats.shadow_views_kept = static_cast<std::uint32_t>(
+            std::ranges::count(m_shadow_views, false, &ShadowView::redraw));
+    }
+    if (shadows || redraws_lights) {
+        // Each cascade, then each view of a spot or point light drawn again, into its own part of
+        // the map, kept there by a scissor. Parts nothing is drawn into hold the far plane: lit.
         DREAM_PROFILE_ZONE("Shadow map");
-        commands.begin_render_pass(rhi::RenderTargets{.depth = m_shadow_map.get()});
+        commands.begin_render_pass(
+            rhi::RenderTargets{.depth = m_shadow_map.get(),
+                               .clear_depth = whole_map ? std::optional(1.0f) : std::nullopt});
+        const auto clear_square = [&](const rhi::ScissorRect& square) {
+            commands.set_scissor(square);
+            if (!whole_map) {
+                commands.bind_pipeline(m_pipelines->shadow_clear.get());
+                commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
+                                       static_cast<std::uint32_t>(k_screen_triangle.size()));
+            }
+        };
         const ShadowAtlas atlas = shadow_atlas(m_settings);
         FrameUniforms caster_uniforms = *uniforms;
         const auto draw_casters = [&](const Mat4& into_map, const core::Frustum* bounds) {
@@ -2853,17 +3069,21 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         };
         for (std::uint32_t cascade = 0; shadows && cascade < m_settings.shadow_cascades;
              ++cascade) {
-            commands.set_scissor(atlas.cascade(cascade));
+            clear_square(atlas.cascade(cascade));
             draw_casters(uniforms->cascades[cascade], culling ? &cascade_bounds[cascade] : nullptr);
         }
         if (light_shadows) {
             for (const ShadowView& view : m_shadow_views) {
-                commands.set_scissor(view.square);
+                if (!view.redraw && !whole_map) {
+                    continue;
+                }
+                clear_square(view.square);
                 const core::Frustum seen = core::frustum_from(view.view_projection);
                 draw_casters(view.in_atlas, culling ? &seen : nullptr);
             }
         }
         commands.end_render_pass();
+        m_shadow_map_fresh = false;
     }
 
     // Without a 3D view, as in a 2D game, the window is cleared and drawn into directly, so the

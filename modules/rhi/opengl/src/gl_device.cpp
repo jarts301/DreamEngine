@@ -709,6 +709,7 @@ struct PipelineResource {
     BlendMode blend = BlendMode::Opaque;
     bool depth_test = true;
     bool depth_write = true;
+    DepthCompare depth_compare = DepthCompare::Less;
     CullMode cull = CullMode::Back;
     float depth_bias = 0.0f;
     float slope_depth_bias = 0.0f;
@@ -1098,6 +1099,7 @@ public:
         resource.blend = desc.blend;
         resource.depth_test = desc.depth_test;
         resource.depth_write = desc.depth_test && desc.depth_write;
+        resource.depth_compare = desc.depth_compare;
         resource.cull = desc.cull;
         resource.depth_bias = desc.depth_bias;
         resource.slope_depth_bias = desc.slope_depth_bias;
@@ -2082,6 +2084,7 @@ void main() {
         }
         if (resource->depth_test) {
             m_gl.Enable(GL_DEPTH_TEST);
+            m_gl.DepthFunc(resource->depth_compare == DepthCompare::Always ? GL_ALWAYS : GL_LESS);
         } else {
             m_gl.Disable(GL_DEPTH_TEST);
         }
