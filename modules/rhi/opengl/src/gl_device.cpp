@@ -125,6 +125,7 @@ core::Error failure(std::string message) {
     F(AttachShader, glAttachShader)                                                                \
     F(BeginQuery, glBeginQuery)                                                                    \
     F(BindBuffer, glBindBuffer)                                                                    \
+    F(BindBufferBase, glBindBufferBase)                                                            \
     F(BindBufferRange, glBindBufferRange)                                                          \
     F(BindFramebuffer, glBindFramebuffer)                                                          \
     F(BindRenderbuffer, glBindRenderbuffer)                                                        \
@@ -159,6 +160,7 @@ core::Error failure(std::string message) {
     F(DepthMask, glDepthMask)                                                                      \
     F(DetachShader, glDetachShader)                                                                \
     F(Disable, glDisable)                                                                          \
+    F(DispatchCompute, glDispatchCompute)                                                          \
     F(DisableVertexAttribArray, glDisableVertexAttribArray)                                        \
     F(DrawArrays, glDrawArrays)                                                                    \
     F(DrawElements, glDrawElements)                                                                \
@@ -195,6 +197,7 @@ core::Error failure(std::string message) {
     F(GetUniformLocation, glGetUniformLocation)                                                    \
     F(GetUniformiv, glGetUniformiv)                                                                \
     F(LinkProgram, glLinkProgram)                                                                  \
+    F(MemoryBarrier, glMemoryBarrier)                                                              \
     F(PixelStorei, glPixelStorei)                                                                  \
     F(PolygonOffset, glPolygonOffset)                                                              \
     F(ReadPixels, glReadPixels)                                                                    \
@@ -700,6 +703,8 @@ struct TargetFramebuffer {
 // are destroyed, as it does on Vulkan.
 struct PipelineResource {
     GLuint program = 0;
+    // A compute pipeline, for dispatch, not drawing (ADR 0064).
+    bool compute = false;
     GLenum mode = GL_TRIANGLES;
     GLsizei vertex_stride = 0;
     std::vector<VertexAttribute> attributes;
@@ -957,10 +962,13 @@ public:
         return seconds;
     }
 
-    core::Result<BufferHandle> create_buffer(BufferUsage /*usage*/,
+    core::Result<BufferHandle> create_buffer(BufferUsage usage,
                                              std::span<const std::byte> contents) override {
         if (contents.empty()) {
             return invalid("A buffer can't be empty");
+        }
+        if (usage == BufferUsage::Storage && contents.size() % k_storage_element_size != 0) {
+            return invalid("A storage buffer holds 16-byte elements");
         }
         if (contents.size() > static_cast<std::size_t>(std::numeric_limits<GLsizeiptr>::max())) {
             return invalid("The buffer is too large");
@@ -970,7 +978,8 @@ public:
         m_gl.GenBuffers(1, &resource.id);
         m_gl.BindBuffer(GL_COPY_WRITE_BUFFER, resource.id);
         m_gl.BufferData(GL_COPY_WRITE_BUFFER, static_cast<GLsizeiptr>(contents.size()),
-                        contents.data(), GL_STATIC_DRAW);
+                        contents.data(),
+                        usage == BufferUsage::Storage ? GL_DYNAMIC_COPY : GL_STATIC_DRAW);
         m_gl.BindBuffer(GL_COPY_WRITE_BUFFER, 0);
         if (m_gl.GetError() == GL_OUT_OF_MEMORY) {
             m_gl.DeleteBuffers(1, &resource.id);
@@ -1001,8 +1010,9 @@ public:
         }
 
         ShaderResource resource{.stage = stage};
-        resource.id = m_gl.CreateShader(stage == ShaderStage::Vertex ? GL_VERTEX_SHADER
-                                                                    : GL_FRAGMENT_SHADER);
+        resource.id = m_gl.CreateShader(stage == ShaderStage::Vertex    ? GL_VERTEX_SHADER
+                                        : stage == ShaderStage::Compute ? GL_COMPUTE_SHADER
+                                                                        : GL_FRAGMENT_SHADER);
         const GLchar* const source = text.data();
         const auto length = static_cast<GLint>(text.size());
         m_gl.ShaderSource(resource.id, 1, &source, &length);
@@ -1013,9 +1023,41 @@ public:
             const std::string log = info_log(resource.id, false);
             m_gl.DeleteShader(resource.id);
             return invalid(std::format("Compiling a {} shader failed: {}",
-                                       stage == ShaderStage::Vertex ? "vertex" : "fragment", log));
+                                       stage == ShaderStage::Vertex    ? "vertex"
+                                       : stage == ShaderStage::Compute ? "compute"
+                                                                       : "fragment",
+                                       log));
         }
         return handle_cast<ShaderTag>(m_shaders.create(resource));
+    }
+
+    bool supports_compute() const override {
+        return true;
+    }
+
+    core::Result<PipelineHandle> create_compute_pipeline(ShaderHandle compute_shader) override {
+        const ShaderResource* const shader =
+            m_shaders.get(handle_cast<ShaderResource>(compute_shader));
+        if (shader == nullptr || shader->stage != ShaderStage::Compute) {
+            return invalid("A compute pipeline needs a compute shader");
+        }
+        PipelineResource resource{.compute = true};
+        resource.program = m_gl.CreateProgram();
+        m_gl.AttachShader(resource.program, shader->id);
+        m_gl.LinkProgram(resource.program);
+        m_gl.DetachShader(resource.program, shader->id);
+        GLint linked = GL_FALSE;
+        m_gl.GetProgramiv(resource.program, GL_LINK_STATUS, &linked);
+        if (linked != GL_TRUE) {
+            const std::string log = info_log(resource.program, true);
+            m_gl.DeleteProgram(resource.program);
+            return invalid(std::format("Linking a compute pipeline failed: {}", log));
+        }
+        if (auto checked = check_program(resource.program, {}); !checked.has_value()) {
+            m_gl.DeleteProgram(resource.program);
+            return checked.error();
+        }
+        return handle_cast<PipelineTag>(m_pipelines.create(std::move(resource)));
     }
 
     core::Result<PipelineHandle> create_pipeline(const PipelineDesc& desc) override {
@@ -1171,6 +1213,9 @@ public:
         m_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
         renew_uniform_ring();
         m_frame_bytes_used = 0;
+        for (std::uint32_t slot = 0; slot < k_storage_slots; ++slot) {
+            m_gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, 0);
+        }
         begin_frame_timing();
         return static_cast<CommandList*>(this);
     }
@@ -2033,6 +2078,7 @@ void main() {
         const PipelineResource* const resource =
             m_pipelines.get(handle_cast<PipelineResource>(handle));
         DREAM_VERIFY(resource != nullptr, "Binding a pipeline that doesn't exist");
+        DREAM_VERIFY(!resource->compute, "A compute pipeline is run with dispatch, not bound");
         DREAM_VERIFY(resource->color_target == m_pass_color &&
                          resource->depth_target == m_pass_depth,
                      "The pipeline was made for other render targets than this pass has");
@@ -2130,6 +2176,33 @@ void main() {
     void set_uniforms(std::span<const std::byte> data) override {
         DREAM_VERIFY(data.size() <= k_max_uniform_size, "Too many uniforms");
         write_constants(k_uniform_binding, data, k_max_uniform_size);
+    }
+
+    // Storage slot n is the shader storage buffer binding n (ADR 0064).
+    void bind_storage_buffer(std::uint32_t slot, BufferHandle handle) override {
+        DREAM_VERIFY(slot < k_storage_slots, "There is no such storage slot");
+        GLuint id = 0;
+        if (handle.is_valid()) {
+            const BufferResource* const resource =
+                m_buffers.get(handle_cast<BufferResource>(handle));
+            DREAM_VERIFY(resource != nullptr, "Binding a buffer that doesn't exist");
+            id = resource->id;
+        }
+        m_gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, id);
+    }
+
+    void dispatch(PipelineHandle handle, std::array<std::uint32_t, 3> groups) override {
+        DREAM_VERIFY(!m_in_pass, "Dispatching inside a render pass");
+        const PipelineResource* const resource =
+            m_pipelines.get(handle_cast<PipelineResource>(handle));
+        DREAM_VERIFY(resource != nullptr && resource->compute,
+                     "Dispatching a pipeline that isn't a compute pipeline");
+        m_gl.UseProgram(resource->program);
+        m_bound_program = resource->program;
+        m_gl.DispatchCompute(groups[0], groups[1], groups[2]);
+        // Later draws and dispatches see what it wrote, however they read it (ADR 0064).
+        m_gl.MemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT |
+                           GL_ELEMENT_ARRAY_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT);
     }
 
     void set_draw_uniforms(std::span<const std::byte> data) override {

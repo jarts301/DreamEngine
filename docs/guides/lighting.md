@@ -214,7 +214,8 @@ reach 60 m.
 
 - At most 8 spot lights and 4 point lights cast shadows at once.
 - At most 256 lights in view with `forward_plus`, and 16 with `forward`.
-- Lights are sorted into clusters on the CPU; there are no compute shaders yet.
+- Lights are sorted into clusters on the CPU; sorting them on the GPU, with compute shaders
+  (ADR 0064), is a later step.
 - No area lights, light cookies or volumetric light.
 
 ## How it works inside

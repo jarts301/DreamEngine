@@ -494,7 +494,9 @@ macro(_dream_find_spirv_cross)
 endmacro()
 
 # Compiles Slang shaders on the build machine, so a game ships only the compiled result. `formats`
-# is the list from dream_module_shader_formats, and every shader is compiled once per format.
+# is the list from dream_module_shader_formats, and every shader is compiled once per format: its
+# vertex and fragment stages, or for a file whose name ends in _compute, its compute stage alone
+# (ADR 0064).
 function(_dream_compile_shaders target output_dir formats)
     # vcpkg installs this for the build machine, in a folder named after that machine's triplet.
     file(GLOB slang_dirs "${VCPKG_INSTALLED_DIR}/*/tools/shader-slang")
@@ -530,7 +532,12 @@ function(_dream_compile_shaders target output_dir formats)
             cmake_path(ABSOLUTE_PATH source NORMALIZE)
             cmake_path(GET source STEM stem)
 
-            foreach(stage IN ITEMS vertex fragment)
+            if(stem MATCHES "_compute$")
+                set(stages compute)
+            else()
+                set(stages vertex fragment)
+            endif()
+            foreach(stage IN LISTS stages)
                 string(SUBSTRING ${stage} 0 4 short_stage)
                 set(output "${output_dir}/${stem}.${short_stage}${suffix}")
                 if(slang_target STREQUAL "glsl" OR slang_target STREQUAL "essl")

@@ -415,8 +415,8 @@ which the game sets off with `Particles::burst`. A low mist on the ground shows 
 
 Each of these is a later step on the roadmap:
 
-- Moving particles on the GPU, for tens of thousands, once the graphics interface has compute
-  shaders.
+- Moving particles on the GPU, for tens of thousands, with the compute shaders the graphics
+  interface now has (ADR 0064).
 - Soft particles on phones by default, once they are cheap enough on Mali GPUs.
 - Lit particles, and particles casting shadows.
 - Blending between a flipbook's frames, for smoother slow animations.

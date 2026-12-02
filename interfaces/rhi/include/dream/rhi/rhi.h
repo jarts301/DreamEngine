@@ -5,6 +5,7 @@
 #include "dream/platform/event.h"
 #include "dream/platform/native_window.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -50,7 +51,26 @@ inline constexpr std::uint32_t k_draw_uniform_binding = 8;
 // frame, over all their calls.
 inline constexpr std::size_t k_max_frame_vertex_bytes = 4 * 1024 * 1024;
 
-enum class BufferUsage : std::uint8_t { Vertex, Index };
+// Storage buffers are written by compute shaders and read by them and by draws (ADR 0064), as
+// arrays of 16-byte elements, float4 or uint4, so their size is a multiple of 16.
+enum class BufferUsage : std::uint8_t { Vertex, Index, Storage };
+
+// How many storage buffers a dispatch or draw can use, each at a slot (ADR 0064):
+//
+// | Slot | Vulkan | DirectX, compute writing | DirectX, reading | OpenGL |
+// |---|---|---|---|---|
+// | 0 to 3 | set 0, bindings 10 to 13 | u0 to u3 | t8 to t11 | storage buffer bindings 0 to 3 |
+//
+// In Slang, a compute shader writes one as `[[vk::binding(10, 0)]] RWStructuredBuffer<float4> name
+// : register(u0)`, and any shader reads one as `[[vk::binding(10, 0)]] StructuredBuffer<float4>
+// name : register(t8)`. The OpenGL backends' shaders are given bindings 0 to 3 when compiled.
+inline constexpr std::uint32_t k_storage_slots = 4;
+inline constexpr std::uint32_t k_storage_element_size = 16;
+
+// The Vulkan binding of a storage slot.
+[[nodiscard]] constexpr std::uint32_t storage_binding(std::uint32_t slot) noexcept {
+    return 10 + slot;
+}
 
 // Srgb is for colors, and Unorm for data such as normal maps. Rgba8 is four bytes per pixel. The
 // compressed formats store each block of 4x4 pixels in 16 bytes, with blocks at the right and
@@ -203,7 +223,7 @@ texture_problem(const TextureDesc& desc, std::size_t pixel_bytes) noexcept {
            (desc.width > 1 || desc.height > 1);
 }
 
-enum class ShaderStage : std::uint8_t { Vertex, Fragment };
+enum class ShaderStage : std::uint8_t { Vertex, Fragment, Compute };
 enum class IndexFormat : std::uint8_t { UInt16, UInt32 };
 // UByte4Norm is four bytes read as numbers from 0 to 1, such as an RGBA color.
 enum class VertexFormat : std::uint8_t { Float2, Float3, Float4, UByte4Norm };
@@ -440,6 +460,17 @@ public:
     // render pass starts.
     virtual void set_scissor(std::optional<ScissorRect> rect) = 0;
 
+    // Binds a storage buffer at `slot`, below k_storage_slots, for later dispatches to read and
+    // write and later draws to read (ADR 0064). An invalid handle unbinds the slot. Draws and
+    // dispatches must not read a slot nothing is bound at.
+    virtual void bind_storage_buffer(std::uint32_t slot, BufferHandle buffer) = 0;
+
+    // Runs a compute pipeline over groups.x * groups.y * groups.z groups of its threads, outside
+    // render passes, with the uniforms set_uniforms set last and the storage buffers bound. What it
+    // writes is seen by every later dispatch and draw; the backend makes them wait for it. Needs
+    // Device::supports_compute.
+    virtual void dispatch(PipelineHandle pipeline, std::array<std::uint32_t, 3> groups) = 0;
+
 protected:
     ~CommandList() = default;
 };
@@ -509,6 +540,21 @@ public:
     // Needs a surface to have been attached at least once. It keeps working across later reattaches.
     [[nodiscard]] virtual core::Result<PipelineHandle>
     create_pipeline(const PipelineDesc& desc) = 0;
+
+    // Whether this device runs compute shaders and has storage buffers (ADR 0064). False by
+    // default; every backend's device has them, the null one's running nothing.
+    [[nodiscard]] virtual bool supports_compute() const {
+        return false;
+    }
+
+    // A pipeline that runs a compute shader, for CommandList::dispatch. An error where
+    // supports_compute is false, which is the default.
+    [[nodiscard]] virtual core::Result<PipelineHandle>
+    create_compute_pipeline(ShaderHandle compute_shader) {
+        (void)compute_shader;
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "This device can't run compute shaders"};
+    }
 
     // May wait for the GPU, so don't call these while a frame is being recorded. Handles that no
     // longer exist are ignored.

@@ -1,6 +1,7 @@
 include(cmake/FeatureSample.cmake)
 
 add_subdirectory(arcade_demo)
+add_subdirectory(compute)
 add_subdirectory(cube)
 add_subdirectory(hello_game)
 add_subdirectory(physics_demo)
