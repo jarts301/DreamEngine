@@ -73,6 +73,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0066](0066-gpu-particles.md) | GPU particles: a `gpu` particle module whose compute shader moves every slot of an emitter while the CPU only keeps count, drawn by the renderer from that buffer, unsorted and without trails; `supports_vertex_storage`, and falling back to the next module listed |
 | [0067](0067-gpu-trails.md) | GPU trails, and `gpu` listed first by default: the compute shader keeps each slot's trail points in a fourth buffer, and the renderer draws one ribbon instance a slot from it; samples and the editor list `["gpu", "cpu", "null"]` |
 | [0068](0068-root-motion.md) | Root motion: the runtime samples each clip's topmost moved joint, moves and turns the entity by its motion over the ground (or only reports it, or leaves it), and takes that motion out of the pose; a generated walker and `samples/characters` |
+| [0069](0069-animation-events.md) | Animation events: named moments of each clip in a `<model>.events.toml` beside the model, read and reloaded with it; `Animation::events()` lists those each update passed, once each, across loops, backward play and long frames, from the clip fading in; footsteps in `samples/characters` |
 
 ## Template
 

@@ -62,6 +62,20 @@ def make_hit():
     write("hit.wav", samples)
 
 
+def make_step():
+    # A soft footstep on dry ground: a low thump under a brief scuff of filtered noise.
+    rng = random.Random(5)
+    samples = []
+    smoothed = 0.0
+    for i in range(int(0.18 * RATE)):
+        t = i / RATE
+        thump = math.sin(2 * math.pi * 90 * t) * math.exp(-t / 0.03)
+        smoothed += (rng.uniform(-1, 1) - smoothed) * 0.25
+        scuff = smoothed * envelope(t, 0.004, 0.05)
+        samples.append((thump * 0.8 + scuff * 1.2) * 0.6)
+    write("step.wav", samples)
+
+
 def make_click():
     # A soft interface blip.
     samples = []
@@ -128,6 +142,7 @@ if __name__ == "__main__":
     make_throw()
     make_hit()
     make_click()
+    make_step()
     make_music()
     make_win()
     make_lose()

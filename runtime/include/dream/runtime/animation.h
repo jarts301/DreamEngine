@@ -93,6 +93,14 @@ struct Animator {
 //     root_joint = ""             # Empty: the topmost joint each clip moves.
 //
 // docs/guides/animation.md explains how to make and use animated models.
+// A clip's named moment, such as a footstep, that an animator passed (ADR 0069).
+struct AnimationEvent {
+    Entity entity = entt::null;
+    std::string_view clip;
+    std::string_view name;
+    float time = 0.0f; // where it is in the clip, in seconds
+};
+
 class Animation {
 public:
     Animation();
@@ -111,6 +119,17 @@ public:
 
     // Moves every animator of the world on by `seconds`, and poses its model.
     void update(World& world, double seconds);
+
+    // The events the last update passed (ADR 0069), for each animator in the order it met them.
+    // They come from the model's events file, "<model>.events.toml" beside it, and are those of
+    // the clip playing: one fading out fires none, nor one paused. An update fires the moments
+    // its step passed over, from the time it starts at up to before the one it stops at, or
+    // down to after it when the clip plays backward, and a clip that runs out fires its last
+    // moment too; a looping clip fires those on both sides of its wrap, but each at most once, however
+    // long the step. Valid until the next update.
+    [[nodiscard]] std::span<const AnimationEvent> events() const noexcept {
+        return m_events;
+    }
 
     // Starts `clip` on the entity's Animator, adding one if it has none, from its start. The last
     // clip fades out over `fade_seconds` while this one fades in; 0 changes at once. Fails if the
@@ -173,6 +192,7 @@ private:
     std::uint64_t m_update = 0;
     std::vector<animation::Layer> m_layers;
     std::vector<core::Mat4> m_model_space;
+    std::vector<AnimationEvent> m_events;
 };
 
 } // namespace dream::runtime

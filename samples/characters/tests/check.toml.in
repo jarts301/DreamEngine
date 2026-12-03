@@ -10,6 +10,9 @@ max_fps = 0
 time = 5.3
 quit_after_frames = @QUIT_AFTER@
 
+[renderer]
+soft_particles = 0.0   # Off, as on phones: the default 0.5 m would fade the low dust away.
+
 [input.actions]
 quit = ["key:escape"]
 pause = ["key:space"]
@@ -30,6 +33,8 @@ rhi = ["@RHI@"]
 renderer = ["forward_plus"]
 texture_decoder = ["ktx", "null"]
 animation = ["ozz"]
+particles = ["gpu"]
+audio = ["null"]
 
 [modules.android]
 platform = ["sdl3"]
@@ -38,6 +43,8 @@ rhi = ["@RHI@"]
 renderer = ["forward_plus"]
 texture_decoder = ["ktx", "null"]
 animation = ["ozz"]
+particles = ["gpu"]
+audio = ["null"]
 
 [modules.linux]
 platform = ["sdl3"]
@@ -46,6 +53,8 @@ rhi = ["@RHI@"]
 renderer = ["forward_plus"]
 texture_decoder = ["ktx", "null"]
 animation = ["ozz"]
+particles = ["gpu"]
+audio = ["null"]
 
 [audio]
 muted = true

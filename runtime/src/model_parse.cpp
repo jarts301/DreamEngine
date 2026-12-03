@@ -6,6 +6,7 @@
 #include "dream/runtime/model.h"
 #include "dream/runtime/texture.h"
 
+#include "dream/core/config.h"
 #include "dream/core/log.h"
 #include "dream/core/math/matrix.h"
 
@@ -991,6 +992,62 @@ std::string cooked_lods_path(std::string_view model_path) {
         return std::string(model_path) + ".lods";
     }
     return std::string(model_path.substr(0, dot)) + ".lods";
+}
+
+std::string clip_events_path(std::string_view model_path) {
+    const std::size_t slash = model_path.rfind('/');
+    const std::size_t dot = model_path.rfind('.');
+    if (dot == std::string_view::npos || (slash != std::string_view::npos && dot < slash)) {
+        return std::string(model_path) + ".events.toml";
+    }
+    return std::string(model_path.substr(0, dot)) + ".events.toml";
+}
+
+core::Result<void> read_clip_events(ModelData& model, std::string_view text) {
+    const core::Result<core::Config> parsed = core::Config::parse(text);
+    if (!parsed.has_value()) {
+        return parsed.error();
+    }
+    const core::Config& config = parsed.value();
+    const auto invalid = [](std::string message) {
+        return core::Error{core::ErrorCode::InvalidArgument, std::move(message)};
+    };
+
+    // Everything is checked before any clip changes.
+    std::vector<std::vector<ClipEvent>> events(model.clips.size());
+    for (const std::string_view clip_name : config.tables_in("")) {
+        const auto clip = std::ranges::find(model.clips, clip_name, &ModelClip::name);
+        if (clip == model.clips.end()) {
+            return invalid(std::format("There is no clip '{}'", clip_name));
+        }
+        if (!config.tables_in(clip_name).empty()) {
+            return invalid(std::format("Clip '{}' holds a table; it holds only lists of times",
+                                       clip_name));
+        }
+        const auto index = static_cast<std::size_t>(clip - model.clips.begin());
+        for (const std::string_view event_name : config.keys_in(clip_name)) {
+            const std::string key = std::format("{}.{}", clip_name, event_name);
+            const auto times = config.get_float_list(key);
+            if (!times.has_value()) {
+                return invalid(std::format("Event '{}' in clip '{}' isn't a list of times",
+                                           event_name, clip_name));
+            }
+            for (const double time : *times) {
+                if (!(time >= 0.0 && time <= static_cast<double>(clip->duration))) {
+                    return invalid(std::format(
+                        "Event '{}' in clip '{}' is at {} s, outside the clip's {} s", event_name,
+                        clip_name, time, clip->duration));
+                }
+                events[index].push_back(
+                    ClipEvent{.time = static_cast<float>(time), .name = std::string(event_name)});
+            }
+        }
+    }
+    for (std::size_t index = 0; index < model.clips.size(); ++index) {
+        std::ranges::stable_sort(events[index], {}, &ClipEvent::time);
+        model.clips[index].events = std::move(events[index]);
+    }
+    return {};
 }
 
 std::vector<std::byte> write_cooked_lods(const ModelData& data, std::span<const std::byte> source,
