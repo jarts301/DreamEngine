@@ -32,7 +32,7 @@ the same emitter settings, scene files and effect files as `cpu`.
   and gives the renderer a `ParticleBatch` with the instance buffer, its slot count and the
   emitter's place. A long owed time, such as a warm-up's, is moved on in pieces of at most 0.05 s,
   up to 400, the newborn shared evenly between the pieces and each burst given off in the piece
-  its moment falls in.
+  its moment falls in, from its own place (ADR 0070).
 - **The renderer draws every slot from the buffer.** `particles_gpu.slang` is `particles.slang`
   reading each instance from storage slot 0 by its index instead of from instance attributes, and
   its pipelines have none, which `draw_indexed_instanced` now allows on every backend. Blended

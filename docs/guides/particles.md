@@ -418,7 +418,10 @@ What changes from `cpu`:
   dust. Big overlapping smoke can show nearer puffs behind farther ones; give smoke to `cpu` in
   a game that needs it sorted, since one module serves the whole game.
 - **For one-off effects, reuse an emitter** and call `Particles::burst` on it, rather than making
-  a new entity each time: each new emitter makes three buffers on the GPU, four with trails.
+  a new entity each time: each new emitter makes three buffers on the GPU, four with trails. Move
+  it to each place before its burst: several bursts in one frame each come from where they were
+  asked for ([ADR 0070](../adr/0070-gpu-bursts-in-place.md)), each away from where the emitter
+  ends the frame costing one more small dispatch.
 - `Particles::warm_up` and long frames work as with `cpu`: the time is moved on in steps of at most
   0.05 s when the frame is drawn, with bursts given off at the moment they were asked for. So a
   long warm-up makes that first frame long: 8 seconds of seven emitters took a phone 0.1 to 0.25 s.

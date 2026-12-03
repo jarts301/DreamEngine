@@ -55,9 +55,6 @@ constexpr float k_dust_height = 0.08f;
 // One walker going round the oval.
 struct Strider {
     runtime::Entity entity = runtime::k_no_entity;
-    // Its own dust emitter: one emitter's bursts in one frame all come from one place with the
-    // gpu module, and both walkers step in the same frames.
-    runtime::Entity dust = runtime::k_no_entity;
     double until_change = k_straight_seconds;
     bool turning = false;
     // Where each foot was in the world last time, and which one was lower.
@@ -101,25 +98,9 @@ public:
             }
             m_striders.push_back(Strider{.entity = entity});
         }
-        // The scene's dust for the first walker, and a copy of it for each of the others.
-        const runtime::Entity dust = m_world->find("dust");
-        const auto* const puff = dust == runtime::k_no_entity
-                                     ? nullptr
-                                     : m_world->registry().try_get<runtime::ParticleEmitter>(dust);
-        if (puff == nullptr) {
+        m_dust = m_world->find("dust");
+        if (m_dust == runtime::k_no_entity) {
             return core::Error{core::ErrorCode::InvalidArgument, "The scene needs dust"};
-        }
-        for (std::size_t index = 0; index < m_striders.size(); ++index) {
-            if (index == 0) {
-                m_striders[index].dust = dust;
-                continue;
-            }
-            runtime::ParticleEmitter copy{.desc = puff->desc, .texture = puff->texture,
-                                          .blend = puff->blend};
-            copy.desc.seed += static_cast<std::uint32_t>(index);
-            m_striders[index].dust = m_world->create_entity();
-            m_world->registry().emplace<runtime::ParticleEmitter>(m_striders[index].dust,
-                                                                  std::move(copy));
         }
         if (auto found = find_feet(); !found.has_value()) {
             return found;
@@ -248,22 +229,19 @@ private:
 
     // A foot came down: dust and a step where it landed, which should be on the ground.
     void step(runtime::Entity walker, std::size_t foot) {
-        const auto strider = std::ranges::find(m_striders, walker, &Strider::entity);
-        if (strider == m_striders.end()) {
-            return;
-        }
         const core::Vec3 landed = foot_in_world(walker, foot);
         const float ground = m_world->registry().get<runtime::WorldTransform>(walker).matrix
                                  .columns[3].y;
         m_most_lift = std::max(m_most_lift, landed.y - ground - m_foot_at_rest[foot].y);
         ++m_steps;
 
-        // The walker's dust emitter gives off each puff where it is told, and the puffs stay there.
+        // The one dust emitter gives off each puff where it is told, both walkers' in the same
+        // frame, and the puffs stay there.
         runtime::Registry& registry = m_world->registry();
         const core::Vec3 at{landed.x, ground + k_dust_height, landed.z};
-        registry.get<runtime::Transform>(strider->dust).position = at;
-        registry.get<runtime::WorldTransform>(strider->dust).matrix = core::translation(at);
-        m_particles.burst(*m_world, strider->dust, k_dust_particles);
+        registry.get<runtime::Transform>(m_dust).position = at;
+        registry.get<runtime::WorldTransform>(m_dust).matrix = core::translation(at);
+        m_particles.burst(*m_world, m_dust, k_dust_particles);
         if (!m_quiet && m_step_sound.get() != nullptr) {
             m_audio.play_at(m_step_sound, landed, audio::PlayDesc{.volume = 0.5f});
         }
@@ -303,6 +281,7 @@ private:
     runtime::Audio m_audio;
     runtime::AssetRef<runtime::SoundAsset> m_step_sound;
     std::unique_ptr<runtime::World> m_world;
+    runtime::Entity m_dust = runtime::k_no_entity;
     samples::SampleCamera m_camera;
     std::vector<Strider> m_striders;
     std::array<std::size_t, 2> m_foot_in_skin{};
