@@ -27,7 +27,16 @@ struct ParticleConstants {
     // x: 1 to read the texture, 0 to draw a soft dot. y: for soft particles, how far before the
     // scene's surfaces they fade out, in meters, or 0; z and w: the camera's near and far distances.
     float4 settings;
+    // For particles moved on the GPU (ADR 0066), whose instances don't say: x, 1 if additive.
+    float4 batch;
 };
+
+#if DREAM_GPU_PARTICLES
+// Particles moved on the GPU (ADR 0066): each instance, as particles_simulate_compute.slang
+// writes it, is four float4 in this storage buffer, in the order of VertexInput's.
+[[vk::binding(10, 0)]]
+StructuredBuffer<float4> gpu_instances : register(t8);
+#endif
 
 [[vk::push_constant]]
 ConstantBuffer<ParticleConstants> constants : register(b1);
@@ -35,6 +44,16 @@ ConstantBuffer<ParticleConstants> constants : register(b1);
 struct VertexInput {
     // A corner of the square, from -0.5 to 0.5.
     [[vk::location(0)]] float2 corner : POSITION;
+#if DREAM_GPU_PARTICLES
+#if DREAM_SPIRV
+    // The instance's index. In SPIR-V, SV_InstanceID would subtract the draw's first instance,
+    // which needs a Vulkan feature the engine doesn't turn on and which OpenGL ES can't read; the
+    // engine's draws always start at instance 0, so this is the same.
+    uint instance : SV_VulkanInstanceID;
+#else
+    uint instance : SV_InstanceID;
+#endif
+#else
     // Per instance: the middle in world space and the size across, the linear color with opacity,
     // in x and y the cosine and sine of its rotation, in z 1 if additive, and the part of the
     // texture it shows, left, top, right and bottom, such as a flipbook's frame (ADR 0055).
@@ -42,6 +61,7 @@ struct VertexInput {
     [[vk::location(2)]] float4 color : TEXCOORD2;
     [[vk::location(3)]] float4 turn : TEXCOORD3;
     [[vk::location(4)]] float4 uv_rect : TEXCOORD4;
+#endif
 };
 
 struct VertexOutput {
@@ -55,17 +75,30 @@ struct VertexOutput {
 
 [shader("vertex")]
 VertexOutput vertex_main(VertexInput input) {
-    const float2 turned = float2(input.corner.x * input.turn.x - input.corner.y * input.turn.y,
-                                 input.corner.x * input.turn.y + input.corner.y * input.turn.x);
-    const float3 world = input.position_size.xyz +
-                         (constants.right.xyz * turned.x + constants.up.xyz * turned.y) *
-                             input.position_size.w;
+#if DREAM_GPU_PARTICLES
+    const float4 position_size = gpu_instances[input.instance * 4];
+    const float4 color = gpu_instances[input.instance * 4 + 1];
+    const float4 turn = gpu_instances[input.instance * 4 + 2];
+    const float4 uv_rect = gpu_instances[input.instance * 4 + 3];
+    const float additive = constants.batch.x;
+#else
+    const float4 position_size = input.position_size;
+    const float4 color = input.color;
+    const float4 turn = input.turn;
+    const float4 uv_rect = input.uv_rect;
+    const float additive = turn.z;
+#endif
+    const float2 turned = float2(input.corner.x * turn.x - input.corner.y * turn.y,
+                                 input.corner.x * turn.y + input.corner.y * turn.x);
+    const float3 world =
+        position_size.xyz +
+        (constants.right.xyz * turned.x + constants.up.xyz * turned.y) * position_size.w;
     VertexOutput output;
     output.position = mul(frame.view_projection, float4(world, 1.0));
     output.uv = float2(input.corner.x + 0.5, 0.5 - input.corner.y);
-    output.texture_uv = lerp(input.uv_rect.xy, input.uv_rect.zw, output.uv);
-    output.color = input.color;
-    output.additive = input.turn.z;
+    output.texture_uv = lerp(uv_rect.xy, uv_rect.zw, output.uv);
+    output.color = color;
+    output.additive = additive;
     return output;
 }
 

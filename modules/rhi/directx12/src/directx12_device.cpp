@@ -2348,13 +2348,16 @@ private:
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                 std::uint32_t instance_count) override {
         DREAM_VERIFY(m_in_pass, "Drawing outside a render pass");
-        DREAM_VERIFY(m_bound_instance_stride > 0 && m_instance_view.has_value(),
-                     "Drawing instances without an instanced pipeline and instances");
+        DREAM_VERIFY(m_bound_instance_stride == 0 || m_instance_view.has_value(),
+                     "Drawing instances without instances bound");
         flush_vertex_buffer();
-        // Set with each draw, since the stride comes from the pipeline bound now.
-        D3D12_VERTEX_BUFFER_VIEW view = *m_instance_view;
-        view.StrideInBytes = m_bound_instance_stride;
-        m_list->IASetVertexBuffers(1, 1, &view);
+        // Set with each draw, since the stride comes from the pipeline bound now. A pipeline with
+        // no instance attributes reads none (ADR 0066).
+        if (m_bound_instance_stride > 0) {
+            D3D12_VERTEX_BUFFER_VIEW view = *m_instance_view;
+            view.StrideInBytes = m_bound_instance_stride;
+            m_list->IASetVertexBuffers(1, 1, &view);
+        }
         m_list->DrawIndexedInstanced(index_count, instance_count, first_index, 0, 0);
     }
 

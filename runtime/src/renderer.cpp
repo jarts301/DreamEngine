@@ -851,15 +851,28 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         }
         frame.lights = m_lights;
 
-        // Particles, as Particles::update left them (ADR 0038).
+        // Particles, as Particles::update left them (ADR 0038). A module that moves them on the
+        // GPU records that work now, before the scene's passes, and gives where they are
+        // (ADR 0066).
         m_particles.clear();
-        for (const auto [entity, emitter] : world.registry().view<const ParticleEmitter>().each()) {
-            if (!emitter.particles.empty()) {
+        for (const auto [entity, transform, emitter] :
+             world.registry().view<const WorldTransform, const ParticleEmitter>().each()) {
+            const rhi::TextureHandle texture =
+                emitter.texture ? emitter.texture->texture.get() : rhi::TextureHandle{};
+            if (emitter.gpu_system != nullptr) {
+                const particles::GpuParticles drawn =
+                    emitter.gpu_system->record(emitter.gpu_emitter, commands);
+                if (drawn.instances.is_valid() && drawn.count > 0) {
+                    m_particles.push_back(renderer::ParticleBatch{
+                        .texture = texture,
+                        .blend = emitter.blend,
+                        .gpu_instances = drawn.instances,
+                        .gpu_count = drawn.count,
+                        .gpu_origin = core::transform_point(transform.matrix, Vec3{})});
+                }
+            } else if (!emitter.particles.empty()) {
                 m_particles.push_back(renderer::ParticleBatch{
-                    .particles = emitter.particles,
-                    .texture = emitter.texture ? emitter.texture->texture.get()
-                                               : rhi::TextureHandle{},
-                    .blend = emitter.blend});
+                    .particles = emitter.particles, .texture = texture, .blend = emitter.blend});
             }
         }
         frame.particles = m_particles;

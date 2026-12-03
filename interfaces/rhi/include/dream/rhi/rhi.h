@@ -452,7 +452,9 @@ public:
     virtual bool bind_instances(std::span<const std::byte> instances) = 0;
 
     // Draws part of the bound index buffer once for each of `instance_count` instances, which read
-    // their attributes from the data bind_instances bound last.
+    // their attributes from the data bind_instances bound last. A pipeline with no instance
+    // attributes needs none bound: its shaders tell instances apart by SV_InstanceID, such as to
+    // read a storage buffer (ADR 0066).
     virtual void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                         std::uint32_t instance_count) = 0;
 
@@ -545,6 +547,13 @@ public:
     // default; every backend's device has them, the null one's running nothing.
     [[nodiscard]] virtual bool supports_compute() const {
         return false;
+    }
+
+    // Whether vertex shaders, not only fragment and compute ones, can read storage buffers (ADR
+    // 0066). Where supports_compute is, they can, except on some OpenGL ES drivers, such as Mali
+    // GPUs', which OpenGL ES 3.1 allows to have none.
+    [[nodiscard]] virtual bool supports_vertex_storage() const {
+        return supports_compute();
     }
 
     // A pipeline that runs a compute shader, for CommandList::dispatch. An error where

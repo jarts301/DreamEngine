@@ -174,6 +174,8 @@ struct ParticleConstants {
     Vec4 right;
     Vec4 up;
     Vec4 settings;
+    // For particles moved on the GPU (ADR 0066): x, 1 if additive.
+    Vec4 batch;
 };
 
 // The most particles one frame draws: 1.5 MB of the frame's 4 MB of per-frame memory.
@@ -965,6 +967,10 @@ struct Pipelines {
     OwnedPipeline trails;
     // Soft particles (ADR 0058): in a pass of their own, without depth, reading the scene's.
     OwnedPipeline particles_soft;
+    // Both, for particles moved on the GPU (ADR 0066), reading their instances from the storage
+    // buffer the particle module writes. Only where the device runs compute shaders.
+    OwnedPipeline particles_gpu;
+    OwnedPipeline particles_soft_gpu;
     // Sprites: straight alpha, into the window without depth (ADR 0039).
     OwnedPipeline sprites;
     OwnedPipeline ui;
@@ -1671,6 +1677,42 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             return soft.error();
         }
         made.particles_soft = std::move(soft).value();
+    }
+    // Particles moved on the GPU (ADR 0066): the same, without instance attributes, reading the
+    // instances in the vertex shader.
+    if (device.supports_compute() && device.supports_vertex_storage()) {
+        const core::Result<rhi::ShaderHandle> gpu_vertex =
+            shader("particles_gpu.vert", rhi::ShaderStage::Vertex);
+        if (!gpu_vertex.has_value()) {
+            return gpu_vertex.error();
+        }
+        const core::Result<rhi::ShaderHandle> gpu_fragment =
+            shader("particles_gpu.frag", rhi::ShaderStage::Fragment);
+        if (!gpu_fragment.has_value()) {
+            return gpu_fragment.error();
+        }
+        for (const bool soft : {false, true}) {
+            if (soft && !hdr.has_value()) {
+                continue;
+            }
+            core::Result<OwnedPipeline> gpu = pipeline(rhi::PipelineDesc{
+                .vertex_shader = gpu_vertex.value(),
+                .fragment_shader = gpu_fragment.value(),
+                .vertex_stride = sizeof(core::Vec2),
+                .attributes = k_corner_attributes,
+                .blend = rhi::BlendMode::PremultipliedAlpha,
+                .depth_test = !soft,
+                .depth_write = false,
+                .cull = rhi::CullMode::None,
+                .color_target = hdr,
+                .depth_target = hdr.has_value() && !soft ? std::optional(k_depth_format)
+                                                         : std::nullopt,
+            });
+            if (!gpu.has_value()) {
+                return gpu.error();
+            }
+            (soft ? made.particles_soft_gpu : made.particles_gpu) = std::move(gpu).value();
+        }
     }
 
     const core::Result<rhi::ShaderHandle> trail_vertex =
@@ -2805,12 +2847,20 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
     std::size_t wanted = 0;
     for (std::uint32_t index = 0; index < frame.particles.size(); ++index) {
         const ParticleBatch& batch = frame.particles[index];
-        if (batch.particles.empty()) {
+        const bool gpu = batch.gpu_instances.is_valid() && batch.gpu_count > 0;
+        if (batch.particles.empty() && !gpu) {
             continue;
         }
-        wanted += batch.particles.size();
+        // Without the pipelines for them, particles moved on the GPU are dropped.
+        wanted += gpu ? batch.gpu_count : batch.particles.size();
+        if (gpu && !m_pipelines->particles_gpu.exists()) {
+            continue;
+        }
         float key = -1.0f;
-        if (batch.blend == ParticleBlend::Alpha) {
+        if (batch.blend == ParticleBlend::Alpha && gpu) {
+            // Particles moved on the GPU aren't seen here, so the emitter's place stands in.
+            key = core::length_squared(batch.gpu_origin - view.eye);
+        } else if (batch.blend == ParticleBlend::Alpha) {
             Vec3 middle{};
             for (const ParticleQuad& particle : batch.particles) {
                 middle = middle + particle.position;
@@ -2823,16 +2873,59 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
     std::ranges::stable_sort(m_batch_order, std::ranges::greater{},
                              &std::pair<float, std::uint32_t>::first);
 
-    commands.bind_pipeline(soft ? m_pipelines->particles_soft.get() : m_pipelines->particles.get());
+    const rhi::PipelineHandle cpu_pipeline =
+        soft ? m_pipelines->particles_soft.get() : m_pipelines->particles.get();
+    const rhi::PipelineHandle gpu_pipeline =
+        soft ? m_pipelines->particles_soft_gpu.get() : m_pipelines->particles_gpu.get();
+    rhi::PipelineHandle bound = cpu_pipeline;
+    commands.bind_pipeline(cpu_pipeline);
     if (soft) {
         commands.bind_texture(rhi::k_depth_read_slot, m_hdr_depth.get());
     }
     commands.bind_vertex_buffer(m_quad_corners.get());
     commands.bind_index_buffer(m_quad_indices.get(), rhi::IndexFormat::UInt32);
+    const auto constants_for = [&](const ParticleBatch& batch) {
+        ParticleConstants constants{
+            .right = extend(right, 0.0f),
+            .up = extend(up, 0.0f),
+            // With soft particles, how far they fade, and the camera's near and far distances, to
+            // turn depth into distance.
+            .settings = Vec4{batch.texture.is_valid() ? 1.0f : 0.0f,
+                             soft ? m_settings.soft_particles : 0.0f, view.z_near, view.z_far},
+            .batch = Vec4{batch.blend == ParticleBlend::Additive ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
+        if (soft) {
+            // One over the scene depth's size, the frame's, to find a pixel's texel in it.
+            constants.right.w = 1.0f / static_cast<float>(std::max(frame.size.width, 1u));
+            constants.up.w = 1.0f / static_cast<float>(std::max(frame.size.height, 1u));
+        }
+        return constants;
+    };
     std::size_t budget = k_max_particles_per_frame;
     for (const auto& [key, index] : m_batch_order) {
         const ParticleBatch& batch = frame.particles[index];
         const bool additive = batch.blend == ParticleBlend::Additive;
+        if (batch.particles.empty()) {
+            // Moved on the GPU (ADR 0066): every slot of the emitter, dead ones with no size, in
+            // their slots' order, from the buffer its compute shader wrote this frame.
+            if (bound != gpu_pipeline) {
+                commands.bind_pipeline(gpu_pipeline);
+                bound = gpu_pipeline;
+            }
+            const ParticleConstants constants = constants_for(batch);
+            commands.push_constants(std::as_bytes(std::span(&constants, 1)));
+            commands.bind_texture(batch.texture);
+            commands.bind_storage_buffer(0, batch.gpu_instances);
+            commands.draw_indexed_instanced(
+                0, static_cast<std::uint32_t>(k_particle_indices.size()), batch.gpu_count);
+            commands.bind_storage_buffer(0, rhi::BufferHandle{});
+            ++stats.draw_calls;
+            stats.particles += batch.gpu_count;
+            continue;
+        }
+        if (bound != cpu_pipeline) {
+            commands.bind_pipeline(cpu_pipeline);
+            bound = cpu_pipeline;
+        }
         // Blended particles farthest first, so nearer ones cover them.
         m_particle_order.clear();
         for (std::uint32_t particle = 0; particle < batch.particles.size(); ++particle) {
@@ -2862,18 +2955,7 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
         if (m_particle_instances.empty()) {
             continue;
         }
-        ParticleConstants constants{
-            .right = extend(right, 0.0f),
-            .up = extend(up, 0.0f),
-            // With soft particles, how far they fade, and the camera's near and far distances, to
-            // turn depth into distance.
-            .settings = Vec4{batch.texture.is_valid() ? 1.0f : 0.0f,
-                             soft ? m_settings.soft_particles : 0.0f, view.z_near, view.z_far}};
-        if (soft) {
-            // One over the scene depth's size, the frame's, to find a pixel's texel in it.
-            constants.right.w = 1.0f / static_cast<float>(std::max(frame.size.width, 1u));
-            constants.up.w = 1.0f / static_cast<float>(std::max(frame.size.height, 1u));
-        }
+        const ParticleConstants constants = constants_for(batch);
         commands.push_constants(std::as_bytes(std::span(&constants, 1)));
         commands.bind_texture(batch.texture);
         for (std::size_t first = 0; first < m_particle_instances.size();

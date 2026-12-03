@@ -39,6 +39,10 @@ struct ParticleEmitter {
     // With trail_seconds, each particle's trail, as the renderer draws them (ADR 0057).
     std::vector<renderer::TrailPoint> trail_points;
     std::vector<std::uint32_t> trail_lengths;
+    // With a module that moves particles on the GPU (ADR 0066), in place of `particles`: the
+    // module and its emitter, which the Renderer asks for the frame's particles as it draws.
+    particles::ParticleSystem* gpu_system = nullptr;
+    particles::EmitterHandle gpu_emitter;
 };
 
 // A ribbon left behind its entity as it moves (ADR 0057): a sword's swipe, a comet's tail, a
