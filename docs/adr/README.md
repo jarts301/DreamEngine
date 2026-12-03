@@ -74,6 +74,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0067](0067-gpu-trails.md) | GPU trails, and `gpu` listed first by default: the compute shader keeps each slot's trail points in a fourth buffer, and the renderer draws one ribbon instance a slot from it; samples and the editor list `["gpu", "cpu", "null"]` |
 | [0068](0068-root-motion.md) | Root motion: the runtime samples each clip's topmost moved joint, moves and turns the entity by its motion over the ground (or only reports it, or leaves it), and takes that motion out of the pose; a generated walker and `samples/characters` |
 | [0069](0069-animation-events.md) | Animation events: named moments of each clip in a `<model>.events.toml` beside the model, read and reloaded with it; `Animation::events()` lists those each update passed, once each, across loops, backward play and long frames, from the clip fading in; footsteps in `samples/characters` |
+| [0070](0070-gpu-bursts-in-place.md) | GPU particle bursts each from their own place: owed bursts keep their transform, and those away from the emitter get a birth-only dispatch of their own, so one emitter moved between bursts serves a frame's footsteps |
 
 ## Template
 

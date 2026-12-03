@@ -78,10 +78,17 @@ bool finite(float value) {
 
 // Particles owed all at once, such as a burst: how many, and when within the time the next record
 // moves on by, from its start.
+// Particles given off at once, `at` that long into the time the next record moves on by, from where
+// `transform` placed the emitter then.
 struct Burst {
     float at = 0.0f;
     std::uint32_t count = 0;
+    Mat4 transform;
 };
+
+bool same_place(const Mat4& a, const Mat4& b) {
+    return std::memcmp(&a, &b, sizeof(Mat4)) == 0;
+}
 
 struct Emitter {
     EmitterDesc desc;
@@ -327,7 +334,7 @@ public:
         if (emitting && !emitter->ended) {
             if (!emitter->started) {
                 emitter->started = true;
-                owe_burst(*emitter, desc.burst, start);
+                owe_burst(*emitter, desc.burst, start, transform);
                 if (!desc.loop && desc.duration <= 0.0f) {
                     emitter->ended = true;
                 }
@@ -347,7 +354,8 @@ public:
                         emitter->cycle_time = std::fmod(emitter->cycle_time, desc.duration);
                         // When the new cycle started, within this step.
                         owe_burst(*emitter, desc.burst,
-                                  std::max(start, emitter->pending_step - emitter->cycle_time));
+                                  std::max(start, emitter->pending_step - emitter->cycle_time),
+                                  transform);
                     } else {
                         emitter->ended = true;
                     }
@@ -356,10 +364,11 @@ public:
         }
     }
 
+    // Each burst is given off from its own place: several in one frame, from an emitter moved
+    // between them, as a character's footsteps are, each come from where it was asked for.
     void burst(EmitterHandle handle, const Mat4& transform, std::uint32_t count) override {
         if (Emitter* const emitter = m_emitters.get(retag<Emitter>(handle))) {
-            emitter->transform = transform;
-            owe_burst(*emitter, count, emitter->pending_step);
+            owe_burst(*emitter, count, emitter->pending_step, transform);
         }
     }
 
@@ -425,12 +434,11 @@ public:
             const std::uint64_t owed = emitter->pending_spread;
             const auto spread =
                 static_cast<std::uint32_t>(owed * (piece + 1) / pieces - owed * piece / pieces);
-            // Those born at once come with the piece their moment falls in.
+            // Those born at once come with the piece their moment falls in, from where the emitter
+            // is then; those from elsewhere are given off after it, each from its own place.
             std::uint32_t now = 0;
             for (const Burst& burst : emitter->pending_bursts) {
-                const auto at = static_cast<std::uint32_t>(
-                    std::max(burst.at, 0.0f) / std::max(total, 1e-9f) * static_cast<float>(pieces));
-                if (std::min(at, pieces - 1) == piece) {
+                if (piece_of(burst, total, pieces) == piece && !elsewhere(*emitter, burst)) {
                     now += burst.count;
                 }
             }
@@ -446,6 +454,22 @@ public:
             commands.dispatch(m_simulate, {(slots + k_group_size - 1) / k_group_size, 1, 1});
             emitter->next_slot = (emitter->next_slot + newborn) % slots;
             emitter->born += newborn;
+            for (const Burst& burst : emitter->pending_bursts) {
+                if (piece_of(burst, total, pieces) != piece || !elsewhere(*emitter, burst)) {
+                    continue;
+                }
+                // Only born: the living have moved on already, and the newborn are as young as
+                // those born with the piece.
+                const std::uint32_t born = std::min(burst.count, slots);
+                const Uniforms only_born{.transform = burst.transform,
+                                         .timing = Vec4{0.0f, 0.0f, 0.0f, 0.0f},
+                                         .counts = {slots, emitter->next_slot, born, 0u},
+                                         .flags = {0u, emitter->desc.seed, emitter->born, 0u}};
+                commands.set_uniforms(std::as_bytes(std::span(&only_born, 1)));
+                commands.dispatch(m_simulate, {(slots + k_group_size - 1) / k_group_size, 1, 1});
+                emitter->next_slot = (emitter->next_slot + born) % slots;
+                emitter->born += born;
+            }
         }
         for (std::uint32_t slot = 0; slot < 4; ++slot) {
             commands.bind_storage_buffer(slot, rhi::BufferHandle{});
@@ -475,18 +499,35 @@ private:
         emitter.since_birth = 0.0f;
     }
 
+    // Which of a record's pieces a burst is given off with.
+    static std::uint32_t piece_of(const Burst& burst, float total, std::uint32_t pieces) {
+        const auto at = static_cast<std::uint32_t>(std::max(burst.at, 0.0f) /
+                                                   std::max(total, 1e-9f) *
+                                                   static_cast<float>(pieces));
+        return std::min(at, pieces - 1);
+    }
+
+    // Whether a burst is given off from somewhere other than where the record's emitter is, and so
+    // in a step of its own. Particles in the emitter's space are drawn where it is, so theirs never
+    // are.
+    static bool elsewhere(const Emitter& emitter, const Burst& burst) {
+        return !emitter.desc.local_space && !same_place(burst.transform, emitter.transform);
+    }
+
     // Owes `count` newborn to the next record, all born `at` that long into the time it moves on
-    // by, so a burst owed late in a long warm-up is as young as it would have been over frames.
-    static void owe_burst(Emitter& emitter, std::uint32_t count, float at) {
+    // by, so a burst owed late in a long warm-up is as young as it would have been over frames,
+    // from where `transform` places the emitter.
+    static void owe_burst(Emitter& emitter, std::uint32_t count, float at, const Mat4& transform) {
         if (count == 0) {
             return;
         }
         count = std::min(count, emitter.desc.max_particles);
-        if (!emitter.pending_bursts.empty() && emitter.pending_bursts.back().at == at) {
+        if (!emitter.pending_bursts.empty() && emitter.pending_bursts.back().at == at &&
+            same_place(emitter.pending_bursts.back().transform, transform)) {
             Burst& last = emitter.pending_bursts.back();
             last.count = std::min(last.count + count, emitter.desc.max_particles);
         } else {
-            emitter.pending_bursts.push_back(Burst{.at = at, .count = count});
+            emitter.pending_bursts.push_back(Burst{.at = at, .count = count, .transform = transform});
         }
         emitter.since_birth = 0.0f;
     }

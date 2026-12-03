@@ -60,7 +60,7 @@ tint = [0.6, 0.95, 0.55]
 clip = "idle"
 
 # The dust a foot kicks up as it lands: no particles of its own, only a burst, set off by the game
-# where the foot came down. The game gives each walker a copy.
+# where the foot came down, for both walkers.
 [entities.dust.transform]
 position = [0.0, 0.0, 0.0]
 

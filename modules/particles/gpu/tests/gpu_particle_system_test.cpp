@@ -1,4 +1,5 @@
 #include "dream/core/config.h"
+#include "dream/core/math/matrix.h"
 #include "dream/core/module_registry.h"
 #include "dream/particles/particles.h"
 #include "dream/rhi/rhi.h"
@@ -7,6 +8,9 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <optional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -41,6 +45,60 @@ core::Result<std::vector<std::byte>> any_shader(std::string_view path) {
     }
     return std::vector<std::byte>(4);
 }
+
+// What the module asks of each simulate step, as gpu_particle_system.cpp lays it out.
+struct StepUniforms {
+    core::Mat4 transform;
+    core::Vec4 timing;
+    std::array<std::uint32_t, 4> counts{};
+    std::array<std::uint32_t, 4> flags{};
+};
+
+// Keeps the uniforms of each step the module records, and nothing else.
+class RecordedSteps final : public rhi::CommandList {
+public:
+    std::vector<StepUniforms> steps;
+
+    void set_uniforms(std::span<const std::byte> data) override {
+        REQUIRE(data.size() == sizeof(StepUniforms));
+        std::memcpy(&m_uniforms, data.data(), sizeof(StepUniforms));
+    }
+    void dispatch(rhi::PipelineHandle /*pipeline*/, std::array<std::uint32_t, 3> /*groups*/) override {
+        steps.push_back(m_uniforms);
+    }
+
+    void begin_render_pass(const rhi::ClearColor& /*color*/) override {}
+    void begin_render_pass(const rhi::RenderTargets& /*targets*/) override {}
+    void end_render_pass() override {}
+    void bind_pipeline(rhi::PipelineHandle /*pipeline*/) override {}
+    void bind_vertex_buffer(rhi::BufferHandle /*buffer*/) override {}
+    void bind_index_buffer(rhi::BufferHandle /*buffer*/, rhi::IndexFormat /*format*/) override {}
+    void push_constants(std::span<const std::byte> /*data*/) override {}
+    void set_draw_uniforms(std::span<const std::byte> /*data*/) override {}
+    void update_texture(rhi::TextureHandle /*texture*/, std::uint32_t /*first_row*/,
+                        std::span<const std::byte> /*rows*/) override {}
+    void bind_texture(std::uint32_t /*slot*/, rhi::TextureHandle /*texture*/) override {}
+    void draw_indexed(std::uint32_t /*index_count*/) override {}
+    void draw_indexed_range(std::uint32_t /*first_index*/, std::uint32_t /*index_count*/) override {}
+    bool draw_vertices(std::span<const std::byte> /*vertices*/,
+                       std::uint32_t /*vertex_count*/) override {
+        return true;
+    }
+    bool bind_frame_geometry(std::span<const std::byte> /*vertices*/,
+                             std::span<const std::uint32_t> /*indices*/) override {
+        return true;
+    }
+    bool bind_instances(std::span<const std::byte> /*instances*/) override {
+        return true;
+    }
+    void draw_indexed_instanced(std::uint32_t /*first_index*/, std::uint32_t /*index_count*/,
+                                std::uint32_t /*instance_count*/) override {}
+    void set_scissor(std::optional<rhi::ScissorRect> /*rect*/) override {}
+    void bind_storage_buffer(std::uint32_t /*slot*/, rhi::BufferHandle /*buffer*/) override {}
+
+private:
+    StepUniforms m_uniforms;
+};
 
 struct Fixture {
     std::unique_ptr<rhi::Device> device = make<rhi::Device>("null");
@@ -142,4 +200,64 @@ TEST_CASE_FIXTURE(Fixture, "A one-off gpu emitter finishes after its longest lif
     system->restart(emitter);
     system->update(emitter, core::Mat4{}, 0.1f, true);
     CHECK_FALSE(system->finished(emitter));
+}
+
+TEST_CASE_FIXTURE(Fixture, "The gpu particle module gives off each burst from its own place") {
+    const EmitterHandle emitter =
+        system->create_emitter(EmitterDesc{.max_particles = 64}).value();
+    const core::Mat4 here = core::translation(core::Vec3{1.0f, 0.0f, 0.0f});
+    const core::Mat4 left = core::translation(core::Vec3{-4.0f, 0.0f, 0.0f});
+    const core::Mat4 right = core::translation(core::Vec3{4.0f, 0.0f, 0.0f});
+    // Two feet landing in one frame, from one emitter moved to each, then the frame's update from
+    // where it is now.
+    system->burst(emitter, left, 5);
+    system->burst(emitter, right, 7);
+    system->burst(emitter, here, 3);
+    system->update(emitter, here, 1.0f / 60.0f, true);
+
+    RecordedSteps commands;
+    static_cast<void>(system->record(emitter, commands));
+    REQUIRE(commands.steps.size() == 3);
+    if (commands.steps.size() != 3) {
+        return; // REQUIRE goes on without exceptions.
+    }
+    // The frame's step, with the burst from where the emitter is.
+    CHECK(commands.steps[0].transform.columns[3].x == 1.0f);
+    CHECK(commands.steps[0].counts[2] == 3);
+    CHECK(commands.steps[0].timing.x > 0.0f);
+    // Then each burst from elsewhere, only born, from its own place, in the next slots.
+    CHECK(commands.steps[1].transform.columns[3].x == -4.0f);
+    CHECK(commands.steps[1].counts[2] == 5);
+    CHECK(commands.steps[1].counts[1] == 3);
+    CHECK(commands.steps[1].timing.x == 0.0f);
+    CHECK(commands.steps[2].transform.columns[3].x == 4.0f);
+    CHECK(commands.steps[2].counts[2] == 7);
+    CHECK(commands.steps[2].counts[1] == 8);
+    // With different random values for each particle.
+    CHECK(commands.steps[2].flags[2] == 8);
+
+    // Nothing is owed after.
+    RecordedSteps next;
+    system->update(emitter, here, 1.0f / 60.0f, true);
+    static_cast<void>(system->record(emitter, next));
+    REQUIRE(next.steps.size() == 1);
+    if (next.steps.size() != 1) {
+        return; // REQUIRE goes on without exceptions.
+    }
+    CHECK(next.steps[0].counts[2] == 0);
+
+    // Particles kept in the emitter's space are drawn where it is, so their bursts are too.
+    const EmitterHandle local =
+        system->create_emitter(EmitterDesc{.max_particles = 64, .local_space = true}).value();
+    system->burst(local, left, 5);
+    system->update(local, here, 1.0f / 60.0f, true);
+    RecordedSteps held;
+    static_cast<void>(system->record(local, held));
+    REQUIRE(held.steps.size() == 1);
+    if (held.steps.size() != 1) {
+        return; // REQUIRE goes on without exceptions.
+    }
+    CHECK(held.steps[0].counts[2] == 5);
+    system->destroy_emitter(emitter);
+    system->destroy_emitter(local);
 }

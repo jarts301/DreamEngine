@@ -63,9 +63,9 @@ poses, so every module gets events.
   and measures how high the foot is above where it rests on the ground. Its null check passes only
   if steps fired and every foot was within 2 cm of the ground when its step fired. It measured 22
   steps, every foot within 0.2 mm.
-- Each walker has its own dust emitter: both step in the same frames, and the `gpu` particles
-  module gives off every burst one emitter is asked for in a frame from where the last one was
-  asked. The sample turns soft particles off, as phones have them: the default 0.5 m fades dust
+- One dust emitter serves both walkers, moved to each foot as it lands, though both step in the
+  same frames: the `gpu` particles module gives off each burst from its own place (ADR 0070). The
+  sample turns soft particles off, as phones have them: the default 0.5 m fades dust
   this low to nothing, and off it looks the same.
 - The sample's held picture, now with dust, matches on Vulkan, Direct3D 11 and 12, OpenGL, OpenGL
   ES and WARP on the PC. The Galaxy A52s and the Redmi Note 10S draw the same moment with Vulkan
