@@ -4,6 +4,9 @@
 // when the slot is empty.
 //
 // Slots are taken in turn, as a ring: the CPU says which run of them this step's newborn take.
+//
+// With trails, each slot also keeps where its particle was, every trail_seconds / trail_points, in
+// a ring of points, as the CPU module keeps them (ADR 0057), for trails_gpu.slang to draw.
 
 struct Uniforms {
     // From the emitter's space to the world's.
@@ -32,11 +35,19 @@ RWStructuredBuffer<float4> instances : register(u1);
 // The emitter's settings, as gpu_particle_system.cpp writes them.
 [[vk::binding(12, 0)]]
 RWStructuredBuffer<float4> settings : register(u2);
+// Only with trails: first the emitter's transform, a row an element, for points kept in its space;
+// then for each slot, 3 + trail_points elements: how many points it keeps, the next one's place in
+// the ring and the time since the last, as x, y and z; its particle's color; its particle's place
+// in the world and the trail's width there; and the ring of points.
+[[vk::binding(13, 0)]]
+RWStructuredBuffer<float4> trails : register(u3);
 
 static const uint k_color_curve = 10;
 static const uint k_alpha_curve = 18;
 static const uint k_size_curve = 22;
 static const uint k_speed_curve = 26;
+static const uint k_trail_settings = 30;
+static const uint k_trail_start = 4;
 static const float k_two_pi = 6.2831853;
 
 // The same small generator as the CPU module's, seeded for each particle by its number.
@@ -123,6 +134,27 @@ void compute_main(uint3 thread : SV_DispatchThreadID) {
     const float4 curves = settings[9];
     const bool local_space = spin_end_local.w > 0.5;
     const uint frame_count = uint(frames.z + 0.5);
+    // x: points each trail keeps, 0 without trails; y: seconds between them; z: the trail's width,
+    // or 0 for the particle's size.
+    const float4 trail_settings = settings[k_trail_settings];
+    const uint trail_points = uint(trail_settings.x + 0.5);
+    const uint trail = k_trail_start + slot * (3 + trail_points);
+    float4 trail_header = float4(0.0, 0.0, 0.0, 0.0);
+    if (trail_points > 0) {
+        // Points are kept where the particles move: in the emitter's space, which the transform
+        // takes to the world's, or already in the world's.
+        if (slot == 0) {
+            const float4x4 transform = local_space ? uniforms.transform
+                                                   : float4x4(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+                                                              0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+                                                              0.0, 1.0);
+            trails[0] = transform[0];
+            trails[1] = transform[1];
+            trails[2] = transform[2];
+            trails[3] = transform[3];
+        }
+        trail_header = trails[trail];
+    }
 
     float4 position_age = state[slot * 3];
     float4 velocity_lifetime = state[slot * 3 + 1];
@@ -184,12 +216,25 @@ void compute_main(uint3 thread : SV_DispatchThreadID) {
         position_age = float4(position, age);
         velocity_lifetime = float4(velocity, lifetime);
         shape_turn = float4(size, rotation, spin, start_frame);
+        // A new trail, its first point kept after the first spacing, as the CPU module does.
+        trail_header = float4(0.0, 0.0, 0.0, 0.0);
     } else if (velocity_lifetime.w > 0.0) {
         // The living move on, and the old die.
         position_age.w += step;
         if (position_age.w >= velocity_lifetime.w) {
             velocity_lifetime.w = 0.0;
         } else {
+            // Where it was, every spacing, before it moves on.
+            if (trail_points > 0) {
+                trail_header.z += step;
+                if (trail_header.z >= trail_settings.y) {
+                    trail_header.z = fmod(trail_header.z, max(trail_settings.y, 1e-6));
+                    const uint next = uint(trail_header.y + 0.5);
+                    trails[trail + 3 + next] = float4(position_age.xyz, 1.0);
+                    trail_header.y = float((next + 1) % trail_points);
+                    trail_header.x = min(trail_header.x + 1.0, float(trail_points));
+                }
+            }
             const float keep = exp(-gravity_drag.w * step);
             velocity_lifetime.xyz = (velocity_lifetime.xyz + gravity_drag.xyz * step) * keep;
             const uint speed_keys = uint(curves.y + 0.5);
@@ -212,6 +257,9 @@ void compute_main(uint3 thread : SV_DispatchThreadID) {
         instances[slot * 4 + 1] = float4(0.0, 0.0, 0.0, 0.0);
         instances[slot * 4 + 2] = float4(1.0, 0.0, 0.0, 0.0);
         instances[slot * 4 + 3] = float4(0.0, 0.0, 1.0, 1.0);
+        if (trail_points > 0) {
+            trails[trail] = float4(0.0, 0.0, 0.0, 0.0);
+        }
         return;
     }
     const float t = clamp(position_age.w / velocity_lifetime.w, 0.0, 1.0);
@@ -244,4 +292,11 @@ void compute_main(uint3 thread : SV_DispatchThreadID) {
     instances[slot * 4 + 1] = color;
     instances[slot * 4 + 2] = float4(cos(shape_turn.y), sin(shape_turn.y), 0.0, 0.0);
     instances[slot * 4 + 3] = float4(cell * frame_size, (cell + 1.0) * frame_size);
+    // The trail's head: its particle, as wide as the trail or the particle.
+    if (trail_points > 0) {
+        trails[trail] = trail_header;
+        trails[trail + 1] = color;
+        trails[trail + 2] =
+            float4(world, trail_settings.z > 0.0 ? trail_settings.z : shape_turn.x * grown);
+    }
 }

@@ -7,9 +7,9 @@ how to make common effects look right. The design is in [ADR 0038](../adr/0038-p
 
 - An **emitter** gives off **particles**: small squares that always face the camera, each living a
   short time, moving, and changing color, opacity and size as it ages.
-- List `particles = ["cpu", "null"]`, create a `runtime::Particles` in `on_start` after the
-  renderer, and call its `update` every frame after `update_transforms`. For tens of thousands of
-  particles, list `["gpu", "cpu", "null"]`: compute shaders move them (see "On the GPU").
+- List `particles = ["gpu", "cpu", "null"]`, create a `runtime::Particles` in `on_start` after
+  the renderer, and call its `update` every frame after `update_transforms`. Compute shaders move
+  the particles where the device can run them, and the CPU elsewhere (see "On the GPU").
 - Give an entity a `particle_emitter` in a scene file, or a `runtime::ParticleEmitter` in code. The
   emitter is placed and turned by its entity.
 - Use `blend = "additive"` for things that glow (fire, sparks, magic) and the default `"alpha"` for
@@ -22,17 +22,17 @@ how to make common effects look right. The design is in [ADR 0038](../adr/0038-p
 ```toml
 [modules.windows]
 renderer = ["forward_plus", "forward", "null"]
-particles = ["cpu", "null"]
+particles = ["gpu", "cpu", "null"]
 
 [modules.android]
 renderer = ["forward_plus", "forward", "null"]
-particles = ["cpu", "null"]
+particles = ["gpu", "cpu", "null"]
 ```
 
 | `particles` | What it does |
 |---|---|
-| `cpu` | Moves particles on the CPU. A few thousand cost well under a millisecond on a phone. |
-| `gpu` | Moves particles with compute shaders, for tens of thousands; no trails, and blended ones aren't sorted. See "On the GPU". |
+| `cpu` | Moves particles on the CPU, each blended batch sorted farthest first. A few thousand cost well under a millisecond on a phone. |
+| `gpu` | Moves particles with compute shaders, for tens of thousands; blended ones aren't sorted. See "On the GPU". |
 | `null` | Gives off nothing, for a server or a build without effects. Scenes still load. |
 
 ```cpp
@@ -384,8 +384,9 @@ sparks from a torch when it is hit; `Particles::restart` starts an emitter over.
 
 ## On the GPU
 
-The `gpu` module ([ADR 0066](../adr/0066-gpu-particles.md)) takes the same emitters, scene files
-and effect files as `cpu`, and moves their particles with a compute shader instead. The CPU only
+The `gpu` module ([ADR 0066](../adr/0066-gpu-particles.md), [ADR 0067](../adr/0067-gpu-trails.md))
+is listed first by default. It takes the same emitters, scene files and effect files as `cpu`,
+trails included, and moves their particles with a compute shader instead. The CPU only
 keeps count of how many each emitter gives off, so tens of thousands cost the CPU next to nothing,
 and the GPU a little more (see "Performance"):
 
@@ -395,7 +396,7 @@ rhi = ["vulkan", "opengles", "null"]
 particles = ["gpu", "cpu", "null"]
 ```
 
-List `cpu` after it. Where the device can't run it, `runtime::Particles` takes the next module
+List `cpu` after it, or list `cpu` first for a game that wants its smoke sorted. Where the device can't run it, `runtime::Particles` takes the next module
 listed and logs a warning: on a device without compute shaders, and on Mali GPUs with OpenGL ES,
 whose vertex shaders can't read the buffers the particles are kept in.
 
@@ -405,18 +406,19 @@ What changes from `cpu`:
 |---|---|---|
 | Blended particles | Each batch's particles farthest first | In the order of their slots; batches are still sorted by the emitter's place |
 | At `max_particles` | No new ones until some die | The newest take the oldest's places |
-| Trails | Yes | No: an emitter with `trail_seconds` isn't made, and logs an error |
+| Trails | Each particle's points kept on the CPU | Kept on the GPU, and every slot's trail is drawn |
 | Most in a frame | 32,768 | No limit but each emitter's `max_particles` |
 | `Particles::particles` from code | Each particle | None: they are only on the GPU |
 | The same `seed` | The same particles every run | The same particles every run, but not `cpu`'s |
 
 - **Every slot is drawn** each frame, `max_particles` of each emitter, the dead with no size. Keep
-  `max_particles` near what the effect needs: a dead slot costs a little of the GPU's time.
+  `max_particles` near what the effect needs: a dead slot costs a little of the GPU's time. With
+  trails, each slot also draws a ribbon of `6 × trail_points` vertices, empty where it is dead.
 - **Blended effects look right when their particles are small or alike**, such as snow, drops or
   dust. Big overlapping smoke can show nearer puffs behind farther ones; give smoke to `cpu` in
   a game that needs it sorted, since one module serves the whole game.
 - **For one-off effects, reuse an emitter** and call `Particles::burst` on it, rather than making
-  a new entity each time: each new emitter makes three buffers on the GPU.
+  a new entity each time: each new emitter makes three buffers on the GPU, four with trails.
 - `Particles::warm_up` and long frames work as with `cpu`: the time is moved on in steps of at most
   0.05 s when the frame is drawn, with bursts given off at the moment they were asked for. So a
   long warm-up makes that first frame long: 8 seconds of seven emitters took a phone 0.1 to 0.25 s.
@@ -461,15 +463,14 @@ from code.
 | A hard line where particles meet the ground | Soft particles are off: on phones, without HDR, or `soft_particles = 0` | Turn them on, raise the emitter, or shrink the particles near the ground |
 | Effects look the same next to each other | Same settings and seed | Give each a different `seed` |
 | Some particles missing in busy scenes | More than 32,768 in a frame, with `cpu` | Lower rates, lifetimes or `max_particles`, or use `gpu` |
-| An emitter missing with `gpu`, and an error naming trails | `gpu` has no trails | Remove `trail_seconds`, or use `cpu` |
 | The log says the particle module listed before can't be used | `gpu` on a device without compute shaders, or a Mali GPU with OpenGL ES | Nothing to do: the next module listed is used |
 
 ## Limits
 
 Each of these is a later step on the roadmap:
 
-- Trails and sorting blended particles with the `gpu` module, and `gpu` on Mali GPUs with OpenGL
-  ES, by reading the particles as instance data rather than from a storage buffer.
+- Sorting blended particles with the `gpu` module, and `gpu` on Mali GPUs with OpenGL ES, by
+  reading the particles as instance data rather than from a storage buffer.
 - Soft particles on phones by default, once they are cheap enough on Mali GPUs.
 - Lit particles, and particles casting shadows.
 - Blending between a flipbook's frames, for smoother slow animations.
@@ -493,4 +494,5 @@ Each of these is a later step on the roadmap:
    of the scene. With soft particles, it draws them in a pass of their own after the scene's,
    reading the scene's depth to fade each one before what is behind it. A `gpu` module's batch is
    drawn with `particles_gpu.slang`, the same shader reading each instance from the module's
-   buffer.
+   buffer, and its trails with `trails_gpu.slang`, one instance per slot, reading the points the
+   compute shader keeps (ADR 0067).

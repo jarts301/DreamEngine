@@ -1,6 +1,6 @@
 # 0066. GPU particles
 
-- Status: Accepted
+- Status: Accepted; its trails and default amended by ADR 0067
 - Date: 2026-12-02
 
 ## Context

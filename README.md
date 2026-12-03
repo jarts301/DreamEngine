@@ -223,7 +223,7 @@ explains finding images, brightness and tuning bloom, and
 
 ## Particles
 
-With `particles = ["cpu", "null"]` listed and a `runtime::Particles` updated each frame, a
+With `particles = ["gpu", "cpu", "null"]` listed and a `runtime::Particles` updated each frame, a
 `particle_emitter` gives off particles from its entity: fire, smoke, sparks, dust and magic.
 Additive particles glow; alpha ones cover what is behind them.
 

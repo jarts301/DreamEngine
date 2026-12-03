@@ -133,8 +133,9 @@ struct ParticleEffect {
 [[nodiscard]] core::Result<void> build_particle_effect(World& world, Entity entity);
 
 // Moves particle emitters on with the project's particles module, chosen by its `particles` list
-// in dream.toml, such as `particles = ["cpu", "null"]` (ADR 0038). Games call update once per
-// frame, after the world's transforms and before rendering:
+// in dream.toml, such as `particles = ["gpu", "cpu", "null"]` (ADR 0038, 0066): the first listed
+// that works with the game's device is used. Games call update once per frame, after the world's
+// transforms and before rendering:
 //
 //     on_start:   renderer.initialize(app);           // First: it loads particle textures.
 //                 particles.initialize(app);

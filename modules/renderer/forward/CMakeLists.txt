@@ -24,6 +24,7 @@ dream_add_module(renderer forward
         shaders/particles.slang
         shaders/particles_gpu.slang
         shaders/trails.slang
+        shaders/trails_gpu.slang
         shaders/sprites.slang
         shaders/ui.slang
 )

@@ -90,10 +90,38 @@ TEST_CASE_FIXTURE(Fixture, "The gpu particle module draws every slot of an emitt
     system->destroy_emitter(emitter);
 }
 
-TEST_CASE_FIXTURE(Fixture, "The gpu particle module refuses trails and broken settings") {
-    CHECK_FALSE(system->create_emitter(EmitterDesc{.trail_seconds = 0.5f}).has_value());
+TEST_CASE_FIXTURE(Fixture, "The gpu particle module refuses broken settings") {
+    CHECK_FALSE(system->create_emitter(EmitterDesc{.trail_seconds = 0.5f, .trail_points = 1})
+                    .has_value());
+    CHECK_FALSE(system->create_emitter(EmitterDesc{.trail_seconds = 0.5f, .trail_points = 33})
+                    .has_value());
     CHECK_FALSE(system->create_emitter(EmitterDesc{.max_particles = 0}).has_value());
     CHECK_FALSE(system->create_emitter(EmitterDesc{.lifetime = {2.0f, 1.0f}}).has_value());
+}
+
+TEST_CASE_FIXTURE(Fixture, "The gpu particle module keeps trails on the GPU") {
+    const EmitterHandle without =
+        system->create_emitter(EmitterDesc{.rate = 100.0f, .max_particles = 64}).value();
+    const EmitterHandle with = system
+                                   ->create_emitter(EmitterDesc{.rate = 100.0f,
+                                                                .max_particles = 64,
+                                                                .trail_seconds = 0.3f,
+                                                                .trail_points = 6})
+                                   .value();
+    system->update(without, core::Mat4{}, 0.1f, true);
+    system->update(with, core::Mat4{}, 0.1f, true);
+    const GpuParticles plain = record(without);
+    CHECK_FALSE(plain.trails.is_valid());
+    CHECK(plain.trail_points == 0);
+    const GpuParticles trailed = record(with);
+    CHECK(trailed.trails.is_valid());
+    CHECK(trailed.trail_points == 6);
+    CHECK(trailed.count == 64);
+    // None to read on the CPU.
+    CHECK(system->trail_points(with).empty());
+    CHECK(system->trail_lengths(with).empty());
+    system->destroy_emitter(without);
+    system->destroy_emitter(with);
 }
 
 TEST_CASE_FIXTURE(Fixture, "A one-off gpu emitter finishes after its longest lifetime") {

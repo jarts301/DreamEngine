@@ -26,6 +26,7 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/particles.slang
         ${forward_dir}/shaders/particles_gpu.slang
         ${forward_dir}/shaders/trails.slang
+        ${forward_dir}/shaders/trails_gpu.slang
         ${forward_dir}/shaders/sprites.slang
         ${forward_dir}/shaders/ui.slang
 )

@@ -6,8 +6,8 @@
 //
 // It behaves as the 'cpu' module does (ADR 0038, 0054, 0055), with these differences: particles
 // are drawn in their slots' order, not sorted; at max_particles the newest take the oldest's
-// slots, where the CPU module gives off none; the same seed gives particles of their own, not the
-// CPU module's; and there are no trails.
+// slots, where the CPU module gives off none; and the same seed gives particles of their own, not
+// the CPU module's. Trails are kept in a buffer of their own, for the renderer to build from.
 
 #include "dream/core/handle.h"
 #include "dream/core/log.h"
@@ -43,11 +43,18 @@ constexpr std::uint32_t k_group_size = 64;
 // Elements of state and of instance for each slot, and of settings for each emitter.
 constexpr std::uint32_t k_state_elements = 3;
 constexpr std::uint32_t k_instance_elements = 4;
-constexpr std::uint32_t k_settings_elements = 30;
+constexpr std::uint32_t k_settings_elements = 31;
 constexpr std::uint32_t k_color_curve = 10;
 constexpr std::uint32_t k_alpha_curve = 18;
 constexpr std::uint32_t k_size_curve = 22;
 constexpr std::uint32_t k_speed_curve = 26;
+constexpr std::uint32_t k_trail_settings = 30;
+// The trail buffer's emitter transform, before the slots' trails; and each slot's elements before
+// its ring of points.
+constexpr std::uint32_t k_trail_start = 4;
+constexpr std::uint32_t k_trail_header = 3;
+// The most points one particle's trail keeps, as with the CPU module.
+constexpr std::uint32_t k_max_trail_points = 32;
 
 // What particles_simulate_compute.slang reads for one dispatch.
 struct Uniforms {
@@ -81,6 +88,8 @@ struct Emitter {
     rhi::BufferHandle state;
     rhi::BufferHandle instances;
     rhi::BufferHandle settings;
+    // Only with trail_seconds.
+    rhi::BufferHandle trails;
     Mat4 transform;
     // The cycle, as the CPU module keeps it.
     float cycle_time = 0.0f;
@@ -139,6 +148,11 @@ std::vector<Vec4> settings_of(const EmitterDesc& desc) {
     pairs(desc.alpha_over_life, k_alpha_curve);
     pairs(desc.size_over_life, k_size_curve);
     pairs(desc.speed_over_life, k_speed_curve);
+    if (desc.trail_seconds > 0.0f) {
+        out[k_trail_settings] =
+            Vec4{static_cast<float>(desc.trail_points),
+                 desc.trail_seconds / static_cast<float>(desc.trail_points), desc.trail_width, 0.0f};
+    }
     return out;
 }
 
@@ -174,9 +188,12 @@ core::Result<void> check(const EmitterDesc& desc) {
                                        k_max_curve_keys));
         }
     }
-    if (desc.trail_seconds > 0.0f) {
-        return invalid("The 'gpu' particle module draws no trails; use the 'cpu' module for an "
-                       "emitter with trail_seconds");
+    if (!finite(desc.trail_seconds) || desc.trail_seconds < 0.0f || !finite(desc.trail_width) ||
+        desc.trail_width < 0.0f || desc.trail_points < 2 ||
+        desc.trail_points > k_max_trail_points) {
+        return invalid(std::format("A particle emitter's trail lasts 0 seconds or more, with 2 to "
+                                   "{} points and a width of 0 or more",
+                                   k_max_trail_points));
     }
     return {};
 }
@@ -268,6 +285,20 @@ public:
                 return made->error();
             }
         }
+        if (desc.trail_seconds > 0.0f) {
+            // Every trail starts with no points.
+            const std::vector<std::byte> empty_trails(
+                (k_trail_start + std::size_t{desc.max_particles} *
+                                     (k_trail_header + desc.trail_points)) *
+                rhi::k_storage_element_size);
+            core::Result<rhi::BufferHandle> trails =
+                m_device->create_buffer(rhi::BufferUsage::Storage, empty_trails);
+            if (!trails.has_value()) {
+                release(emitter);
+                return trails.error();
+            }
+            emitter.trails = trails.value();
+        }
         return retag<EmitterTag>(m_emitters.create(std::move(emitter)));
     }
 
@@ -352,6 +383,7 @@ public:
         return {};
     }
 
+    // Trails are only on the GPU too.
     std::span<const Vec3> trail_points(EmitterHandle /*handle*/) const override {
         return {};
     }
@@ -385,6 +417,9 @@ public:
         commands.bind_storage_buffer(0, emitter->state);
         commands.bind_storage_buffer(1, emitter->instances);
         commands.bind_storage_buffer(2, emitter->settings);
+        if (emitter->trails.is_valid()) {
+            commands.bind_storage_buffer(3, emitter->trails);
+        }
         for (std::uint32_t piece = 0; piece < pieces; ++piece) {
             // Shared evenly between the pieces, as they were owed over the time.
             const std::uint64_t owed = emitter->pending_spread;
@@ -412,14 +447,18 @@ public:
             emitter->next_slot = (emitter->next_slot + newborn) % slots;
             emitter->born += newborn;
         }
-        for (std::uint32_t slot = 0; slot < 3; ++slot) {
+        for (std::uint32_t slot = 0; slot < 4; ++slot) {
             commands.bind_storage_buffer(slot, rhi::BufferHandle{});
         }
         emitter->pending_step = 0.0f;
         emitter->pending_spread = 0;
         emitter->pending_bursts.clear();
         emitter->pending_reset = false;
-        return GpuParticles{.instances = emitter->instances, .count = slots};
+        return GpuParticles{
+            .instances = emitter->instances,
+            .count = slots,
+            .trails = emitter->trails,
+            .trail_points = emitter->trails.is_valid() ? emitter->desc.trail_points : 0};
     }
 
 private:
@@ -454,7 +493,7 @@ private:
 
     void release(const Emitter& emitter) {
         for (const rhi::BufferHandle buffer :
-             {emitter.state, emitter.instances, emitter.settings}) {
+             {emitter.state, emitter.instances, emitter.settings, emitter.trails}) {
             if (buffer.is_valid()) {
                 m_device->destroy_buffer(buffer);
             }

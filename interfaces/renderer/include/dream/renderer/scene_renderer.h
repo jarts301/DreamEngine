@@ -248,6 +248,13 @@ struct TrailBatch {
     // and across it. Invalid draws each trail brightest along its middle, fading to its edges.
     rhi::TextureHandle texture;
     ParticleBlend blend = ParticleBlend::Additive;
+    // Or, for particles moved on the GPU (ADR 0066), with no points: a storage buffer of
+    // `gpu_count` trails, each keeping up to `gpu_points` points, as particles::GpuParticles gives
+    // them. Each is built into a ribbon on the GPU, narrowing and fading from its particle to
+    // where it was oldest, as Particles makes the CPU's.
+    rhi::BufferHandle gpu_trails;
+    std::uint32_t gpu_count = 0;
+    std::uint32_t gpu_points = 0;
 };
 
 // How a sprite's texture is read (ADR 0039).

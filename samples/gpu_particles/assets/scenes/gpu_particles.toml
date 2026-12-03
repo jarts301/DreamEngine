@@ -1,8 +1,8 @@
 # Tens of thousands of particles at night, moved by compute shaders (ADR 0066): the 'gpu' particle
-# module takes the same emitters as the 'cpu' one (docs/guides/particles.md), without trails. A
-# great fountain of 12,000 drops; a cloud of 8,000 sparkles around it; 16,000 snowflakes over
+# module takes the same emitters as the 'cpu' one (docs/guides/particles.md). A great
+# fountain of 12,000 drops; a cloud of 8,000 sparkles around it; 16,000 snowflakes over
 # everything; the campfire's flipbook flames, sparks and smoke (ADR 0055, 0056); and a burst of
-# 3,000 sparks the game sets off every few seconds.
+# 3,000 sparks the game sets off every few seconds, each streaking behind it.
 
 [entities.camera.transform]
 position = [0.0, 4.0, 12.0]
@@ -107,4 +107,8 @@ color_over_life = [0.0, 8.0, 7.0, 5.0, 0.15, 6.0, 2.5, 0.6, 1.0, 0.8, 0.1, 0.0]
 alpha_over_life = [0.0, 1.0, 0.6, 1.0, 1.0, 0.0]
 gravity = [0.0, -3.0, 0.0]
 drag = 1.5
+# A streak behind each spark (ADR 0057), kept on the GPU too.
+trail_seconds = 0.15
+trail_points = 6
+trail_width = 0.03
 seed = 14

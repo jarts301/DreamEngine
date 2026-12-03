@@ -855,6 +855,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         // GPU records that work now, before the scene's passes, and gives where they are
         // (ADR 0066).
         m_particles.clear();
+        m_trails.clear();
         for (const auto [entity, transform, emitter] :
              world.registry().view<const WorldTransform, const ParticleEmitter>().each()) {
             const rhi::TextureHandle texture =
@@ -870,6 +871,12 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                         .gpu_count = drawn.count,
                         .gpu_origin = core::transform_point(transform.matrix, Vec3{})});
                 }
+                if (drawn.trails.is_valid() && drawn.count > 0 && drawn.trail_points >= 2) {
+                    m_trails.push_back(renderer::TrailBatch{.blend = emitter.blend,
+                                                            .gpu_trails = drawn.trails,
+                                                            .gpu_count = drawn.count,
+                                                            .gpu_points = drawn.trail_points});
+                }
             } else if (!emitter.particles.empty()) {
                 m_particles.push_back(renderer::ParticleBatch{
                     .particles = emitter.particles, .texture = texture, .blend = emitter.blend});
@@ -877,8 +884,8 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         }
         frame.particles = m_particles;
 
-        // Trails, of particles and of moving entities (ADR 0057), as Particles::update left them.
-        m_trails.clear();
+        // Trails, of particles and of moving entities (ADR 0057), as Particles::update left them,
+        // after those of particles moved on the GPU.
         for (const auto [entity, emitter] : world.registry().view<const ParticleEmitter>().each()) {
             if (!emitter.trail_lengths.empty()) {
                 m_trails.push_back(renderer::TrailBatch{

@@ -172,10 +172,14 @@ using EmitterHandle = core::Handle<EmitterTag>;
 using FileReader = std::function<core::Result<std::vector<std::byte>>(std::string_view path)>;
 
 // Where a module that moves particles on the GPU left an emitter's particles (ADR 0066): a storage
-// buffer of `count` instances, as renderer::ParticleBatch::gpu_instances takes them.
+// buffer of `count` instances, as renderer::ParticleBatch::gpu_instances takes them, and with
+// trail_seconds, a storage buffer of their trails, each keeping up to `trail_points` points, as
+// renderer::TrailBatch::gpu_trails takes them.
 struct GpuParticles {
     rhi::BufferHandle instances;
     std::uint32_t count = 0;
+    rhi::BufferHandle trails;
+    std::uint32_t trail_points = 0;
 };
 
 class ParticleSystem {
