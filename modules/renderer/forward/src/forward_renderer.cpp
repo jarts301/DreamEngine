@@ -39,6 +39,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -403,6 +404,21 @@ constexpr std::uint32_t k_texels_per_light = 4;
 // Where forward.slang reads the lights: the slot the tone-mapping pass reads its input from, which
 // the scene's pass doesn't use.
 constexpr std::uint32_t k_light_slot = 1;
+// Below the lights' rows, the same texture holds the frame's joints (ADR 0071): each skinned
+// pose, three texels a joint, written once a frame for every pass to read. Room for this many
+// joints unless `renderer.max_skinned_joints` says otherwise.
+constexpr std::uint32_t k_default_skinned_joints = 8192;
+// At most 192 rows of joints, 768 KB a frame: an update must fit Direct3D 12's 1 MB upload
+// chunks, and Vulkan's comes out of the frame's 4 MB of vertex memory.
+constexpr std::uint32_t k_most_skinned_joints = 16384;
+constexpr std::uint32_t k_texels_per_joint = 3;
+constexpr std::uint32_t k_first_joint_texel = k_light_texture_width * k_light_texture_height;
+
+// The lights' texture's rows with room for `joints` joints below the lights.
+constexpr std::uint32_t light_texture_rows(std::uint32_t joints) {
+    return k_light_texture_height +
+           (joints * k_texels_per_joint + k_light_texture_width - 1) / k_light_texture_width;
+}
 
 #if defined(DREAM_SPRITES_RENDERER)
 constexpr std::string_view k_module_name = "sprites";
@@ -457,6 +473,8 @@ struct Settings {
     float lod_error = 1.0f;
     // At most this many point and spot lights, the nearest, up to the module's own limit.
     std::uint32_t max_lights = k_max_lights;
+    // Room for this many joints of skinned parts a frame, over every character (ADR 0071).
+    std::uint32_t max_skinned_joints = k_default_skinned_joints;
     // Glow around light brighter than the threshold, in HDR only (ADR 0040).
     bool bloom = true;
     float bloom_intensity = 0.6f;
@@ -675,6 +693,16 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
                                              k_max_lights, k_module_name));
         }
         settings.max_lights = static_cast<std::uint32_t>(*max_lights);
+    }
+    if (config.contains("renderer.max_skinned_joints")) {
+        const std::optional<std::int64_t> joints = config.get_int("renderer.max_skinned_joints");
+        if (!joints.has_value() || *joints < static_cast<std::int64_t>(renderer::k_max_joints) ||
+            *joints > static_cast<std::int64_t>(k_most_skinned_joints)) {
+            return setting_error(std::format("Setting 'renderer.max_skinned_joints' must be from "
+                                             "{} to {}",
+                                             renderer::k_max_joints, k_most_skinned_joints));
+        }
+        settings.max_skinned_joints = static_cast<std::uint32_t>(*joints);
     }
     if (const std::optional<bool> bloom = config.get_bool("renderer.bloom")) {
         settings.bloom = *bloom;
@@ -1141,13 +1169,15 @@ private:
             return made;
         }
 
-        // The lights' texture, rewritten each frame. Without it, only the sun lights the scene.
+        // The lights' texture, rewritten each frame, with the frame's joints below the lights.
+        // Without it, only the sun lights the scene, and skinned parts aren't drawn.
+        const std::uint32_t light_rows = light_texture_rows(m_settings.max_skinned_joints);
         const rhi::TextureDesc light_desc{.width = k_light_texture_width,
-                                          .height = k_light_texture_height,
+                                          .height = light_rows,
                                           .format = rhi::TextureFormat::Rgba32Float,
                                           .generate_mipmaps = false,
                                           .dynamic = true};
-        m_light_data.assign(std::size_t{k_light_texture_width} * k_light_texture_height, Vec4{});
+        m_light_data.assign(std::size_t{k_light_texture_width} * light_rows, Vec4{});
         if (device.supports_texture_format(rhi::TextureFormat::Rgba32Float)) {
             const core::Result<rhi::TextureHandle> lights =
                 device.create_texture(light_desc, std::as_bytes(std::span(m_light_data)));
@@ -1286,6 +1316,9 @@ private:
     void prepare_meshes(const Frame& frame, bool boxes);
     // Fills the lights' texture for this frame's view, and says whether any light reaches it.
     bool prepare_lights(const Frame& frame, FrameStats& stats);
+    // Writes each skinned part's joints below the lights, once for parts sharing a pose, and
+    // tells each part's instance where they start (ADR 0071).
+    void prepare_joints(std::span<const MeshDraw> meshes);
     // A signature of the shadow casters `view_projection` sees, as the shadow pass would draw them:
     // equal signatures draw the same. None when one of them is skinned, as poses change each frame.
     [[nodiscard]] std::optional<std::uint64_t> caster_signature(std::span<const MeshDraw> meshes,
@@ -1323,6 +1356,12 @@ private:
     OwnedTexture m_light_texture;
     std::vector<Vec4> m_light_data;
     std::uint32_t m_light_rows_used = 0;
+    // For each part, the texel its joints start at, or a negative number for none; each pose's
+    // start, by its matrices; and how many rows of joints the frame wrote.
+    std::vector<float> m_joint_start;
+    std::unordered_map<const Mat4*, std::uint32_t> m_pose_start;
+    std::uint32_t m_joint_rows_used = 0;
+    bool m_warned_joints = false;
     struct LightReach {
         std::uint32_t light = 0;
         std::array<std::uint32_t, 3> low{};
@@ -1403,8 +1442,6 @@ private:
     std::vector<InstanceData> m_batch;
     // Each blended part's squared distance from the eye, for drawing the farthest first.
     std::vector<float> m_distances;
-    // A skinned part's joints, as the per-draw block takes them.
-    std::vector<Vec4> m_joint_rows;
     Vec3 m_eye;
     bool m_warned_instances = false;
     bool m_warned_light_lists = false;
@@ -2608,12 +2645,68 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
     return count > 0;
 }
 
+void ForwardRenderer::prepare_joints(std::span<const MeshDraw> meshes) {
+    m_joint_start.assign(meshes.size(), -1.0f);
+    m_pose_start.clear();
+    m_joint_rows_used = 0;
+    if (!m_light_texture.exists()) {
+        return;
+    }
+    const std::uint32_t room = m_settings.max_skinned_joints * k_texels_per_joint;
+    std::uint32_t used = 0;
+    bool full = false;
+    for (std::size_t index = 0; index < meshes.size(); ++index) {
+        const std::span<const Mat4> pose = meshes[index].joint_matrices;
+        if (pose.empty()) {
+            continue;
+        }
+        // The parts of one character share their skin's matrices, so they share their texels.
+        auto placed = m_pose_start.find(pose.data());
+        if (placed == m_pose_start.end()) {
+            const auto joints = static_cast<std::uint32_t>(std::min(pose.size(), k_max_joints));
+            if (used + joints * k_texels_per_joint > room) {
+                full = true;
+                continue;
+            }
+            // Each joint as three rows of a 3x4 matrix, as skinning.slang reads them.
+            Vec4* const rows = m_light_data.data() + k_first_joint_texel + used;
+            for (std::uint32_t joint = 0; joint < joints; ++joint) {
+                const Mat4& matrix = pose[joint];
+                for (std::uint32_t row = 0; row < 3; ++row) {
+                    const auto element = [&](std::size_t column) {
+                        const Vec4& values = matrix.columns[column];
+                        return row == 0 ? values.x : row == 1 ? values.y : values.z;
+                    };
+                    rows[joint * 3 + row] = Vec4{element(0), element(1), element(2), element(3)};
+                }
+            }
+            placed = m_pose_start.emplace(pose.data(), used).first;
+            used += joints * k_texels_per_joint;
+        }
+        // The texel the part's joints start at rides in its first model column's w, otherwise 0.
+        const float start = static_cast<float>(k_first_joint_texel + placed->second);
+        m_joint_start[index] = start;
+        m_instances[index].model[0].w = start;
+    }
+    m_joint_rows_used = (used + k_light_texture_width - 1) / k_light_texture_width;
+    if (full && !m_warned_joints) {
+        DREAM_LOG_WARNING("The frame's skinned parts have more than {} joints in all, so some "
+                          "aren't drawn; raise renderer.max_skinned_joints",
+                          m_settings.max_skinned_joints);
+        m_warned_joints = true;
+    }
+}
+
 void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const MeshDraw> meshes,
                                   Pass pass, const core::Frustum* view, FrameStats& stats) {
     const bool casters = is_shadow(pass);
     m_order.clear();
     for (std::size_t index = 0; index < meshes.size(); ++index) {
         if (!in_pass(meshes[index], pass)) {
+            continue;
+        }
+        // A skinned part whose joints found no room is left out.
+        if (!meshes[index].joint_matrices.empty() && m_joint_start[index] < 0.0f) {
             continue;
         }
         if (view != nullptr && !core::intersects(*view, m_world_bounds[index])) {
@@ -2635,10 +2728,11 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         const auto texture = [&](rhi::TextureHandle handle) {
             return casters ? rhi::TextureHandle{} : handle;
         };
-        // A skinned part has its own pose, so it is never drawn with another.
-        const std::uint32_t own = mesh.joint_matrices.empty() ? 0 : index + 1;
+        // Skinned parts each read their own joints, so they share draws too, but not with parts
+        // that aren't skinned, whose pipelines differ.
+        const bool skinned = !mesh.joint_matrices.empty();
         return std::make_tuple(
-            !casters && material.double_sided, own, mesh.vertices, mesh.indices,
+            !casters && material.double_sided, skinned, mesh.vertices, mesh.indices,
             chosen.first_index, chosen.index_count,
             pass == Pass::Shadow ? rhi::TextureHandle{} : material.base_color_texture,
             texture(material.normal_texture), texture(material.metallic_roughness_texture),
@@ -2712,25 +2806,8 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
             commands.bind_pipeline(wanted);
             bound_pipeline = wanted;
         }
-        if (!mesh.joint_matrices.empty()) {
-            // Each joint as three rows of a 3x4 matrix, as skinning.slang reads them.
-            const std::size_t joints = std::min(mesh.joint_matrices.size(), k_max_joints);
-            m_joint_rows.resize(joints * 3);
-            for (std::size_t joint = 0; joint < joints; ++joint) {
-                const Mat4& matrix = mesh.joint_matrices[joint];
-                for (std::size_t row = 0; row < 3; ++row) {
-                    const auto element = [&](std::size_t column) {
-                        const Vec4& values = matrix.columns[column];
-                        return row == 0 ? values.x : row == 1 ? values.y : values.z;
-                    };
-                    m_joint_rows[joint * 3 + row] = Vec4{element(0), element(1), element(2),
-                                                         element(3)};
-                }
-            }
-            commands.set_draw_uniforms(std::as_bytes(std::span(m_joint_rows)));
-            if (!casters) {
-                ++stats.skinned;
-            }
+        if (!mesh.joint_matrices.empty() && !casters) {
+            stats.skinned += count;
         }
         if (mesh.vertices != bound_vertices) {
             commands.bind_vertex_buffer(mesh.vertices);
@@ -3261,6 +3338,20 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             std::as_bytes(std::span(m_light_data).first(std::size_t{m_light_rows_used} *
                                                         k_light_texture_width)));
     }
+    // The frame's poses, once for every pass that draws them. Without a view nothing 3D is drawn.
+    if (!frame.view.has_value()) {
+        m_joint_start.assign(frame.meshes.size(), -1.0f);
+        m_joint_rows_used = 0;
+    } else {
+        DREAM_PROFILE_ZONE("Prepare joints");
+        prepare_joints(frame.meshes);
+        if (m_joint_rows_used > 0) {
+            commands.update_texture(
+                m_light_texture.get(), k_light_texture_height,
+                std::as_bytes(std::span(m_light_data).subspan(
+                    k_first_joint_texel, std::size_t{m_joint_rows_used} * k_light_texture_width)));
+        }
+    }
 
     const bool light_shadows = !m_shadow_views.empty() && m_shadow_map.exists() &&
                                m_pipelines->shadow.exists() && uniforms.has_value();
@@ -3284,6 +3375,10 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         commands.begin_render_pass(
             rhi::RenderTargets{.depth = m_shadow_map.get(),
                                .clear_depth = whole_map ? std::optional(1.0f) : std::nullopt});
+        // Skinned casters read their joints there.
+        if (m_joint_rows_used > 0) {
+            commands.bind_texture(k_light_slot, m_light_texture.get());
+        }
         const auto clear_square = [&](const rhi::ScissorRect& square) {
             commands.set_scissor(square);
             if (!whole_map) {

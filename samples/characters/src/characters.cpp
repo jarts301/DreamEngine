@@ -10,6 +10,9 @@
 // dust where the foot landed and plays a step there, and checks that the foot was on the ground
 // ("footing=sure").
 //
+// With `[demo] crowd = N`, N more walkers step in place in rows behind the oval, their root motion
+// only reported, for measuring how many characters a device draws (ADR 0071).
+//
 // Controls: turn and zoom with A/D and W/S, the arrows, a gamepad's left stick and triggers, or by
 // dragging with a finger or the mouse. Space, or a gamepad's south button, pauses. Escape quits.
 
@@ -105,9 +108,10 @@ public:
         if (auto found = find_feet(); !found.has_value()) {
             return found;
         }
+        const core::Config& config = app.config();
+        add_crowd(config.get_int("demo.crowd").value_or(0));
         m_world->update_transforms();
 
-        const core::Config& config = app.config();
         m_quit_after_frames = config.get_int("demo.quit_after_frames").value_or(0);
         // Checks compare a picture: they walk in fixed steps up to a moment, and hold it there.
         if (const std::optional<double> held = config.get_float("demo.time")) {
@@ -148,15 +152,42 @@ public:
                               : m_most_lift <= k_most_lift ? "sure"
                                                            : "lifted";
         const std::string report = std::format(
-            "frames={} draws={} walkers={} feet={} slide={:.2f}mm steps={} footing={} "
+            "frames={} draws={} calls={} walkers={} feet={} slide={:.2f}mm steps={} footing={} "
             "lift={:.1f}mm",
-            m_frames, m_renderer.last_draw_count(), walkers, feet, m_most_slide * 1000.0f, m_steps,
-            footing, m_most_lift * 1000.0f);
+            m_frames, m_renderer.last_draw_count(), m_renderer.last_draw_call_count(), walkers,
+            feet, m_most_slide * 1000.0f, m_steps, footing, m_most_lift * 1000.0f);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }
 
 private:
+    // `count` walkers stepping in place, in rows of ten behind the oval, facing the camera, each
+    // a little further through its step than the last, and tinted in turn.
+    void add_crowd(std::int64_t count) {
+        const runtime::Entity idle = m_world->find("idle");
+        if (count <= 0 || idle == runtime::k_no_entity) {
+            return;
+        }
+        const runtime::MeshRenderer walker = m_world->registry().get<runtime::MeshRenderer>(idle);
+        constexpr std::array<core::Vec4, 4> k_tints{
+            core::Vec4{0.45f, 0.65f, 1.0f, 1.0f}, core::Vec4{1.0f, 0.6f, 0.35f, 1.0f},
+            core::Vec4{0.6f, 0.95f, 0.55f, 1.0f}, core::Vec4{0.9f, 0.85f, 0.5f, 1.0f}};
+        for (std::int64_t index = 0; index < count; ++index) {
+            const runtime::Entity entity = m_world->create_entity();
+            const auto column = static_cast<float>(index % 10);
+            const auto row = static_cast<float>(index / 10);
+            m_world->registry().get<runtime::Transform>(entity).position =
+                core::Vec3{-5.4f + column * 1.2f, 0.0f, -3.6f - row * 1.2f};
+            runtime::MeshRenderer mesh = walker;
+            mesh.tint = k_tints[static_cast<std::size_t>(index) % k_tints.size()];
+            m_world->registry().emplace<runtime::MeshRenderer>(entity, std::move(mesh));
+            m_world->registry().emplace<runtime::Animator>(
+                entity, runtime::Animator{.clip = "walk",
+                                          .time = static_cast<float>(index % 7) / 7.0f,
+                                          .root_motion = runtime::RootMotion::Delta});
+        }
+    }
+
     // The walker's feet: their joints' places in its skin, and where each is at rest.
     core::Result<void> find_feet() {
         const runtime::MeshRenderer& mesh =
@@ -229,6 +260,10 @@ private:
 
     // A foot came down: dust and a step where it landed, which should be on the ground.
     void step(runtime::Entity walker, std::size_t foot) {
+        // Only the two lapping the oval; the crowd steps quietly.
+        if (std::ranges::find(m_striders, walker, &Strider::entity) == m_striders.end()) {
+            return;
+        }
         const core::Vec3 landed = foot_in_world(walker, foot);
         const float ground = m_world->registry().get<runtime::WorldTransform>(walker).matrix
                                  .columns[3].y;

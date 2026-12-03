@@ -120,11 +120,11 @@ struct MeshDraw {
     // For a skinned part (ADR 0036), each joint's skinning matrix, from the part's vertices to the
     // model's space as the skeleton is posed this frame, which the vertices' joints index. At most
     // k_max_joints. Empty for a part that isn't skinned. `bounds` then holds the posed part.
+    // Parts of one skin share one span, which the renderer sends once a frame (ADR 0071).
     std::span<const core::Mat4> joint_matrices;
 };
 
-// The most joints one skinned part can use: 256 joints of 48 bytes fill the 12 KB of the per-draw
-// block the forward renderer sends them in.
+// The most joints one skinned part can use: a vertex names its joints as bytes (ADR 0036).
 inline constexpr std::size_t k_max_joints = 256;
 
 // The camera, as runtime::camera_view gives it.

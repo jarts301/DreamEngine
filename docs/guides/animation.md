@@ -280,13 +280,25 @@ checks that a foot bearing weight stays put: its report ends `feet=planted`.
 
 ## Performance
 
-Each skinned part of each character is its own draw, in every pass that draws it: the scene, and
-each shadow cascade it falls in. Its joints are sent with each draw. A few dozen characters are
-fine. For crowds:
+Each frame, every character's joints are written once, into a texture every pass reads, and
+characters that share a mesh and a material are drawn together, in one draw per pass however
+many there are (ADR 0071). For crowds:
 
-- **Keep characters in one part** where you can: one material and one mesh means one draw per pass.
+- **Share meshes and materials.** A hundred copies of one character cost about what one does in
+  draws; a hundred different ones cost a hundred.
+- **Keep characters in one part** where you can: each part is a draw per pass for every character
+  that differs.
 - **Keep joint counts down.** 30 to 70 joints is typical for a character; fingers and faces add
-  many.
+  many. Each joint costs 48 bytes a frame to send.
+- The frame has room for **8192 joints** of skinned parts in all, over every character in view or
+  not; parts beyond that aren't drawn, and the log says so once. Raise it, up to 16384, with:
+
+  ```toml
+  [renderer]
+  max_skinned_joints = 16384
+  ```
+
+- The characters sample takes `[demo] crowd = N` for N more walkers, to see how many a device draws.
 - Every animator is posed every frame, however far away: there is no lower update rate for
   distant characters yet.
 
@@ -313,5 +325,6 @@ Each of these is a later step on the roadmap:
 4. **`runtime::Renderer`** gives each skinned part its matrices, as `MeshDraw::joint_matrices`, and
    a box made from its joints' boxes as posed.
 5. **The `forward` module** draws skinned parts with the `_skinned` shaders, which move each
-   vertex by its four joints before its instance's transform. The joints arrive in the per-draw
-   uniform block, `CommandList::set_draw_uniforms`.
+   vertex by its four joints before its instance's transform. Each frame it writes every pose once
+   into the lights' texture, below the lights, three texels a joint, and each instance carries
+   where its pose starts in its model matrix's first column's w.

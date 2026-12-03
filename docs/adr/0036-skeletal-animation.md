@@ -96,6 +96,6 @@ The build now also recompiles a module's shaders when any Slang file beside them
 - Clips are built as models load; cooking them at build time, as levels of detail should be, is
   later work.
 - Each skinned part costs a draw per pass, and its joints are sent again for each: many characters
-  would want them uploaded once per frame.
+  would want them uploaded once per frame. ADR 0071 does so, and draws skinned parts together.
 - Root motion, animation events, inverse kinematics, blend trees, additive layers, morph targets
   and ragdolls are later steps. The interface's layers and players leave room for them.
