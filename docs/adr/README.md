@@ -70,6 +70,8 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0063](0063-light-shadow-shader-variants.md) | Lit shaders without lights' shadows: `forward_*_light_shadows.slang` only for frames with one in view; the Mali cost found to be the shader's size, and viewports and computed point views measured and dropped |
 | [0064](0064-compute-shaders.md) | Compute shaders and storage buffers: `create_compute_pipeline`, `BufferUsage::Storage` of 16-byte elements in four slots, `dispatch` outside passes with the barriers placed by each backend; `_compute` shader files |
 | [0065](0065-light-sorting-stays-on-the-cpu.md) | Light sorting stays on the CPU: 0.3 ms on a Snapdragon 778G and 1.2 ms on a Helio G95 phone with 245 lights, and the slower phone's GPU is its slow part; set aside until a game needs more than 256 lights |
+| [0066](0066-gpu-particles.md) | GPU particles: a `gpu` particle module whose compute shader moves every slot of an emitter while the CPU only keeps count, drawn by the renderer from that buffer, unsorted and without trails; `supports_vertex_storage`, and falling back to the next module listed |
+| [0067](0067-gpu-trails.md) | GPU trails, and `gpu` listed first by default: the compute shader keeps each slot's trail points in a fourth buffer, and the renderer draws one ribbon instance a slot from it; samples and the editor list `["gpu", "cpu", "null"]` |
 
 ## Template
 

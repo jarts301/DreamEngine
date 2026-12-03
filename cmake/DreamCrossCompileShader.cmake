@@ -13,7 +13,7 @@ endforeach()
 
 set(spirv "${OUTPUT}.spv")
 execute_process(
-    COMMAND "${SLANGC}" "${SOURCE}" -target spirv -profile spirv_1_3
+    COMMAND "${SLANGC}" "${SOURCE}" -target spirv -profile spirv_1_3 -DDREAM_SPIRV=1
         -matrix-layout-column-major -warnings-disable 39001
         -entry ${STAGE}_main -stage ${STAGE} -o "${spirv}"
     RESULT_VARIABLE result)
@@ -31,6 +31,10 @@ endif()
 if(STAGE STREQUAL "vertex")
     list(APPEND options --fixup-clipspace)
 endif()
+# The engine's draws always start at instance 0, so a shader reading its instance's index
+# (SV_VulkanInstanceID where DREAM_SPIRV is defined, ADR 0066) needs no uniform for the first
+# instance added to gl_InstanceID.
+list(APPEND options --no-support-nonzero-baseinstance)
 # Push constants become an ordinary uniform block. A texture read without a sampler, such as the
 # lights' data (ADR 0037), becomes a combined sampler that keeps the texture's binding.
 execute_process(

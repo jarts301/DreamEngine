@@ -556,12 +556,17 @@ function(_dream_compile_shaders target output_dir formats)
                         COMMENT "Compiling ${stem} ${stage} shader to ${suffix}"
                         VERBATIM)
                 else()
+                    # Shaders can tell SPIR-V apart, where some semantics differ (ADR 0066).
+                    set(target_options "")
+                    if(slang_target STREQUAL "spirv")
+                        set(target_options -DDREAM_SPIRV=1)
+                    endif()
                     add_custom_command(
                         OUTPUT "${output}"
                         COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
                         COMMAND "${DREAM_SLANGC}" "${source}"
                             -target ${slang_target} -profile ${profile}
-                            ${common_options}
+                            ${common_options} ${target_options}
                             -entry ${stage}_main -stage ${stage}
                             -o "${output}"
                         DEPENDS ${all_sources}

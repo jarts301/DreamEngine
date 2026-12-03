@@ -1035,6 +1035,10 @@ public:
         return true;
     }
 
+    bool supports_vertex_storage() const override {
+        return m_vertex_storage;
+    }
+
     core::Result<PipelineHandle> create_compute_pipeline(ShaderHandle compute_shader) override {
         const ShaderResource* const shader =
             m_shaders.get(handle_cast<ShaderResource>(compute_shader));
@@ -1369,6 +1373,10 @@ private:
         GLint alignment = 256;
         m_gl.GetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &alignment);
         m_uniform_alignment = static_cast<std::size_t>(std::max(alignment, 1));
+        // OpenGL ES 3.1 lets drivers give vertex shaders no storage buffers, as Mali GPUs' do.
+        GLint vertex_storage = 0;
+        m_gl.GetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &vertex_storage);
+        m_vertex_storage = vertex_storage > 0;
         m_gl.GenBuffers(1, &m_uniform_ring);
         m_gl.GenBuffers(1, &m_frame_buffer);
         m_gl.BindBuffer(GL_UNIFORM_BUFFER, m_uniform_ring);
@@ -2323,11 +2331,13 @@ void main() {
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                 std::uint32_t instance_count) override {
         DREAM_VERIFY(m_in_pass, "Drawing outside a render pass");
-        DREAM_VERIFY(m_bound_instance_stride > 0, "Drawing instances with a pipeline that has none");
         flush_vertex_buffer();
-        // Set with each draw, since the stride comes from the pipeline bound now.
-        m_gl.BindVertexBuffer(1, m_frame_buffer, static_cast<GLintptr>(m_instance_offset),
-                              m_bound_instance_stride);
+        // Set with each draw, since the stride comes from the pipeline bound now. A pipeline with
+        // no instance attributes reads none (ADR 0066).
+        if (m_bound_instance_stride > 0) {
+            m_gl.BindVertexBuffer(1, m_frame_buffer, static_cast<GLintptr>(m_instance_offset),
+                                  m_bound_instance_stride);
+        }
         const std::size_t index_size = m_index_type == GL_UNSIGNED_SHORT ? 2 : 4;
         const std::uintptr_t start = m_index_offset + std::uintptr_t{first_index} * index_size;
         m_gl.DrawElementsInstanced(m_mode, static_cast<GLsizei>(index_count), m_index_type,
@@ -2370,6 +2380,8 @@ void main() {
     std::array<GLuint, k_texture_slots> m_samplers{};
     GLuint m_uniform_ring = 0;
     std::size_t m_uniform_alignment = 256;
+    // Whether vertex shaders can read storage buffers (ADR 0066).
+    bool m_vertex_storage = false;
     std::size_t m_uniform_offset = 0;
     GLuint m_frame_buffer = 0;
 

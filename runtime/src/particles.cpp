@@ -497,7 +497,25 @@ core::Result<void> Particles::initialize(App& app) {
     if (!system.has_value()) {
         return system.error();
     }
-    return initialize(app, std::move(system).value());
+    core::Result<void> ready = initialize(app, std::move(system).value());
+    if (ready.has_value()) {
+        return ready;
+    }
+    // A module that can't work with the game's device, such as 'gpu' on one whose vertex shaders
+    // can't read storage buffers, gives way to the next one listed, as in ["gpu", "cpu", "null"]
+    // (ADR 0066). The first module made is the one just tried.
+    std::vector<std::unique_ptr<particles::ParticleSystem>> listed =
+        app.create_modules<particles::ParticleSystem>();
+    for (std::size_t next = 1; next < listed.size(); ++next) {
+        DREAM_LOG_WARNING("The particle module listed before can't be used ({}), so the next one "
+                          "listed is",
+                          ready.error().message);
+        ready = initialize(app, std::move(listed[next]));
+        if (ready.has_value()) {
+            return ready;
+        }
+    }
+    return ready;
 }
 
 core::Result<void> Particles::initialize(App& app,
@@ -510,6 +528,22 @@ core::Result<void> Particles::initialize(App& app,
     }
     m_live.clear();
     m_system = std::move(system);
+    // A module that moves particles on the GPU makes its work on the game's device (ADR 0066).
+    if (rhi::Device* const device = app.device()) {
+        const core::Result<void> attached =
+            m_system->attach(*device, [&app](std::string_view path) {
+                return app.files().read(path);
+            });
+        if (!attached.has_value()) {
+            m_system.reset();
+            return attached.error();
+        }
+    } else if (m_system->on_gpu()) {
+        m_system.reset();
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "The particle module moves particles on the GPU, and the game has no "
+                           "graphics device"};
+    }
     app.scenes().register_component("particle_emitter", &read_particle_emitter);
     app.scenes().register_component("trail", &read_trail);
     app.assets().register_loader<ParticleEffectAsset>(&load_effect);
@@ -572,11 +606,19 @@ void Particles::update(World& world, double seconds) {
         emitter.particles.clear();
         emitter.trail_points.clear();
         emitter.trail_lengths.clear();
+        emitter.gpu_system = nullptr;
+        emitter.gpu_emitter = {};
         if (!live.emitter.is_valid()) {
             continue;
         }
         m_system->update(live.emitter, transform.matrix,
                          static_cast<float>(seconds) * emitter.time_scale, emitter.emitting);
+        // On the GPU, the Renderer asks for them as it draws (ADR 0066).
+        if (m_system->on_gpu()) {
+            emitter.gpu_system = m_system.get();
+            emitter.gpu_emitter = live.emitter;
+            continue;
+        }
         // Each particle's frame of the flipbook, as the part of the texture it shows.
         const std::uint32_t columns = std::max(emitter.desc.frame_columns, 1u);
         const std::uint32_t rows = std::max(emitter.desc.frame_rows, 1u);

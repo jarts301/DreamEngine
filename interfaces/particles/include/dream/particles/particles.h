@@ -4,12 +4,15 @@
 #include "dream/core/math/matrix.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
+#include "dream/rhi/rhi.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace dream::particles {
 
@@ -165,6 +168,20 @@ struct Particle {
 struct EmitterTag;
 using EmitterHandle = core::Handle<EmitterTag>;
 
+// Reads one of the game's files, such as "assets:/shaders/particles_simulate_compute.comp.spv".
+using FileReader = std::function<core::Result<std::vector<std::byte>>(std::string_view path)>;
+
+// Where a module that moves particles on the GPU left an emitter's particles (ADR 0066): a storage
+// buffer of `count` instances, as renderer::ParticleBatch::gpu_instances takes them, and with
+// trail_seconds, a storage buffer of their trails, each keeping up to `trail_points` points, as
+// renderer::TrailBatch::gpu_trails takes them.
+struct GpuParticles {
+    rhi::BufferHandle instances;
+    std::uint32_t count = 0;
+    rhi::BufferHandle trails;
+    std::uint32_t trail_points = 0;
+};
+
 class ParticleSystem {
 public:
     static constexpr std::string_view k_module_interface = "particles";
@@ -191,6 +208,31 @@ public:
 
     // Whether an emitter that doesn't loop has ended its cycle and its last particle has died.
     [[nodiscard]] virtual bool finished(EmitterHandle emitter) const = 0;
+
+    // For a module that moves particles on the GPU (ADR 0066), called once after it is made, when
+    // the game has a graphics device: the device, which outlives it, and a reader for its shaders.
+    // Does nothing by default. A module that needs a device fails without one.
+    [[nodiscard]] virtual core::Result<void> attach(rhi::Device& device,
+                                                    const FileReader& read_file) {
+        (void)device;
+        (void)read_file;
+        return {};
+    }
+
+    // Whether its particles live on the GPU: then particles() is empty, and record() gives them.
+    // False by default.
+    [[nodiscard]] virtual bool on_gpu() const {
+        return false;
+    }
+
+    // Records into `commands`, outside render passes, the work that moves the emitter's particles
+    // on by the time its updates gave since the last record, and gives off those they owe; and
+    // gives where the particles are, for drawing in this frame. Nothing by default.
+    [[nodiscard]] virtual GpuParticles record(EmitterHandle emitter, rhi::CommandList& commands) {
+        (void)emitter;
+        (void)commands;
+        return {};
+    }
 
     // With trail_seconds, where each particle was (ADR 0057): every live particle's trail, in the
     // order of particles(), one after another, each from its oldest point to its newest, without

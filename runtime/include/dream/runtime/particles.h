@@ -39,6 +39,10 @@ struct ParticleEmitter {
     // With trail_seconds, each particle's trail, as the renderer draws them (ADR 0057).
     std::vector<renderer::TrailPoint> trail_points;
     std::vector<std::uint32_t> trail_lengths;
+    // With a module that moves particles on the GPU (ADR 0066), in place of `particles`: the
+    // module and its emitter, which the Renderer asks for the frame's particles as it draws.
+    particles::ParticleSystem* gpu_system = nullptr;
+    particles::EmitterHandle gpu_emitter;
 };
 
 // A ribbon left behind its entity as it moves (ADR 0057): a sword's swipe, a comet's tail, a
@@ -129,8 +133,9 @@ struct ParticleEffect {
 [[nodiscard]] core::Result<void> build_particle_effect(World& world, Entity entity);
 
 // Moves particle emitters on with the project's particles module, chosen by its `particles` list
-// in dream.toml, such as `particles = ["cpu", "null"]` (ADR 0038). Games call update once per
-// frame, after the world's transforms and before rendering:
+// in dream.toml, such as `particles = ["gpu", "cpu", "null"]` (ADR 0038, 0066): the first listed
+// that works with the game's device is used. Games call update once per frame, after the world's
+// transforms and before rendering:
 //
 //     on_start:   renderer.initialize(app);           // First: it loads particle textures.
 //                 particles.initialize(app);

@@ -176,13 +176,12 @@ maps, tangents from `tangent_generator` (ADR 0033); transparent, cut-out and dou
 (ADR 0034); frustum culling (ADR 0031); instancing and levels of detail from `mesh_simplifier`
 (ADR 0032); gamepads through `input_device` (ADR 0035); skeletal animation through `animation`:
 `ozz`, `null`, with GPU skinning (ADR 0036); point and spot lights in `forward` and
-`forward_plus` (ADR 0037); particles through `particles`: `cpu`, `null` (ADR 0038); 2D sprites,
-sprite-sheet animation and tile maps with collisions, drawn by `forward` (ADR 0039), with parallax,
-9-slice sprites, sorting by height and animated tiles (ADR 0049), and maps from Tiled through
-`tile_map_format`: `tiled`, `null` (ADR 0050); environment
-lighting from HDR images and bloom (ADR 0040); blending between shadow cascades, a frame limit on
-battery and almost no heap allocations per frame (ADR 0041); levels of detail made at build time
-(ADR 0042).
+`forward_plus` (ADR 0037); particles through `particles`: `cpu`, `gpu`, `null` (ADR 0038, 0066, 0067);
+2D sprites, sprite-sheet animation and tile maps with collisions, drawn by `forward` (ADR 0039),
+with parallax, 9-slice sprites, sorting by height and animated tiles (ADR 0049), and maps from
+Tiled through `tile_map_format`: `tiled`, `null` (ADR 0050); environment lighting from HDR images
+and bloom (ADR 0040); blending between shadow cascades, a frame limit on battery and almost no
+heap allocations per frame (ADR 0041); levels of detail made at build time (ADR 0042).
 
 ### 3.2 Tools
 
@@ -257,7 +256,7 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 | Materials | Metallic-roughness PBR with normal, occlusion and emissive maps; transparent, cut-out and double-sided surfaces | ADR 0033, 0034 | [Materials](guides/materials.md) | `materials` |
 | Lights | Point and spot lights: 16 with `forward`, 256 with `forward_plus`; shadows from spot and point lights, kept while nothing they see changes, read with fewer samples on phones; lit shaders without lights' shadows for frames with none in view | ADR 0037, 0059, 0060, 0061, 0062, 0063 | [Lighting](guides/lighting.md) | `lights` |
 | Environment | Lighting and reflections from HDR images, drawn as the sky; bloom | ADR 0040 | [Environment](guides/environment.md) | `environment` |
-| Effects | Particles on the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities; soft particles that fade before surfaces | ADR 0038, 0054, 0055, 0056, 0057, 0058 | [Particles](guides/particles.md) | `particles` |
+| Effects | Particles on the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities; soft particles that fade before surfaces. A `gpu` module, listed first by default, moving tens of thousands and their trails with compute shaders, falling back to `cpu` where the device can't | ADR 0038, 0054, 0055, 0056, 0057, 0058, 0066, 0067 | [Particles](guides/particles.md) | `particles`, `gpu_particles` |
 | 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites, sorting by height for top-down games, animated tiles; levels from the Tiled map editor; atlases packed at build time; a renderer for 2D alone | ADR 0039, 0049, 0050, 0052, 0053 | [2D games](guides/sprites.md) | `platformer`, `top_down` |
 | Compute | Compute shaders and storage buffers on all five graphics APIs, the barriers placed by the engine | ADR 0064 | [Compute](guides/compute.md) | `compute` |
 | Characters | Skeletal animation with fades between clips, skinned on the GPU | ADR 0036 | [Animation](guides/animation.md) | `animation` |
@@ -267,7 +266,7 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 
 | # | Area | What is missing | Builds on |
 |---|---|---|---|
-| 1 | Effects | A `gpu` module, moving particles with compute shaders; soft particles cheap enough for Mali phones | ADR 0038, 0058, 0064 |
+| 1 | Effects | Soft particles cheap enough for Mali phones; sorted blended particles in the `gpu` module, and `gpu` on Mali GPUs with OpenGL ES, by reading particles as instance data | ADR 0038, 0058, 0066, 0067 |
 | 2 | Lights | Making the shaders that read lights' shadows lighter on Mali GPUs, where their size costs every pixel (ADR 0063). Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065 |
 | 3 | Characters | Root motion, animation events, joints sent once per frame for crowds, clips built at build time; then inverse kinematics, blend trees and morph targets | ADR 0036 |
 | 4 | Input | Focus navigation in `ui` menus for gamepads, an on-screen aiming cursor for pointer-aimed games such as Toppler, rebinding in a settings menu, a check with a real gamepad on a phone | ADR 0035 |

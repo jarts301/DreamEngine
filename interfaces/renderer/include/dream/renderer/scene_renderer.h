@@ -215,6 +215,15 @@ struct ParticleBatch {
     // sRGB colors with straight alpha. Invalid draws each particle as a soft round dot.
     rhi::TextureHandle texture;
     ParticleBlend blend = ParticleBlend::Alpha;
+    // Particles a module moves on the GPU (ADR 0066), in place of `particles`: a storage buffer of
+    // `gpu_count` instances, four 16-byte elements each, the middle and size across, the linear
+    // color with opacity, the rotation's cosine and sine, and the part of the texture shown, left,
+    // top, right and bottom. Those of size 0 aren't drawn. They are drawn in the buffer's order,
+    // not sorted.
+    rhi::BufferHandle gpu_instances;
+    std::uint32_t gpu_count = 0;
+    // Where they are, in world space, for ordering this batch among the frame's blended ones.
+    core::Vec3 gpu_origin;
 };
 
 // One point of a trail (ADR 0057): a ribbon facing the camera that passes through its points in
@@ -239,6 +248,13 @@ struct TrailBatch {
     // and across it. Invalid draws each trail brightest along its middle, fading to its edges.
     rhi::TextureHandle texture;
     ParticleBlend blend = ParticleBlend::Additive;
+    // Or, for particles moved on the GPU (ADR 0066), with no points: a storage buffer of
+    // `gpu_count` trails, each keeping up to `gpu_points` points, as particles::GpuParticles gives
+    // them. Each is built into a ribbon on the GPU, narrowing and fading from its particle to
+    // where it was oldest, as Particles makes the CPU's.
+    rhi::BufferHandle gpu_trails;
+    std::uint32_t gpu_count = 0;
+    std::uint32_t gpu_points = 0;
 };
 
 // How a sprite's texture is read (ADR 0039).
