@@ -1,12 +1,14 @@
 // Skeletal animation by ozz-animation (MIT): skeletons and clips are built with its offline
 // builders as a model loads, and posed with its sampling, blending and local-to-model jobs, which
-// work on four joints at a time (ADR 0036).
+// work on four joints at a time (ADR 0036). Clips can instead be cooked at build time, with keys
+// that change little left out by its optimizer, into its own archive form (ADR 0072).
 
 #include "dream/animation/animation.h"
 #include "dream/core/handle.h"
 #include "dream/core/module_registry.h"
 
 #include <ozz/animation/offline/animation_builder.h>
+#include <ozz/animation/offline/animation_optimizer.h>
 #include <ozz/animation/offline/raw_animation.h>
 #include <ozz/animation/offline/raw_skeleton.h>
 #include <ozz/animation/offline/skeleton_builder.h>
@@ -16,6 +18,8 @@
 #include <ozz/animation/runtime/sampling_job.h>
 #include <ozz/animation/runtime/skeleton.h>
 #include <ozz/base/maths/simd_math.h>
+#include <ozz/base/io/archive.h>
+#include <ozz/base/io/stream.h>
 #include <ozz/base/maths/soa_transform.h>
 #include <ozz/base/memory/unique_ptr.h>
 
@@ -23,9 +27,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <format>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -53,11 +60,42 @@ ozz::math::Quaternion to_ozz(core::Quat q) {
     return ozz::math::Quaternion(q.x, q.y, q.z, q.w);
 }
 
+// The form cooked clips take: ozz's archive of the built animation, after the signature of the
+// skeleton it was cooked for and the archive's size and hash, checked before ozz reads it, as ozz
+// doesn't notice an archive cut short. The archive's own version is checked as it is read.
+constexpr std::string_view k_cooked_format = "ozz-animation 0.17 archive 1";
+
+// FNV-1a's steps, 64 bits, eight bytes at a time and then byte by byte, continued from `hash`:
+// bytes that differ in any word hash differently from as many others.
+std::uint64_t hash_bytes(const void* data, std::size_t size,
+                         std::uint64_t hash = 14695981039346656037ull) {
+    constexpr std::uint64_t k_prime = 1099511628211ull;
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    std::size_t at = 0;
+    for (; at + sizeof(std::uint64_t) <= size; at += sizeof(std::uint64_t)) {
+        std::uint64_t word = 0;
+        std::memcpy(&word, bytes + at, sizeof(word));
+        hash = (hash ^ word) * k_prime;
+    }
+    for (; at < size; ++at) {
+        hash = (hash ^ bytes[at]) * k_prime;
+    }
+    return hash;
+}
+
+struct CookedHeader {
+    std::uint64_t skeleton = 0;
+    std::uint64_t size = 0;
+    std::uint64_t hash = 0;
+};
+
 struct Skeleton {
     ozz::unique_ptr<ozz::animation::Skeleton> skeleton;
     // Ozz orders joints depth first. Each of ours, by our index, is this one of ozz's.
     std::vector<int> ozz_index;
     std::vector<JointTransform> rest_pose;
+    // Of its parents and rest pose, so a clip cooked for another skeleton is refused.
+    std::uint64_t signature = 0;
 };
 
 struct Clip {
@@ -144,6 +182,9 @@ public:
                 static_cast<int>(index);
         }
         skeleton.rest_pose.assign(desc.rest_pose.begin(), desc.rest_pose.end());
+        skeleton.signature = hash_bytes(desc.parents.data(), desc.parents.size_bytes());
+        skeleton.signature =
+            hash_bytes(desc.rest_pose.data(), desc.rest_pose.size_bytes(), skeleton.signature);
         return retag<SkeletonTag>(m_skeletons.create(std::move(skeleton)));
     }
 
@@ -153,50 +194,104 @@ public:
         if (skeleton == nullptr) {
             return animation_error("The clip's skeleton doesn't exist");
         }
-        if (desc.tracks.size() != skeleton->ozz_index.size() || !(desc.duration > 0.0f)) {
-            return animation_error(std::format(
-                "Clip '{}' needs one track per joint of its skeleton, and a duration above 0",
-                desc.name));
+        core::Result<offline::RawAnimation> raw = raw_clip(*skeleton, desc);
+        if (!raw.has_value()) {
+            return raw.error();
         }
-
-        offline::RawAnimation raw;
-        raw.duration = desc.duration;
-        raw.name = std::string(desc.name).c_str();
-        raw.tracks.resize(desc.tracks.size());
-        const auto clamp_time = [&](float time) { return std::clamp(time, 0.0f, desc.duration); };
-        for (std::size_t joint = 0; joint < desc.tracks.size(); ++joint) {
-            const JointTrack& track = desc.tracks[joint];
-            const JointTransform& rest = skeleton->rest_pose[joint];
-            offline::RawAnimation::JointTrack& out =
-                raw.tracks[static_cast<std::size_t>(skeleton->ozz_index[joint])];
-            // A channel without keys keeps the rest value, which ozz would otherwise make identity.
-            for (const Key<core::Vec3>& key : track.translations) {
-                out.translations.push_back({clamp_time(key.time), to_ozz(key.value)});
-            }
-            if (out.translations.empty()) {
-                out.translations.push_back({0.0f, to_ozz(rest.translation)});
-            }
-            for (const Key<core::Quat>& key : track.rotations) {
-                out.rotations.push_back({clamp_time(key.time), to_ozz(core::normalized(key.value))});
-            }
-            if (out.rotations.empty()) {
-                out.rotations.push_back({0.0f, to_ozz(core::normalized(rest.rotation))});
-            }
-            for (const Key<core::Vec3>& key : track.scales) {
-                out.scales.push_back({clamp_time(key.time), to_ozz(key.value)});
-            }
-            if (out.scales.empty()) {
-                out.scales.push_back({0.0f, to_ozz(rest.scale)});
-            }
-        }
-        if (!raw.Validate()) {
-            return animation_error(std::format(
-                "Clip '{}' has keys out of time order", desc.name));
-        }
-
-        Clip clip{.skeleton = skeleton_handle, .animation = offline::AnimationBuilder()(raw)};
+        Clip clip{.skeleton = skeleton_handle,
+                  .animation = offline::AnimationBuilder()(raw.value())};
         if (clip.animation == nullptr) {
             return animation_error(std::format("ozz could not build clip '{}'", desc.name));
+        }
+        return retag<ClipTag>(m_clips.create(std::move(clip)));
+    }
+
+    std::string_view cooked_format() const override {
+        return k_cooked_format;
+    }
+
+    core::Result<std::vector<std::byte>> cook_clip(SkeletonHandle skeleton_handle,
+                                                   const ClipDesc& desc,
+                                                   const CookOptions& options) override {
+        const Skeleton* const skeleton = m_skeletons.get(retag<Skeleton>(skeleton_handle));
+        if (skeleton == nullptr) {
+            return animation_error("The clip's skeleton doesn't exist");
+        }
+        core::Result<offline::RawAnimation> raw = raw_clip(*skeleton, desc);
+        if (!raw.has_value()) {
+            return raw.error();
+        }
+        if (!(options.tolerance >= 0.0f)) {
+            return animation_error("A clip's tolerance can't be below 0");
+        }
+        // With a tolerance, keys that move no joint, nor a point 10 cm out from it, by more than
+        // it, counting the error each passes down to its children, are left out. Without one,
+        // every key is kept, and the clip plays exactly as one built as the model loads: ozz's
+        // optimizer judges keys by its own interpolation, so even at 0 it moves feet a little.
+        offline::RawAnimation optimized;
+        if (options.tolerance > 0.0f) {
+            offline::AnimationOptimizer optimizer;
+            optimizer.setting = offline::AnimationOptimizer::Setting(options.tolerance, 0.1f);
+            if (!optimizer(raw.value(), *skeleton->skeleton, &optimized)) {
+                return animation_error(std::format("ozz could not optimize clip '{}'", desc.name));
+            }
+        }
+        const ozz::unique_ptr<ozz::animation::Animation> animation =
+            offline::AnimationBuilder()(options.tolerance > 0.0f ? optimized : raw.value());
+        if (animation == nullptr) {
+            return animation_error(std::format("ozz could not build clip '{}'", desc.name));
+        }
+
+        ozz::io::MemoryStream stream;
+        {
+            ozz::io::OArchive archive(&stream);
+            archive << *animation;
+        }
+        const CookedHeader header{.skeleton = skeleton->signature, .size = stream.Size(), .hash = 0};
+        std::vector<std::byte> cooked(sizeof(header) + header.size);
+        stream.Seek(0, ozz::io::Stream::kSet);
+        if (stream.Read(cooked.data() + sizeof(header), header.size) != header.size) {
+            return animation_error(std::format("ozz could not write clip '{}'", desc.name));
+        }
+        CookedHeader written = header;
+        written.hash = hash_bytes(cooked.data() + sizeof(header), header.size);
+        std::memcpy(cooked.data(), &written, sizeof(written));
+        return cooked;
+    }
+
+    core::Result<ClipHandle> create_cooked_clip(SkeletonHandle skeleton_handle,
+                                                std::span<const std::byte> cooked) override {
+        const Skeleton* const skeleton = m_skeletons.get(retag<Skeleton>(skeleton_handle));
+        if (skeleton == nullptr) {
+            return animation_error("The clip's skeleton doesn't exist");
+        }
+        CookedHeader header;
+        if (cooked.size() <= sizeof(header)) {
+            return animation_error("A cooked clip is too short");
+        }
+        std::memcpy(&header, cooked.data(), sizeof(header));
+        const std::span<const std::byte> archived = cooked.subspan(sizeof(header));
+        if (header.size != archived.size() ||
+            header.hash != hash_bytes(archived.data(), archived.size())) {
+            return animation_error("A cooked clip is damaged");
+        }
+        if (header.skeleton != skeleton->signature) {
+            return animation_error("A cooked clip was made for another skeleton");
+        }
+        ozz::io::MemoryStream stream;
+        stream.Write(archived.data(), archived.size());
+        stream.Seek(0, ozz::io::Stream::kSet);
+        ozz::io::IArchive archive(&stream);
+        if (!archive.TestTag<ozz::animation::Animation>()) {
+            return animation_error("A cooked clip isn't an ozz animation of this version");
+        }
+        Clip clip{.skeleton = skeleton_handle,
+                  .animation = ozz::make_unique<ozz::animation::Animation>()};
+        archive >> *clip.animation;
+        // An archive ozz couldn't read leaves the animation empty.
+        if (clip.animation->num_tracks() != skeleton->skeleton->num_joints() ||
+            !(clip.animation->duration() > 0.0f)) {
+            return animation_error("A cooked clip doesn't fit its skeleton");
         }
         return retag<ClipTag>(m_clips.create(std::move(clip)));
     }
@@ -296,6 +391,52 @@ public:
     }
 
 private:
+    // A clip's keys in ozz's raw form, in its joints' order, checked.
+    static core::Result<offline::RawAnimation> raw_clip(const Skeleton& skeleton,
+                                                        const ClipDesc& desc) {
+        if (desc.tracks.size() != skeleton.ozz_index.size() || !(desc.duration > 0.0f)) {
+            return animation_error(std::format(
+                "Clip '{}' needs one track per joint of its skeleton, and a duration above 0",
+                desc.name));
+        }
+
+        offline::RawAnimation raw;
+        raw.duration = desc.duration;
+        raw.name = std::string(desc.name).c_str();
+        raw.tracks.resize(desc.tracks.size());
+        const auto clamp_time = [&](float time) { return std::clamp(time, 0.0f, desc.duration); };
+        for (std::size_t joint = 0; joint < desc.tracks.size(); ++joint) {
+            const JointTrack& track = desc.tracks[joint];
+            const JointTransform& rest = skeleton.rest_pose[joint];
+            offline::RawAnimation::JointTrack& out =
+                raw.tracks[static_cast<std::size_t>(skeleton.ozz_index[joint])];
+            // A channel without keys keeps the rest value, which ozz would otherwise make identity.
+            for (const Key<core::Vec3>& key : track.translations) {
+                out.translations.push_back({clamp_time(key.time), to_ozz(key.value)});
+            }
+            if (out.translations.empty()) {
+                out.translations.push_back({0.0f, to_ozz(rest.translation)});
+            }
+            for (const Key<core::Quat>& key : track.rotations) {
+                out.rotations.push_back({clamp_time(key.time), to_ozz(core::normalized(key.value))});
+            }
+            if (out.rotations.empty()) {
+                out.rotations.push_back({0.0f, to_ozz(core::normalized(rest.rotation))});
+            }
+            for (const Key<core::Vec3>& key : track.scales) {
+                out.scales.push_back({clamp_time(key.time), to_ozz(key.value)});
+            }
+            if (out.scales.empty()) {
+                out.scales.push_back({0.0f, to_ozz(rest.scale)});
+            }
+        }
+        if (!raw.Validate()) {
+            return animation_error(std::format(
+                "Clip '{}' has keys out of time order", desc.name));
+        }
+        return raw;
+    }
+
     core::HandlePool<Skeleton> m_skeletons;
     core::HandlePool<Clip> m_clips;
     core::HandlePool<Player> m_players;

@@ -1,14 +1,18 @@
-// Makes a model's levels of detail at build time (ADR 0042): reads a .glb as the runtime does,
-// gives it tangents if the game's platform lists a tangent generator, makes its simpler versions
-// with the mesh simplifier that platform lists, and writes them to a .lods file that the runtime
-// reads in place of making them as the model loads.
+// Cooks a model at build time: makes its levels of detail (ADR 0042) and builds its clips (ADR
+// 0072). It reads a .glb as the runtime does, gives it tangents if the game's platform lists a
+// tangent generator, makes its simpler versions with the mesh simplifier that platform lists, and
+// writes them to a .lods file; and it builds each clip with the animation module the platform
+// lists, leaving out keys that change little, into a .clips file. The runtime reads both in place
+// of making them as the model loads.
 //
-//     dream_model_cook <model.glb> <model.lods> <dream.toml> <windows|android|linux>
+//     dream_model_cook <model.glb> <model.lods> <dream.toml> <windows|android|linux> [<model.clips>]
 //
-// The game's dream.toml gives the [lods] settings and the platform's module lists. With
-// `[lods] cook = false`, `levels = 0`, or no mesh simplifier listed for the platform, it writes an
-// empty file, which the runtime ignores.
+// The game's dream.toml gives the [lods] and [clips] settings and the platform's module lists.
+// Whatever there is nothing to cook for, as with `[lods] cook = false`, `levels = 0`, no mesh
+// simplifier listed, `[clips] cook = false`, no animation module that cooks, or a model without
+// clips, gets an empty file, which the runtime ignores.
 
+#include "dream/animation/animation.h"
 #include "dream/core/config.h"
 #include "dream/core/module_registry.h"
 #include "dream/mesh_simplifier/mesh_simplifier.h"
@@ -29,6 +33,8 @@
 #include <vector>
 
 namespace dream::modules {
+[[nodiscard]] core::Result<void> register_animation_ozz(core::ModuleRegistry& registry);
+[[nodiscard]] core::Result<void> register_animation_null(core::ModuleRegistry& registry);
 [[nodiscard]] core::Result<void> register_mesh_simplifier_meshoptimizer(
     core::ModuleRegistry& registry);
 [[nodiscard]] core::Result<void> register_tangent_generator_mikktspace(
@@ -70,14 +76,74 @@ int fail(std::string_view model, std::string_view message) {
 
 } // namespace
 
+// The platform's list of modules for `interface`, or none.
+std::vector<std::string> listed(const core::Config& config, std::string_view platform,
+                                std::string_view interface) {
+    const auto names =
+        config.get_string_list(std::format("modules.{}.{}", platform, interface));
+    return names.has_value() ? std::vector<std::string>(names->begin(), names->end())
+                             : std::vector<std::string>{};
+}
+
+// The model's clips built by the platform's animation module, as `ModelClip::cooked`, in a .clips
+// file; empty if there is nothing to cook. A clip the module can't build is left uncooked, for the
+// runtime to report as it builds it.
+core::Result<std::vector<std::byte>> cook_clips(runtime::ModelData& data,
+                                                std::span<const std::byte> source,
+                                                const core::Config& config,
+                                                std::string_view platform,
+                                                core::ModuleRegistry& registry,
+                                                std::string_view model_name) {
+    const core::Result<runtime::ClipOptions> options = runtime::read_clip_options(config);
+    if (!options.has_value()) {
+        return options.error();
+    }
+    const std::vector<std::string> modules = listed(config, platform, "animation");
+    if (!options.value().cook || modules.empty() || data.clips.empty()) {
+        return std::vector<std::byte>{};
+    }
+    auto created = registry.create<animation::AnimationSystem>(modules, config);
+    if (!created.has_value()) {
+        return created.error();
+    }
+    animation::AnimationSystem& system = *created.value().instance;
+    if (system.cooked_format().empty()) {
+        return std::vector<std::byte>{};
+    }
+    const runtime::ModelSkeleton& skeleton = data.skeleton;
+    const core::Result<animation::SkeletonHandle> made = system.create_skeleton(
+        animation::SkeletonDesc{.parents = skeleton.parents,
+                                .rest_pose = skeleton.rest_pose,
+                                .names = skeleton.names});
+    if (!made.has_value()) {
+        return made.error();
+    }
+    for (runtime::ModelClip& clip : data.clips) {
+        core::Result<std::vector<std::byte>> cooked = system.cook_clip(
+            made.value(),
+            animation::ClipDesc{.name = clip.name, .duration = clip.duration, .tracks = clip.tracks},
+            animation::CookOptions{.tolerance = options.value().tolerance});
+        if (cooked.has_value()) {
+            clip.cooked = std::move(cooked).value();
+        } else {
+            std::fprintf(stderr, "dream_model_cook: %.*s: clip '%s' isn't cooked: %s\n",
+                         static_cast<int>(model_name.size()), model_name.data(),
+                         clip.name.c_str(), cooked.error().message.c_str());
+        }
+    }
+    return runtime::write_cooked_clips(data, source, system.cooked_format());
+}
+
 int main(int argc, char** argv) {
-    if (argc != 5) {
+    if (argc != 5 && argc != 6) {
         std::fprintf(stderr, "Usage: dream_model_cook <model.glb> <model.lods> <dream.toml> "
-                             "<windows|android|linux>\n");
+                             "<windows|android|linux> [<model.clips>]\n");
         return 2;
     }
     const std::filesystem::path model_path = argv[1];
     const std::filesystem::path output_path = argv[2];
+    const std::optional<std::filesystem::path> clips_path =
+        argc == 6 ? std::optional<std::filesystem::path>(argv[5]) : std::nullopt;
     const std::string model_name = model_path.filename().string();
     const std::string platform = argv[4];
 
@@ -95,14 +161,10 @@ int main(int argc, char** argv) {
     if (!options.has_value()) {
         return fail(model_name, options.error().message);
     }
-    // Nothing to cook: an empty file, which the runtime ignores. A platform that lists no mesh
-    // simplifier makes no simpler versions as models load, so it gets none from the build either.
-    const std::string simplifier_key = std::format("modules.{}.mesh_simplifier", platform);
-    const auto simplifiers = config.value().get_string_list(simplifier_key);
-    if (!options.value().cook || options.value().levels == 0 || !simplifiers.has_value() ||
-        simplifiers->empty()) {
-        return write_file(output_path, {}) ? 0 : fail(model_name, "can't write the output");
-    }
+    // A platform that lists no mesh simplifier makes no simpler versions as models load, so it
+    // gets none from the build either.
+    const std::vector<std::string> simplifiers = listed(config.value(), platform, "mesh_simplifier");
+    const bool lods = options.value().cook && options.value().levels > 0 && !simplifiers.empty();
 
     const std::optional<std::vector<std::byte>> file = read_file(model_path);
     if (!file.has_value()) {
@@ -126,21 +188,37 @@ int main(int argc, char** argv) {
     }
 
     core::ModuleRegistry registry;
-    if (!modules::register_mesh_simplifier_meshoptimizer(registry).has_value() ||
+    if (!modules::register_animation_ozz(registry).has_value() ||
+        !modules::register_animation_null(registry).has_value() ||
+        !modules::register_mesh_simplifier_meshoptimizer(registry).has_value() ||
         !modules::register_mesh_simplifier_null(registry).has_value() ||
         !modules::register_tangent_generator_mikktspace(registry).has_value() ||
         !modules::register_tangent_generator_null(registry).has_value()) {
         return fail(model_name, "the modules can't be registered");
     }
 
+    // Clips first: they don't depend on the geometry.
+    if (clips_path.has_value()) {
+        const core::Result<std::vector<std::byte>> clips =
+            cook_clips(data.value(), file.value(), config.value(), platform, registry, model_name);
+        if (!clips.has_value()) {
+            return fail(model_name, clips.error().message);
+        }
+        if (!write_file(*clips_path, clips.value())) {
+            return fail(model_name, "can't write the clips");
+        }
+    }
+    if (!lods) {
+        return write_file(output_path, {}) ? 0 : fail(model_name, "can't write the output");
+    }
+
     // Tangents first, exactly as the game would make them on this platform, since they can add
     // vertices that the simpler versions then use.
-    const std::string tangent_key = std::format("modules.{}.tangent_generator", platform);
-    if (const auto listed = config.value().get_string_list(tangent_key);
-        listed.has_value() && !listed->empty()) {
-        const std::vector<std::string> preference(listed->begin(), listed->end());
+    if (const std::vector<std::string> tangents_listed =
+            listed(config.value(), platform, "tangent_generator");
+        !tangents_listed.empty()) {
         auto tangents =
-            registry.create<tangent_generator::TangentGenerator>(preference, config.value());
+            registry.create<tangent_generator::TangentGenerator>(tangents_listed, config.value());
         if (!tangents.has_value()) {
             return fail(model_name, tangents.error().message);
         }
@@ -152,9 +230,8 @@ int main(int argc, char** argv) {
     }
 
     // The platform's first choice, as the game would pick it.
-    const std::vector<std::string> simplifier_preference(simplifiers->begin(), simplifiers->end());
     auto simplifier =
-        registry.create<mesh_simplifier::MeshSimplifier>(simplifier_preference, config.value());
+        registry.create<mesh_simplifier::MeshSimplifier>(simplifiers, config.value());
     if (!simplifier.has_value()) {
         return fail(model_name, simplifier.error().message);
     }

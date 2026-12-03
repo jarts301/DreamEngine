@@ -143,6 +143,7 @@ core::Result<ModelAsset> create_model_asset(rhi::Device& device, const ModelData
     asset.skeleton = data.skeleton;
     asset.skins = data.skins;
     asset.clips = data.clips;
+    asset.cooked_clip_format = data.cooked_clip_format;
     const std::vector<core::Mat4> rest = rest_model_space(data.skeleton);
     for (const ModelSkin& skin : data.skins) {
         skinning_matrices(skin, rest, asset.rest_skinning.emplace_back());

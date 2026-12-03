@@ -76,6 +76,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0069](0069-animation-events.md) | Animation events: named moments of each clip in a `<model>.events.toml` beside the model, read and reloaded with it; `Animation::events()` lists those each update passed, once each, across loops, backward play and long frames, from the clip fading in; footsteps in `samples/characters` |
 | [0070](0070-gpu-bursts-in-place.md) | GPU particle bursts each from their own place: owed bursts keep their transform, and those away from the emitter get a birth-only dispatch of their own, so one emitter moved between bursts serves a frame's footsteps |
 | [0071](0071-joints-once-per-frame.md) | Joints once per frame: every skinned pose written once into the lights' texture below the lights, each instance carrying where its pose starts, so skinned parts sharing a mesh share draws in every pass; `renderer.max_skinned_joints` |
+| [0072](0072-clips-built-at-build-time.md) | Clips built at build time: the model cook tool builds each clip with the platform's animation module into a `.clips` file the runtime reads, checked against the model and the module's form; every key kept by default, `[clips] tolerance` for ozz's key reduction |
 
 ## Template
 

@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -89,6 +91,20 @@ public:
                                "The player's skeleton doesn't exist"};
         }
         return retag<PlayerTag>(m_players.create(skeleton));
+    }
+
+    // Its clips are only durations, so there is nothing to cook.
+    std::string_view cooked_format() const override {
+        return {};
+    }
+    core::Result<std::vector<std::byte>> cook_clip(SkeletonHandle /*skeleton*/,
+                                                   const ClipDesc& /*desc*/,
+                                                   const CookOptions& /*options*/) override {
+        return std::vector<std::byte>{};
+    }
+    core::Result<ClipHandle> create_cooked_clip(SkeletonHandle /*skeleton*/,
+                                                std::span<const std::byte> /*cooked*/) override {
+        return core::Error{core::ErrorCode::InvalidArgument, "The null module reads no cooked clips"};
     }
 
     void destroy_skeleton(SkeletonHandle skeleton) override {

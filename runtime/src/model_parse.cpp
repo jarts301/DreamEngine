@@ -933,11 +933,21 @@ core::Result<LodOptions> read_lod_options(const core::Config& config) {
 
 namespace {
 
-// FNV-1a, 64 bits: enough to tell a changed model from the one its versions were made from.
+// FNV-1a's steps, 64 bits, eight bytes at a time and then byte by byte: enough to tell a changed
+// model from the one its cooked files were made from, as each step maps hashes one to one, so a
+// file that differs in any word hashes differently from one of the same size. Eight times faster
+// than byte by byte, which took a phone several milliseconds a model (ADR 0072).
 std::uint64_t hash_bytes(std::span<const std::byte> bytes) {
+    constexpr std::uint64_t k_prime = 1099511628211ull;
     std::uint64_t hash = 14695981039346656037ull;
-    for (const std::byte byte : bytes) {
-        hash = (hash ^ static_cast<std::uint64_t>(byte)) * 1099511628211ull;
+    std::size_t at = 0;
+    for (; at + sizeof(std::uint64_t) <= bytes.size(); at += sizeof(std::uint64_t)) {
+        std::uint64_t word = 0;
+        std::memcpy(&word, bytes.data() + at, sizeof(word));
+        hash = (hash ^ word) * k_prime;
+    }
+    for (; at < bytes.size(); ++at) {
+        hash = (hash ^ static_cast<std::uint64_t>(bytes[at])) * k_prime;
     }
     return hash;
 }
@@ -947,6 +957,9 @@ public:
     template <typename Value> void put(Value value) {
         const auto* const bytes = reinterpret_cast<const std::byte*>(&value);
         m_bytes.insert(m_bytes.end(), bytes, bytes + sizeof(Value));
+    }
+    void put_all(std::span<const std::byte> bytes) {
+        m_bytes.insert(m_bytes.end(), bytes.begin(), bytes.end());
     }
     std::vector<std::byte> take() {
         return std::move(m_bytes);
@@ -967,6 +980,17 @@ public:
         m_at += sizeof(Value);
         return true;
     }
+    bool get_all(std::span<std::byte> bytes) {
+        if (bytes.size() > left()) {
+            return false;
+        }
+        if (bytes.empty()) {
+            return true;
+        }
+        std::memcpy(bytes.data(), m_bytes.data() + m_at, bytes.size());
+        m_at += bytes.size();
+        return true;
+    }
     [[nodiscard]] std::size_t left() const {
         return m_bytes.size() - m_at;
     }
@@ -977,6 +1001,9 @@ private:
 };
 
 constexpr std::uint32_t k_cooked_lods_magic = 0x444F4C44; // "DLOD"
+constexpr std::uint32_t k_cooked_clips_magic = 0x504C4344; // "DCLP"
+// No clip, name or format is anywhere near this long; a longer one means a damaged file.
+constexpr std::uint64_t k_most_cooked_bytes = 256ull * 1024 * 1024;
 
 core::Error stale(std::string_view why) {
     return core::Error{core::ErrorCode::InvalidArgument,
@@ -992,6 +1019,33 @@ std::string cooked_lods_path(std::string_view model_path) {
         return std::string(model_path) + ".lods";
     }
     return std::string(model_path.substr(0, dot)) + ".lods";
+}
+
+core::Result<ClipOptions> read_clip_options(const core::Config& config) {
+    ClipOptions options;
+    if (const std::optional<bool> cook = config.get_bool("clips.cook")) {
+        options.cook = *cook;
+    } else if (config.contains("clips.cook")) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "Setting 'clips.cook' must be true or false"};
+    }
+    const double tolerance = config.get_float("clips.tolerance").value_or(options.tolerance);
+    if (!(tolerance >= 0.0 && tolerance <= 0.1)) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           std::format("Setting 'clips.tolerance' must be from 0 to 0.1, not {}",
+                                       tolerance)};
+    }
+    options.tolerance = static_cast<float>(tolerance);
+    return options;
+}
+
+std::string cooked_clips_path(std::string_view model_path) {
+    const std::size_t slash = model_path.rfind('/');
+    const std::size_t dot = model_path.rfind('.');
+    if (dot == std::string_view::npos || (slash != std::string_view::npos && dot < slash)) {
+        return std::string(model_path) + ".clips";
+    }
+    return std::string(model_path.substr(0, dot)) + ".clips";
 }
 
 std::string clip_events_path(std::string_view model_path) {
@@ -1088,6 +1142,93 @@ std::vector<std::byte> write_cooked_lods(const ModelData& data, std::span<const 
         }
     }
     return out.take();
+}
+
+std::vector<std::byte> write_cooked_clips(const ModelData& data, std::span<const std::byte> source,
+                                          std::string_view format) {
+    Writer out;
+    const auto put_bytes = [&out](std::span<const std::byte> bytes) {
+        out.put(static_cast<std::uint64_t>(bytes.size()));
+        out.put_all(bytes);
+    };
+    const auto put_text = [&put_bytes](std::string_view text) {
+        put_bytes(std::as_bytes(std::span(text.data(), text.size())));
+    };
+    out.put(k_cooked_clips_magic);
+    out.put(k_cooked_clips_version);
+    out.put(static_cast<std::uint64_t>(source.size()));
+    out.put(hash_bytes(source));
+    put_text(format);
+    out.put(static_cast<std::uint32_t>(data.clips.size()));
+    for (const ModelClip& clip : data.clips) {
+        put_text(clip.name);
+        put_bytes(clip.cooked);
+    }
+    return out.take();
+}
+
+core::Result<void> apply_cooked_clips(ModelData& data, std::span<const std::byte> cooked,
+                                      std::span<const std::byte> source) {
+    const auto stale_clips = [](std::string_view why) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           std::format("The cooked clips don't match: {}", why)};
+    };
+    Reader in(cooked);
+    const auto get_bytes = [&in](std::vector<std::byte>& bytes) {
+        std::uint64_t size = 0;
+        if (!in.get(size) || size > in.left() || size > k_most_cooked_bytes) {
+            return false;
+        }
+        bytes.resize(static_cast<std::size_t>(size));
+        return in.get_all(bytes);
+    };
+    const auto get_text = [&get_bytes](std::string& text) {
+        std::vector<std::byte> bytes;
+        if (!get_bytes(bytes)) {
+            return false;
+        }
+        text.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        return true;
+    };
+    std::uint32_t magic = 0;
+    std::uint32_t version = 0;
+    if (!in.get(magic) || magic != k_cooked_clips_magic) {
+        return stale_clips("not a cooked clips file");
+    }
+    if (!in.get(version) || version != k_cooked_clips_version) {
+        return stale_clips("made by another version of the cook tool");
+    }
+    std::uint64_t source_size = 0;
+    std::uint64_t source_hash = 0;
+    std::string format;
+    std::uint32_t clips = 0;
+    if (!in.get(source_size) || !in.get(source_hash) || !get_text(format) || !in.get(clips)) {
+        return stale_clips("the file is cut short");
+    }
+    if (source_size != source.size() || source_hash != hash_bytes(source)) {
+        return stale_clips("the model changed");
+    }
+    if (clips != data.clips.size()) {
+        return stale_clips("the model is read differently");
+    }
+    std::vector<std::vector<std::byte>> bytes(clips);
+    for (std::uint32_t index = 0; index < clips; ++index) {
+        std::string name;
+        if (!get_text(name) || !get_bytes(bytes[index])) {
+            return stale_clips("the file is cut short");
+        }
+        if (name != data.clips[index].name) {
+            return stale_clips("the model is read differently");
+        }
+    }
+    if (in.left() != 0) {
+        return stale_clips("the file has the wrong size");
+    }
+    for (std::uint32_t index = 0; index < clips; ++index) {
+        data.clips[index].cooked = std::move(bytes[index]);
+    }
+    data.cooked_clip_format = std::move(format);
+    return {};
 }
 
 core::Result<void> apply_cooked_lods(ModelData& data, std::span<const std::byte> cooked,

@@ -278,6 +278,30 @@ checks that a foot bearing weight stays put: its report ends `feet=planted`.
 | It walks with its pose a step behind its entity | `update_transforms` called before `Animation::update` | Update animation first |
 | It wobbles from side to side as it walks | The hips are the root, and their sway moves the entity | Add a `root` bone under the hips, or set `root_joint` |
 
+## Clips built at build time
+
+The build builds every model's clips with the animation module the game lists for the platform,
+the way the game would as the model loads, and writes them to a `.clips` file beside the model in
+the game's assets (ADR 0072). The game reads them in place of building its clips, which for a
+character with dozens of joints and clips can take a phone tens of milliseconds a model. Nothing
+needs doing: a game that lists `ozz` gets them.
+
+```toml
+[clips]
+cook = true        # false: clips are built as models load
+tolerance = 0.0    # metres: above 0, leaves out keys that change no joint by more than this
+```
+
+- **By default every key is kept**, and a cooked clip plays exactly as one built as the model
+  loads. Exporters bake a key every frame, so a `tolerance` such as `0.001` makes clips much
+  smaller, but ozz's key reduction moves joints a little even then: the characters sample's feet
+  slide 0.37 mm a frame with it against 0.08 mm without. Try it on your characters' feet and hands
+  before shipping it.
+- A model edited since the build, as when it is reloaded while the game runs, has its clips built
+  as it loads, as does a game whose module isn't the one the build cooked with; the log says why.
+- The `.clips` file is shipped beside the model, so a game ships each clip's keys twice: the
+  model keeps them for root motion.
+
 ## Performance
 
 Each frame, every character's joints are written once, into a texture every pass reads, and
@@ -309,7 +333,6 @@ Each of these is a later step on the roadmap:
 - Inverse kinematics, blend trees and state machines, and additive layers.
 - Morph targets (shape keys), for faces.
 - Ragdolls.
-- Building clips at build time; they are built as models load.
 
 ## How it works inside
 
@@ -318,7 +341,8 @@ Each of these is a later step on the roadmap:
 2. **`runtime::create_model_asset`** keeps them in the `ModelAsset`, with each skin's matrices at
    rest and a box per joint for each skinned part.
 3. **`runtime::Animation`** builds each model's skeleton and clips in the `animation` module once,
-   and each `update` poses every `Animator` and stores each skin's matrices in it. For root motion,
+   reading the clips the build cooked, which the model loader read from the model's `.clips`
+   file, when they are in the module's form, and each `update` poses every `Animator` and stores each skin's matrices in it. For root motion,
    it samples the root joint's keys itself, before and after the step, moves the entity by the
    difference, and takes that motion out of the pose. It lists the events of each clip's
    `ModelClip::events`, which the model loader read from the events file, that the step passed.

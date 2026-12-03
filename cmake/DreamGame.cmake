@@ -373,8 +373,9 @@ function(_dream_cook_textures target output_dir config out_cooked)
     set(${out_cooked} ON PARENT_SCOPE)
 endfunction()
 
-# Makes every .glb model's levels of detail with the model cook tool, into a .lods file of the same
-# name, which the runtime reads in place of making them as the model loads. PC builds build the
+# Makes every .glb model's levels of detail and builds its clips with the model cook tool, into a
+# .lods and a .clips file of the same name, which the runtime reads in place of making them as the
+# model loads (ADR 0042, 0072). PC builds build the
 # tool themselves; cross-compiled builds, such as Android's, take it from the dream-model-cook port,
 # which vcpkg builds for the build machine. Without the tool, nothing is cooked, and the runtime
 # makes the versions as models load. See docs/adr/0042-cooked-levels-of-detail.md.
@@ -408,15 +409,16 @@ function(_dream_cook_models target output_dir config)
         file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${asset_dir}/*.glb")
         foreach(source IN LISTS sources)
             file(RELATIVE_PATH relative "${asset_dir}" "${source}")
-            string(REGEX REPLACE "\.glb$" ".lods" relative "${relative}")
-            set(output "${output_dir}/${relative}")
+            string(REGEX REPLACE "\.glb$" "" stem "${relative}")
+            set(output "${output_dir}/${stem}.lods")
+            set(clips "${output_dir}/${stem}.clips")
             add_custom_command(
-                OUTPUT "${output}"
-                COMMAND "${cook}" "${source}" "${output}" "${config}" ${platform}
+                OUTPUT "${output}" "${clips}"
+                COMMAND "${cook}" "${source}" "${output}" "${config}" ${platform} "${clips}"
                 DEPENDS "${source}" "${config}" ${cook_depends}
-                COMMENT "Cooking levels of detail for ${relative}"
+                COMMENT "Cooking ${relative}"
                 VERBATIM)
-            list(APPEND outputs "${output}")
+            list(APPEND outputs "${output}" "${clips}")
         endforeach()
     endforeach()
     if(outputs)

@@ -1,5 +1,6 @@
-# The model cook tool (ADR 0042), which makes models' levels of detail at build time. It compiles
-# the engine's own model reading, so it reads models exactly as the runtime does, and builds either
+# The model cook tool (ADR 0042, 0072), which makes models' levels of detail and builds their clips
+# at build time. It compiles the engine's own model reading and animation modules, so it reads
+# models and builds clips exactly as the runtime does, and builds either
 # inside the engine's build, for PC builds, or on its own, as the vcpkg port in
 # cmake/ports/dream-model-cook does for builds that cross-compile, such as Android's.
 cmake_minimum_required(VERSION 3.25)
@@ -12,6 +13,7 @@ cmake_path(ABSOLUTE_PATH DREAM_ENGINE_ROOT NORMALIZE)
 
 find_package(Threads REQUIRED)
 find_package(meshoptimizer CONFIG REQUIRED)
+find_package(ozz-animation CONFIG REQUIRED)
 find_package(mikktspace CONFIG REQUIRED)
 find_path(DREAM_COOK_CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
 find_path(DREAM_COOK_STB_INCLUDE_DIR stb_image.h REQUIRED)
@@ -21,6 +23,8 @@ set(root "${DREAM_ENGINE_ROOT}")
 add_executable(dream_model_cook
     model_cook.cpp
     "${root}/runtime/src/model_parse.cpp"
+    "${root}/modules/animation/ozz/src/ozz_animation_system.cpp"
+    "${root}/modules/animation/null/src/null_animation_system.cpp"
     "${root}/modules/mesh_simplifier/meshoptimizer/src/meshoptimizer_simplifier.cpp"
     "${root}/modules/mesh_simplifier/null/src/null_simplifier.cpp"
     "${root}/modules/tangent_generator/mikktspace/src/mikktspace_tangent_generator.cpp"
@@ -51,7 +55,8 @@ target_include_directories(dream_model_cook SYSTEM PRIVATE
     ${DREAM_COOK_CGLTF_INCLUDE_DIR} ${DREAM_COOK_STB_INCLUDE_DIR}
     ${DREAM_COOK_TOMLPLUSPLUS_INCLUDE_DIR})
 target_link_libraries(dream_model_cook PRIVATE
-    Threads::Threads meshoptimizer::meshoptimizer mikktspace::mikktspace)
+    Threads::Threads meshoptimizer::meshoptimizer mikktspace::mikktspace
+    ozz::animation_offline ozz::animation ozz::base)
 target_compile_definitions(dream_model_cook PRIVATE
     DREAM_VERSION_MAJOR=0 DREAM_VERSION_MINOR=0 DREAM_VERSION_PATCH=0)
 if(WIN32)

@@ -254,10 +254,24 @@ Animation::Built* Animation::build(const AssetRef<ModelAsset>& model) {
         return nullptr;
     }
     Built built{.model = model, .skeleton = made.value(), .clips = {}};
+    // Clips the build cooked in this module's form are read (ADR 0072); others are built here.
+    const bool cooked = !model->cooked_clip_format.empty() &&
+                        model->cooked_clip_format == m_system->cooked_format();
     for (const ModelClip& clip : model->clips) {
-        core::Result<animation::ClipHandle> handle = m_system->create_clip(
-            built.skeleton,
-            animation::ClipDesc{.name = clip.name, .duration = clip.duration, .tracks = clip.tracks});
+        core::Result<animation::ClipHandle> handle = core::Error{};
+        if (cooked && !clip.cooked.empty()) {
+            handle = m_system->create_cooked_clip(built.skeleton, clip.cooked);
+            if (!handle.has_value()) {
+                DREAM_LOG_WARNING("Clip '{}' as cooked can't be read, so it is built: {}",
+                                  clip.name, handle.error().message);
+            }
+        }
+        if (!handle.has_value()) {
+            handle = m_system->create_clip(built.skeleton,
+                                           animation::ClipDesc{.name = clip.name,
+                                                               .duration = clip.duration,
+                                                               .tracks = clip.tracks});
+        }
         if (!handle.has_value()) {
             DREAM_LOG_ERROR("Clip '{}' can't be played: {}", clip.name, handle.error().message);
         }
