@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -18,7 +20,8 @@ namespace {
 
 core::Result<void> read_animator(ComponentContext& context) {
     if (core::Result<void> known =
-            context.data.check_keys({"clip", "speed", "loop", "playing", "time"});
+            context.data.check_keys(
+                {"clip", "speed", "loop", "playing", "time", "root_motion", "root_joint"});
         !known.has_value()) {
         return known;
     }
@@ -28,15 +31,32 @@ core::Result<void> read_animator(ComponentContext& context) {
     const core::Result<bool> loop = context.data.flag("loop", animator.loop);
     const core::Result<bool> playing = context.data.flag("playing", animator.playing);
     const core::Result<float> time = context.data.number("time", animator.time);
+    const core::Result<std::string> root_motion = context.data.text("root_motion", "transform");
+    core::Result<std::string> root_joint = context.data.text("root_joint", "");
     for (const core::Error* error : {clip.has_value() ? nullptr : &clip.error(),
                                      speed.has_value() ? nullptr : &speed.error(),
                                      loop.has_value() ? nullptr : &loop.error(),
                                      playing.has_value() ? nullptr : &playing.error(),
-                                     time.has_value() ? nullptr : &time.error()}) {
+                                     time.has_value() ? nullptr : &time.error(),
+                                     root_motion.has_value() ? nullptr : &root_motion.error(),
+                                     root_joint.has_value() ? nullptr : &root_joint.error()}) {
         if (error != nullptr) {
             return *error;
         }
     }
+    if (root_motion.value() == "transform") {
+        animator.root_motion = RootMotion::Transform;
+    } else if (root_motion.value() == "delta") {
+        animator.root_motion = RootMotion::Delta;
+    } else if (root_motion.value() == "off") {
+        animator.root_motion = RootMotion::Off;
+    } else {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           std::format("root_motion is \"transform\", \"delta\" or \"off\", not "
+                                       "\"{}\"",
+                                       root_motion.value())};
+    }
+    animator.root_joint = std::move(root_joint).value();
     animator.clip = std::move(clip).value();
     animator.speed = speed.value();
     animator.loop = loop.value();
@@ -68,6 +88,65 @@ float advance(float time, float seconds, float duration, bool loop, bool& playin
         playing = false;
     }
     return std::clamp(time, 0.0f, duration);
+}
+
+// Root motion (ADR 0068) measures turns about the model's up axis, Y, as headings in its ground
+// plane: 0 along +Z, growing toward +X.
+float heading(core::Vec3 direction) {
+    return std::atan2(direction.x, direction.z);
+}
+
+// Between -pi and pi.
+float wrapped_angle(float radians) {
+    return std::remainder(radians, 2.0f * std::numbers::pi_v<float>);
+}
+
+// Turns a vector about Y, toward +X from +Z for a positive angle.
+core::Vec3 turned_about_up(core::Vec3 v, float radians) {
+    const float c = std::cos(radians);
+    const float s = std::sin(radians);
+    return {v.x * c + v.z * s, v.y, v.z * c - v.x * s};
+}
+
+core::Vec3 position_of(const core::Mat4& m) {
+    return {m.columns[3].x, m.columns[3].y, m.columns[3].z};
+}
+
+// A track's value at a time, between its keys as the animation module plays them: linearly, and
+// rotations along the shortest arc. An empty track keeps the rest value.
+template <typename Value, typename Mix>
+Value sample(const std::vector<animation::Key<Value>>& keys, Value rest, float time, Mix mix) {
+    if (keys.empty()) {
+        return rest;
+    }
+    if (time <= keys.front().time) {
+        return keys.front().value;
+    }
+    if (time >= keys.back().time) {
+        return keys.back().value;
+    }
+    const auto next = std::ranges::upper_bound(keys, time, {}, &animation::Key<Value>::time);
+    const auto last = next - 1;
+    const float span = next->time - last->time;
+    return mix(last->value, next->value, span > 0.0f ? (time - last->time) / span : 0.0f);
+}
+
+core::Vec3 mix_positions(core::Vec3 a, core::Vec3 b, float t) {
+    return core::lerp(a, b, t);
+}
+
+core::Quat mix_rotations(core::Quat a, core::Quat b, float t) {
+    if (core::dot(a, b) < 0.0f) {
+        b = core::Quat{-b.x, -b.y, -b.z, -b.w};
+    }
+    return core::normalized(core::Quat{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+                                       a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t});
+}
+
+std::int32_t joint_named(const ModelSkeleton& skeleton, std::string_view name) {
+    const auto found = std::ranges::find(skeleton.names, name);
+    return found == skeleton.names.end() ? -1
+                                         : static_cast<std::int32_t>(found - skeleton.names.begin());
 }
 
 } // namespace
@@ -107,7 +186,7 @@ core::Result<void> Animation::initialize(App& app,
     return {};
 }
 
-const Animation::Built* Animation::build(const AssetRef<ModelAsset>& model) {
+Animation::Built* Animation::build(const AssetRef<ModelAsset>& model) {
     if (const auto found = m_built.find(model.get()); found != m_built.end()) {
         return &found->second;
     }
@@ -131,7 +210,177 @@ const Animation::Built* Animation::build(const AssetRef<ModelAsset>& model) {
         // An unusable clip keeps its place, invalid, so indices still match the model's.
         built.clips.push_back(handle.value_or(animation::ClipHandle{}));
     }
+
+    // Each joint at rest in the model, from its parents down; parents can come in any order.
+    const std::size_t count = skeleton.parents.size();
+    built.rest_model.resize(count);
+    std::vector<bool> placed(count, false);
+    std::vector<std::size_t> chain;
+    for (std::size_t joint = 0; joint < count; ++joint) {
+        chain.clear();
+        for (std::size_t at = joint; !placed[at];) {
+            chain.push_back(at);
+            const std::int32_t parent = skeleton.parents[at];
+            if (parent < 0 || static_cast<std::size_t>(parent) >= count) {
+                break;
+            }
+            at = static_cast<std::size_t>(parent);
+        }
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            const animation::JointTransform& rest = skeleton.rest_pose[*it];
+            const core::Mat4 local = core::transform(rest.translation, rest.rotation, rest.scale);
+            const std::int32_t parent = skeleton.parents[*it];
+            built.rest_model[*it] = parent >= 0 && static_cast<std::size_t>(parent) < count
+                                        ? built.rest_model[static_cast<std::size_t>(parent)] * local
+                                        : local;
+            placed[*it] = true;
+        }
+    }
+    // The axis of each joint's own that lies flattest at rest measures its turns about Y.
+    built.flat_axis.resize(count);
+    for (std::size_t joint = 0; joint < count; ++joint) {
+        float flattest = std::numeric_limits<float>::max();
+        for (const core::Vec3 axis : {core::Vec3{1.0f, 0.0f, 0.0f}, core::Vec3{0.0f, 1.0f, 0.0f},
+                                      core::Vec3{0.0f, 0.0f, 1.0f}}) {
+            const core::Vec3 direction =
+                core::normalized(core::transform_direction(built.rest_model[joint], axis));
+            if (std::abs(direction.y) < flattest) {
+                flattest = std::abs(direction.y);
+                built.flat_axis[joint] = axis;
+            }
+        }
+    }
+    // Each clip's root: the joint nearest the top of the skeleton that it moves.
+    for (const ModelClip& clip : model->clips) {
+        std::int32_t root = -1;
+        std::size_t root_depth = std::numeric_limits<std::size_t>::max();
+        for (std::size_t joint = 0; joint < clip.tracks.size() && joint < count; ++joint) {
+            const animation::JointTrack& track = clip.tracks[joint];
+            if (track.translations.empty() && track.rotations.empty()) {
+                continue;
+            }
+            std::size_t depth = 0;
+            for (std::int32_t parent = skeleton.parents[joint];
+                 parent >= 0 && static_cast<std::size_t>(parent) < count && depth <= count;
+                 parent = skeleton.parents[static_cast<std::size_t>(parent)]) {
+                ++depth;
+            }
+            if (depth < root_depth) {
+                root_depth = depth;
+                root = static_cast<std::int32_t>(joint);
+            }
+        }
+        built.clip_root.push_back(root);
+    }
     return &m_built.emplace(model.get(), std::move(built)).first->second;
+}
+
+Animation::Motion Animation::clip_motion(const Built& built, const ModelClip& clip,
+                                         std::int32_t joint, float time, float step, bool loop) {
+    Motion total;
+    if (joint < 0 || step == 0.0f || clip.duration <= 0.0f ||
+        static_cast<std::size_t>(joint) >= clip.tracks.size()) {
+        return total;
+    }
+    const auto index = static_cast<std::size_t>(joint);
+    const ModelSkeleton& skeleton = built.model->skeleton;
+    const animation::JointTrack& track = clip.tracks[index];
+    const animation::JointTransform& rest = skeleton.rest_pose[index];
+    const std::int32_t parent_index = skeleton.parents[index];
+    const core::Mat4 parent = parent_index >= 0
+                                  ? built.rest_model[static_cast<std::size_t>(parent_index)]
+                                  : core::Mat4{};
+    const core::Vec3 axis = built.flat_axis[index];
+    const float rest_heading =
+        heading(core::transform_direction(built.rest_model[index], axis));
+
+    // From `from` to `to`, within the clip: the move as the character faced at `from`, which the
+    // pose keeps facing as at rest, and the turn.
+    const auto piece = [&](float from, float to) {
+        const core::Vec3 start = core::transform_point(
+            parent, sample(track.translations, rest.translation, from, mix_positions));
+        const core::Vec3 end = core::transform_point(
+            parent, sample(track.translations, rest.translation, to, mix_positions));
+        const float start_heading = heading(core::transform_direction(
+            parent, core::rotate(sample(track.rotations, rest.rotation, from, mix_rotations), axis)));
+        const float end_heading = heading(core::transform_direction(
+            parent, core::rotate(sample(track.rotations, rest.rotation, to, mix_rotations), axis)));
+        const core::Vec3 moved = turned_about_up(
+            core::Vec3{end.x - start.x, 0.0f, end.z - start.z}, -(start_heading - rest_heading));
+        total.moved += turned_about_up(moved, total.turned);
+        total.turned += wrapped_angle(end_heading - start_heading);
+    };
+
+    const float duration = clip.duration;
+    if (!loop) {
+        piece(time, std::clamp(time + step, 0.0f, duration));
+        return total;
+    }
+    // A looping clip plays to its end and on from its start, as often as the step takes it.
+    float at = time;
+    float left = step;
+    for (int laps = 0; laps < 64 && left != 0.0f; ++laps) {
+        if (left > 0.0f) {
+            const float room = duration - at;
+            if (left <= room) {
+                piece(at, at + left);
+                break;
+            }
+            piece(at, duration);
+            left -= room;
+            at = 0.0f;
+        } else {
+            const float room = at;
+            if (-left <= room) {
+                piece(at, at + left);
+                break;
+            }
+            piece(at, 0.0f);
+            left += room;
+            at = duration;
+        }
+    }
+    return total;
+}
+
+void Animation::hold_root(Built& built, std::int32_t joint, std::span<core::Mat4> model_space) {
+    const auto index = static_cast<std::size_t>(joint);
+    if (joint < 0 || index >= model_space.size() || index >= built.rest_model.size()) {
+        return;
+    }
+    const std::vector<std::int32_t>& parents = built.model->skeleton.parents;
+    auto [found, made] = built.subtrees.try_emplace(joint);
+    if (made) {
+        for (std::size_t other = 0; other < parents.size(); ++other) {
+            std::size_t at = other;
+            for (std::size_t steps = 0; steps <= parents.size(); ++steps) {
+                if (at == index) {
+                    found->second.push_back(static_cast<std::uint32_t>(other));
+                    break;
+                }
+                const std::int32_t parent = parents[at];
+                if (parent < 0 || static_cast<std::size_t>(parent) >= parents.size()) {
+                    break;
+                }
+                at = static_cast<std::size_t>(parent);
+            }
+        }
+    }
+    const core::Mat4& now = model_space[index];
+    const core::Mat4& rest = built.rest_model[index];
+    const core::Vec3 axis = built.flat_axis[index];
+    const float turn = wrapped_angle(heading(core::transform_direction(now, axis)) -
+                                     heading(core::transform_direction(rest, axis)));
+    const core::Vec3 at = position_of(now);
+    const core::Vec3 home = position_of(rest);
+    // Back over its place at rest, facing as it did there; its height stays as posed.
+    const core::Mat4 hold =
+        core::translation(core::Vec3{home.x, 0.0f, home.z}) *
+        core::rotation(core::quat_from_axis_angle(core::Vec3{0.0f, 1.0f, 0.0f}, -turn)) *
+        core::translation(core::Vec3{-at.x, 0.0f, -at.z});
+    for (const std::uint32_t moved : found->second) {
+        model_space[moved] = hold * model_space[moved];
+    }
 }
 
 void Animation::release(Live& live) {
@@ -155,7 +404,7 @@ void Animation::update(World& world, double seconds) {
             continue;
         }
         const ModelAsset& model = *mesh.model;
-        const Built* const built = build(mesh.model);
+        Built* const built = build(mesh.model);
         if (built == nullptr) {
             continue;
         }
@@ -171,13 +420,27 @@ void Animation::update(World& world, double seconds) {
         }
         live.seen = m_update;
 
-        // Time moves on, for the clip and for the one fading out.
+        // Time moves on, for the clip and for the one fading out, and with it each one's root.
         m_layers.clear();
+        const bool moves = animator.root_motion != RootMotion::Off;
+        const auto root_of = [&](std::size_t clip) {
+            return animator.root_joint.empty() ? built->clip_root[clip]
+                                               : joint_named(model.skeleton, animator.root_joint);
+        };
+        std::int32_t root = -1;
+        Motion motion;
         const std::optional<std::size_t> current = clip_index(model, animator.clip);
-        if (current.has_value() && animator.playing) {
-            animator.time = advance(animator.time, step * animator.speed,
-                                    model.clips[*current].duration, animator.loop,
-                                    animator.playing);
+        if (current.has_value()) {
+            root = root_of(*current);
+            if (animator.playing) {
+                if (moves) {
+                    motion = clip_motion(*built, model.clips[*current], root, animator.time,
+                                         step * animator.speed, animator.loop);
+                }
+                animator.time = advance(animator.time, step * animator.speed,
+                                        model.clips[*current].duration, animator.loop,
+                                        animator.playing);
+            }
         }
         float weight = 1.0f;
         if (animator.fade_left > 0.0f && animator.fade_length > 0.0f) {
@@ -188,6 +451,19 @@ void Animation::update(World& world, double seconds) {
                 animator.fading_clip.clear();
             } else if (const std::optional<std::size_t> fading =
                            clip_index(model, animator.fading_clip)) {
+                const std::int32_t fading_root = root_of(*fading);
+                if (root < 0) {
+                    root = fading_root;
+                }
+                if (moves) {
+                    const Motion fading_motion =
+                        clip_motion(*built, model.clips[*fading], fading_root, animator.fading_time,
+                                    step * animator.speed, animator.loop);
+                    motion.moved = motion.moved * (1.0f - fading_weight) +
+                                   fading_motion.moved * fading_weight;
+                    motion.turned = motion.turned * (1.0f - fading_weight) +
+                                    fading_motion.turned * fading_weight;
+                }
                 bool fading_plays = true;
                 animator.fading_time = advance(animator.fading_time, step * animator.speed,
                                                model.clips[*fading].duration, animator.loop,
@@ -205,6 +481,24 @@ void Animation::update(World& world, double seconds) {
 
         m_model_space.resize(model.skeleton.parents.size());
         m_system->pose(live.player, m_layers, m_model_space);
+        animator.root_moved = {};
+        animator.root_turned = 0.0f;
+        if (moves && root >= 0) {
+            hold_root(*built, root, m_model_space);
+            if (Transform* const transform = registry.try_get<Transform>(entity)) {
+                const core::Vec3 scaled{motion.moved.x * transform->scale.x,
+                                        motion.moved.y * transform->scale.y,
+                                        motion.moved.z * transform->scale.z};
+                animator.root_moved = core::rotate(transform->rotation, scaled);
+                animator.root_turned = motion.turned;
+                if (animator.root_motion == RootMotion::Transform) {
+                    transform->position += animator.root_moved;
+                    transform->rotation = core::normalized(
+                        transform->rotation *
+                        core::quat_from_axis_angle(core::Vec3{0.0f, 1.0f, 0.0f}, motion.turned));
+                }
+            }
+        }
         animator.skinning.resize(model.skins.size());
         for (std::size_t skin = 0; skin < model.skins.size(); ++skin) {
             skinning_matrices(model.skins[skin], m_model_space, animator.skinning[skin]);

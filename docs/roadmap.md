@@ -148,8 +148,8 @@ pixel-art games, top-down 2D games, small 3D scenes with
 static props, prototypes and game jams.
 
 Not yet possible without writing engine code first:
-- **Characters:** root motion, animation events, inverse kinematics, blend trees, facial morph
-  targets and ragdolls (skeletal animation with fades between clips exists).
+- **Characters:** animation events, inverse kinematics, blend trees, facial morph targets and
+  ragdolls (skeletal animation with fades between clips, and root motion, exist).
 - **Rendering:** reflection probes for interiors (one environment lights the whole scene),
   visual effects beyond particles, very large worlds (culling, instancing and LODs exist, but no
   streaming or spatial structures).
@@ -259,7 +259,7 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 | Effects | Particles on the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities; soft particles that fade before surfaces. A `gpu` module, listed first by default, moving tens of thousands and their trails with compute shaders, falling back to `cpu` where the device can't | ADR 0038, 0054, 0055, 0056, 0057, 0058, 0066, 0067 | [Particles](guides/particles.md) | `particles`, `gpu_particles` |
 | 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites, sorting by height for top-down games, animated tiles; levels from the Tiled map editor; atlases packed at build time; a renderer for 2D alone | ADR 0039, 0049, 0050, 0052, 0053 | [2D games](guides/sprites.md) | `platformer`, `top_down` |
 | Compute | Compute shaders and storage buffers on all five graphics APIs, the barriers placed by the engine | ADR 0064 | [Compute](guides/compute.md) | `compute` |
-| Characters | Skeletal animation with fades between clips, skinned on the GPU | ADR 0036 | [Animation](guides/animation.md) | `animation` |
+| Characters | Skeletal animation with fades between clips, skinned on the GPU; root motion carrying characters on with their feet planted | ADR 0036, 0068 | [Animation](guides/animation.md) | `animation`, `characters` |
 | Input | Gamepads, with analog sticks and triggers bound to actions | ADR 0035 | [Input](guides/input.md) | `input` |
 
 **Missing, in the order planned**
@@ -270,7 +270,7 @@ of this phase.
 
 | # | Area | What is missing | Builds on |
 |---|---|---|---|
-| 1 | Characters | Root motion and animation events first; then joints sent once per frame for crowds and clips built at build time; then inverse kinematics, blend trees and morph targets as games need them | ADR 0036 |
+| 1 | Characters | Animation events first; then joints sent once per frame for crowds and clips built at build time; then inverse kinematics, blend trees and morph targets as games need them | ADR 0036, 0068 |
 | 2 | Input | Focus navigation in `ui` menus for gamepads, rebinding in a settings menu, an on-screen aiming cursor for pointer-aimed games such as Toppler, a check with a real gamepad on a phone | ADR 0035 |
 | 3 | Mali phones | Making the shaders that read lights' shadows lighter, since on Mali GPUs their size costs every pixel (ADR 0063); half-precision lighting math for phones (PBR costs 1.4 ms of GPU time per frame on the A52s at full screen); lowering the `gpu` particle module's cost there (ADR 0066). Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065, 0066 |
 | 4 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. So far the A52s's Adreno is checked for everything, with Vulkan and OpenGL ES; the A57's Xclipse 550 with Vulkan for the render demo, every feature sample (ADR 0051) and the 2D samples, the platformer drawing from an atlas (ADR 0052); and a Redmi Note 10S's Mali-G76, the first Mali, with Vulkan and OpenGL ES for the 2D samples (ADR 0053) the particles sample (ADR 0057, 0058) and the lights sample (ADR 0059, 0060), but not yet the other 3D ones | All |

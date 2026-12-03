@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,6 +21,18 @@
 namespace dream::runtime {
 
 class App;
+
+// What a clip's root joint moving over the ground does (ADR 0068).
+enum class RootMotion : std::uint8_t {
+    // Moves and turns the entity's Transform, so the clip carries the character on with its feet
+    // where they were put down; the pose stays over the entity.
+    Transform,
+    // Stays over the entity too, but only reports the motion, in Animator::root_moved and
+    // root_turned, for a game that moves the character itself, such as through a physics body.
+    Delta,
+    // Plays the clip as made: the pose walks away from the entity.
+    Off,
+};
 
 // Plays one of its model's clips on an entity that has a MeshRenderer (ADR 0036). Animation::update
 // moves it on and poses the model; the renderer draws the pose. Set `clip` and `time` directly, or
@@ -35,6 +48,18 @@ struct Animator {
     // At the end, start again; otherwise stop on the last pose.
     bool loop = true;
     bool playing = true;
+
+    // How the root joint's motion over the ground, its moves along X and Z and its turns about Y
+    // in the model, is used. Its height stays in the pose, as for a jump.
+    RootMotion root_motion = RootMotion::Transform;
+    // The joint that carries the root motion. Empty takes, for each clip, the topmost joint it
+    // moves: a "root" bone under the hips if the model has one, or else the hips.
+    std::string root_joint;
+    // How far the root moved and turned in the last update, in the space of the entity's parent
+    // (the world, for an entity without one), set by Animation::update with any root motion.
+    core::Vec3 root_moved;
+    // In radians about the entity's up axis, positive turning toward its left.
+    float root_turned = 0.0f;
 
     // While Animation::play fades from the last clip, set by it.
     std::string fading_clip;
@@ -52,7 +77,8 @@ struct Animator {
 // before rendering:
 //
 //     on_start:   animation.initialize(app);
-//     on_update:  animation.update(*world, time.delta_seconds);   // Before Renderer::render.
+//     on_update:  animation.update(*world, time.delta_seconds);
+//                 world->update_transforms();    // After, for root motion; before rendering.
 //
 // A skinned model without an Animator, or in a project without this, is drawn at rest. initialize
 // lets scene files use the component "animator":
@@ -63,6 +89,8 @@ struct Animator {
 //     loop = true
 //     playing = true
 //     time = 0.0
+//     root_motion = "transform"   # Or "delta" or "off".
+//     root_joint = ""             # Empty: the topmost joint each clip moves.
 //
 // docs/guides/animation.md explains how to make and use animated models.
 class Animation {
@@ -108,6 +136,19 @@ private:
         AssetRef<ModelAsset> model;
         animation::SkeletonHandle skeleton;
         std::vector<animation::ClipHandle> clips;
+        // For root motion: each clip's topmost moved joint, or -1 for none; each joint at rest in
+        // the model, and the axis of its own that lies flattest there, by which its turns are
+        // measured; and the joints under each root-motion joint, itself included, as asked for.
+        std::vector<std::int32_t> clip_root;
+        std::vector<core::Mat4> rest_model;
+        std::vector<core::Vec3> flat_axis;
+        std::unordered_map<std::int32_t, std::vector<std::uint32_t>> subtrees;
+    };
+    // The root's motion over part of a clip, or several parts or clips together.
+    struct Motion {
+        // In the model's space, as the character faced at the start.
+        core::Vec3 moved;
+        float turned = 0.0f;
     };
     // One animated entity's player, kept while it is seen each update.
     struct Live {
@@ -116,8 +157,13 @@ private:
         std::uint64_t seen = 0;
     };
 
-    [[nodiscard]] const Built* build(const AssetRef<ModelAsset>& model);
+    [[nodiscard]] Built* build(const AssetRef<ModelAsset>& model);
     void release(Live& live);
+    // The root's motion while a clip plays on from `time` by `step` seconds of its own.
+    [[nodiscard]] static Motion clip_motion(const Built& built, const ModelClip& clip,
+                                            std::int32_t joint, float time, float step, bool loop);
+    // Takes the root joint's motion over the ground out of a pose, leaving it where it was at rest.
+    static void hold_root(Built& built, std::int32_t joint, std::span<core::Mat4> model_space);
 
     std::unique_ptr<animation::AnimationSystem> m_system;
     std::unordered_map<const ModelAsset*, Built> m_built;
