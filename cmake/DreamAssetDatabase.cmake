@@ -12,7 +12,7 @@
 #   .toml, .effect  Every "assets:/..." string, such as a scene's models or an effect's textures.
 #                 A path without its ending, such as a shader's, names every file that starts
 #                 with it and a dot.
-#   .glb          Each image its model refers to by file, beside it, and its cooked .lods.
+#   .glb          Each image its model refers to by file, beside it, and its cooked .lods and .clips.
 #   .rml, .rcss   The files their href, src and url() name, beside them.
 #   .tmj, .tsj    Tiled maps and tilesets: the images and tilesets they name, beside them.
 #   .atlas        A sprite atlas the build packed: its image, beside it.
@@ -112,10 +112,12 @@ foreach(file IN LISTS files)
                 endif()
             endforeach()
         endforeach()
-        string(REGEX REPLACE "\\.[Gg][Ll][Bb]$" ".lods" lods "${file}")
-        if(EXISTS "${ASSETS}/${lods}")
-            list(APPEND references "${lods}")
-        endif()
+        string(REGEX REPLACE "\\.[Gg][Ll][Bb]$" "" stem "${file}")
+        foreach(cooked IN ITEMS "${stem}.lods" "${stem}.clips")
+            if(EXISTS "${ASSETS}/${cooked}")
+                list(APPEND references "${cooked}")
+            endif()
+        endforeach()
     elseif(lower MATCHES "\\.(rml|rcss)$")
         set(kind ui)
         if(lower MATCHES "\\.rcss$")
@@ -167,6 +169,8 @@ foreach(file IN LISTS files)
         set(kind texture)
     elseif(lower MATCHES "\\.lods$")
         set(kind lods)
+    elseif(lower MATCHES "\\.clips$")
+        set(kind clips)
     elseif(lower MATCHES "\\.hdr$")
         set(kind environment)
     elseif(lower MATCHES "\\.(wav|ogg|mp3|flac)$")

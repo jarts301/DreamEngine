@@ -837,3 +837,78 @@ TEST_CASE("read_lod_options reads [lods], cook included") {
     CHECK_FALSE(read("[lods]\ncook = 1").has_value());
     CHECK_FALSE(read("[lods]\nlevels = 9").has_value());
 }
+
+namespace {
+
+// A model with clips "walk" and "jump", each with `cooked` bytes, and none of its own geometry.
+ModelData clips_model() {
+    ModelData data;
+    data.clips.push_back(ModelClip{.name = "walk", .duration = 1.0f});
+    data.clips.push_back(ModelClip{.name = "jump", .duration = 0.5f});
+    data.clips[0].cooked = {std::byte{1}, std::byte{2}, std::byte{3}};
+    data.clips[1].cooked = {std::byte{4}};
+    return data;
+}
+
+} // namespace
+
+TEST_CASE("Cooked clips give each clip its bytes and the model their form") {
+    const std::vector<std::byte> source{std::byte{7}, std::byte{8}};
+    const std::vector<std::byte> cooked =
+        write_cooked_clips(clips_model(), source, "ozz-animation 0.17 archive 1");
+
+    ModelData read = clips_model();
+    for (ModelClip& clip : read.clips) {
+        clip.cooked.clear();
+    }
+    REQUIRE(apply_cooked_clips(read, cooked, source).has_value());
+    CHECK(read.cooked_clip_format == "ozz-animation 0.17 archive 1");
+    CHECK(read.clips[0].cooked == clips_model().clips[0].cooked);
+    CHECK(read.clips[1].cooked == clips_model().clips[1].cooked);
+
+    CHECK(cooked_clips_path("assets:/models/walker.glb") == "assets:/models/walker.clips");
+}
+
+TEST_CASE("Cooked clips are refused when the model they were made from changed") {
+    const std::vector<std::byte> source{std::byte{7}, std::byte{8}};
+    const std::vector<std::byte> cooked = write_cooked_clips(clips_model(), source, "ozz 1");
+    const auto refused = [&](ModelData data, std::span<const std::byte> file,
+                             std::span<const std::byte> from) {
+        data.clips[0].cooked.clear();
+        const core::Result<void> applied = apply_cooked_clips(data, file, from);
+        // Refused, the model is left as it was.
+        CHECK(data.clips[0].cooked.empty());
+        CHECK(data.cooked_clip_format.empty());
+        return !applied.has_value();
+    };
+    // Another model file.
+    const std::vector<std::byte> edited{std::byte{7}, std::byte{9}};
+    CHECK(refused(clips_model(), cooked, edited));
+    // A clip renamed, or one more.
+    ModelData renamed = clips_model();
+    renamed.clips[1].name = "leap";
+    CHECK(refused(renamed, cooked, source));
+    ModelData more = clips_model();
+    more.clips.push_back(ModelClip{.name = "run", .duration = 1.0f});
+    CHECK(refused(more, cooked, source));
+    // Cut short, or not a clips file at all.
+    CHECK(refused(clips_model(), std::span(cooked).first(cooked.size() - 1), source));
+    CHECK(refused(clips_model(), source, source));
+}
+
+TEST_CASE("read_clip_options reads [clips]") {
+    const auto read = [](std::string_view text) {
+        return read_clip_options(core::Config::parse(text).value());
+    };
+    const auto defaults = read("");
+    REQUIRE(defaults.has_value());
+    CHECK(defaults.value().cook);
+    CHECK(defaults.value().tolerance == 0.0f);
+    const auto set = read("[clips]\ncook = false\ntolerance = 0.0005");
+    REQUIRE(set.has_value());
+    CHECK_FALSE(set.value().cook);
+    CHECK(set.value().tolerance == doctest::Approx(0.0005f));
+    CHECK_FALSE(read("[clips]\ncook = 1").has_value());
+    CHECK_FALSE(read("[clips]\ntolerance = 0.5").has_value());
+    CHECK_FALSE(read("[clips]\ntolerance = -0.001").has_value());
+}

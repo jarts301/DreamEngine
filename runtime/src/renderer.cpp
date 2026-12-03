@@ -698,6 +698,20 @@ core::Result<void> Renderer::initialize(App& app,
                                       read.error().message);
                 }
             }
+            // Clips the build cooked (ADR 0072), when they were made from this model as it is;
+            // otherwise Animation builds them from their keys. An empty file means the build was
+            // told not to cook, or its module has nothing to cook.
+            if (!data.value().clips.empty()) {
+                if (const auto clips = context.files.read(cooked_clips_path(context.path));
+                    clips.has_value() && !clips.value().empty()) {
+                    if (const core::Result<void> applied =
+                            apply_cooked_clips(data.value(), clips.value(), file.value());
+                        !applied.has_value()) {
+                        DREAM_LOG_WARNING("'{}': {}, so they are built as it loads", context.path,
+                                          applied.error().message);
+                    }
+                }
+            }
             // Versions the build cooked (ADR 0042), when they were made from this model as it is,
             // and otherwise made now.
             bool cooked = false;

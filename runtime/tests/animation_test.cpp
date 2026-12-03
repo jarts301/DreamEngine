@@ -8,6 +8,8 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstring>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -28,6 +30,8 @@ struct FakeAnimationState {
     std::vector<float> durations;
     std::vector<animation::Layer> last_layers;
     int players = 0;
+    // How many clips were read as cooked, which for this fake is their duration's four bytes.
+    int cooked = 0;
 };
 
 class FakeAnimation final : public animation::AnimationSystem {
@@ -40,6 +44,27 @@ public:
     core::Result<animation::ClipHandle> create_clip(animation::SkeletonHandle,
                                                     const animation::ClipDesc& desc) override {
         m_state.durations.push_back(desc.duration);
+        return animation::ClipHandle{.index = static_cast<std::uint32_t>(m_state.durations.size()),
+                                     .generation = 1};
+    }
+    std::string_view cooked_format() const override {
+        return "fake 1";
+    }
+    core::Result<std::vector<std::byte>> cook_clip(animation::SkeletonHandle,
+                                                   const animation::ClipDesc& desc,
+                                                   const animation::CookOptions&) override {
+        const auto bytes = std::as_bytes(std::span(&desc.duration, 1));
+        return std::vector<std::byte>(bytes.begin(), bytes.end());
+    }
+    core::Result<animation::ClipHandle> create_cooked_clip(
+        animation::SkeletonHandle, std::span<const std::byte> cooked) override {
+        float duration = 0.0f;
+        if (cooked.size() != sizeof(duration)) {
+            return core::Error{core::ErrorCode::InvalidArgument, "not a fake cooked clip"};
+        }
+        std::memcpy(&duration, cooked.data(), sizeof(duration));
+        ++m_state.cooked;
+        m_state.durations.push_back(duration);
         return animation::ClipHandle{.index = static_cast<std::uint32_t>(m_state.durations.size()),
                                      .generation = 1};
     }
@@ -71,11 +96,12 @@ private:
     FakeAnimationState& m_state;
 };
 
-// A model with one joint, one skin bound at rest, and clips "walk" (2 s) and "jump" (1 s).
-// A model whose clips "walk" (2 s) and "jump" (1 s, not looping in the tests) have the events
-// of `events`, an events file.
-std::shared_ptr<const ModelAsset> animated_model(rhi::Device& device,
-                                                 std::string_view events = "") {
+// A model with one joint, one skin bound at rest, and clips "walk" (2 s) and "jump" (1 s, not
+// looping in the tests) with the events of `events`, an events file, and with `cook` making each
+// clip's cooked bytes, if given.
+std::shared_ptr<const ModelAsset> animated_model(
+    rhi::Device& device, std::string_view events = "",
+    const std::function<void(ModelData&)>& cook = {}) {
     ModelData data;
     data.vertices.resize(3);
     data.indices = {0, 1, 2};
@@ -89,6 +115,9 @@ std::shared_ptr<const ModelAsset> animated_model(rhi::Device& device,
     data.clips.push_back(ModelClip{.name = "walk", .duration = 2.0f, .tracks = {{}}});
     data.clips.push_back(ModelClip{.name = "jump", .duration = 1.0f, .tracks = {{}}});
     REQUIRE(read_clip_events(data, events).has_value());
+    if (cook) {
+        cook(data);
+    }
     return std::make_shared<const ModelAsset>(create_model_asset(device, data).value());
 }
 
@@ -232,6 +261,40 @@ TEST_CASE_FIXTURE(Fixture, "Animation names a model's clips and their lengths") 
     CHECK(Animation::clip_names(model) == std::vector<std::string_view>{"walk", "jump"});
     CHECK(Animation::duration(model, "jump") == Approx(1.0f));
     CHECK(Animation::duration(model, "fly") == 0.0f);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation reads clips cooked in its module's form, and builds others") {
+    // Cooked by this module, as the build would cook them: "walk" right and "jump" damaged.
+    const auto cooked = [](ModelData& data) {
+        const float walk = 2.0f;
+        const auto bytes = std::as_bytes(std::span(&walk, 1));
+        data.clips[0].cooked.assign(bytes.begin(), bytes.end());
+        data.clips[1].cooked.assign(3, std::byte{0});
+        data.cooked_clip_format = "fake 1";
+    };
+    world.registry().emplace_or_replace<MeshRenderer>(entity,
+                                                      animated_model(*app.device(), "", cooked));
+    world.registry().emplace<Animator>(entity, Animator{.clip = "walk"});
+    animation.update(world, 0.5);
+    // "walk" is read; "jump", which can't be, is built from its keys.
+    CHECK(state.cooked == 1);
+    CHECK(state.durations == std::vector<float>{2.0f, 1.0f});
+    CHECK(posed_x() == Approx(0.5f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation builds clips cooked in another module's form") {
+    const auto cooked = [](ModelData& data) {
+        for (ModelClip& clip : data.clips) {
+            clip.cooked.assign(4, std::byte{0});
+        }
+        data.cooked_clip_format = "other 1";
+    };
+    world.registry().emplace_or_replace<MeshRenderer>(entity,
+                                                      animated_model(*app.device(), "", cooked));
+    world.registry().emplace<Animator>(entity, Animator{.clip = "walk"});
+    animation.update(world, 0.5);
+    CHECK(state.cooked == 0);
+    CHECK(state.durations == std::vector<float>{2.0f, 1.0f});
 }
 
 TEST_CASE_FIXTURE(Fixture, "Root motion carries the entity on as the clip's root moves") {

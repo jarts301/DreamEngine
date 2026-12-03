@@ -24,7 +24,7 @@ public:
     struct Asset {
         std::string path;
         // "scene", "model", "texture", "environment", "sound", "font", "shader", "ui", "style",
-        // "lods", "data" for other TOML files, or "file".
+        // "lods", "clips", "data" for other TOML files, or "file".
         std::string kind;
         std::uint64_t bytes = 0;
         // The files it names, directly.

@@ -140,6 +140,8 @@ struct ModelClip {
     float duration = 0.0f;
     std::vector<animation::JointTrack> tracks;
     std::vector<ClipEvent> events; // in order of time, from the model's events file
+    // The clip as the build cooked it (ADR 0072), in the model's cooked_clip_format; empty if not.
+    std::vector<std::byte> cooked;
 };
 
 // A model in ordinary memory, before anything is sent to the GPU.
@@ -152,6 +154,8 @@ struct ModelData {
     ModelSkeleton skeleton{};
     std::vector<ModelSkin> skins{};
     std::vector<ModelClip> clips{};
+    // The animation module's form of the clips' cooked bytes, if they have any (ADR 0072).
+    std::string cooked_clip_format{};
 };
 
 // Each skeleton joint's transform in the model's space, posed at rest.
@@ -192,10 +196,47 @@ struct LodOptions {
 // loads. The file names the model it was made from, by its size and a hash of its bytes, and the
 // options and geometry it was made with, so a model or setting changed since is noticed, and its
 // versions are made again as it loads.
-inline constexpr std::uint32_t k_cooked_lods_version = 1;
+// Version 2 hashes the model eight bytes at a time (ADR 0072).
+inline constexpr std::uint32_t k_cooked_lods_version = 2;
 
 // Where a model's cooked versions are: "models/ball.glb" has "models/ball.lods".
 [[nodiscard]] std::string cooked_lods_path(std::string_view model_path);
+
+// Clips built at build time (ADR 0072): each of a model's clips built by the animation module the
+// game lists first, with keys that change little left out, cooked by the model cook tool into a
+// file beside the model. The runtime reads them in place of building the clips as the model loads.
+// The file names the model it was made from, by its size and a hash of its bytes, and the module's
+// form, so a model changed since, or another module, is noticed, and the clips are built as the
+// model loads.
+inline constexpr std::uint32_t k_cooked_clips_version = 1;
+
+// How the model cook tool cooks clips, from the [clips] table of a project's configuration:
+//
+//     [clips]
+//     cook = true        # false builds clips as models load
+//     tolerance = 0.0    # how far, in metres, leaving keys out may move a joint, from 0, which
+//                        # keeps every key, to 0.1
+struct ClipOptions {
+    bool cook = true;
+    float tolerance = 0.0f;
+};
+[[nodiscard]] core::Result<ClipOptions> read_clip_options(const core::Config& config);
+
+// Where a model's cooked clips are: "models/walker.glb" has "models/walker.clips".
+[[nodiscard]] std::string cooked_clips_path(std::string_view model_path);
+
+// The cooked clips of `data`, each clip's `cooked` bytes made by the animation module whose form
+// is `format`, from the model file `source`.
+[[nodiscard]] std::vector<std::byte> write_cooked_clips(const ModelData& data,
+                                                       std::span<const std::byte> source,
+                                                       std::string_view format);
+
+// Gives `data`'s clips, parsed from `source`, the bytes cooked for them, and `data` their form.
+// Fails, leaving `data` as it was, if they were made from another file or are clips the model
+// doesn't have.
+[[nodiscard]] core::Result<void> apply_cooked_clips(ModelData& data,
+                                                    std::span<const std::byte> cooked,
+                                                    std::span<const std::byte> source);
 
 // Where a model's animation events are (ADR 0069): "models/walker.glb" has
 // "models/walker.events.toml".
@@ -271,6 +312,7 @@ struct ModelAsset {
     ModelSkeleton skeleton{};
     std::vector<ModelSkin> skins{};
     std::vector<ModelClip> clips{};
+    std::string cooked_clip_format{};
     // Each skin's matrices at rest, for drawing a skinned model nothing animates.
     std::vector<std::vector<core::Mat4>> rest_skinning{};
 };

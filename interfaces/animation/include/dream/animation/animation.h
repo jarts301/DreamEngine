@@ -6,6 +6,7 @@
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -16,8 +17,8 @@ namespace dream::animation {
 
 // Plays skeletal animation (ADR 0036): poses a skeleton from clips of keyframes, blends poses, and
 // gives each joint's transform in the model's space. The runtime builds skeletons and clips from a
-// model's glTF data as it loads, and asks for a pose of every animated model each frame; it turns
-// the result into skinning matrices for the renderer.
+// model's glTF data as it loads, or reads clips the build cooked (ADR 0072), and asks for a pose of
+// every animated model each frame; it turns the result into skinning matrices for the renderer.
 
 // One joint's transform relative to its parent.
 struct JointTransform {
@@ -56,6 +57,13 @@ struct ClipDesc {
     std::span<const JointTrack> tracks;
 };
 
+// How a clip is cooked at build time (ADR 0072).
+struct CookOptions {
+    // How far, in the skeleton's units, leaving keys out may move a joint, or a point 10 cm out
+    // from it, from where the clip's keys put it. 0 keeps every key.
+    float tolerance = 0.0f;
+};
+
 struct SkeletonTag;
 struct ClipTag;
 struct PlayerTag;
@@ -83,6 +91,20 @@ public:
     [[nodiscard]] virtual core::Result<ClipHandle> create_clip(SkeletonHandle skeleton,
                                                                const ClipDesc& desc) = 0;
     [[nodiscard]] virtual core::Result<PlayerHandle> create_player(SkeletonHandle skeleton) = 0;
+
+    // Clips cooked at build time (ADR 0072). The name and version of the form this module cooks
+    // clips into, such as "ozz-animation 7", or empty if it has none; a clip cooked in another form
+    // can't be read.
+    [[nodiscard]] virtual std::string_view cooked_format() const = 0;
+    // A clip built as create_clip builds it, with keys that change nothing by more than the
+    // tolerance, if any, left out, in the module's cooked form, which create_cooked_clip reads. Empty if
+    // the module has none. Slower than create_clip: for build tools.
+    [[nodiscard]] virtual core::Result<std::vector<std::byte>> cook_clip(
+        SkeletonHandle skeleton, const ClipDesc& desc, const CookOptions& options) = 0;
+    // A clip from what cook_clip made, for the same skeleton. Fails on anything else, including a
+    // clip cooked for another skeleton or in another form.
+    [[nodiscard]] virtual core::Result<ClipHandle> create_cooked_clip(
+        SkeletonHandle skeleton, std::span<const std::byte> cooked) = 0;
 
     // A skeleton outlives its clips and players.
     virtual void destroy_skeleton(SkeletonHandle skeleton) = 0;
