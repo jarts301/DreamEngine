@@ -8,6 +8,9 @@ height = 720
 [renderer]
 soft_particles = 0.0   # Off, as on phones: the default 0.5 m would fade the low dust away.
 
+[demo] # to check massive animations performance
+crowd = 10
+
 [input.actions]
 quit = ["key:escape", "gamepad:back"]
 pause = ["key:space", "gamepad:south"]
