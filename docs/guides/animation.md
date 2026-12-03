@@ -9,9 +9,11 @@ from scene files and code, and what to check when they look wrong. The design is
 - Animated models are glTF files with an **armature**: a skeleton of joints, a mesh **skinned** to
   it, and one or more **animations**, which the engine calls clips.
 - List `animation = ["ozz", "null"]`, create a `runtime::Animation` in `on_start`, and call its
-  `update` every frame before rendering.
+  `update` every frame, then `World::update_transforms`, before rendering.
 - Give an entity an `animator` with a clip's name, or call `animation.play(...)` to change clips
   with a smooth fade.
+- A clip that moves the character over the ground, such as a walk, carries the entity on with it:
+  **root motion**. Its feet stay where they were put down.
 - At most **4 joints per vertex** and **256 joints per skinned mesh**.
 
 ## Setting up
@@ -50,8 +52,9 @@ class MyGame final : public runtime::Game {
     }
 
     void on_update(runtime::App& app, const core::FrameTime& time) override {
-        m_world->update_transforms();
+        // Animation first: root motion moves entities, which update_transforms then places.
         m_animation.update(*m_world, time.delta_seconds);
+        m_world->update_transforms();
     }
 
     void on_render(runtime::App& app, rhi::CommandList& commands) override {
@@ -81,6 +84,8 @@ speed = 1.0          # Optional. 0 holds the pose; negative plays backward.
 loop = true          # Optional. Otherwise it stops on its last pose.
 playing = true       # Optional.
 time = 0.0           # Optional. Where in the clip to start, in seconds.
+root_motion = "transform"   # Optional; see "Root motion".
+root_joint = ""             # Optional; see "Root motion".
 ```
 
 From code:
@@ -113,6 +118,50 @@ running. With 0 the change is instant.
 clips the same length in steps, and start the new one at the matching time by setting
 `animator.time` after `play`.
 
+## Root motion
+
+A walk, run or turn made in Blender usually moves the character over the ground as it goes, so its
+feet stay where they land. Played as made, the character would walk away from its entity and jump
+back each time the clip loops. With root motion ([ADR 0068](../adr/0068-root-motion.md)) the
+clip's motion over the ground moves the entity instead, and the pose stays over it:
+
+```toml
+[entities.hero.animator]
+clip = "walk"
+root_motion = "transform"   # The default.
+```
+
+| `root_motion` | What happens |
+|---|---|
+| `"transform"` | The entity's `Transform` moves and turns with the clip. Its feet stay planted. |
+| `"delta"` | The pose stays over the entity, which doesn't move; `Animator::root_moved` and `root_turned` say how far it would have, for a game that moves it itself. |
+| `"off"` | The clip plays as made, moving away from the entity. |
+
+- **What moves the entity:** the root joint's moves along the ground (the model's X and Z) and its
+  turns about its up axis (Y). Its height stays in the pose, so a jump goes up and down in the
+  pose, not the entity.
+- **Which joint is the root:** for each clip, the topmost joint it moves. Give your armature a
+  `root` bone on the ground, under the hips, and animate the character's travel on it; then the
+  hips keep their sway and bob. With no such bone the hips are the root, and their sway from side to
+  side moves the entity a little too. Name another joint with `root_joint`.
+- **In place clips** that don't move their root, such as most idles, don't move the entity.
+- **Fades** blend the two clips' motion by their weights, and long frames, loops and negative
+  speeds all move the entity as far as the clip went.
+- **Turning clips** turn the entity: a walk that curves left turns its `Transform`, and the next
+  clip goes on from where it faces.
+- **Physics:** a character moved by a physics body would have the body overwrite the `Transform`.
+  Use `"delta"` and move the body by `root_moved` and `root_turned` instead.
+
+```cpp
+// With root_motion = "delta": the game moves the character, here through its own controller.
+const runtime::Animator& animator = registry.get<runtime::Animator>(hero);
+controller.move(animator.root_moved);            // In the parent's space, already scaled.
+controller.turn(animator.root_turned);           // Radians, positive to its left.
+```
+
+Call `Animation::update` before `World::update_transforms`, so the entity is drawn where root
+motion put it. Updated the other way round, it is drawn one frame behind its pose.
+
 ## Making animated models
 
 ### In Blender
@@ -126,7 +175,9 @@ clips the same length in steps, and start the new one at the matching time by se
 4. **Limit each vertex to 4 joints:** *Weights → Limit Total* (limit 4), then *Weights → Normalize
    All*. The exporter limits them too, but doing it yourself shows you what you get.
 5. **Animate** in the *Action Editor*: one action per clip, named as the game will play it:
-   `idle`, `walk`, `run`. The glTF exporter writes each action as an animation.
+   `idle`, `walk`, `run`. The glTF exporter writes each action as an animation. For root motion,
+   move the character over the ground on a `root` bone under the hips, as it would really walk,
+   rather than walking in place.
 6. Stay within **256 bones** that deform the mesh. Bones that only control others (IK targets,
    poles) can be left out of the export with *Deform Bones Only*.
 
@@ -161,6 +212,11 @@ hot reload picks up a re-exported model while the game runs.
 twice the speed, backward with a negative speed, once with `loop = false`, and fading between clips
 with `Animation::play` every two seconds.
 
+[samples/characters](../../samples/characters) has a walker made by
+`tools/make_sample_models.py`, with a `root` bone and clips "idle", "walk" and "walk_turn". Two walk
+laps of an oval carried by root motion alone, the game only changing their clips, and the sample
+checks that a foot bearing weight stays put: its report ends `feet=planted`.
+
 | You see | Likely cause | Fix |
 |---|---|---|
 | The model stands still in its rest pose | No `Animator`, a misspelled clip name, `Animation` not created or not updated, or `animation` not listed | Check the log for the module in use, and the names `Animation::clip_names` gives |
@@ -170,6 +226,9 @@ with `Animation::play` every two seconds.
 | It loads with "a skin has N joints" | More than 256 deforming bones | Merge or remove bones; split the character into parts |
 | It looks rigid at the elbows and knees | Too few weights blending across the joint | Smooth the weights around joints |
 | Feet slide or pop when changing clips | Clips not in step, or a fade too long | Match lengths and start times; shorten the fade |
+| A walking character slides, or snaps back each loop | The clip walks in place, or `root_motion = "off"` | Animate the travel on a root bone; leave `root_motion` as `"transform"` |
+| It walks with its pose a step behind its entity | `update_transforms` called before `Animation::update` | Update animation first |
+| It wobbles from side to side as it walks | The hips are the root, and their sway moves the entity | Add a `root` bone under the hips, or set `root_joint` |
 
 ## Performance
 
@@ -187,7 +246,6 @@ fine. For crowds:
 
 Each of these is a later step on the roadmap:
 
-- Root motion: clips that move the character's position, for feet that don't slide.
 - Animation events, such as a footstep sound at a given moment.
 - Inverse kinematics, blend trees and state machines, and additive layers.
 - Morph targets (shape keys), for faces.
@@ -201,7 +259,9 @@ Each of these is a later step on the roadmap:
 2. **`runtime::create_model_asset`** keeps them in the `ModelAsset`, with each skin's matrices at
    rest and a box per joint for each skinned part.
 3. **`runtime::Animation`** builds each model's skeleton and clips in the `animation` module once,
-   and each `update` poses every `Animator` and stores each skin's matrices in it.
+   and each `update` poses every `Animator` and stores each skin's matrices in it. For root motion,
+   it samples the root joint's keys itself, before and after the step, moves the entity by the
+   difference, and takes that motion out of the pose.
 4. **`runtime::Renderer`** gives each skinned part its matrices, as `MeshDraw::joint_matrices`, and
    a box made from its joints' boxes as posed.
 5. **The `forward` module** draws skinned parts with the `_skinned` shaders, which move each

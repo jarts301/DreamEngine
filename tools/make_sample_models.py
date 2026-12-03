@@ -7,7 +7,9 @@ metallic and roughness factors, since glTF's defaults are fully metallic and ful
 docs/guides/materials.md). The brick wall has a normal map and an occlusion-roughness-metallic
 map, and no tangents, which the engine's tangent generator makes. The glass pane is blended, the
 fence is cut out of a board by its texture's alpha, and the lamp glows. The tentacle is skinned to a
-chain of joints and has two animations, "sway" and "curl" (see docs/guides/animation.md).
+chain of joints and has two animations, "sway" and "curl" (see docs/guides/animation.md). The
+walker is a blocky person with a root bone and three animations, "idle", "walk" and "walk_turn",
+whose walking moves the root on for root motion (ADR 0068).
 
 Usage: python tools/make_sample_models.py
 
@@ -593,6 +595,282 @@ def make_tentacle():
           f"{TENTACLE_JOINTS} joints, {len(animations)} animations")
 
 
+# The walker's joints: name, parent, offset from the parent at rest. It stands at the origin, facing
+# +Z, its arms hanging. "root" sits on the ground under it and carries its root motion.
+WALKER_JOINTS = [
+    ("root", None, (0.0, 0.0, 0.0)),
+    ("hips", "root", (0.0, 0.95, 0.0)),
+    ("spine", "hips", (0.0, 0.15, 0.0)),
+    ("chest", "spine", (0.0, 0.2, 0.0)),
+    ("head", "chest", (0.0, 0.3, 0.0)),
+    ("upper_arm_l", "chest", (0.24, 0.14, 0.0)),
+    ("lower_arm_l", "upper_arm_l", (0.0, -0.3, 0.0)),
+    ("upper_arm_r", "chest", (-0.24, 0.14, 0.0)),
+    ("lower_arm_r", "upper_arm_r", (0.0, -0.3, 0.0)),
+    ("thigh_l", "hips", (0.1, -0.05, 0.0)),
+    ("shin_l", "thigh_l", (0.0, -0.45, 0.0)),
+    ("foot_l", "shin_l", (0.0, -0.4, 0.0)),
+    ("thigh_r", "hips", (-0.1, -0.05, 0.0)),
+    ("shin_r", "thigh_r", (0.0, -0.45, 0.0)),
+    ("foot_r", "shin_r", (0.0, -0.4, 0.0)),
+]
+WALKER_THIGH = 0.45
+WALKER_SHIN = 0.4
+WALKER_ANKLE = 0.05  # The ankle's height above the ground when the foot is flat.
+WALKER_CYCLE = 1.0  # Seconds for two steps.
+WALKER_STRIDE = 0.6  # Meters each step moves the walker on.
+WALKER_TURN = math.radians(45)  # How far "walk_turn" turns the walker in a cycle.
+WALKER_KEYS = 30  # Keys a second.
+
+
+def walker_rest():
+    """Each joint's position in the model at rest, by name."""
+    rest = {}
+    for name, parent, offset in WALKER_JOINTS:
+        base = rest[parent] if parent else (0.0, 0.0, 0.0)
+        rest[name] = tuple(base[i] + offset[i] for i in range(3))
+    return rest
+
+
+def two_bone_angles(dy, dz):
+    """The thigh's and knee's angles about X that put the ankle at (dy, dz) from the hip, the knee
+    bending forward. A positive angle swings the limb below it backwards, toward -Z."""
+    a, b = WALKER_THIGH, WALKER_SHIN
+    reach = min(math.hypot(dy, dz), (a + b) * 0.9999)
+    # The hip-to-ankle line, measured from straight down toward -Z.
+    line = math.atan2(-dz, -dy)
+    inner_hip = math.acos(max(-1.0, min(1.0, (a * a + reach * reach - b * b) / (2 * a * reach))))
+    inner_knee = math.acos(max(-1.0, min(1.0, (a * a + b * b - reach * reach) / (2 * a * b))))
+    return line - inner_hip, math.pi - inner_knee
+
+
+def walker_pose(clip, t):
+    """The pose at `t` seconds into a clip: each joint's rotation about X (or about Y for the root),
+    and the root's and hips' translations. "idle" breathes in place; "walk" walks forward along +Z,
+    the root carrying the walker on so each foot stays where it was put down while it bears weight;
+    "walk_turn" does the same while turning left."""
+    angles = {name: 0.0 for name, _, _ in WALKER_JOINTS}
+    leg = WALKER_THIGH + WALKER_SHIN
+    hip_offset = -WALKER_JOINTS[9][2][1]  # The hip joints sit this far below the hips joint.
+    root = (0.0, 0.0, 0.0)
+    yaw = 0.0
+    if clip == "idle":
+        phase = 2 * math.pi * t / 2.0
+        dip = 0.015 * (1 - math.cos(phase))
+        hip_height = leg * 0.985 - dip
+        for side in ("l", "r"):
+            thigh, knee = two_bone_angles(-hip_height, 0.0)
+            angles["thigh_" + side], angles["shin_" + side] = thigh, knee
+            angles["foot_" + side] = -(thigh + knee)
+        angles["chest"] = 0.03 * math.sin(phase)
+        angles["head"] = -0.03 * math.sin(phase)
+        angles["upper_arm_l"] = angles["upper_arm_r"] = 0.05 * math.sin(phase)
+        angles["lower_arm_l"] = angles["lower_arm_r"] = -0.15
+        hips_y = WALKER_ANKLE + hip_height + hip_offset
+    else:
+        speed = 2 * WALKER_STRIDE / WALKER_CYCLE
+        turn_rate = WALKER_TURN / WALKER_CYCLE if clip == "walk_turn" else 0.0
+        if turn_rate:
+            yaw = turn_rate * t
+            radius = speed / turn_rate
+            root = (radius * (1 - math.cos(yaw)), 0.0, radius * math.sin(yaw))
+        else:
+            root = (0.0, 0.0, speed * t)
+        half = WALKER_CYCLE / 2
+        # The left foot bears weight for the first half of the cycle, the right for the second. The
+        # foot bearing weight goes from half a stride ahead of the hips to half behind; the other
+        # lifts and swings from behind to ahead.
+        stance_side = "l" if t % WALKER_CYCLE < half else "r"
+        u = (t % half) / half
+        stance_dz = WALKER_STRIDE * (0.5 - u)
+        hip_height = math.sqrt(leg * leg - stance_dz * stance_dz) * 0.999
+        for side in ("l", "r"):
+            if side == stance_side:
+                dy, dz = -hip_height, stance_dz
+            else:
+                eased = 0.5 - 0.5 * math.cos(math.pi * u)
+                dz = WALKER_STRIDE * (eased - 0.5)
+                dy = -hip_height + 0.12 * math.sin(math.pi * u)
+            thigh, knee = two_bone_angles(dy, dz)
+            angles["thigh_" + side], angles["shin_" + side] = thigh, knee
+            angles["foot_" + side] = -(thigh + knee)
+        # Arms swing against the legs; the chest leans a little into the walk.
+        swing = 0.35 * math.sin(2 * math.pi * t / WALKER_CYCLE)
+        angles["upper_arm_l"], angles["upper_arm_r"] = -swing, swing
+        angles["lower_arm_l"] = angles["lower_arm_r"] = -0.25
+        angles["spine"] = 0.06
+        hips_y = WALKER_ANKLE + hip_height + hip_offset
+    rotations = {}
+    for name, _, _ in WALKER_JOINTS:
+        if name == "root":
+            rotations[name] = quat_axis_angle((0, 1, 0), yaw)
+        else:
+            rotations[name] = quat_axis_angle((1, 0, 0), angles[name])
+    return rotations, root, (0.0, hips_y, 0.0)
+
+
+def make_walker():
+    """A blocky person, each part a box moved by one joint, with three looping animations: "idle",
+    "walk" and "walk_turn". Walking moves its root joint on, for root motion (ADR 0068)."""
+    rest = walker_rest()
+    index = {name: i for i, (name, _, _) in enumerate(WALKER_JOINTS)}
+    positions, normals, uvs, joints, weights, indices = [], [], [], [], [], []
+
+    def part(joint, low, high):
+        """A box from corner `low` to `high`, in the model at rest, moved by `joint`."""
+        for axis in range(3):
+            for sign in (-1.0, 1.0):
+                normal = [0.0, 0.0, 0.0]
+                normal[axis] = sign
+                u_axis, v_axis = [a for a in range(3) if a != axis]
+                first = len(positions)
+                for du, dv in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    corner = [0.0, 0.0, 0.0]
+                    corner[axis] = high[axis] if sign > 0 else low[axis]
+                    corner[u_axis] = high[u_axis] if du else low[u_axis]
+                    corner[v_axis] = high[v_axis] if dv else low[v_axis]
+                    positions.append(tuple(corner))
+                    normals.append(tuple(normal))
+                    uvs.append((du, dv))
+                    joints.append((index[joint], 0, 0, 0))
+                    weights.append((1.0, 0.0, 0.0, 0.0))
+                # Counter-clockwise seen from outside.
+                flip = (sign > 0) == (axis == 1)
+                quad = [first, first + 1, first + 2, first, first + 2, first + 3]
+                if flip:
+                    quad = [first, first + 2, first + 1, first, first + 3, first + 2]
+                indices.extend(quad)
+
+    def limb(joint, child, half_width):
+        top, bottom = rest[joint], rest[child]
+        part(joint, (top[0] - half_width, bottom[1], top[2] - half_width),
+             (top[0] + half_width, top[1], top[2] + half_width))
+
+    hips = rest["hips"]
+    part("hips", (-0.17, hips[1] - 0.12, -0.11), (0.17, hips[1] + 0.12, 0.11))
+    part("spine", (-0.16, rest["spine"][1], -0.1), (0.16, rest["chest"][1], 0.1))
+    part("chest", (-0.2, rest["chest"][1], -0.12), (0.2, rest["chest"][1] + 0.24, 0.12))
+    head = rest["head"]
+    part("head", (-0.11, head[1], -0.11), (0.11, head[1] + 0.24, 0.11))
+    part("head", (-0.03, head[1] + 0.08, 0.11), (0.03, head[1] + 0.13, 0.16))  # A nose: its front.
+    for side in ("l", "r"):
+        limb("upper_arm_" + side, "lower_arm_" + side, 0.055)
+        hand = rest["lower_arm_" + side]
+        part("lower_arm_" + side, (hand[0] - 0.045, hand[1] - 0.3, -0.045),
+             (hand[0] + 0.045, hand[1], 0.045))
+        limb("thigh_" + side, "shin_" + side, 0.075)
+        limb("shin_" + side, "foot_" + side, 0.06)
+        ankle = rest["foot_" + side]
+        part("foot_" + side, (ankle[0] - 0.06, 0.0, -0.06), (ankle[0] + 0.06, ankle[1] + 0.03, 0.18))
+
+    views, accessors, binary = [], [], bytearray()
+
+    def add(data, target=None):
+        while len(binary) % 4:
+            binary.append(0)
+        view = {"buffer": 0, "byteOffset": len(binary), "byteLength": len(data)}
+        if target is not None:
+            view["target"] = target
+        binary.extend(data)
+        views.append(view)
+        return len(views) - 1
+
+    def accessor(data, count, kind, component, target=None, extra=None):
+        entry = {"bufferView": add(data, target), "componentType": component, "count": count,
+                 "type": kind}
+        entry.update(extra or {})
+        accessors.append(entry)
+        return len(accessors) - 1
+
+    def floats(values, kind, target=None, extra=None):
+        flat = [c for value in values for c in value]
+        return accessor(struct.pack(f"<{len(flat)}f", *flat), len(values), kind, 5126, target,
+                        extra)
+
+    bounds = {"min": [min(p[i] for p in positions) for i in range(3)],
+              "max": [max(p[i] for p in positions) for i in range(3)]}
+    position_accessor = floats(positions, "VEC3", 34962, bounds)
+    normal_accessor = floats(normals, "VEC3", 34962)
+    uv_accessor = floats(uvs, "VEC2", 34962)
+    flat_joints = [c for value in joints for c in value]
+    joints_accessor = accessor(struct.pack(f"<{len(flat_joints)}B", *flat_joints), len(joints),
+                               "VEC4", 5121, 34962)
+    weights_accessor = floats(weights, "VEC4", 34962)
+    index_accessor = accessor(struct.pack(f"<{len(indices)}H", *indices), len(indices), "SCALAR",
+                              5123, 34963)
+    inverse_bind = []
+    for name, _, _ in WALKER_JOINTS:
+        x, y, z = rest[name]
+        inverse_bind.append((1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1))
+    inverse_accessor = floats(inverse_bind, "MAT4")
+
+    def clip(name, duration):
+        steps = int(round(duration * WALKER_KEYS))
+        times = [i / WALKER_KEYS for i in range(steps + 1)]
+        time_accessor = floats([(t,) for t in times], "SCALAR",
+                               extra={"min": [0.0], "max": [times[-1]]})
+        poses = [walker_pose(name, t) for t in times]
+        samplers, channels = [], []
+
+        def channel(node, path, values):
+            samplers.append({"input": time_accessor, "output": floats(values, "VEC3" if
+                             path == "translation" else "VEC4"), "interpolation": "LINEAR"})
+            channels.append({"sampler": len(samplers) - 1, "target": {"node": node, "path": path}})
+
+        for joint, (joint_name, _, _) in enumerate(WALKER_JOINTS):
+            channel(1 + joint, "rotation", [pose[0][joint_name] for pose in poses])
+        channel(1 + index["root"], "translation", [pose[1] for pose in poses])
+        channel(1 + index["hips"], "translation", [pose[2] for pose in poses])
+        return {"name": name, "samplers": samplers, "channels": channels}
+
+    animations = [clip("idle", 2.0), clip("walk", WALKER_CYCLE), clip("walk_turn", WALKER_CYCLE)]
+
+    nodes = [{"mesh": 0, "skin": 0, "name": "walker"}]
+    for name, parent, offset in WALKER_JOINTS:
+        node = {"name": name, "translation": list(offset)}
+        children = [1 + index[child] for child, child_parent, _ in WALKER_JOINTS
+                    if child_parent == name]
+        if children:
+            node["children"] = children
+        nodes.append(node)
+
+    while len(binary) % 4:
+        binary.append(0)
+    gltf = {
+        "asset": {"version": "2.0", "generator": "DreamEngine make_sample_models.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0, 1]}],
+        "nodes": nodes,
+        "skins": [{"joints": list(range(1, 1 + len(WALKER_JOINTS))),
+                   "inverseBindMatrices": inverse_accessor, "skeleton": 1}],
+        "meshes": [{"primitives": [{
+            "attributes": {"POSITION": position_accessor, "NORMAL": normal_accessor,
+                           "TEXCOORD_0": uv_accessor, "JOINTS_0": joints_accessor,
+                           "WEIGHTS_0": weights_accessor},
+            "indices": index_accessor, "material": 0}]}],
+        "materials": [{"name": "walker", "pbrMetallicRoughness": {
+            "baseColorFactor": [0.8, 0.8, 0.78, 1], "metallicFactor": 0.0,
+            "roughnessFactor": 0.6}}],
+        "animations": animations,
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(binary)}],
+    }
+    text = json.dumps(gltf, separators=(",", ":")).encode()
+    text += b" " * ((4 - len(text) % 4) % 4)
+    path = OUTPUT / "walker.glb"
+    total = 12 + 8 + len(text) + 8 + len(binary)
+    path.write_bytes(
+        struct.pack("<III", 0x46546C67, 2, total)
+        + struct.pack("<II", len(text), 0x4E4F534A)
+        + text
+        + struct.pack("<II", len(binary), 0x004E4942)
+        + binary
+    )
+    print(f"{path.name}: {total} bytes, {len(positions)} vertices, {len(indices) // 3} triangles, "
+          f"{len(WALKER_JOINTS)} joints, {len(animations)} animations")
+
+
 if __name__ == "__main__":
     OUTPUT.mkdir(parents=True, exist_ok=True)
     make_crate()
@@ -605,3 +883,4 @@ if __name__ == "__main__":
     make_fence()
     make_lamp()
     make_tentacle()
+    make_walker()

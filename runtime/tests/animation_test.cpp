@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <memory>
 #include <span>
 #include <string>
@@ -18,6 +19,8 @@ using namespace dream::runtime::tests;
 using doctest::Approx;
 
 namespace {
+
+constexpr float k_quarter_turn = 1.5707963f;
 
 // Poses every joint at a translation along X equal to the layers' weighted time, so a test can
 // read back which clips played, when, and how much. Remembers what it was asked.
@@ -85,6 +88,33 @@ std::shared_ptr<const ModelAsset> animated_model(rhi::Device& device) {
     return std::make_shared<const ModelAsset>(create_model_asset(device, data).value());
 }
 
+// A model whose one joint is moved by its clips: "stride" carries it 2 m along +Z in 2 s, "turn"
+// turns it a quarter turn to its left in 1 s, and "rise" lifts it 1 m in 1 s.
+std::shared_ptr<const ModelAsset> moving_model(rhi::Device& device) {
+    ModelData data;
+    data.vertices.resize(3);
+    data.indices = {0, 1, 2};
+    data.materials.emplace_back();
+    data.parts.push_back(
+        ModelPart{.first_index = 0, .index_count = 3, .material = 0, .bounds = {}, .skin = 0});
+    data.skeleton.parents = {-1};
+    data.skeleton.rest_pose.emplace_back();
+    data.skeleton.names = {"root"};
+    data.skins.push_back(ModelSkin{.joints = {0}, .inverse_bind = {core::Mat4{}}});
+    animation::JointTrack stride;
+    stride.translations = {{.time = 0.0f, .value = {}}, {.time = 2.0f, .value = {0.0f, 0.0f, 2.0f}}};
+    data.clips.push_back(ModelClip{.name = "stride", .duration = 2.0f, .tracks = {stride}});
+    animation::JointTrack turn;
+    turn.rotations = {{.time = 0.0f, .value = {}},
+                      {.time = 1.0f,
+                       .value = core::quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_quarter_turn)}};
+    data.clips.push_back(ModelClip{.name = "turn", .duration = 1.0f, .tracks = {turn}});
+    animation::JointTrack rise;
+    rise.translations = {{.time = 0.0f, .value = {}}, {.time = 1.0f, .value = {0.0f, 1.0f, 0.0f}}};
+    data.clips.push_back(ModelClip{.name = "rise", .duration = 1.0f, .tracks = {rise}});
+    return std::make_shared<const ModelAsset>(create_model_asset(device, data).value());
+}
+
 struct Fixture {
     FakeState platform;
     FakeDeviceState device_state;
@@ -99,6 +129,15 @@ struct Fixture {
     Fixture() {
         REQUIRE(animation.initialize(app, std::make_unique<FakeAnimation>(state)).has_value());
         world.registry().emplace<MeshRenderer>(entity, animated_model(*app.device()));
+    }
+
+    // Gives the entity the model whose clips move its root.
+    void use_moving_model() {
+        world.registry().emplace_or_replace<MeshRenderer>(entity, moving_model(*app.device()));
+    }
+
+    const Transform& transform() {
+        return world.registry().get<Transform>(entity);
     }
 
     // The joint's X, from the skinning matrix the renderer would draw with.
@@ -161,4 +200,117 @@ TEST_CASE_FIXTURE(Fixture, "Animation names a model's clips and their lengths") 
     CHECK(Animation::clip_names(model) == std::vector<std::string_view>{"walk", "jump"});
     CHECK(Animation::duration(model, "jump") == Approx(1.0f));
     CHECK(Animation::duration(model, "fly") == 0.0f);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Root motion carries the entity on as the clip's root moves") {
+    use_moving_model();
+    world.registry().emplace<Animator>(entity, Animator{.clip = "stride"});
+    animation.update(world, 0.5);
+    CHECK(transform().position.z == Approx(0.5f));
+    // Past the clip's end and on from its start: 1.5 m to the end, 0.5 m after.
+    animation.update(world, 2.0);
+    CHECK(transform().position.z == Approx(2.5f));
+    const Animator& animator = world.registry().get<Animator>(entity);
+    CHECK(animator.root_moved.z == Approx(2.0f));
+    CHECK(animator.root_moved.x == Approx(0.0f));
+    // The pose stays over the entity: the fake module put the joint at X = time, and the root
+    // motion took it back to where it was at rest.
+    CHECK(posed_x() == Approx(0.0f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Root motion follows the entity's turn and scale") {
+    use_moving_model();
+    Transform& placed = world.registry().get<Transform>(entity);
+    placed.rotation = core::quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_quarter_turn);
+    placed.scale = {2.0f, 2.0f, 2.0f};
+    world.registry().emplace<Animator>(entity, Animator{.clip = "stride"});
+    animation.update(world, 0.5);
+    // Its +Z is the world's +X, and each meter of the clip is two.
+    CHECK(transform().position.x == Approx(1.0f));
+    CHECK(transform().position.z == Approx(0.0f).epsilon(0.001));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Root motion turns the entity, and moves it as it faces") {
+    use_moving_model();
+    world.registry().emplace<Animator>(entity, Animator{.clip = "turn"});
+    animation.update(world, 0.5);
+    const core::Vec3 forward = core::rotate(transform().rotation, {0.0f, 0.0f, 1.0f});
+    CHECK(forward.x == Approx(std::sqrt(0.5f)));
+    CHECK(forward.z == Approx(std::sqrt(0.5f)));
+    CHECK(world.registry().get<Animator>(entity).root_turned == Approx(k_quarter_turn / 2.0f));
+
+    // Facing a quarter turn left, a stride goes along +X.
+    animation.update(world, 0.5);
+    REQUIRE(animation.play(world, entity, "stride", 0.0f).has_value());
+    animation.update(world, 1.0);
+    CHECK(transform().position.x == Approx(1.0f));
+    CHECK(transform().position.z == Approx(0.0f).epsilon(0.001));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Root motion plays backwards, and leaves heights in the pose") {
+    use_moving_model();
+    world.registry().emplace<Animator>(entity, Animator{.clip = "stride", .time = 1.0f,
+                                                        .speed = -1.0f});
+    animation.update(world, 0.5);
+    CHECK(transform().position.z == Approx(-0.5f));
+
+    REQUIRE(animation.play(world, entity, "rise", 0.0f).has_value());
+    world.registry().get<Animator>(entity).speed = 1.0f;
+    animation.update(world, 0.5);
+    CHECK(transform().position.y == Approx(0.0f));
+    CHECK(transform().position.z == Approx(-0.5f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Root motion is blended while one clip fades into the next") {
+    use_moving_model();
+    world.registry().emplace<Animator>(entity, Animator{.clip = "stride"});
+    animation.update(world, 0.5);
+    REQUIRE(animation.play(world, entity, "turn", 1.0f).has_value());
+    // Halfway through the fade, each has half the say: half of the stride's half meter, and half
+    // of the turn's first half.
+    animation.update(world, 0.5);
+    const Animator& animator = world.registry().get<Animator>(entity);
+    CHECK(animator.root_moved.z == Approx(0.5f * 0.5f));
+    CHECK(animator.root_turned == Approx(k_quarter_turn * 0.5f * 0.5f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Root motion can be only reported, or left in the pose") {
+    use_moving_model();
+    world.registry().emplace<Animator>(
+        entity, Animator{.clip = "stride", .root_motion = RootMotion::Delta});
+    animation.update(world, 0.5);
+    CHECK(transform().position.z == Approx(0.0f));
+    CHECK(world.registry().get<Animator>(entity).root_moved.z == Approx(0.5f));
+    CHECK(posed_x() == Approx(0.0f));
+
+    world.registry().get<Animator>(entity).root_motion = RootMotion::Off;
+    animation.update(world, 0.5);
+    CHECK(transform().position.z == Approx(0.0f));
+    CHECK(world.registry().get<Animator>(entity).root_moved.z == Approx(0.0f));
+    CHECK(posed_x() == Approx(1.0f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Root motion leaves clips that don't move the root alone") {
+    world.registry().emplace<Animator>(entity, Animator{.clip = "walk"});
+    animation.update(world, 0.5);
+    CHECK(transform().position.z == Approx(0.0f));
+    CHECK(posed_x() == Approx(0.5f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Scene files set root motion") {
+    const auto loaded = app.scenes().parse(R"(
+[entities.hero.animator]
+clip = "walk"
+root_motion = "delta"
+root_joint = "hips"
+)");
+    REQUIRE(loaded.has_value());
+    World& scene = *loaded.value();
+    const Animator& animator = scene.registry().get<Animator>(scene.find("hero"));
+    CHECK(animator.root_motion == RootMotion::Delta);
+    CHECK(animator.root_joint == "hips");
+
+    CHECK_FALSE(app.scenes()
+                    .parse("[entities.hero.animator]\nroot_motion = \"sideways\"\n")
+                    .has_value());
 }
