@@ -686,6 +686,18 @@ core::Result<void> Renderer::initialize(App& app,
                 }
             }
             warn_about_missing_tangents(data.value(), context.path);
+            // Its clips' events (ADR 0069), from a file beside it, read here so that changing the
+            // file reloads the model. A model without one has none, and a bad one is left out.
+            const std::string events_path = clip_events_path(context.path);
+            if (const auto events = context.files.read(events_path); events.has_value()) {
+                const std::string_view text(reinterpret_cast<const char*>(events.value().data()),
+                                            events.value().size());
+                if (const core::Result<void> read = read_clip_events(data.value(), text);
+                    !read.has_value()) {
+                    DREAM_LOG_WARNING("'{}': {}, so its events are left out", events_path,
+                                      read.error().message);
+                }
+            }
             // Versions the build cooked (ADR 0042), when they were made from this model as it is,
             // and otherwise made now.
             bool cooked = false;

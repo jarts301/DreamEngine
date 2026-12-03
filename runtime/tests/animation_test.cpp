@@ -72,7 +72,10 @@ private:
 };
 
 // A model with one joint, one skin bound at rest, and clips "walk" (2 s) and "jump" (1 s).
-std::shared_ptr<const ModelAsset> animated_model(rhi::Device& device) {
+// A model whose clips "walk" (2 s) and "jump" (1 s, not looping in the tests) have the events
+// of `events`, an events file.
+std::shared_ptr<const ModelAsset> animated_model(rhi::Device& device,
+                                                 std::string_view events = "") {
     ModelData data;
     data.vertices.resize(3);
     data.indices = {0, 1, 2};
@@ -85,8 +88,21 @@ std::shared_ptr<const ModelAsset> animated_model(rhi::Device& device) {
     data.skins.push_back(ModelSkin{.joints = {0}, .inverse_bind = {core::Mat4{}}});
     data.clips.push_back(ModelClip{.name = "walk", .duration = 2.0f, .tracks = {{}}});
     data.clips.push_back(ModelClip{.name = "jump", .duration = 1.0f, .tracks = {{}}});
+    REQUIRE(read_clip_events(data, events).has_value());
     return std::make_shared<const ModelAsset>(create_model_asset(device, data).value());
 }
+
+// Footsteps at the start and middle of "walk", and "jump" leaving the ground halfway and landing
+// at its end.
+constexpr std::string_view k_events = R"(
+[walk]
+step_right = [1.0]
+step_left = [0.0]
+
+[jump]
+lift = [0.5]
+land = [1.0]
+)";
 
 // A model whose one joint is moved by its clips: "stride" carries it 2 m along +Z in 2 s, "turn"
 // turns it a quarter turn to its left in 1 s, and "rise" lifts it 1 m in 1 s.
@@ -138,6 +154,22 @@ struct Fixture {
 
     const Transform& transform() {
         return world.registry().get<Transform>(entity);
+    }
+
+    // Gives the entity the model whose clips have k_events.
+    void use_events() {
+        world.registry().emplace_or_replace<MeshRenderer>(entity,
+                                                          animated_model(*app.device(), k_events));
+    }
+
+    // The names of the events the last update fired, in order.
+    std::vector<std::string> fired() {
+        std::vector<std::string> names;
+        for (const AnimationEvent& event : animation.events()) {
+            CHECK(event.entity == entity);
+            names.emplace_back(event.name);
+        }
+        return names;
     }
 
     // The joint's X, from the skinning matrix the renderer would draw with.
@@ -313,4 +345,108 @@ root_joint = "hips"
     CHECK_FALSE(app.scenes()
                     .parse("[entities.hero.animator]\nroot_motion = \"sideways\"\n")
                     .has_value());
+}
+
+TEST_CASE("Animation events are read from the file beside a model") {
+    CHECK(clip_events_path("models/walker.glb") == "models/walker.events.toml");
+    CHECK(clip_events_path("models.v2/walker") == "models.v2/walker.events.toml");
+
+    ModelData data;
+    data.clips.push_back(ModelClip{.name = "walk", .duration = 1.0f, .tracks = {}});
+    data.clips.push_back(ModelClip{.name = "Armature|run", .duration = 0.5f, .tracks = {}});
+    REQUIRE(read_clip_events(data, R"(
+[walk]
+step = [0.5, 0.0]
+wave = [0.25, 1]
+
+["Armature|run"]
+step = []
+)").has_value());
+    const std::vector<ClipEvent>& walk = data.clips[0].events;
+    REQUIRE(walk.size() == 4);
+    CHECK(walk[0].time == 0.0f);
+    CHECK(walk[0].name == "step");
+    CHECK(walk[1].name == "wave");
+    CHECK(walk[2].time == 0.5f);
+    CHECK(walk[3].time == 1.0f);
+    CHECK(data.clips[1].events.empty());
+
+    // A mistake leaves every clip as it was.
+    for (const std::string_view bad : {"[fly]\nflap = [0.1]\n", "[walk]\nstep = [1.5]\n",
+                                       "[walk]\nstep = [-0.1]\n", "[walk]\nstep = 0.5\n",
+                                       "[walk]\nstep = [\"left\"]\n", "[walk.left]\nstep = [0.1]\n",
+                                       "[walk\n"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(read_clip_events(data, bad).has_value());
+        CHECK(data.clips[0].events.size() == 4);
+    }
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation events fire as a clip passes them") {
+    use_events();
+    world.registry().emplace<Animator>(entity, Animator{.clip = "walk"});
+    animation.update(world, 0.5);
+    CHECK(fired() == std::vector<std::string>{"step_left"});
+    animation.update(world, 0.5); // Up to the right step, but not over it.
+    CHECK(fired().empty());
+    animation.update(world, 0.5);
+    CHECK(fired() == std::vector<std::string>{"step_right"});
+    REQUIRE(animation.events().size() == 1);
+    CHECK(animation.events()[0].clip == "walk");
+    CHECK(animation.events()[0].time == 1.0f);
+
+    // Round the loop's end to its start.
+    animation.update(world, 1.0);
+    CHECK(fired() == std::vector<std::string>{"step_left"});
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation events fire once each in a long frame") {
+    use_events();
+    world.registry().emplace<Animator>(entity, Animator{.clip = "walk", .time = 0.5f});
+    animation.update(world, 7.0); // Three and a half laps.
+    CHECK(fired() == std::vector<std::string>{"step_right", "step_left"});
+    CHECK(world.registry().get<Animator>(entity).time == Approx(1.5f));
+
+    // A clip that doesn't loop fires its last moment as it runs out, and then nothing.
+    REQUIRE(animation.play(world, entity, "jump", 0.0f, false).has_value());
+    animation.update(world, 3.0);
+    CHECK(fired() == std::vector<std::string>{"lift", "land"});
+    animation.update(world, 1.0);
+    CHECK(fired().empty());
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation events fire backward when a clip plays backward") {
+    use_events();
+    world.registry().emplace<Animator>(entity,
+                                       Animator{.clip = "walk", .time = 1.5f, .speed = -1.0f});
+    animation.update(world, 0.5); // Down to the right step, but not over it.
+    CHECK(fired().empty());
+    animation.update(world, 0.5);
+    CHECK(fired() == std::vector<std::string>{"step_right"});
+    animation.update(world, 1.5); // Through the start, round to the end.
+    CHECK(fired() == std::vector<std::string>{"step_left"});
+    animation.update(world, 2.0); // A whole lap, starting at the right step.
+    CHECK(fired() == std::vector<std::string>{"step_right", "step_left"});
+
+    // Backward, a clip that doesn't loop runs out at its start.
+    REQUIRE(animation.play(world, entity, "jump", 0.0f, false).has_value());
+    Animator& animator = world.registry().get<Animator>(entity);
+    animator.time = 1.0f;
+    animation.update(world, 2.0);
+    CHECK(fired() == std::vector<std::string>{"land", "lift"});
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation events come only from the clip fading in, and playing") {
+    use_events();
+    world.registry().emplace<Animator>(entity, Animator{.clip = "walk", .time = 0.9f});
+    REQUIRE(animation.play(world, entity, "jump", 1.0f, false).has_value());
+    animation.update(world, 0.6); // Walk, fading out, passes its right step too.
+    CHECK(fired() == std::vector<std::string>{"lift"});
+
+    world.registry().get<Animator>(entity).playing = false;
+    animation.update(world, 1.0);
+    CHECK(fired().empty());
+    world.registry().get<Animator>(entity).playing = true;
+    animation.update(world, 0.0);
+    CHECK(fired().empty());
 }

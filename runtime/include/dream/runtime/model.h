@@ -128,11 +128,18 @@ struct ModelSkin {
     std::vector<core::Mat4> inverse_bind;
 };
 
+// A named moment in a clip, such as a footstep (ADR 0069).
+struct ClipEvent {
+    float time = 0.0f; // seconds from the clip's start
+    std::string name;
+};
+
 // One of a model's animations, as keyframes per skeleton joint.
 struct ModelClip {
     std::string name;
     float duration = 0.0f;
     std::vector<animation::JointTrack> tracks;
+    std::vector<ClipEvent> events; // in order of time, from the model's events file
 };
 
 // A model in ordinary memory, before anything is sent to the GPU.
@@ -189,6 +196,22 @@ inline constexpr std::uint32_t k_cooked_lods_version = 1;
 
 // Where a model's cooked versions are: "models/ball.glb" has "models/ball.lods".
 [[nodiscard]] std::string cooked_lods_path(std::string_view model_path);
+
+// Where a model's animation events are (ADR 0069): "models/walker.glb" has
+// "models/walker.events.toml".
+[[nodiscard]] std::string clip_events_path(std::string_view model_path);
+
+// Reads a model's events file into its clips' events (ADR 0069). The file has a table for each
+// clip, named as the clip is, holding for each event its name and a list of the times, in
+// seconds, it falls at:
+//
+//     [walk]
+//     footstep_left = [0.0]
+//     footstep_right = [0.5]
+//
+// A clip the model doesn't have, or a time outside its clip, is an error, and on an error the
+// clips are left as they were.
+[[nodiscard]] core::Result<void> read_clip_events(ModelData& model, std::string_view text);
 
 // The cooked versions of `data`, which generate_lods has given its versions, made from the model
 // file `source` with `options`.

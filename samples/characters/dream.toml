@@ -5,6 +5,9 @@ title = "Dream Characters"
 width = 1280
 height = 720
 
+[renderer]
+soft_particles = 0.0   # Off, as on phones: the default 0.5 m would fade the low dust away.
+
 [input.actions]
 quit = ["key:escape", "gamepad:back"]
 pause = ["key:space", "gamepad:south"]
@@ -21,6 +24,8 @@ rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
 renderer = ["forward_plus", "forward", "null"]
 texture_decoder = ["ktx", "null"]
 animation = ["ozz", "null"]
+particles = ["gpu", "cpu", "null"]
+audio = ["miniaudio", "null"]
 
 [modules.android]
 platform = ["sdl3"]
@@ -29,6 +34,8 @@ rhi = ["vulkan", "opengles", "null"]
 renderer = ["forward_plus", "forward", "null"]
 texture_decoder = ["ktx", "null"]
 animation = ["ozz", "null"]
+particles = ["gpu", "cpu", "null"]
+audio = ["miniaudio", "null"]
 
 [modules.linux]
 platform = ["sdl3"]
@@ -37,6 +44,8 @@ rhi = ["vulkan", "null"]
 renderer = ["forward_plus", "forward", "null"]
 texture_decoder = ["ktx", "null"]
 animation = ["ozz", "null"]
+particles = ["gpu", "cpu", "null"]
+audio = ["miniaudio", "null"]
 
 # What the editor opens (ADR 0046): dream_editor samples/animation
 [editor]

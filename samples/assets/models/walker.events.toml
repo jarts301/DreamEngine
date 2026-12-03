@@ -1,0 +1,11 @@
+# The walker's animation events (ADR 0069), read with walker.glb and reloaded with it: for each
+# clip, each event's name and the times, in seconds, it falls at. A foot comes down at the start
+# of its half of each one-second step cycle, the left at 0 and the right halfway.
+
+[walk]
+footstep_left = [0.0]
+footstep_right = [0.5]
+
+[walk_turn]
+footstep_left = [0.0]
+footstep_right = [0.5]

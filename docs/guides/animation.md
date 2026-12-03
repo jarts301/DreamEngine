@@ -14,6 +14,8 @@ from scene files and code, and what to check when they look wrong. The design is
   with a smooth fade.
 - A clip that moves the character over the ground, such as a walk, carries the entity on with it:
   **root motion**. Its feet stay where they were put down.
+- Moments in a clip, such as footsteps, are **events**, written in a small file beside the model,
+  `<model>.events.toml`. `Animation::events()` lists those each update passed.
 - At most **4 joints per vertex** and **256 joints per skinned mesh**.
 
 ## Setting up
@@ -162,6 +164,52 @@ controller.turn(animator.root_turned);           // Radians, positive to its lef
 Call `Animation::update` before `World::update_transforms`, so the entity is drawn where root
 motion put it. Updated the other way round, it is drawn one frame behind its pose.
 
+## Animation events
+
+Events ([ADR 0069](../adr/0069-animation-events.md)) mark moments in a clip: a foot landing, a
+swing connecting, a hand letting go. Write them in a text file beside the model, named after it:
+`models/walker.glb` has `models/walker.events.toml`. Each clip has a table, named as the clip is,
+listing for each event the times, in seconds from the clip's start, it falls at:
+
+```toml
+[walk]
+footstep_left = [0.0]
+footstep_right = [0.5]
+
+["Armature|attack"]           # Quote clip names with characters TOML doesn't allow bare.
+swing = [0.35]
+hit = [0.42, 0.9]
+```
+
+After each `Animation::update`, `events()` lists the events it passed, in order, until the next
+update:
+
+```cpp
+m_animation.update(*m_world, seconds);
+m_world->update_transforms();                    // First, to know where the character is now.
+for (const runtime::AnimationEvent& event : m_animation.events()) {
+    if (event.name == "footstep_left" || event.name == "footstep_right") {
+        play_footstep(event.entity);             // Also: event.clip, event.time.
+    }
+}
+```
+
+- **Each moment fires once as the clip passes it:** a frame fires what lies from its start up to,
+  but not including, where it stops, so a moment on a frame's boundary fires in the next one.
+- **Loops** fire on both sides of the wrap, and **long frames** fire each moment once however many
+  laps they skip. A clip that doesn't loop fires its last moment as it runs out.
+- **Played backward** (negative speed), moments fire as the clip goes back over them, latest first.
+- **Fades:** only the clip fading in fires; the one fading out is silent.
+- **Paused** or at speed 0, nothing fires.
+- **Hot reloading:** change the file while the game runs and the model reloads with the new events.
+  Adding the file to a model that had none works too.
+- **Mistakes**, such as a clip the model doesn't have or a time past a clip's end, leave the whole
+  file out, with a warning in the log naming the file.
+- **Clip names with a dot** in them can't have events: the file's table names can't hold one.
+
+The characters sample kicks up dust and plays a step at each `footstep_left` and `footstep_right`
+of `samples/assets/models/walker.events.toml`.
+
 ## Making animated models
 
 ### In Blender
@@ -246,7 +294,6 @@ fine. For crowds:
 
 Each of these is a later step on the roadmap:
 
-- Animation events, such as a footstep sound at a given moment.
 - Inverse kinematics, blend trees and state machines, and additive layers.
 - Morph targets (shape keys), for faces.
 - Ragdolls.
@@ -261,7 +308,8 @@ Each of these is a later step on the roadmap:
 3. **`runtime::Animation`** builds each model's skeleton and clips in the `animation` module once,
    and each `update` poses every `Animator` and stores each skin's matrices in it. For root motion,
    it samples the root joint's keys itself, before and after the step, moves the entity by the
-   difference, and takes that motion out of the pose.
+   difference, and takes that motion out of the pose. It lists the events of each clip's
+   `ModelClip::events`, which the model loader read from the events file, that the step passed.
 4. **`runtime::Renderer`** gives each skinned part its matrices, as `MeshDraw::joint_matrices`, and
    a box made from its joints' boxes as posed.
 5. **The `forward` module** draws skinned parts with the `_skinned` shaders, which move each

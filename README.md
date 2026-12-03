@@ -298,10 +298,13 @@ Jolt 5.7.0, newer than vcpkg's baseline has (ADR 0048). The render
 demo's tentacle has two clips; N or a gamepad's north button fades between them, and
 `samples/animation` plays them at other speeds, backward and once. A clip that walks over the
 ground carries its entity on with it, feet planted: root motion, which `samples/characters` shows
-with walkers lapping an oval.
+with walkers lapping an oval. Moments in a clip, such as footsteps, are events, written in a small
+file beside the model and listed by `Animation::events()` as clips pass them; the walkers kick up
+dust at each step.
 [Animation](docs/guides/animation.md) explains how to export animated models from Blender and play
-them, and [ADR 0036](docs/adr/0036-skeletal-animation.md) and
-[ADR 0068](docs/adr/0068-root-motion.md) record the design.
+them, and [ADR 0036](docs/adr/0036-skeletal-animation.md),
+[ADR 0068](docs/adr/0068-root-motion.md) and [ADR 0069](docs/adr/0069-animation-events.md) record
+the design.
 
 ## Input and gamepads
 

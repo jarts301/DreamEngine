@@ -90,6 +90,60 @@ float advance(float time, float seconds, float duration, bool loop, bool& playin
     return std::clamp(time, 0.0f, duration);
 }
 
+// Adds the events a clip passes as it plays from `time` by `step` seconds of its own (ADR 0069):
+// those from `time` up to before where it stops, or down to after it when going backward. A clip
+// that runs out passes its end too, and a looping one passes its end and start as it wraps, but
+// never laps more than once.
+void pass_events(const ModelClip& clip, Entity entity, float time, float step, bool loop,
+                 std::vector<AnimationEvent>& out) {
+    const float duration = clip.duration;
+    if (clip.events.empty() || step == 0.0f || duration <= 0.0f) {
+        return;
+    }
+    const auto fire = [&](const ClipEvent& event) {
+        out.push_back(AnimationEvent{
+            .entity = entity, .clip = clip.name, .name = event.name, .time = event.time});
+    };
+    // Forward over [from, to), or [from, to] with `closed`; backward over (to, from], or [to,
+    // from] with `closed`.
+    const auto forward = [&](float from, float to, bool closed) {
+        for (const ClipEvent& event : clip.events) {
+            if (event.time >= from && (event.time < to || (closed && event.time <= to))) {
+                fire(event);
+            }
+        }
+    };
+    const auto backward = [&](float from, float to, bool closed) {
+        for (auto event = clip.events.rbegin(); event != clip.events.rend(); ++event) {
+            if (event->time <= from && (event->time > to || (closed && event->time >= to))) {
+                fire(*event);
+            }
+        }
+    };
+    const float length = loop ? std::min(std::abs(step), duration) : std::abs(step);
+    if (step > 0.0f) {
+        const float end = time + length;
+        if (end < duration) {
+            forward(time, end, false);
+        } else {
+            forward(time, duration, true);
+            if (loop) {
+                forward(0.0f, std::min(end - duration, time), false);
+            }
+        }
+    } else {
+        const float end = time - length;
+        if (end > 0.0f) {
+            backward(time, end, false);
+        } else {
+            backward(time, 0.0f, true);
+            if (loop) {
+                backward(duration, std::max(end + duration, time), false);
+            }
+        }
+    }
+}
+
 // Root motion (ADR 0068) measures turns about the model's up axis, Y, as headings in its ground
 // plane: 0 along +Z, growing toward +X.
 float heading(core::Vec3 direction) {
@@ -391,6 +445,7 @@ void Animation::release(Live& live) {
 }
 
 void Animation::update(World& world, double seconds) {
+    m_events.clear();
     if (m_system == nullptr) {
         return;
     }
@@ -433,6 +488,8 @@ void Animation::update(World& world, double seconds) {
         if (current.has_value()) {
             root = root_of(*current);
             if (animator.playing) {
+                pass_events(model.clips[*current], entity, animator.time, step * animator.speed,
+                            animator.loop, m_events);
                 if (moves) {
                     motion = clip_motion(*built, model.clips[*current], root, animator.time,
                                          step * animator.speed, animator.loop);
