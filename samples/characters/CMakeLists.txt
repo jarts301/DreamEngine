@@ -6,6 +6,6 @@ dream_add_feature_sample(characters
     ASSETS assets ../assets
     APPLICATION_ID org.dreamengine.characters
     DISPLAY_NAME "Dream Characters"
-    NULL_PASS "frames=5 draws=[1-9][0-9]* walkers=3 feet=planted .*steps=[1-9][0-9]* footing=sure"
+    NULL_PASS "frames=5 draws=[1-9][0-9]* calls=[0-9]+ walkers=3 feet=planted .*steps=[1-9][0-9]* footing=sure"
     WARP
 )

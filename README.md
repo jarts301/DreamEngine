@@ -300,11 +300,12 @@ demo's tentacle has two clips; N or a gamepad's north button fades between them,
 ground carries its entity on with it, feet planted: root motion, which `samples/characters` shows
 with walkers lapping an oval. Moments in a clip, such as footsteps, are events, written in a small
 file beside the model and listed by `Animation::events()` as clips pass them; the walkers kick up
-dust at each step.
+dust at each step. Every pose is sent to the GPU once a frame, and characters sharing a mesh share
+their draws, so crowds stay cheap; `[demo] crowd = 100` adds a hundred walkers to the sample.
 [Animation](docs/guides/animation.md) explains how to export animated models from Blender and play
 them, and [ADR 0036](docs/adr/0036-skeletal-animation.md),
-[ADR 0068](docs/adr/0068-root-motion.md) and [ADR 0069](docs/adr/0069-animation-events.md) record
-the design.
+[ADR 0068](docs/adr/0068-root-motion.md), [ADR 0069](docs/adr/0069-animation-events.md) and
+[ADR 0071](docs/adr/0071-joints-once-per-frame.md) record the design.
 
 ## Input and gamepads
 

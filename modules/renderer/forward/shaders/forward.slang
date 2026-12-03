@@ -64,6 +64,7 @@ Sampler2D emissive_texture : register(t6) : register(s6);
 [[vk::binding(2, 0)]]
 Texture2D<float4> light_data : register(t1);
 static const int k_light_texture_width = 256;
+#define DREAM_LIGHT_DATA 1
 
 static const float k_pi = 3.14159265;
 
@@ -131,10 +132,11 @@ VertexOutput vertex_main(VertexInput input) {
     float3 t = input.tangent.xyz;
 #if defined(DREAM_SKINNED)
     // Into the model's space by the posed joints, before the instance's own transform.
-    skin(input.joints, input.weights, p, n, t);
+    skin(input.model_x.w, input.joints, input.weights, p, n, t);
 #endif
-    const float4 world = input.model_x * p.x + input.model_y * p.y + input.model_z * p.z +
-                         input.model_w;
+    // The first column's w is 0, or for a skinned part where its joints start.
+    const float4 world = float4(input.model_x.xyz, 0.0) * p.x + input.model_y * p.y +
+                         input.model_z * p.z + input.model_w;
 
     VertexOutput output;
     output.position = mul(frame.view_projection, world);

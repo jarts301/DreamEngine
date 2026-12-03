@@ -40,12 +40,13 @@ struct VertexInput {
 [shader("vertex")]
 float4 vertex_main(VertexInput input) : SV_Position {
 #if defined(DREAM_SKINNED)
-    const float3 p = skin_position(input.joints, input.weights, input.position);
+    const float3 p = skin_position(input.model_x.w, input.joints, input.weights, input.position);
 #else
     const float3 p = input.position;
 #endif
-    const float4 world = input.model_x * p.x + input.model_y * p.y + input.model_z * p.z +
-                         input.model_w;
+    // The first column's w is 0, or for a skinned part where its joints start.
+    const float4 world = float4(input.model_x.xyz, 0.0) * p.x + input.model_y * p.y +
+                         input.model_z * p.z + input.model_w;
     return mul(frame.light_view_projection, world);
 }
 

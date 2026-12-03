@@ -723,34 +723,80 @@ TEST_CASE_FIXTURE(Fixture, "Double-sided parts are drawn without culling, and sa
     CHECK(cutoff == 0.5f);
 }
 
-TEST_CASE_FIXTURE(Fixture, "The forward renderer draws skinned parts one each, with their joints") {
+TEST_CASE_FIXTURE(Fixture, "The forward renderer writes each pose once and draws skinned parts together") {
     start();
-    // Two joints: one in place, one moved by (1, 2, 3).
-    const std::array joints{core::Mat4{}, core::translation(Vec3{1.0f, 2.0f, 3.0f})};
-    std::array meshes{mesh(0), mesh(0), mesh(3)};
-    meshes[0].joint_matrices = joints;
-    meshes[1].joint_matrices = joints;
+    // Two joints: one in place, one moved by (1, 2, 3); another pose moved by (4, 5, 6).
+    const std::array pose_a{core::Mat4{}, core::translation(Vec3{1.0f, 2.0f, 3.0f})};
+    const std::array pose_b{core::Mat4{}, core::translation(Vec3{4.0f, 5.0f, 6.0f})};
+    // Two characters sharing a mesh, the first with a second part sharing its pose.
+    std::array meshes{mesh(0), mesh(0), mesh(0)};
+    meshes[0].joint_matrices = pose_a;
+    meshes[1].joint_matrices = pose_b;
+    meshes[2].joint_matrices = pose_a;
     FrameStats stats;
     const Calls calls =
         draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes}, &stats);
 
-    // The skinned parts share a mesh, but each has its own pose, so each is its own draw.
+    // Each reads its own joints, so all three are one draw, with no per-draw block.
     CHECK(stats.draws == 3);
-    CHECK(stats.skinned == 2);
-    CHECK(stats.draw_calls == 3);
-    // Two joints of three rows of four floats each, set before each skinned draw.
-    CHECK(std::ranges::count(calls, "draw_uniforms 96") == 2);
-    const auto uploaded = std::ranges::find(calls, "draw_uniforms 96");
-    CHECK(uploaded < std::ranges::find(calls, "draw 0+3 x1"));
+    CHECK(stats.skinned == 3);
+    CHECK(stats.draw_calls == 1);
+    CHECK(std::ranges::count(calls, "draw 0+3 x3") == 1);
+    CHECK(std::ranges::none_of(
+        calls, [](const std::string& call) { return call.starts_with("draw_uniforms"); }));
 
-    // The second joint's rows end in its translation.
-    REQUIRE(state.last_draw_uniforms.size() == 96);
-    std::array<float, 24> rows{};
-    std::memcpy(rows.data(), state.last_draw_uniforms.data(), sizeof(rows));
-    CHECK(rows[12] == 1.0f); // Joint 1, row x: (1, 0, 0, 1).
-    CHECK(rows[15] == 1.0f);
-    CHECK(rows[19] == 2.0f);
-    CHECK(rows[23] == 3.0f);
+    // The two poses, four joints of three texels, in one row below the lights' 32, before any
+    // pass.
+    const auto joints = std::ranges::find_if(calls, [](const std::string& call) {
+        return call.starts_with("update_texture") && call.ends_with(" 32 4096");
+    });
+    REQUIRE(joints != calls.end());
+    CHECK(joints < std::ranges::find(calls, "render_targets"));
+    std::array<float, 48> texels{};
+    REQUIRE(state.last_texture_update.size() == 4096);
+    std::memcpy(texels.data(), state.last_texture_update.data(), sizeof(texels));
+    CHECK(texels[3 * 4] == 1.0f); // Pose a's joint 1, row x: (1, 0, 0, 1).
+    CHECK(texels[3 * 4 + 3] == 1.0f);
+    CHECK(texels[4 * 4 + 3] == 2.0f);
+    CHECK(texels[5 * 4 + 3] == 3.0f);
+    CHECK(texels[9 * 4 + 3] == 4.0f); // Pose b's joint 1.
+    CHECK(texels[10 * 4 + 3] == 5.0f);
+    CHECK(texels[11 * 4 + 3] == 6.0f);
+
+    // Each instance's first model column's w is where its pose starts: after the lights' 256 x 32
+    // texels, pose a at 0 and pose b at 6.
+    REQUIRE(state.last_instances.size() == 3 * 160);
+    std::vector<float> starts;
+    for (std::size_t instance = 0; instance < 3; ++instance) {
+        float start = 0.0f;
+        std::memcpy(&start, state.last_instances.data() + instance * 160 + 12, sizeof(start));
+        starts.push_back(start);
+    }
+    std::ranges::sort(starts);
+    CHECK(starts == std::vector<float>{8192.0f, 8192.0f, 8198.0f});
+}
+
+TEST_CASE_FIXTURE(Fixture, "Skinned parts past renderer.max_skinned_joints aren't drawn") {
+    start("[renderer]\nmax_skinned_joints = 256");
+    const std::vector<core::Mat4> pose_a(200, core::Mat4{});
+    const std::vector<core::Mat4> pose_b(100, core::Mat4{});
+    std::array meshes{mesh(0), mesh(0), mesh(3)};
+    meshes[0].joint_matrices = pose_a;
+    meshes[1].joint_matrices = pose_b;
+    FrameStats stats;
+    draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes}, &stats);
+    // The second pose finds no room; the part that isn't skinned is drawn as ever.
+    CHECK(stats.draws == 2);
+    CHECK(stats.skinned == 1);
+    // 200 joints of three texels: three rows.
+    CHECK(state.last_texture_update.size() == 3 * 4096);
+
+    const auto starts = [&](std::string_view config) {
+        return make(config).value()->start(device).has_value();
+    };
+    CHECK_FALSE(starts("[renderer]\nmax_skinned_joints = 255"));
+    CHECK_FALSE(starts("[renderer]\nmax_skinned_joints = 16385"));
+    CHECK(starts("[renderer]\nmax_skinned_joints = 16384"));
 }
 
 namespace {

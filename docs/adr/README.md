@@ -75,6 +75,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0068](0068-root-motion.md) | Root motion: the runtime samples each clip's topmost moved joint, moves and turns the entity by its motion over the ground (or only reports it, or leaves it), and takes that motion out of the pose; a generated walker and `samples/characters` |
 | [0069](0069-animation-events.md) | Animation events: named moments of each clip in a `<model>.events.toml` beside the model, read and reloaded with it; `Animation::events()` lists those each update passed, once each, across loops, backward play and long frames, from the clip fading in; footsteps in `samples/characters` |
 | [0070](0070-gpu-bursts-in-place.md) | GPU particle bursts each from their own place: owed bursts keep their transform, and those away from the emitter get a birth-only dispatch of their own, so one emitter moved between bursts serves a frame's footsteps |
+| [0071](0071-joints-once-per-frame.md) | Joints once per frame: every skinned pose written once into the lights' texture below the lights, each instance carrying where its pose starts, so skinned parts sharing a mesh share draws in every pass; `renderer.max_skinned_joints` |
 
 ## Template
 
