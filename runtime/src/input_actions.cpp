@@ -216,6 +216,15 @@ constexpr std::array<std::pair<std::string_view, std::array<std::string_view, 2>
         {"ui_back", {"gamepad:east", "gamepad:east"}},
     }};
 
+// The aiming cursor's actions when a project doesn't give its own (ADR 0075).
+constexpr std::array<std::pair<std::string_view, std::array<std::string_view, 2>>, 4>
+    k_cursor_actions{{
+        {"cursor_left", {"gamepad:left_stick_left", "gamepad:right_stick_left"}},
+        {"cursor_right", {"gamepad:left_stick_right", "gamepad:right_stick_right"}},
+        {"cursor_up", {"gamepad:left_stick_up", "gamepad:right_stick_up"}},
+        {"cursor_down", {"gamepad:left_stick_down", "gamepad:right_stick_down"}},
+    }};
+
 core::Result<InputActions> InputActions::from_config(const core::Config& config) {
     constexpr std::string_view k_table = "input.actions";
 
@@ -233,6 +242,22 @@ core::Result<InputActions> InputActions::from_config(const core::Config& config)
         }
         *deadzone = static_cast<float>(*value);
     }
+    if (config.contains("input.cursor.enabled")) {
+        const std::optional<bool> enabled = config.get_bool("input.cursor.enabled");
+        if (!enabled.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'input.cursor.enabled' must be true or false"};
+        }
+        actions.m_cursor_enabled = *enabled;
+    }
+    if (config.contains("input.cursor.speed")) {
+        const std::optional<double> speed = config.get_float("input.cursor.speed");
+        if (!speed.has_value() || *speed <= 0.0) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'input.cursor.speed' must be a number above 0"};
+        }
+        actions.m_cursor_speed = static_cast<float>(*speed);
+    }
     for (const std::string_view name : config.keys_in(k_table)) {
         const auto bindings = config.get_string_list(std::format("{}.{}", k_table, name));
         if (!bindings.has_value()) {
@@ -246,17 +271,24 @@ core::Result<InputActions> InputActions::from_config(const core::Config& config)
         }
         actions.m_actions[std::string(name)] = std::move(inputs).value();
     }
-    // Steps through menus (ADR 0073), unless the project binds them itself. Keys reach interfaces
-    // as keys, so these are the gamepad's.
-    for (const auto& [name, bindings] : k_menu_actions) {
-        if (actions.m_actions.contains(name)) {
-            continue;
+    // Steps through menus (ADR 0073), and the aiming cursor (ADR 0075), unless the project binds
+    // them itself. Keys reach interfaces as keys, so these are the gamepad's.
+    const auto add_defaults = [&](const auto& defaults) {
+        for (const auto& [name, bindings] : defaults) {
+            if (actions.m_actions.contains(name)) {
+                continue;
+            }
+            Bindings& inputs = actions.m_actions[std::string(name)];
+            for (const std::string_view binding : bindings) {
+                const std::size_t input = parse_binding(binding).value();
+                if (std::ranges::find(inputs, input) == inputs.end()) {
+                    inputs.push_back(input);
+                }
+            }
         }
-        Bindings& inputs = actions.m_actions[std::string(name)];
-        for (const std::string_view binding : bindings) {
-            inputs.push_back(parse_binding(binding).value());
-        }
-    }
+    };
+    add_defaults(k_menu_actions);
+    add_defaults(k_cursor_actions);
     actions.m_configured = actions.m_actions;
     return actions;
 }
@@ -523,7 +555,7 @@ void InputActions::set_value(std::size_t input, float value) noexcept {
         state.down = down;
         (down ? state.pressed : state.released) = true;
         if (down) {
-            m_last_source = Source::Gamepad;
+            use_gamepad();
         }
     }
 }
@@ -533,6 +565,7 @@ void InputActions::apply(const platform::KeyChanged& event) noexcept {
         set_down(key_index(event.key), event.pressed);
         if (event.pressed) {
             m_last_source = Source::KeyboardMouse;
+            m_cursor_shown = false;
         }
     }
 }
@@ -543,6 +576,7 @@ void InputActions::apply(const platform::PointerButtonChanged& event) noexcept {
         if (event.pressed) {
             m_last_source =
                 event.button == PointerButton::Touch ? Source::Touch : Source::KeyboardMouse;
+            m_cursor_shown = false;
         }
     }
 }
@@ -583,7 +617,7 @@ void InputActions::apply(std::span<const input_device::GamepadState> gamepads) n
     for (std::size_t button = 0; button < k_gamepad_button_count; ++button) {
         const std::size_t input = k_first_gamepad_button + button;
         if (buttons[button] && !m_inputs[input].down) {
-            m_last_source = Source::Gamepad;
+            use_gamepad();
         }
         set_down(input, buttons[button]);
     }
@@ -593,7 +627,37 @@ void InputActions::apply(std::span<const input_device::GamepadState> gamepads) n
 }
 
 void InputActions::apply(const platform::PointerMoved& event) noexcept {
+    // Some platforms repeat the last position, such as as the window gains focus: no move of the
+    // player's, so it leaves the cursor shown.
+    if (event.x != m_pointer.x || event.y != m_pointer.y || !m_pointer_placed) {
+        m_cursor_shown = false;
+    }
     m_pointer = PointerPosition{event.x, event.y};
+    m_pointer_placed = true;
+}
+
+void InputActions::move_cursor(float delta_seconds, platform::SurfaceSize size) noexcept {
+    if (!m_cursor_enabled || size.width == 0 || size.height == 0) {
+        return;
+    }
+    const auto width = static_cast<float>(size.width);
+    const auto height = static_cast<float>(size.height);
+    if (!m_pointer_placed) {
+        m_pointer = PointerPosition{0.5f * width, 0.5f * height};
+        m_pointer_placed = true;
+    }
+    const float x = axis("cursor_left", "cursor_right");
+    const float y = axis("cursor_up", "cursor_down");
+    if (const float length = std::sqrt(x * x + y * y); length > 0.0f) {
+        // Slow pushed a little, for aiming finely, and fast pushed all the way.
+        const float push = std::min(length, 1.0f);
+        const float distance = m_cursor_speed * height * push * push * delta_seconds;
+        m_pointer.x += x / length * distance;
+        m_pointer.y += y / length * distance;
+        use_gamepad();
+    }
+    m_pointer.x = std::clamp(m_pointer.x, 0.0f, width - 1.0f);
+    m_pointer.y = std::clamp(m_pointer.y, 0.0f, height - 1.0f);
 }
 
 void InputActions::release_all() noexcept {

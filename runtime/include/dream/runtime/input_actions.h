@@ -62,6 +62,20 @@ namespace dream::runtime {
 //
 // An empty list, such as `ui_back = []`, leaves one unbound.
 //
+// Games aimed with the pointer can be aimed with a stick too, through an on-screen cursor
+// (ADR 0075): while it is on, the cursor actions move pointer_position(), faster the further they
+// are pushed, and UserInterface draws a reticle there while the player last used a gamepad.
+//
+//     [input.cursor]
+//     enabled = true      # On as the game starts; off unless set. See set_cursor_enabled.
+//     speed = 1.0         # Screen heights a second, pushed all the way.
+//
+//     cursor_left, cursor_right, cursor_up, cursor_down   both sticks
+//
+// Bind a gamepad button to the action that clicks, such as
+// `throw = ["mouse:left", "touch", "gamepad:right_trigger"]`. The mouse and touch still move the
+// pointer as before.
+//
 // Players can rebind actions while the game runs (ADR 0074): set_bindings changes an action's
 // bindings, pressed_binding catches the next input pressed to bind, and App::save_bindings keeps
 // what differs from the configuration in "user:/input_bindings.toml", which the App reads over the
@@ -140,10 +154,45 @@ public:
         return m_last_source;
     }
 
-    // Where the mouse or primary finger last was, in pixels.
+    // Where the mouse or primary finger last was, or the aiming cursor is, in pixels.
     [[nodiscard]] PointerPosition pointer_position() const noexcept {
         return m_pointer;
     }
+
+    // Puts the pointer somewhere, such as the aiming cursor in the middle of the screen as a level
+    // starts. The mouse or a finger moves it again.
+    void set_pointer_position(PointerPosition position) noexcept {
+        m_pointer = position;
+        m_pointer_placed = true;
+    }
+
+    // --- The aiming cursor (ADR 0075) ---
+
+    // While on, the cursor actions move the pointer, and UserInterface steps through no menus with
+    // them, so a game turns it on while the player aims and off while a menu is shown.
+    void set_cursor_enabled(bool enabled) noexcept {
+        m_cursor_enabled = enabled;
+    }
+
+    [[nodiscard]] bool cursor_enabled() const noexcept {
+        return m_cursor_enabled;
+    }
+
+    // Whether to draw the cursor: it is on, and the player last pressed something on a gamepad or
+    // moved the cursor, rather than moving the mouse or touching the screen.
+    [[nodiscard]] bool cursor_visible() const noexcept {
+        return m_cursor_enabled && m_cursor_shown;
+    }
+
+    // Screen heights a second, pushed all the way.
+    [[nodiscard]] float cursor_speed() const noexcept {
+        return m_cursor_speed;
+    }
+
+    // Used by the main loop, after the gamepads' state: moves the cursor by `delta_seconds` of the
+    // cursor actions, and keeps it on a surface of `size`. Starts it in the middle of the surface
+    // if nothing has put the pointer anywhere yet.
+    void move_cursor(float delta_seconds, platform::SurfaceSize size) noexcept;
 
     // Used by the main loop.
     void begin_frame() noexcept;
@@ -191,12 +240,22 @@ private:
     // An analog input, which is down from halfway and up again below 0.4, so a value resting near
     // the threshold doesn't flicker.
     void set_value(std::size_t input, float value) noexcept;
+    // The player used a gamepad, or moved the cursor.
+    void use_gamepad() noexcept {
+        m_last_source = Source::Gamepad;
+        m_cursor_shown = true;
+    }
 
     std::map<std::string, Bindings, std::less<>> m_actions;
     // The configuration's bindings, which saved_bindings compares with and reset_bindings restores.
     std::map<std::string, Bindings, std::less<>> m_configured;
     std::array<InputState, k_input_count> m_inputs{};
     PointerPosition m_pointer;
+    // Whether anything has put the pointer anywhere, before which the cursor starts in the middle.
+    bool m_pointer_placed = false;
+    bool m_cursor_enabled = false;
+    bool m_cursor_shown = false;
+    float m_cursor_speed = 1.0f;
     float m_stick_deadzone = 0.2f;
     float m_trigger_deadzone = 0.1f;
     Source m_last_source = Source::None;

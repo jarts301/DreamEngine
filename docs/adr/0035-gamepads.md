@@ -72,6 +72,7 @@ SDL's virtual gamepads.
   its camera with the left stick, the d-pad or the triggers, as with keys.
 - Games that aim with the pointer, such as Toppler, the arcade and the physics demo, only bind
   their buttons: aiming with a stick needs an on-screen reticle, which each game draws itself.
+  ADR 0075 adds a cursor and reticle for every game.
 - Menus made with the `ui` interface don't move focus with a gamepad yet. That needs focus
   navigation in the `ui` modules. ADR 0073 adds it.
 - Bindings are fixed by the configuration; rebinding in a settings menu is later work. ADR 0074

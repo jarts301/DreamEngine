@@ -158,7 +158,7 @@ Not yet possible without writing engine code first:
   streaming or spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
-- **Input:** an on-screen keyboard for text fields, and an on-screen cursor for aiming with a stick.
+- **Input:** an on-screen keyboard for text fields.
 - **Online:** any online play.
 
 ## 3. What is missing for a professional, published game
@@ -187,8 +187,8 @@ and bloom (ADR 0040); blending between shadow cascades, a frame limit on battery
 heap allocations per frame (ADR 0041); levels of detail made at build time (ADR 0042); atlases
 packed at build time (ADR 0052); shadows from point and spot lights (ADR 0059 to 0063); compute
 shaders on every graphics API (ADR 0064); root motion, animation events, crowds and clips built at
-build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); and actions rebound by players
-(ADR 0074).
+build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions rebound by players
+(ADR 0074); and a cursor aimed with a stick (ADR 0075).
 
 ### 3.2 Tools
 
@@ -208,8 +208,8 @@ build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); and actions
   repository. It has to be a **private, out-of-tree module** (`store_services: steam`), as the plan
   already intends for consoles.
 - Steam Deck Verified expects:
-  - full gamepad support: gamepads drive actions (ADR 0035), menus (ADR 0073) and rebinding
-    (ADR 0074);
+  - full gamepad support: gamepads drive actions (ADR 0035), menus (ADR 0073), rebinding
+    (ADR 0074) and games aimed with the pointer (ADR 0075);
   - legible text at 1280×800;
   - an on-screen keyboard for text input;
   - running on Linux natively or under Proton.
@@ -267,24 +267,23 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 | 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites, sorting by height for top-down games, animated tiles; levels from the Tiled map editor; atlases packed at build time; a renderer for 2D alone | ADR 0039, 0049, 0050, 0052, 0053 | [2D games](guides/sprites.md) | `platformer`, `top_down` |
 | Compute | Compute shaders and storage buffers on all five graphics APIs, the barriers placed by the engine | ADR 0064 | [Compute](guides/compute.md) | `compute` |
 | Characters | Skeletal animation with fades between clips, skinned on the GPU; root motion carrying characters on with their feet planted; animation events, such as footsteps, from a file beside the model; joints sent once a frame, with characters sharing a mesh drawn together, for crowds; clips built at build time | ADR 0036, 0068, 0069, 0071, 0072 | [Animation](guides/animation.md) | `animation`, `characters` |
-| Input | Gamepads, with analog sticks and triggers bound to actions; menus stepped through with a gamepad's d-pad and buttons; actions rebound by players while the game runs, and kept; tried with an Xbox 360 controller on the PC and a PS4 controller on a phone | ADR 0035, 0073, 0074 | [Input](guides/input.md) | `input`, `ui` |
+| Input | Gamepads, with analog sticks and triggers bound to actions; menus stepped through with a gamepad's d-pad and buttons; actions rebound by players while the game runs, and kept; an on-screen cursor that a stick aims, for games aimed with the pointer; tried with an Xbox 360 controller on the PC and a PS4 controller on a phone | ADR 0035, 0073, 0074, 0075 | [Input](guides/input.md) | `input`, `ui`, `toppler` |
 
 **Missing, in the order planned**
 
-The order puts first what stops a game from being made or shipped. Characters that move and
-menus a gamepad can use are done; next come the rest of input, then frame rates on Mali phones,
-whose GPU was the slow part in every measurement of this phase. The rest of character work waits
+The order puts first what stops a game from being made or shipped. Characters that move, and
+gamepads for menus and aiming, are done; next come frame rates on Mali phones, whose GPU was the
+slow part in every measurement of this phase. The rest of character work waits
 for a game that needs it.
 
 | # | Area | What is missing | Builds on |
 |---|---|---|---|
 | 1 | Characters | Inverse kinematics, blend trees and morph targets as games need them | ADR 0036, 0068, 0069, 0071, 0072 |
-| 2 | Input | An on-screen aiming cursor for pointer-aimed games such as Toppler | ADR 0035, 0073, 0074 |
-| 3 | Mali phones | Making the shaders that read lights' shadows lighter, since on Mali GPUs their size costs every pixel (ADR 0063); half-precision lighting math for phones (PBR costs 1.4 ms of GPU time per frame on the A52s at full screen); lowering the `gpu` particle module's cost there (ADR 0066). Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065, 0066 |
-| 4 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. So far the A52s's Adreno is checked for everything, with Vulkan and OpenGL ES; the A57's Xclipse 550 with Vulkan for the render demo, every feature sample (ADR 0051) and the 2D samples, the platformer drawing from an atlas (ADR 0052); and a Redmi Note 10S's Mali-G76, the first Mali, with Vulkan and OpenGL ES for the 2D samples (ADR 0053), the particles sample (ADR 0057, 0058), the lights sample (ADR 0059, 0060) and the characters and animation samples (ADR 0071, 0072), with the GPU particles measured there (ADR 0066), but not yet the other 3D ones | All |
-| 5 | Materials and environment | Reflection probes for interiors, reading `.gltf` files so Blender's images are cooked, environments prepared at build time, order-independent transparency, antialiased cut-outs | ADR 0033, 0034, 0040 |
-| 6 | Effects | Sorted blended particles in the `gpu` module, `gpu` on Mali GPUs with OpenGL ES by reading particles as instance data, and soft particles cheap enough for Mali phones | ADR 0038, 0058, 0066, 0067 |
-| 7 | Levels of detail | Hand-made versions, such as glTF's `MSFT_lod`, taking priority over made ones | ADR 0032, 0042 |
+| 2 | Mali phones | Making the shaders that read lights' shadows lighter, since on Mali GPUs their size costs every pixel (ADR 0063); half-precision lighting math for phones (PBR costs 1.4 ms of GPU time per frame on the A52s at full screen); lowering the `gpu` particle module's cost there (ADR 0066). Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065, 0066 |
+| 3 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. So far the A52s's Adreno is checked for everything, with Vulkan and OpenGL ES; the A57's Xclipse 550 with Vulkan for the render demo, every feature sample (ADR 0051) and the 2D samples, the platformer drawing from an atlas (ADR 0052); and a Redmi Note 10S's Mali-G76, the first Mali, with Vulkan and OpenGL ES for the 2D samples (ADR 0053), the particles sample (ADR 0057, 0058), the lights sample (ADR 0059, 0060) and the characters and animation samples (ADR 0071, 0072), with the GPU particles measured there (ADR 0066), but not yet the other 3D ones | All |
+| 4 | Materials and environment | Reflection probes for interiors, reading `.gltf` files so Blender's images are cooked, environments prepared at build time, order-independent transparency, antialiased cut-outs | ADR 0033, 0034, 0040 |
+| 5 | Effects | Sorted blended particles in the `gpu` module, `gpu` on Mali GPUs with OpenGL ES by reading particles as instance data, and soft particles cheap enough for Mali phones | ADR 0038, 0058, 0066, 0067 |
+| 6 | Levels of detail | Hand-made versions, such as glTF's `MSFT_lod`, taking priority over made ones | ADR 0032, 0042 |
 
 ### Phase 13: tools for making games
 

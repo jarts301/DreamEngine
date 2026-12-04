@@ -330,7 +330,8 @@ players and rumble, and [ADR 0035](docs/adr/0035-gamepads.md) records the design
 the `ui` interface step with the d-pad or left stick and click with the south button, and style
 sheets mark the focus with `:focus-visible` ([ADR 0073](docs/adr/0073-menu-focus-navigation.md)).
 Players can rebind actions in a controls screen, kept for the next run
-([ADR 0074](docs/adr/0074-rebinding-actions.md)).
+([ADR 0074](docs/adr/0074-rebinding-actions.md)), and games that aim with the pointer can be aimed
+with a stick, through an on-screen cursor ([ADR 0075](docs/adr/0075-aiming-cursor.md)).
 
 ## Screenshot tests
 
@@ -449,8 +450,9 @@ The game logs each asset it reloads. `[hot_reload] enabled = false` turns it off
 ## Play Toppler
 
 Toppler is a small physics puzzle built on the engine: knock every gold crate down within each
-level's throws, by tapping or clicking where a ball should land. Escape, Back on Android, or Start
-on a gamepad pauses.
+level's throws, by tapping or clicking where a ball should land. With a gamepad, either stick aims
+a cursor and the right trigger or the south button throws. Escape, Back on Android, or Start on a
+gamepad pauses.
 After building, run it on Windows:
 
 ```bash

@@ -454,3 +454,91 @@ TEST_CASE("Bindings are named for players, face buttons as each gamepad labels t
     CHECK(binding_label("gamepad:dpad_up", GamepadKind::Xbox) == "D-pad up");
     CHECK(binding_label("nonsense") == "nonsense");
 }
+
+TEST_CASE("The aiming cursor moves the pointer with a stick, faster pushed further") {
+    InputActions actions = gamepad_actions("[input.cursor]\nenabled = true\nspeed = 0.5\n");
+    const platform::SurfaceSize size{800, 600};
+    CHECK(actions.cursor_enabled());
+    CHECK(actions.cursor_speed() == doctest::Approx(0.5f));
+
+    // It starts in the middle, and isn't drawn until the player uses a gamepad.
+    actions.move_cursor(0.1f, size);
+    CHECK(actions.pointer_position().x == doctest::Approx(400.0f));
+    CHECK(actions.pointer_position().y == doctest::Approx(300.0f));
+    CHECK_FALSE(actions.cursor_visible());
+
+    // All the way: half the screen's height a second. Halfway past the deadzone: a quarter of that.
+    const std::array full{pad_at(1.0f, 0.0f)};
+    actions.apply(full);
+    actions.move_cursor(0.1f, size);
+    CHECK(actions.pointer_position().x == doctest::Approx(430.0f));
+    CHECK(actions.cursor_visible());
+    CHECK(actions.last_source() == InputActions::Source::Gamepad);
+    const std::array half{pad_at(0.6f, 0.0f)};
+    actions.apply(half);
+    actions.move_cursor(0.1f, size);
+    CHECK(actions.pointer_position().x == doctest::Approx(437.5f));
+
+    // The right stick aims too, and the cursor stays on the screen.
+    GamepadState right;
+    right.axes[static_cast<std::size_t>(GamepadAxis::RightY)] = 1.0f;
+    actions.apply(std::span<const GamepadState>(&right, 1));
+    actions.move_cursor(10.0f, size);
+    CHECK(actions.pointer_position().y == doctest::Approx(0.0f));
+    actions.apply(std::span<const GamepadState>{});
+    actions.move_cursor(0.1f, platform::SurfaceSize{300, 200});
+    CHECK(actions.pointer_position().x == doctest::Approx(299.0f));
+
+    // Moving the mouse moves the pointer and hides the cursor, which goes on from there.
+    actions.apply(PointerMoved{100.0f, 120.0f});
+    CHECK_FALSE(actions.cursor_visible());
+    actions.apply(full);
+    actions.move_cursor(0.1f, size);
+    CHECK(actions.pointer_position().x == doctest::Approx(130.0f));
+    CHECK(actions.pointer_position().y == doctest::Approx(120.0f));
+    CHECK(actions.cursor_visible());
+    // The same position again, as some platforms send, isn't a move of the player's.
+    actions.apply(PointerMoved{130.0f, 120.0f});
+    CHECK(actions.cursor_visible());
+
+    // Off, the sticks leave the pointer alone.
+    actions.set_cursor_enabled(false);
+    CHECK_FALSE(actions.cursor_visible());
+    actions.move_cursor(0.1f, size);
+    CHECK(actions.pointer_position().x == doctest::Approx(130.0f));
+}
+
+TEST_CASE("The aiming cursor is off unless turned on, and its settings are checked") {
+    InputActions actions = InputActions::from_config(core::Config::parse("").value()).value();
+    CHECK_FALSE(actions.cursor_enabled());
+    const std::array full{pad_at(1.0f, 0.0f)};
+    actions.apply(full);
+    actions.move_cursor(0.1f, platform::SurfaceSize{800, 600});
+    CHECK(actions.pointer_position().x == doctest::Approx(0.0f));
+
+    // Every project has the cursor's actions, on both sticks.
+    CHECK(actions.bindings("cursor_right") ==
+          std::vector<std::string>{"gamepad:left_stick_right", "gamepad:right_stick_right"});
+    actions.set_pointer_position({50.0f, 60.0f});
+    actions.set_cursor_enabled(true);
+    actions.move_cursor(0.1f, platform::SurfaceSize{800, 600});
+    CHECK(actions.pointer_position().x == doctest::Approx(110.0f));
+    CHECK(actions.pointer_position().y == doctest::Approx(60.0f));
+
+    for (const std::string_view bad :
+         {"[input.cursor]\nspeed = 0\n", "[input.cursor]\nspeed = \"fast\"\n",
+          "[input.cursor]\nenabled = 3\n"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(InputActions::from_config(core::Config::parse(bad).value()).has_value());
+    }
+}
+
+TEST_CASE("A project can aim the cursor with its own bindings") {
+    InputActions actions = gamepad_actions("[input.cursor]\nenabled = true\n");
+    REQUIRE(actions.set_bindings("cursor_down", std::vector<std::string>{"key:s"}).has_value());
+    actions.apply(press(Key::S));
+    actions.move_cursor(0.25f, platform::SurfaceSize{800, 600});
+    CHECK(actions.pointer_position().y == doctest::Approx(450.0f));
+    // A key isn't a gamepad, but aiming with the cursor shows it.
+    CHECK(actions.cursor_visible());
+}

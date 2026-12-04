@@ -25,7 +25,9 @@ class App;
 struct SpriteScratch;
 
 // Interface layers, drawn over the scene in this order.
-enum class UiLayer : std::uint8_t { Game, Debug, Count };
+// Interfaces drawn over the scene, in this order: the game's, the aiming cursor's (ADR 0075), and
+// the developer tools'.
+enum class UiLayer : std::uint8_t { Game, Cursor, Debug, Count };
 
 // Looks along its entity's -Z axis, or at `target` if one is set. The world's camera with the
 // highest priority draws it, the first of them when several share it, so a cutscene's camera or

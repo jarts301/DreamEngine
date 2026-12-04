@@ -79,6 +79,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0072](0072-clips-built-at-build-time.md) | Clips built at build time: the model cook tool builds each clip with the platform's animation module into a `.clips` file the runtime reads, checked against the model and the module's form; every key kept by default, `[clips] tolerance` for ozz's key reduction |
 | [0073](0073-menu-focus-navigation.md) | Stepping through menus with a gamepad: `GameUi::navigate` and `focus_first`, buttons taking the focus with `nav: auto` in `rmlui`, default `ui_up`/`down`/`left`/`right`/`accept`/`back` actions on the gamepad, repeating while held |
 | [0074](0074-rebinding-actions.md) | Rebinding actions while the game runs: `InputActions` reads, sets and resets bindings, catches the next press, and keeps what differs in `user:/input_bindings.toml`, read as the App starts; `binding_label` names inputs as each gamepad family does |
+| [0075](0075-aiming-cursor.md) | An on-screen cursor for aiming with a stick: while on, the `cursor_` actions move `pointer_position()`, `UserInterface` draws a reticle on a layer of its own and takes no menu steps, and games turn it on while the player aims |
 
 ## Template
 

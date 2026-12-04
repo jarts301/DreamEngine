@@ -44,6 +44,13 @@ button:active {
     background-color: #6a9be0;
 }
 
+/* The element a gamepad or the arrow keys moved the focus to (ADR 0073). A click focuses too, but
+   doesn't mark it. */
+button:focus-visible {
+    background-color: #ffd75e;
+    color: #1b2333;
+}
+
 .hidden {
     display: none;
 }
@@ -111,6 +118,11 @@ body.screen {
     color: #ffffff55;
 }
 
+.cell button.locked:focus-visible {
+    background-color: #ffd75e66;
+    color: #1b233399;
+}
+
 .stars {
     margin-top: 4dp;
     margin-left: 8dp;
@@ -163,7 +175,10 @@ body.screen {
     color: #ffffffcc;
 }
 
+/* For touch and the mouse: a gamepad pauses with its start button, so the focus never lands here,
+   also under the pause menu. */
 #menu {
+    tab-index: none;
     position: absolute;
     right: 16dp;
     top: 16dp;
@@ -199,6 +214,14 @@ input.range sliderbar {
     height: 24dp;
     background-color: #ffd75e;
     border-radius: 9dp;
+}
+
+input.range:focus-visible slidertrack {
+    background-color: #ffffffcc;
+}
+
+input.range:focus-visible sliderbar {
+    background-color: #ffffff;
 }
 
 input.range sliderarrowdec, input.range sliderarrowinc {
