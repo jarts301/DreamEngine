@@ -143,6 +143,47 @@ input.checkbox:checked:focus-visible {
     background-color: #ffffff;
 }
 
+/* The Controls screen: a row an action, with its key and gamepad bindings (ADR 0074). */
+
+.panel.controls {
+    width: 460dp;
+    margin-left: -250dp;
+    margin-top: -230dp;
+}
+
+.binding_row {
+    margin: 6dp 0dp;
+    height: 40dp;
+}
+
+.binding_row.heading {
+    height: 24dp;
+    color: #ffffffaa;
+}
+
+.binding_row .action {
+    display: inline-block;
+    width: 100dp;
+}
+
+.binding_row .column {
+    display: inline-block;
+    width: 160dp;
+    text-align: center;
+}
+
+.binding_row .fixed {
+    color: #ffffff66;
+}
+
+button.bind {
+    display: inline-block;
+    width: 136dp;
+    margin: 0dp 6dp;
+    padding: 8dp 6dp;
+    font-weight: normal;
+}
+
 /* The heads-up display. */
 
 #health_box, #score_box, #timer_box {

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,6 +61,11 @@ namespace dream::runtime {
 //     ui_back                             "gamepad:east", for the game to go back a screen with
 //
 // An empty list, such as `ui_back = []`, leaves one unbound.
+//
+// Players can rebind actions while the game runs (ADR 0074): set_bindings changes an action's
+// bindings, pressed_binding catches the next input pressed to bind, and App::save_bindings keeps
+// what differs from the configuration in "user:/input_bindings.toml", which the App reads over the
+// configuration as it starts.
 class InputActions {
 public:
     struct PointerPosition {
@@ -74,6 +80,39 @@ public:
 
     // Fails if a binding isn't recognized.
     [[nodiscard]] static core::Result<InputActions> from_config(const core::Config& config);
+
+    // --- Rebinding (ADR 0074) ---
+
+    // The action's bindings, each as the configuration writes them, with gamepad face buttons by
+    // position ("gamepad:south") and keys in lower case ("key:a"). Empty for an action that isn't
+    // in the configuration.
+    [[nodiscard]] std::vector<std::string> bindings(std::string_view action) const;
+
+    // Replaces the action's bindings. Fails, changing nothing, for an action that isn't in the
+    // configuration or a binding that isn't recognized. An input held as it is bound counts as
+    // pressed only once it is let go and pressed again.
+    [[nodiscard]] core::Result<void> set_bindings(std::string_view action,
+                                                  std::span<const std::string> bindings);
+
+    // Every action back to its bindings in the configuration.
+    void reset_bindings();
+
+    // The first input that went down this frame whose binding starts with `prefix`, such as "key:"
+    // or "gamepad:", or any for an empty prefix. Touch isn't one, as it is a whole screen.
+    [[nodiscard]] std::optional<std::string> pressed_binding(std::string_view prefix = {}) const;
+
+    // Whether any key, button, or analog input past halfway is held, so a game can wait for the
+    // player to let go of what started a rebinding before catching the next press.
+    [[nodiscard]] bool any_down() const noexcept;
+
+    // The actions whose bindings differ from the configuration's, as the TOML of an
+    // [input.actions] table. Empty when none do.
+    [[nodiscard]] std::string saved_bindings() const;
+
+    // Applies saved_bindings() text over the configuration's bindings. An action no longer in the
+    // configuration, or with a binding not recognized, is skipped and described in the result, so
+    // a game updated since the file was written still starts.
+    [[nodiscard]] std::vector<std::string> load_bindings(std::string_view toml);
 
     // Whether the configuration has the action, for code that works with or without it.
     [[nodiscard]] bool has(std::string_view action) const {
@@ -154,11 +193,19 @@ private:
     void set_value(std::size_t input, float value) noexcept;
 
     std::map<std::string, Bindings, std::less<>> m_actions;
+    // The configuration's bindings, which saved_bindings compares with and reset_bindings restores.
+    std::map<std::string, Bindings, std::less<>> m_configured;
     std::array<InputState, k_input_count> m_inputs{};
     PointerPosition m_pointer;
     float m_stick_deadzone = 0.2f;
     float m_trigger_deadzone = 0.1f;
     Source m_last_source = Source::None;
 };
+
+// A binding's name to show players, such as "Space", "Left stick up", or a face button by the
+// gamepad's own label: "A" on Xbox, "Cross" on PlayStation, "B" on Switch for "gamepad:south".
+// The binding itself for one that isn't recognized.
+[[nodiscard]] std::string binding_label(
+    std::string_view binding, input_device::GamepadKind kind = input_device::GamepadKind::Other);
 
 } // namespace dream::runtime

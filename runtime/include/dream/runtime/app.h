@@ -78,6 +78,18 @@ public:
         return m_input;
     }
 
+    // For rebinding actions while the game runs (ADR 0074).
+    [[nodiscard]] InputActions& input() noexcept {
+        return m_input;
+    }
+
+    // Where save_bindings keeps the player's bindings, which run reads over the configuration's.
+    static constexpr std::string_view k_bindings_path = "user:/input_bindings.toml";
+
+    // Writes the actions whose bindings the player changed to k_bindings_path, or empties it when
+    // none differ from the configuration.
+    [[nodiscard]] core::Result<void> save_bindings();
+
     // Every connected gamepad, as of this frame, for games that tell players apart; most games
     // only need input(). Empty without an input_device module.
     [[nodiscard]] std::span<const input_device::GamepadState> gamepads() const {

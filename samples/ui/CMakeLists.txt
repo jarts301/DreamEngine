@@ -5,6 +5,6 @@ dream_add_feature_sample(ui
     ASSETS assets ../assets
     APPLICATION_ID org.dreamengine.ui
     DISPLAY_NAME "Dream Interface"
-    NULL_PASS "frames=5 screen=settings documents=3"
+    NULL_PASS "frames=5 screen=settings documents=4"
     WARP
 )

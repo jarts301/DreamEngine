@@ -221,6 +221,56 @@ as the `ui` sample's checks do from `[demo] steps`.
 
 The `markup` module doesn't move the focus: with it, `navigate` does nothing.
 
+## Letting players rebind
+
+Players can change their bindings in a controls screen; their changes are kept in
+`user:/input_bindings.toml` and read over the configuration's each time the game starts
+([ADR 0074](../adr/0074-rebinding-actions.md)). The configuration stays the defaults.
+
+```cpp
+runtime::InputActions& input = app.input();
+
+std::vector<std::string> jump = input.bindings("jump");   // {"key:space", "gamepad:south"}
+jump[0] = "key:k";
+if (input.set_bindings("jump", jump).has_value()) {      // Fails for unknown bindings.
+    (void)app.save_bindings();                            // Keeps what differs from the config.
+}
+input.reset_bindings();                                   // All back to the configuration.
+```
+
+To bind what the player presses next, wait for them to let go of what they pressed to start,
+then take the first press of the kind the cell is for:
+
+```cpp
+if (!capture.released) {
+    capture.released = !input.any_down();
+} else if (const auto binding = input.pressed_binding("gamepad:")) {
+    bind(capture.action, *binding);                       // Such as "gamepad:west".
+} else if (input.pressed_binding().has_value()) {
+    cancel();                                             // A key: not for this cell.
+}
+```
+
+While catching a press, call `interface.set_input_enabled(false)` on the game's `UserInterface`,
+so pressing the d-pad to bind it doesn't move the menu's focus too, and turn it back on after.
+
+Show bindings with `runtime::binding_label(binding, kind)`: `"Space"`, `"Left stick up"`, and face
+buttons as the gamepad's family labels them, `"A"`, `"Cross"` or `"B"` for `gamepad:south`. Take
+the kind from `app.gamepads()`.
+
+Some care a controls screen needs:
+
+- **Conflicts:** decide what happens when the new input is already another action's. The `ui`
+  sample swaps the two actions' bindings.
+- **Keys menus read themselves:** leave Enter, Space and the arrow keys out of the menu actions,
+  since menus read them as keys already (see [Menus with a gamepad](#menus-with-a-gamepad)).
+- **A way out:** let the player cancel, and reset to the defaults, in case they bind away the
+  button that would take them back.
+- **Updates:** a saved action the game no longer has, or a binding it no longer knows, is skipped
+  with a warning as the game starts, so old saves don't stop it.
+
+The `ui` sample's Settings, Controls screen does all of this.
+
 ## Testing
 
 Test configurations list `input_device = ["null"]`, so a gamepad on the desk can't change an
@@ -236,6 +286,5 @@ says was last used. Push a stick part way, or pull a trigger slowly, to see the 
 
 - Menus step with a gamepad only with the `rmlui` module, and text fields can't be typed in
   without a keyboard: there is no on-screen keyboard.
-- No rebinding while the game runs; bindings come from the configuration.
 - No gyroscopes, touchpads, lights or adaptive triggers.
 - No shared on-screen cursor for aiming with a stick.

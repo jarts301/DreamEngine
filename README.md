@@ -329,6 +329,8 @@ and the triggers zoom; `samples/input` shows each action's state and strength as
 players and rumble, and [ADR 0035](docs/adr/0035-gamepads.md) records the design. Menus made with
 the `ui` interface step with the d-pad or left stick and click with the south button, and style
 sheets mark the focus with `:focus-visible` ([ADR 0073](docs/adr/0073-menu-focus-navigation.md)).
+Players can rebind actions in a controls screen, kept for the next run
+([ADR 0074](docs/adr/0074-rebinding-actions.md)).
 
 ## Screenshot tests
 

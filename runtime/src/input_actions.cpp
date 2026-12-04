@@ -7,7 +7,9 @@
 #include <cmath>
 #include <format>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace dream::runtime {
 namespace {
@@ -146,6 +148,61 @@ std::optional<std::size_t> parse_binding(std::string_view binding) {
     return std::nullopt;
 }
 
+// The binding of each input InputActions tracks, by its index: the inverse of parse_binding.
+std::string binding_name(std::size_t input) {
+    if (input < InputActions::k_first_gamepad_button) {
+        if (input >= static_cast<std::size_t>(Key::Count)) {
+            constexpr std::string_view k_pointers[] = {"mouse:left", "mouse:right", "mouse:middle",
+                                                       "touch"};
+            return std::string(k_pointers[input - static_cast<std::size_t>(Key::Count)]);
+        }
+        const auto key = static_cast<Key>(input);
+        if (key >= Key::A && key <= Key::Z) {
+            return std::format("key:{}", static_cast<char>('a' + (key_index(key) - key_index(Key::A))));
+        }
+        if (key >= Key::Digit0 && key <= Key::Digit9) {
+            return std::format("key:{}", key_index(key) - key_index(Key::Digit0));
+        }
+        if (key >= Key::F1 && key <= Key::F12) {
+            return std::format("key:f{}", key_index(key) - key_index(Key::F1) + 1);
+        }
+        for (const NamedKey& named : k_named_keys) {
+            if (named.key == key) {
+                return std::format("key:{}", named.name);
+            }
+        }
+        return {};
+    }
+    if (input < InputActions::k_first_gamepad_analog) {
+        const auto button =
+            static_cast<GamepadButton>(input - InputActions::k_first_gamepad_button);
+        // The first name of each button is its position's, before the Xbox letters.
+        for (const NamedButton& named : k_gamepad_buttons) {
+            if (named.button == button) {
+                return std::format("gamepad:{}", named.name);
+            }
+        }
+        return {};
+    }
+    return std::format("gamepad:{}", k_gamepad_analogs[input - InputActions::k_first_gamepad_analog]);
+}
+
+// Parses each binding, or describes the first that isn't recognized.
+core::Result<std::vector<std::size_t>> parse_bindings(std::string_view action,
+                                                      std::span<const std::string> bindings) {
+    std::vector<std::size_t> inputs;
+    for (const std::string& binding : bindings) {
+        const std::optional<std::size_t> input = parse_binding(binding);
+        if (!input.has_value()) {
+            return core::Error{
+                core::ErrorCode::InvalidArgument,
+                std::format("Input action '{}' has unknown binding '{}'", action, binding)};
+        }
+        inputs.push_back(*input);
+    }
+    return inputs;
+}
+
 } // namespace
 
 // The menu actions' bindings when a project doesn't give its own.
@@ -183,16 +240,11 @@ core::Result<InputActions> InputActions::from_config(const core::Config& config)
                                std::format("Input action '{}' must be a list of bindings", name)};
         }
 
-        Bindings& inputs = actions.m_actions[std::string(name)];
-        for (const std::string& binding : *bindings) {
-            const std::optional<std::size_t> input = parse_binding(binding);
-            if (!input.has_value()) {
-                return core::Error{
-                    core::ErrorCode::InvalidArgument,
-                    std::format("Input action '{}' has unknown binding '{}'", name, binding)};
-            }
-            inputs.push_back(*input);
+        core::Result<std::vector<std::size_t>> inputs = parse_bindings(name, *bindings);
+        if (!inputs.has_value()) {
+            return inputs.error();
         }
+        actions.m_actions[std::string(name)] = std::move(inputs).value();
     }
     // Steps through menus (ADR 0073), unless the project binds them itself. Keys reach interfaces
     // as keys, so these are the gamepad's.
@@ -205,7 +257,208 @@ core::Result<InputActions> InputActions::from_config(const core::Config& config)
             inputs.push_back(parse_binding(binding).value());
         }
     }
+    actions.m_configured = actions.m_actions;
     return actions;
+}
+
+std::vector<std::string> InputActions::bindings(std::string_view action) const {
+    std::vector<std::string> names;
+    if (const auto entry = m_actions.find(action); entry != m_actions.end()) {
+        for (const std::size_t input : entry->second) {
+            names.push_back(binding_name(input));
+        }
+    }
+    return names;
+}
+
+core::Result<void> InputActions::set_bindings(std::string_view action,
+                                              std::span<const std::string> bindings) {
+    const auto entry = m_actions.find(action);
+    if (entry == m_actions.end()) {
+        return core::Error{core::ErrorCode::NotFound,
+                           std::format("Input action '{}' isn't in the configuration", action)};
+    }
+    core::Result<std::vector<std::size_t>> inputs = parse_bindings(action, bindings);
+    if (!inputs.has_value()) {
+        return inputs.error();
+    }
+    entry->second = std::move(inputs).value();
+    return {};
+}
+
+void InputActions::reset_bindings() {
+    m_actions = m_configured;
+}
+
+std::optional<std::string> InputActions::pressed_binding(std::string_view prefix) const {
+    for (std::size_t input = 0; input < k_input_count; ++input) {
+        if (!m_inputs[input].pressed || input == pointer_index(PointerButton::Touch)) {
+            continue;
+        }
+        std::string name = binding_name(input);
+        if (!name.empty() && name.starts_with(prefix)) {
+            return name;
+        }
+    }
+    return std::nullopt;
+}
+
+bool InputActions::any_down() const noexcept {
+    return std::ranges::any_of(m_inputs, [](const InputState& input) { return input.down; });
+}
+
+std::string InputActions::saved_bindings() const {
+    std::string text;
+    for (const auto& [action, inputs] : m_actions) {
+        const auto configured = m_configured.find(action);
+        if (configured != m_configured.end() && configured->second == inputs) {
+            continue;
+        }
+        text += std::format("{} = [", action);
+        for (std::size_t index = 0; index < inputs.size(); ++index) {
+            text += std::format("{}\"{}\"", index == 0 ? "" : ", ", binding_name(inputs[index]));
+        }
+        text += "]\n";
+    }
+    return text.empty() ? text : "[input.actions]\n" + text;
+}
+
+std::vector<std::string> InputActions::load_bindings(std::string_view toml) {
+    std::vector<std::string> problems;
+    const core::Result<core::Config> saved = core::Config::parse(toml);
+    if (!saved.has_value()) {
+        problems.push_back(saved.error().message);
+        return problems;
+    }
+    constexpr std::string_view k_table = "input.actions";
+    for (const std::string_view name : saved.value().keys_in(k_table)) {
+        const auto bindings = saved.value().get_string_list(std::format("{}.{}", k_table, name));
+        if (!bindings.has_value()) {
+            problems.push_back(std::format("Input action '{}' must be a list of bindings", name));
+            continue;
+        }
+        if (const core::Result<void> set = set_bindings(name, *bindings); !set.has_value()) {
+            problems.push_back(set.error().message);
+        }
+    }
+    return problems;
+}
+
+std::string binding_label(std::string_view binding, input_device::GamepadKind kind) {
+    using input_device::GamepadKind;
+    const std::optional<std::size_t> parsed = parse_binding(binding);
+    if (!parsed.has_value()) {
+        return std::string(binding);
+    }
+    const std::size_t input = *parsed;
+    // A label for each family: Xbox, PlayStation, Nintendo Switch, and others.
+    const auto by_kind = [kind](std::string_view xbox, std::string_view playstation,
+                                std::string_view nintendo, std::string_view other) {
+        switch (kind) {
+        case GamepadKind::Xbox:
+            return std::string(xbox);
+        case GamepadKind::PlayStation:
+            return std::string(playstation);
+        case GamepadKind::NintendoSwitch:
+            return std::string(nintendo);
+        case GamepadKind::Other:
+            break;
+        }
+        return std::string(other);
+    };
+    if (input < static_cast<std::size_t>(Key::Count)) {
+        const auto key = static_cast<Key>(input);
+        if (key >= Key::A && key <= Key::Z) {
+            return std::string(1, static_cast<char>('A' + (key_index(key) - key_index(Key::A))));
+        }
+        if (key >= Key::Digit0 && key <= Key::F12) {
+            std::string name = binding_name(input).substr(4);
+            name[0] = static_cast<char>(name[0] == 'f' ? 'F' : name[0]);
+            return name;
+        }
+        constexpr std::pair<Key, std::string_view> k_labels[] = {
+            {Key::Space, "Space"},         {Key::Enter, "Enter"},
+            {Key::Escape, "Escape"},       {Key::Tab, "Tab"},
+            {Key::Backspace, "Backspace"}, {Key::Delete, "Delete"},
+            {Key::Home, "Home"},           {Key::End, "End"},
+            {Key::Left, "Left"},           {Key::Right, "Right"},
+            {Key::Up, "Up"},               {Key::Down, "Down"},
+            {Key::LeftShift, "Left Shift"},     {Key::RightShift, "Right Shift"},
+            {Key::LeftControl, "Left Ctrl"},    {Key::RightControl, "Right Ctrl"},
+            {Key::LeftAlt, "Left Alt"},         {Key::RightAlt, "Right Alt"},
+            {Key::Back, "Back"},
+        };
+        for (const auto& [labelled, label] : k_labels) {
+            if (labelled == key) {
+                return std::string(label);
+            }
+        }
+        return std::string(binding);
+    }
+    if (input < InputActions::k_first_gamepad_button) {
+        constexpr std::string_view k_pointers[] = {"Left mouse button", "Right mouse button",
+                                                   "Middle mouse button", "Touch"};
+        return std::string(k_pointers[input - static_cast<std::size_t>(Key::Count)]);
+    }
+    if (input < InputActions::k_first_gamepad_analog) {
+        switch (static_cast<GamepadButton>(input - InputActions::k_first_gamepad_button)) {
+        case GamepadButton::South:
+            return by_kind("A", "Cross", "B", "South button");
+        case GamepadButton::East:
+            return by_kind("B", "Circle", "A", "East button");
+        case GamepadButton::West:
+            return by_kind("X", "Square", "Y", "West button");
+        case GamepadButton::North:
+            return by_kind("Y", "Triangle", "X", "North button");
+        case GamepadButton::Back:
+            return by_kind("View", "Share", "Minus", "Back");
+        case GamepadButton::Guide:
+            return by_kind("Xbox button", "PS button", "Home", "Guide");
+        case GamepadButton::Start:
+            return by_kind("Menu", "Options", "Plus", "Start");
+        case GamepadButton::LeftStickClick:
+            return by_kind("LS", "L3", "Left stick click", "Left stick click");
+        case GamepadButton::RightStickClick:
+            return by_kind("RS", "R3", "Right stick click", "Right stick click");
+        case GamepadButton::LeftShoulder:
+            return by_kind("LB", "L1", "L", "Left shoulder");
+        case GamepadButton::RightShoulder:
+            return by_kind("RB", "R1", "R", "Right shoulder");
+        case GamepadButton::DpadUp:
+            return "D-pad up";
+        case GamepadButton::DpadDown:
+            return "D-pad down";
+        case GamepadButton::DpadLeft:
+            return "D-pad left";
+        case GamepadButton::DpadRight:
+            return "D-pad right";
+        case GamepadButton::Count:
+            break;
+        }
+        return std::string(binding);
+    }
+    switch (input - InputActions::k_first_gamepad_analog) {
+    case 0:
+        return "Left stick up";
+    case 1:
+        return "Left stick down";
+    case 2:
+        return "Left stick left";
+    case 3:
+        return "Left stick right";
+    case 4:
+        return "Right stick up";
+    case 5:
+        return "Right stick down";
+    case 6:
+        return "Right stick left";
+    case 7:
+        return "Right stick right";
+    case 8:
+        return by_kind("LT", "L2", "ZL", "Left trigger");
+    default:
+        return by_kind("RT", "R2", "ZR", "Right trigger");
+    }
 }
 
 template <bool InputActions::InputState::*Field>

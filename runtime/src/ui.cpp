@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <string_view>
+#include <variant>
 
 #include <type_traits>
 #include <utility>
@@ -192,7 +193,11 @@ core::Result<void> UserInterface::initialize(App& app, Renderer& renderer,
     m_backend = std::move(backend);
     m_renderer = &renderer;
     m_subscriptions = subscribe_input(app.events(), &m_origin, [this](const platform::Event& event) {
-        m_backend->handle_event(event);
+        // Pausing and resuming still reach it, which aren't the player's input.
+        if (m_input_enabled || std::holds_alternative<platform::AppPaused>(event) ||
+            std::holds_alternative<platform::AppResumed>(event)) {
+            m_backend->handle_event(event);
+        }
     });
     return {};
 }
@@ -201,11 +206,16 @@ void UserInterface::update(App& app, float delta_seconds) {
     DREAM_PROFILE_ZONE("Interface update");
     m_renderer->release_ui_textures();
     // Before the backend's update, which makes what the steps did this frame's events.
-    if (app.input().last_source() == InputActions::Source::Gamepad) {
+    if (m_input_enabled && app.input().last_source() == InputActions::Source::Gamepad) {
         m_backend->focus_first();
     }
-    for (const ui::Navigation step : m_steps.update(app.input(), delta_seconds)) {
-        m_backend->navigate(step);
+    if (m_input_enabled) {
+        for (const ui::Navigation step : m_steps.update(app.input(), delta_seconds)) {
+            m_backend->navigate(step);
+        }
+    } else {
+        // A direction held as input comes back steps only once pressed again.
+        m_steps.release();
     }
     m_backend->update(frame_info(app, delta_seconds, m_origin));
     // Copied first, because a listener may change the interface, into a list kept from frame to

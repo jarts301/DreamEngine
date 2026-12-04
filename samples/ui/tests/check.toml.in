@@ -16,6 +16,7 @@ steps = ["down", "right"]
 
 [input.actions]
 pause = ["key:escape"]
+spin = ["key:space"]
 
 @RHI_TABLE@
 
