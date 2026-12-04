@@ -1,6 +1,7 @@
 #include "dream/runtime/ui.h"
 
 #include "dream/runtime/app.h"
+#include "dream/runtime/input_actions.h"
 #include "dream/runtime/renderer.h"
 #include "fake_device.h"
 #include "fake_platform.h"
@@ -159,6 +160,14 @@ public:
         }
         return false;
     }
+    bool navigate(ui::Navigation step) override {
+        steps.push_back(step);
+        return true;
+    }
+    bool focus_first() override {
+        ++focus_searches;
+        return false;
+    }
     void update(const ui::FrameInfo& info) override {
         frame = info;
         ++updates;
@@ -181,6 +190,8 @@ public:
     platform::PointerMoved pointer;
     int events_seen = 0;
     int updates = 0;
+    int focus_searches = 0;
+    std::vector<ui::Navigation> steps;
     bool typing = false;
     std::vector<ui::UiEvent> pending;
     ui::DrawList list = quads({ui::DrawCommand{}}, true);
@@ -320,6 +331,97 @@ TEST_CASE_FIXTURE(UiFixture, "UserInterface publishes events and turns text inpu
 
     frame();
     CHECK(renderer.last_ui_command_count() == 1);
+}
+
+TEST_CASE_FIXTURE(UiFixture, "UserInterface leaves the focus alone without a gamepad") {
+    auto backend = std::make_unique<FakeGameUi>();
+    FakeGameUi& game_ui = *backend;
+    UserInterface interface;
+    REQUIRE(interface.initialize(app, renderer, std::move(backend)).has_value());
+    interface.update(app, 0.016f);
+    CHECK(game_ui.focus_searches == 0);
+    CHECK(game_ui.steps.empty());
+}
+
+namespace {
+
+using input_device::GamepadButton;
+using input_device::GamepadState;
+
+// One frame of a gamepad holding the given buttons, and its left stick as given.
+void pad_frame(InputActions& input, std::initializer_list<GamepadButton> buttons,
+               float stick_y = 0.0f) {
+    GamepadState pad{.id = 1};
+    for (const GamepadButton button : buttons) {
+        pad.buttons[static_cast<std::size_t>(button)] = true;
+    }
+    pad.axes[static_cast<std::size_t>(input_device::GamepadAxis::LeftY)] = stick_y;
+    input.begin_frame();
+    input.apply(std::span<const GamepadState>(&pad, 1));
+}
+
+std::vector<ui::Navigation> steps_of(MenuSteps& steps, const InputActions& input, float delta) {
+    const std::span<const ui::Navigation> taken = steps.update(input, delta);
+    return {taken.begin(), taken.end()};
+}
+
+} // namespace
+
+TEST_CASE("Every project has menu actions on the gamepad, unless it binds them itself") {
+    InputActions defaults = InputActions::from_config(core::Config::parse("").value()).value();
+    pad_frame(defaults, {GamepadButton::DpadDown, GamepadButton::South, GamepadButton::East});
+    CHECK(defaults.was_pressed("ui_down"));
+    CHECK(defaults.was_pressed("ui_accept"));
+    CHECK(defaults.was_pressed("ui_back"));
+    CHECK_FALSE(defaults.is_down("ui_up"));
+    pad_frame(defaults, {}, 0.9f);
+    CHECK(defaults.was_pressed("ui_up"));
+
+    InputActions own = InputActions::from_config(
+                           core::Config::parse("[input.actions]\nui_accept = [\"gamepad:west\"]\n"
+                                               "ui_back = []\n")
+                               .value())
+                           .value();
+    pad_frame(own, {GamepadButton::South, GamepadButton::East});
+    CHECK_FALSE(own.is_down("ui_accept"));
+    CHECK_FALSE(own.is_down("ui_back"));
+    pad_frame(own, {GamepadButton::West});
+    CHECK(own.was_pressed("ui_accept"));
+}
+
+TEST_CASE("MenuSteps steps once a press, and again while a direction is held") {
+    using ui::Navigation;
+    InputActions input = InputActions::from_config(core::Config::parse("").value()).value();
+    MenuSteps steps;
+
+    pad_frame(input, {GamepadButton::DpadDown});
+    CHECK(steps_of(steps, input, 0.016f) == std::vector{Navigation::Down});
+    // Held: nothing until the delay has passed, then a step every interval.
+    pad_frame(input, {GamepadButton::DpadDown});
+    CHECK(steps_of(steps, input, 0.3f).empty());
+    pad_frame(input, {GamepadButton::DpadDown});
+    CHECK(steps_of(steps, input, 0.1f) == std::vector{Navigation::Down});
+    pad_frame(input, {GamepadButton::DpadDown});
+    CHECK(steps_of(steps, input, 0.05f).empty());
+    pad_frame(input, {GamepadButton::DpadDown});
+    CHECK(steps_of(steps, input, 0.05f) == std::vector{Navigation::Down});
+    // A long frame steps once.
+    pad_frame(input, {GamepadButton::DpadDown});
+    CHECK(steps_of(steps, input, 2.0f) == std::vector{Navigation::Down});
+
+    // Another direction pressed while one is held steps at once, and is the one held.
+    pad_frame(input, {GamepadButton::DpadDown, GamepadButton::DpadRight});
+    CHECK(steps_of(steps, input, 0.016f) == std::vector{Navigation::Right});
+    pad_frame(input, {GamepadButton::DpadDown, GamepadButton::DpadRight});
+    CHECK(steps_of(steps, input, 0.45f) == std::vector{Navigation::Right});
+
+    // Let go, nothing; the stick steps as the d-pad does, and Accept comes after a direction.
+    pad_frame(input, {});
+    CHECK(steps_of(steps, input, 0.5f).empty());
+    pad_frame(input, {GamepadButton::South}, -0.9f);
+    CHECK(steps_of(steps, input, 0.016f) == std::vector{Navigation::Down, Navigation::Accept});
+    pad_frame(input, {GamepadButton::South}, -0.9f);
+    CHECK(steps_of(steps, input, 0.016f).empty());
 }
 
 TEST_CASE_FIXTURE(UiFixture, "Interfaces are laid out inside the safe area") {

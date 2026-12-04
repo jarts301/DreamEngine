@@ -73,9 +73,9 @@ SDL's virtual gamepads.
 - Games that aim with the pointer, such as Toppler, the arcade and the physics demo, only bind
   their buttons: aiming with a stick needs an on-screen reticle, which each game draws itself.
 - Menus made with the `ui` interface don't move focus with a gamepad yet. That needs focus
-  navigation in the `ui` modules.
+  navigation in the `ui` modules. ADR 0073 adds it.
 - Bindings are fixed by the configuration; rebinding in a settings menu is later work.
 - Gyroscopes, touchpads, adaptive triggers and lights on gamepads aren't read.
 - A real Xbox 360 controller was found on the development PC; buttons and axes were checked
   through SDL's virtual gamepads, which use the same path inside SDL. A gamepad on Android hasn't
-  been tried.
+  been tried; ADR 0073 tried a PS4 controller on a Galaxy A52s.

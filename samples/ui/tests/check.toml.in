@@ -1,5 +1,6 @@
 # The checks' configuration, made into one per graphics backend by dream_add_feature_sample. They
-# show the settings over the HUD, with the game held at a moment.
+# show the settings over the HUD, with the game held at a moment, and the music slider focused and
+# stepped right as a gamepad would.
 [app]
 window = "hidden"
 title = "Dream Interface Check"
@@ -11,6 +12,7 @@ max_fps = 0
 quit_after_frames = @QUIT_AFTER@
 screen = "settings"
 hold = true
+steps = ["down", "right"]
 
 [input.actions]
 pause = ["key:escape"]

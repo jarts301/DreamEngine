@@ -51,6 +51,15 @@ namespace dream::runtime {
 //     move_right = ["key:d", "key:right", "gamepad:left_stick_right", "gamepad:dpad_right"]
 //
 //     const float x = app.input().axis("move_left", "move_right");
+//
+// Every project also has the actions menus are stepped through with (ADR 0073), bound to the
+// gamepad unless the project binds them itself:
+//
+//     ui_up, ui_down, ui_left, ui_right   the d-pad and the left stick
+//     ui_accept                           "gamepad:south"
+//     ui_back                             "gamepad:east", for the game to go back a screen with
+//
+// An empty list, such as `ui_back = []`, leaves one unbound.
 class InputActions {
 public:
     struct PointerPosition {
@@ -65,6 +74,11 @@ public:
 
     // Fails if a binding isn't recognized.
     [[nodiscard]] static core::Result<InputActions> from_config(const core::Config& config);
+
+    // Whether the configuration has the action, for code that works with or without it.
+    [[nodiscard]] bool has(std::string_view action) const {
+        return m_actions.contains(action);
+    }
 
     // The action is held down.
     [[nodiscard]] bool is_down(std::string_view action) const;

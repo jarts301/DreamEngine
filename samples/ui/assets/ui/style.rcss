@@ -38,6 +38,13 @@ button:active {
     background-color: #6a9be0;
 }
 
+/* The element a gamepad or the arrow keys moved the focus to (ADR 0073). A click focuses too, but
+   doesn't mark it. */
+button:focus-visible {
+    background-color: #ffd75e;
+    color: #1b2333;
+}
+
 /* Menus darken the game behind them. */
 
 body.cover {
@@ -102,6 +109,14 @@ input.range sliderbar {
     border-radius: 9dp;
 }
 
+input.range:focus-visible slidertrack {
+    background-color: #ffffffcc;
+}
+
+input.range:focus-visible sliderbar {
+    background-color: #ffffff;
+}
+
 input.range sliderarrowdec, input.range sliderarrowinc {
     width: 0dp;
     height: 0dp;
@@ -118,6 +133,14 @@ input.checkbox {
 
 input.checkbox:checked {
     background-color: #ffd75e;
+}
+
+input.checkbox:focus-visible {
+    background-color: #ffffff99;
+}
+
+input.checkbox:checked:focus-visible {
+    background-color: #ffffff;
 }
 
 /* The heads-up display. */
@@ -181,7 +204,9 @@ input.checkbox:checked {
     display: none;
 }
 
+/* For touch: a gamepad pauses with its start button, so the focus never lands here mid-game. */
 #pause {
+    tab-index: none;
     position: absolute;
     right: 16dp;
     top: 16dp;

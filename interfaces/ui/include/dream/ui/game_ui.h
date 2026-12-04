@@ -25,6 +25,10 @@ template <typename To, typename From>
     return core::Handle<To>{.index = handle.index, .generation = handle.generation};
 }
 
+// A step through a menu without a pointer, such as from a gamepad's d-pad and its south button
+// (ADR 0073).
+enum class Navigation : std::uint8_t { Up, Down, Left, Right, Accept };
+
 // Something the player did to an element with an id.
 struct UiEvent {
     // Click: a press and release on the element. Change: a form control's value changed, as
@@ -81,6 +85,17 @@ public:
 
     // Returns true if the interface used the event, so the game can ignore it.
     virtual bool handle_event(const platform::Event& event) = 0;
+
+    // Moves the focus to the nearest element that takes it the way asked, or changes the focused
+    // control, such as a slider with Left and Right; Accept clicks the focused element. With
+    // nothing focused in a visible document, the first step focuses as focus_first() does.
+    // Returns true if the interface used it. Modules without focus return false.
+    virtual bool navigate(Navigation step) = 0;
+
+    // Unless an element of a visible document has the focus, gives it to the first that takes it,
+    // in the frontmost visible document with one, marked as focused from a gamepad or keys, for
+    // style sheets' :focus-visible. Returns whether an element has the focus.
+    virtual bool focus_first() = 0;
 
     // Lays out and animates. Events from the input handled since the last update become
     // available from events().
