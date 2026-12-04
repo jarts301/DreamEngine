@@ -2,7 +2,12 @@
 
 #include "dream/core/profile.h"
 #include "dream/runtime/app.h"
+#include "dream/runtime/input_actions.h"
 #include "dream/runtime/renderer.h"
+
+#include <algorithm>
+#include <array>
+#include <string_view>
 
 #include <type_traits>
 #include <utility>
@@ -116,6 +121,49 @@ bool DebugOverlay::wants_keyboard() const {
     return m_visible && m_backend != nullptr && m_backend->wants_keyboard();
 }
 
+// --- MenuSteps ----------------------------------------------------------------------------------
+
+std::span<const ui::Navigation> MenuSteps::update(const InputActions& input, float delta_seconds) {
+    using ui::Navigation;
+    constexpr std::array<std::pair<std::string_view, Navigation>, 4> k_directions{{
+        {"ui_up", Navigation::Up},
+        {"ui_down", Navigation::Down},
+        {"ui_left", Navigation::Left},
+        {"ui_right", Navigation::Right},
+    }};
+    m_steps.clear();
+    // Actions come with the configuration, which an App reads as it starts running.
+    if (!input.has("ui_up")) {
+        return m_steps;
+    }
+
+    // A direction pressed this frame steps at once, and is the one held from now on.
+    bool pressed = false;
+    for (std::size_t index = 0; index < k_directions.size(); ++index) {
+        if (input.was_pressed(k_directions[index].first)) {
+            m_held = static_cast<std::int8_t>(index);
+            m_until_repeat = k_repeat_delay;
+            m_steps.push_back(k_directions[index].second);
+            pressed = true;
+            break;
+        }
+    }
+    if (!pressed && m_held >= 0) {
+        const auto& [action, step] = k_directions[static_cast<std::size_t>(m_held)];
+        if (!input.is_down(action)) {
+            m_held = -1;
+        } else if (m_until_repeat -= delta_seconds; m_until_repeat <= 0.0f) {
+            m_steps.push_back(step);
+            // A long frame steps once, not once for each interval it held.
+            m_until_repeat = std::max(m_until_repeat + k_repeat_interval, 0.0f);
+        }
+    }
+    if (input.has("ui_accept") && input.was_pressed("ui_accept")) {
+        m_steps.push_back(Navigation::Accept);
+    }
+    return m_steps;
+}
+
 // --- UserInterface ------------------------------------------------------------------------------
 
 UserInterface::~UserInterface() {
@@ -152,6 +200,13 @@ core::Result<void> UserInterface::initialize(App& app, Renderer& renderer,
 void UserInterface::update(App& app, float delta_seconds) {
     DREAM_PROFILE_ZONE("Interface update");
     m_renderer->release_ui_textures();
+    // Before the backend's update, which makes what the steps did this frame's events.
+    if (app.input().last_source() == InputActions::Source::Gamepad) {
+        m_backend->focus_first();
+    }
+    for (const ui::Navigation step : m_steps.update(app.input(), delta_seconds)) {
+        m_backend->navigate(step);
+    }
     m_backend->update(frame_info(app, delta_seconds, m_origin));
     // Copied first, because a listener may change the interface, into a list kept from frame to
     // frame.

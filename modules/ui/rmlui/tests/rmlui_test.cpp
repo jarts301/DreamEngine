@@ -180,3 +180,99 @@ TEST_CASE_FIXTURE(Fixture, "RmlUi refuses a second interface and missing files")
     CHECK_FALSE(ui->is_visible(menu));
     CHECK_FALSE(ui->set_text(menu, "score", "1").has_value());
 }
+
+namespace {
+
+// Accepts at the focused element, and returns the id of the element clicked.
+std::string clicked(GameUi& ui, Fixture& fixture) {
+    CHECK(ui.navigate(Navigation::Accept));
+    fixture.frame();
+    return ui.events().empty() ? std::string() : ui.events()[0].element_id;
+}
+
+} // namespace
+
+TEST_CASE_FIXTURE(Fixture, "RmlUi steps through a menu without a pointer") {
+    CHECK_FALSE(ui->focus_first());
+    CHECK_FALSE(ui->navigate(Navigation::Down));
+
+    ui->show(menu);
+    frame();
+    // The first step focuses the first element that takes the focus, a button.
+    CHECK(ui->navigate(Navigation::Down));
+    CHECK(clicked(*ui, *this) == "play");
+
+    // Down to the slider, which Left and Right change.
+    CHECK(ui->navigate(Navigation::Down));
+    CHECK(ui->navigate(Navigation::Right));
+    frame();
+    REQUIRE(ui->events().size() == 1);
+    CHECK(ui->events()[0].kind == UiEvent::Kind::Change);
+    CHECK(ui->events()[0].element_id == "volume");
+    CHECK(std::stof(ui->events()[0].value) == doctest::Approx(0.6f));
+
+    // Down to the text field, which keeps typing but not the steps: nothing is below it, and Up
+    // leaves it for the slider.
+    CHECK(ui->navigate(Navigation::Down));
+    frame();
+    CHECK(ui->wants_text());
+    CHECK_FALSE(ui->navigate(Navigation::Down));
+    CHECK(ui->navigate(Navigation::Up));
+    CHECK(ui->navigate(Navigation::Up));
+    CHECK(clicked(*ui, *this) == "play");
+
+    // Hidden, the menu has nothing to focus.
+    ui->hide(menu);
+    frame();
+    CHECK_FALSE(ui->focus_first());
+    CHECK_FALSE(ui->navigate(Navigation::Accept));
+}
+
+TEST_CASE_FIXTURE(Fixture, "RmlUi focuses a menu's first element on an arrow key or a gamepad") {
+    host.files["assets:/ui/pause.rml"] = R"(<rml>
+<head>
+  <style>
+    body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; }
+    button { display: block; height: 40px; }
+    #hidden_help { tab-index: none; }
+  </style>
+</head>
+<body>
+  <button id="hidden_help">Help</button>
+  <button id="resume">Resume</button>
+  <button id="quit" autofocus="">Quit</button>
+</body>
+</rml>)";
+    core::Result<DocumentHandle> pause = ui->load_document("assets:/ui/pause.rml");
+    REQUIRE(pause.has_value());
+
+    // The frontmost visible document with something to focus, at the element marked autofocus.
+    ui->show(menu);
+    ui->show(pause.value());
+    frame();
+    CHECK(ui->focus_first());
+    CHECK(clicked(*ui, *this) == "quit");
+    CHECK(ui->focus_first());
+
+    // Up skips the button the style sheet takes the focus from.
+    CHECK(ui->navigate(Navigation::Up));
+    CHECK_FALSE(ui->navigate(Navigation::Up));
+    CHECK(clicked(*ui, *this) == "resume");
+
+    // With the pause menu gone, an arrow key focuses the menu below, and is the interface's.
+    ui->hide(pause.value());
+    frame();
+    CHECK(ui->handle_event(platform::KeyChanged{platform::Key::Down, true}));
+    CHECK(ui->handle_event(platform::KeyChanged{platform::Key::Down, false}));
+    CHECK(clicked(*ui, *this) == "play");
+    // Then arrow keys step, and Enter clicks.
+    ui->handle_event(platform::KeyChanged{platform::Key::Down, true});
+    ui->handle_event(platform::KeyChanged{platform::Key::Down, false});
+    ui->handle_event(platform::KeyChanged{platform::Key::Up, true});
+    ui->handle_event(platform::KeyChanged{platform::Key::Up, false});
+    ui->handle_event(platform::KeyChanged{platform::Key::Enter, true});
+    ui->handle_event(platform::KeyChanged{platform::Key::Enter, false});
+    frame();
+    REQUIRE(ui->events().size() == 1);
+    CHECK(ui->events()[0].element_id == "play");
+}

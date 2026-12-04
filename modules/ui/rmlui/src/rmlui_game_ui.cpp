@@ -8,6 +8,7 @@
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -339,6 +340,7 @@ public:
             return core::Error{core::ErrorCode::NotFound,
                                std::string("Could not load the document ") + std::string(path)};
         }
+        prepare_navigation(*element);
         const auto handle = m_documents.create(Document{element});
         element->AddEventListener(Rml::EventId::Click, this);
         element->AddEventListener(Rml::EventId::Change, this);
@@ -350,12 +352,14 @@ public:
     void show(DocumentHandle document) override {
         if (Document* const found = find(document)) {
             found->element->Show();
+            m_search_focus = true;
         }
     }
 
     void hide(DocumentHandle document) override {
         if (Document* const found = find(document)) {
             found->element->Hide();
+            m_search_focus = true;
         }
     }
 
@@ -367,6 +371,7 @@ public:
             found->element->RemoveEventListener(Rml::EventId::Submit, this);
             found->element->Close();
             m_documents.destroy(handle_cast<Document>(document));
+            m_search_focus = true;
         }
     }
 
@@ -382,6 +387,7 @@ public:
             return missing(element_id);
         }
         element->SetInnerRML(Rml::StringUtilities::EncodeRml(std::string(text)));
+        m_search_focus = true;
         return {};
     }
 
@@ -392,6 +398,7 @@ public:
             return missing(element_id);
         }
         element->SetClass(std::string(name), enabled);
+        m_search_focus = true;
         return {};
     }
 
@@ -454,6 +461,18 @@ public:
                     if (key == Rml::Input::KI_UNKNOWN) {
                         return false;
                     }
+                    // An arrow key with nothing focused focuses a menu's first element, as a
+                    // gamepad's d-pad does.
+                    const bool arrow = key == Rml::Input::KI_UP || key == Rml::Input::KI_DOWN ||
+                                       key == Rml::Input::KI_LEFT || key == Rml::Input::KI_RIGHT;
+                    if (arrow && value.pressed && focused() == nullptr) {
+                        m_arrow_focused = focus_first();
+                        return m_arrow_focused;
+                    }
+                    if (arrow && !value.pressed && m_arrow_focused) {
+                        m_arrow_focused = false;
+                        return true;
+                    }
                     return value.pressed ? !m_context->ProcessKeyDown(key, m_modifiers)
                                          : !m_context->ProcessKeyUp(key, m_modifiers);
                 } else if constexpr (std::is_same_v<Type, platform::TextEntered>) {
@@ -463,6 +482,86 @@ public:
                 }
             },
             event);
+    }
+
+    bool navigate(Navigation step) override {
+        if (m_context == nullptr) {
+            return false;
+        }
+        Rml::Element* const focus = focused();
+        if (focus == nullptr) {
+            return focus_first();
+        }
+        Rml::Input::KeyIdentifier key = Rml::Input::KI_RETURN;
+        switch (step) {
+        case Navigation::Up:
+            key = Rml::Input::KI_UP;
+            break;
+        case Navigation::Down:
+            key = Rml::Input::KI_DOWN;
+            break;
+        case Navigation::Left:
+            key = Rml::Input::KI_LEFT;
+            break;
+        case Navigation::Right:
+            key = Rml::Input::KI_RIGHT;
+            break;
+        case Navigation::Accept:
+            break;
+        }
+        // The arrow keys RmlUi steps through documents with, as their own default action. A text
+        // field keeps arrows for its caret, so its document gets them, which steps from the field.
+        Rml::Element* target = focus;
+        if (step != Navigation::Accept && is_text_field(*focus)) {
+            target = focus->GetOwnerDocument();
+        }
+        Rml::Dictionary parameters;
+        parameters["key_identifier"] = static_cast<int>(key);
+        for (const char* const modifier : {"ctrl_key", "shift_key", "alt_key", "meta_key",
+                                           "caps_lock_key", "num_lock_key", "scroll_lock_key"}) {
+            parameters[modifier] = false;
+        }
+        const bool propagated = target->DispatchEvent(Rml::EventId::Keydown, parameters);
+        target->DispatchEvent(Rml::EventId::Keyup, parameters);
+        return !propagated || m_context->GetFocusElement() != focus;
+    }
+
+    bool focus_first() override {
+        if (m_context == nullptr) {
+            return false;
+        }
+        if (focused() != nullptr) {
+            return true;
+        }
+        // Searched again only once documents or their contents change.
+        if (!m_search_focus) {
+            return false;
+        }
+        m_search_focus = false;
+        // Documents later among the context's are drawn over earlier ones.
+        for (int index = m_context->GetNumDocuments() - 1; index >= 0; --index) {
+            Rml::ElementDocument* const document = m_context->GetDocument(index);
+            if (document == nullptr || !document->IsVisible() || !m_by_element.contains(document)) {
+                continue;
+            }
+            Rml::Element* first = document->FindNextTabElement(document, true, false);
+            if (first == nullptr || first == document) {
+                continue;
+            }
+            // One marked autofocus comes first.
+            for (Rml::Element* element = first; element != nullptr && element != document;
+                 element = document->FindNextTabElement(element, true, false)) {
+                if (element->HasAttribute("autofocus")) {
+                    first = element;
+                    break;
+                }
+            }
+            if (first->Focus(true)) {
+                m_search_focus = true;
+                return true;
+            }
+        }
+        return false;
     }
 
     void update(const FrameInfo& frame) override {
@@ -562,6 +661,61 @@ private:
         m_pending.push_back(std::move(result));
     }
 
+    // Buttons take the focus, as form controls do, and every element that takes it steps to the
+    // nearest one in the direction asked, unless the document's style sheet says otherwise with
+    // tab-index or nav (ADR 0073).
+    static void prepare_navigation(Rml::ElementDocument& document) {
+        // Applies the style sheet, so its own tab-index and nav are seen.
+        document.UpdateDocument();
+        Rml::ElementList buttons;
+        document.GetElementsByTagName(buttons, "button");
+        for (Rml::Element* const button : buttons) {
+            if (button->GetLocalProperty(Rml::PropertyId::TabIndex) == nullptr) {
+                button->SetProperty(Rml::PropertyId::TabIndex,
+                                    Rml::Property(Rml::Style::TabIndex::Auto));
+            }
+        }
+        document.UpdateDocument();
+        for (Rml::Element* element = document.FindNextTabElement(&document, true, false);
+             element != nullptr && element != &document;
+             element = document.FindNextTabElement(element, true, false)) {
+            const bool has_nav = std::ranges::any_of(
+                std::array{Rml::PropertyId::NavUp, Rml::PropertyId::NavDown,
+                           Rml::PropertyId::NavLeft, Rml::PropertyId::NavRight},
+                [&](Rml::PropertyId id) { return element->GetLocalProperty(id) != nullptr; });
+            if (!has_nav) {
+                element->SetProperty("nav", "auto");
+            }
+        }
+    }
+
+    // The focused element, if it is in a visible document of this interface and takes the focus,
+    // rather than a document itself or an element of one hidden.
+    Rml::Element* focused() const {
+        Rml::Element* const focus = m_context->GetFocusElement();
+        if (focus == nullptr) {
+            return nullptr;
+        }
+        Rml::ElementDocument* const document = focus->GetOwnerDocument();
+        if (document == nullptr || focus == document || !document->IsVisible() ||
+            !m_by_element.contains(document) || !focus->IsVisible(true) ||
+            focus->GetComputedValues().tab_index() != Rml::Style::TabIndex::Auto) {
+            return nullptr;
+        }
+        return focus;
+    }
+
+    static bool is_text_field(Rml::Element& element) {
+        if (element.GetTagName() == "textarea") {
+            return true;
+        }
+        if (element.GetTagName() != "input") {
+            return false;
+        }
+        const Rml::String type = element.GetAttribute<Rml::String>("type", "text");
+        return type == "text" || type == "password";
+    }
+
     void update_modifiers(const platform::KeyChanged& event) {
         using platform::Key;
         const auto set = [&](Key left, Key right, int flag) {
@@ -597,6 +751,10 @@ private:
     // Controls set_value changed, whose Change events are the game's own.
     std::vector<Rml::Element*> m_quiet_changes;
     int m_modifiers = 0;
+    // Whether documents changed since focus_first last found nothing to focus.
+    bool m_search_focus = true;
+    // Whether the last arrow key pressed focused a menu's first element, so its release is ours.
+    bool m_arrow_focused = false;
     bool m_initialised = false;
     bool m_has_font = false;
 };

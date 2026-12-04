@@ -5,13 +5,16 @@
 #include "dream/runtime/event_bus.h"
 #include "dream/ui/game_ui.h"
 
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace dream::runtime {
 
 class App;
+class InputActions;
 class Renderer;
 
 // Developer tools over the game, from the debug_ui module listed in the project configuration:
@@ -64,6 +67,25 @@ private:
     bool m_text_input = false;
 };
 
+// Turns the menu actions, ui_up, ui_down, ui_left, ui_right and ui_accept, into steps through a
+// menu (ADR 0073). A direction held down steps again as a held key does: after 0.4 s, then every
+// 0.1 s. Pressing another direction steps that way at once.
+class MenuSteps {
+public:
+    static constexpr float k_repeat_delay = 0.4f;
+    static constexpr float k_repeat_interval = 0.1f;
+
+    // The steps to take this frame, in order: at most one direction, then Accept.
+    [[nodiscard]] std::span<const ui::Navigation> update(const InputActions& input,
+                                                         float delta_seconds);
+
+private:
+    std::vector<ui::Navigation> m_steps;
+    // The direction held, from the last one pressed, and how long until it steps again.
+    std::int8_t m_held = -1;
+    float m_until_repeat = 0.0f;
+};
+
 // Published on the App's event bus by UserInterface::update for each ui::UiEvent.
 struct UiEventPublished {
     ui::UiEvent event;
@@ -79,7 +101,11 @@ struct UiEventPublished {
 //                 for (const ui::UiEvent& event : interface.ui().events()) { ... }
 //
 // Documents are laid out inside the screen's safe area, away from status bars and cutouts. It also
-// turns text input on while a text field has focus. Destroy this before the renderer.
+// turns text input on while a text field has focus. Menus are stepped through with the menu actions
+// (ADR 0073): ui_up, ui_down, ui_left and ui_right move the focus and ui_accept clicks, and while
+// the player last used a gamepad, a menu shown gets the focus on its first element, for style
+// sheets to mark with :focus-visible. Keys reach the interface as keys, which RmlUi steps through
+// menus with as well. Destroy this before the renderer.
 class UserInterface {
 public:
     UserInterface() = default;
@@ -110,6 +136,7 @@ private:
     bool m_text_input = false;
     // The backend's events of the last update, copied before they are published.
     std::vector<ui::UiEvent> m_events;
+    MenuSteps m_steps;
 };
 
 } // namespace dream::runtime

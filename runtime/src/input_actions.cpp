@@ -3,6 +3,7 @@
 #include "dream/core/assert.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <optional>
@@ -147,6 +148,17 @@ std::optional<std::size_t> parse_binding(std::string_view binding) {
 
 } // namespace
 
+// The menu actions' bindings when a project doesn't give its own.
+constexpr std::array<std::pair<std::string_view, std::array<std::string_view, 2>>, 6>
+    k_menu_actions{{
+        {"ui_up", {"gamepad:dpad_up", "gamepad:left_stick_up"}},
+        {"ui_down", {"gamepad:dpad_down", "gamepad:left_stick_down"}},
+        {"ui_left", {"gamepad:dpad_left", "gamepad:left_stick_left"}},
+        {"ui_right", {"gamepad:dpad_right", "gamepad:left_stick_right"}},
+        {"ui_accept", {"gamepad:south", "gamepad:south"}},
+        {"ui_back", {"gamepad:east", "gamepad:east"}},
+    }};
+
 core::Result<InputActions> InputActions::from_config(const core::Config& config) {
     constexpr std::string_view k_table = "input.actions";
 
@@ -180,6 +192,17 @@ core::Result<InputActions> InputActions::from_config(const core::Config& config)
                     std::format("Input action '{}' has unknown binding '{}'", name, binding)};
             }
             inputs.push_back(*input);
+        }
+    }
+    // Steps through menus (ADR 0073), unless the project binds them itself. Keys reach interfaces
+    // as keys, so these are the gamepad's.
+    for (const auto& [name, bindings] : k_menu_actions) {
+        if (actions.m_actions.contains(name)) {
+            continue;
+        }
+        Bindings& inputs = actions.m_actions[std::string(name)];
+        for (const std::string_view binding : bindings) {
+            inputs.push_back(parse_binding(binding).value());
         }
     }
     return actions;

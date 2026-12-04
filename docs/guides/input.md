@@ -1,8 +1,8 @@
 # Input: actions, keyboards, touch and gamepads
 
 This guide explains how a game reads its player, with the keyboard, mouse, touch screen and
-gamepads, and how to use gamepads well. The design is in
-[ADR 0035](../adr/0035-gamepads.md).
+gamepads, and how to use gamepads well, menus included. The design is in
+[ADR 0035](../adr/0035-gamepads.md) and, for menus, [ADR 0073](../adr/0073-menu-focus-navigation.md).
 
 ## In short
 
@@ -14,6 +14,8 @@ gamepads, and how to use gamepads well. The design is in
   Cross on PlayStation, B on Switch.
 - Sticks and triggers are **analog**: `value(action)` says how far, from 0 to 1, and
   `axis(negative, positive)` gives -1 to 1 for movement.
+- **Menus** made with the `ui` interface are stepped through with the d-pad or left stick, south
+  clicks, and `ui_back` (east) is the game's to go back a screen with. Nothing to set up.
 
 ## Setting up
 
@@ -43,7 +45,7 @@ accelerate = ["key:left_shift", "gamepad:right_trigger"]
 
 | `input_device` | What it does |
 |---|---|
-| `sdl3_gamepad` | Gamepads through SDL3: Xbox, PlayStation, Switch Pro and most others on Windows, and Bluetooth or USB gamepads on Android (not yet tried on a phone). Plugging in and out works while the game runs. |
+| `sdl3_gamepad` | Gamepads through SDL3: Xbox, PlayStation, Switch Pro and most others on Windows, and Bluetooth or USB gamepads on Android (tried with a PS4 controller on a Galaxy A52s). Plugging in and out works while the game runs. |
 | `null` | No gamepads. |
 | *(not listed)* | The same as `null`. |
 
@@ -156,11 +158,68 @@ something else doesn't move it.
 - **Move with `axis()`,** not `is_down()`, so a stick pushed gently walks slowly.
 - **Aim needs a reticle.** A game that aims with the pointer can't be played with a stick unless
   it draws a cursor or crosshair that the stick moves. The engine has no shared one yet.
-- **Menus need focus.** Menus built with the `ui` interface follow the pointer and touch; moving
-  focus between buttons with a d-pad isn't there yet. Until it is, give gamepad players actions
-  for what menus do, as the samples bind `menu` to `gamepad:start`.
+- **Mark the focus.** Style `:focus-visible` on buttons and controls, or gamepad players can't see
+  where they are; see [Menus with a gamepad](#menus-with-a-gamepad).
 - **Test with the gamepad unplugged and plugged in mid-game.** The gamepad list changes between
   frames; ids of gamepads that remain don't.
+
+## Menus with a gamepad
+
+Menus made with the `ui` interface and the `rmlui` module work with a gamepad without code:
+
+| Action | Bound by default to | What it does |
+|---|---|---|
+| `ui_up`, `ui_down`, `ui_left`, `ui_right` | The d-pad and the left stick | Moves the focus to the nearest element that way. A focused slider moves with left and right instead. Held, it steps again after 0.4 s, then every 0.1 s. |
+| `ui_accept` | `gamepad:south` | Clicks the focused element: a button's click, a checkbox's change |
+| `ui_back` | `gamepad:east` | Nothing by itself: the game reads it to go back a screen |
+
+While the player last used a gamepad, a menu that is shown gets the focus on its first element,
+or on the one marked `autofocus`. With the mouse or touch nothing is focused, until a step or an
+arrow key. Keys work as they always did: the arrow keys move the focus, Enter and Space click.
+
+```cpp
+void on_update(runtime::App& app, const core::FrameTime& time) override {
+    interface.update(app, delta);   // Takes the menu steps.
+    if (app.input().was_pressed("ui_back") && screen == Screen::Settings) {
+        close_settings();
+    }
+}
+```
+
+What takes the focus is the document's choice, in its style sheet:
+
+```css
+/* Where the focus is, when a gamepad or the keys moved it there. A click focuses too, but
+   doesn't mark it. */
+button:focus-visible { background-color: #ffd75e; color: #1b2333; }
+input.range:focus-visible sliderbar { background-color: #ffffff; }
+
+/* A heads-up display's button for touch shouldn't be stepped to mid-game. */
+#pause { tab-index: none; }
+
+/* Where a step goes, if the nearest element that way isn't right. */
+#play { nav-down: #settings; }
+```
+
+Buttons and form controls take the focus; other elements do with `tab-index: auto`. Every one
+steps to the nearest in the direction asked, unless the style sheet sets its `nav-up`, `nav-down`,
+`nav-left` or `nav-right`, or `nav: vertical` and the like. Buttons added after the document loads,
+with `set_text`, don't take the focus unless the style sheet says so.
+
+To bind the menu actions differently, give them in `[input.actions]` like any other; an empty list
+leaves one unbound. Leave out keys the interface already reads (the arrows, Enter, Space), or they
+would step twice.
+
+```toml
+[input.actions]
+ui_accept = ["gamepad:east"]    # Nintendo's habit.
+ui_back = ["gamepad:south"]
+```
+
+A game can also step through menus itself, with `interface.ui().navigate(ui::Navigation::Down)`,
+as the `ui` sample's checks do from `[demo] steps`.
+
+The `markup` module doesn't move the focus: with it, `navigate` does nothing.
 
 ## Testing
 
@@ -175,7 +234,8 @@ says was last used. Push a stick part way, or pull a trigger slowly, to see the 
 
 ## Limits
 
-- No focus navigation in `ui` menus with a gamepad.
+- Menus step with a gamepad only with the `rmlui` module, and text fields can't be typed in
+  without a keyboard: there is no on-screen keyboard.
 - No rebinding while the game runs; bindings come from the configuration.
 - No gyroscopes, touchpads, lights or adaptive triggers.
 - No shared on-screen cursor for aiming with a stick.

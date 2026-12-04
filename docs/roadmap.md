@@ -155,7 +155,7 @@ Not yet possible without writing engine code first:
   streaming or spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
-- **Input:** menus driven by a gamepad (no focus navigation in `ui`), and rebinding while the game runs.
+- **Input:** rebinding while the game runs, and an on-screen keyboard for text fields.
 - **Online:** any online play.
 
 ## 3. What is missing for a professional, published game
@@ -260,7 +260,7 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 | 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites, sorting by height for top-down games, animated tiles; levels from the Tiled map editor; atlases packed at build time; a renderer for 2D alone | ADR 0039, 0049, 0050, 0052, 0053 | [2D games](guides/sprites.md) | `platformer`, `top_down` |
 | Compute | Compute shaders and storage buffers on all five graphics APIs, the barriers placed by the engine | ADR 0064 | [Compute](guides/compute.md) | `compute` |
 | Characters | Skeletal animation with fades between clips, skinned on the GPU; root motion carrying characters on with their feet planted; animation events, such as footsteps, from a file beside the model; joints sent once a frame, with characters sharing a mesh drawn together, for crowds; clips built at build time | ADR 0036, 0068, 0069, 0071, 0072 | [Animation](guides/animation.md) | `animation`, `characters` |
-| Input | Gamepads, with analog sticks and triggers bound to actions | ADR 0035 | [Input](guides/input.md) | `input` |
+| Input | Gamepads, with analog sticks and triggers bound to actions; menus stepped through with a gamepad's d-pad and buttons | ADR 0035, 0073 | [Input](guides/input.md) | `input` |
 
 **Missing, in the order planned**
 
@@ -271,7 +271,7 @@ of this phase.
 | # | Area | What is missing | Builds on |
 |---|---|---|---|
 | 1 | Characters | Inverse kinematics, blend trees and morph targets as games need them | ADR 0036, 0068, 0069, 0071, 0072 |
-| 2 | Input | Focus navigation in `ui` menus for gamepads, rebinding in a settings menu, an on-screen aiming cursor for pointer-aimed games such as Toppler, a check with a real gamepad on a phone | ADR 0035 |
+| 2 | Input | Rebinding in a settings menu, an on-screen aiming cursor for pointer-aimed games such as Toppler, a check with a real gamepad on a phone | ADR 0035, 0073 |
 | 3 | Mali phones | Making the shaders that read lights' shadows lighter, since on Mali GPUs their size costs every pixel (ADR 0063); half-precision lighting math for phones (PBR costs 1.4 ms of GPU time per frame on the A52s at full screen); lowering the `gpu` particle module's cost there (ADR 0066). Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065, 0066 |
 | 4 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. So far the A52s's Adreno is checked for everything, with Vulkan and OpenGL ES; the A57's Xclipse 550 with Vulkan for the render demo, every feature sample (ADR 0051) and the 2D samples, the platformer drawing from an atlas (ADR 0052); and a Redmi Note 10S's Mali-G76, the first Mali, with Vulkan and OpenGL ES for the 2D samples (ADR 0053) the particles sample (ADR 0057, 0058) and the lights sample (ADR 0059, 0060), but not yet the other 3D ones | All |
 | 5 | Materials and environment | Reflection probes for interiors, reading `.gltf` files so Blender's images are cooked, environments prepared at build time, order-independent transparency, antialiased cut-outs | ADR 0033, 0034, 0040 |

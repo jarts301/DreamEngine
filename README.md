@@ -326,7 +326,9 @@ Sticks and triggers are analog: `app.input().axis("move_left", "move_right")` go
 with keys and sticks alike. In the render demo, the left stick, the d-pad or WASD orbit the camera,
 and the triggers zoom; `samples/input` shows each action's state and strength as it changes.
 [Input](docs/guides/input.md) explains bindings, deadzones, several
-players and rumble, and [ADR 0035](docs/adr/0035-gamepads.md) records the design.
+players and rumble, and [ADR 0035](docs/adr/0035-gamepads.md) records the design. Menus made with
+the `ui` interface step with the d-pad or left stick and click with the south button, and style
+sheets mark the focus with `:focus-visible` ([ADR 0073](docs/adr/0073-menu-focus-navigation.md)).
 
 ## Screenshot tests
 

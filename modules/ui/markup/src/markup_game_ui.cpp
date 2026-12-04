@@ -216,6 +216,16 @@ public:
         return m_events;
     }
 
+    // The markup library, frozen (ADR 0023), gives focus to text fields alone, so menus can't be
+    // stepped through (ADR 0073).
+    bool navigate(Navigation /*step*/) override {
+        return false;
+    }
+
+    bool focus_first() override {
+        return false;
+    }
+
     bool wants_pointer() const override {
         return m_context != nullptr && m_context->wants_pointer();
     }

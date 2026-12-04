@@ -84,6 +84,14 @@ public:
         return false;
     }
 
+    bool navigate(Navigation /*step*/) override {
+        return false;
+    }
+
+    bool focus_first() override {
+        return false;
+    }
+
     void update(const FrameInfo& /*frame*/) override {}
 
     std::span<const UiEvent> events() const override {

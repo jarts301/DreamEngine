@@ -3,7 +3,9 @@
 // documents, changes text and classes to update them, and reacts to the player's clicks and changes
 // through the events the interface publishes.
 //
-// Escape, Android's back gesture or a gamepad's start button pauses the game.
+// Escape, Android's back gesture or a gamepad's start button pauses the game. A gamepad steps
+// through the menus with its d-pad or left stick, and its south button clicks; its east button goes
+// back a screen (ADR 0073).
 
 #include "dream/core/log.h"
 #include "dream/core/math/quaternion.h"
@@ -85,6 +87,22 @@ public:
             m_screen = "title";
         }
         update_hud();
+        // Checks step through the menu as a gamepad would, such as ["down", "right"].
+        for (const std::string& step : config.get_string_list("demo.steps").value_or(
+                 std::vector<std::string>{})) {
+            const std::optional<ui::Navigation> navigation =
+                step == "up"       ? std::optional(ui::Navigation::Up)
+                : step == "down"   ? std::optional(ui::Navigation::Down)
+                : step == "left"   ? std::optional(ui::Navigation::Left)
+                : step == "right"  ? std::optional(ui::Navigation::Right)
+                : step == "accept" ? std::optional(ui::Navigation::Accept)
+                                   : std::nullopt;
+            if (!navigation.has_value()) {
+                return core::Error{core::ErrorCode::InvalidArgument,
+                                   std::format("Unknown step '{}' in demo.steps", step)};
+            }
+            ui.navigate(*navigation);
+        }
         return {};
     }
 
@@ -95,6 +113,14 @@ public:
         m_interface.update(app, seconds);
         if (app.input().was_pressed("pause") && m_screen == "game") {
             pause();
+        }
+        // Back a screen: from the settings to the title, and from the title to a game under way.
+        if (app.input().was_pressed("ui_back")) {
+            if (m_screen == "settings") {
+                close_settings();
+            } else if (m_screen == "title" && m_playing) {
+                start_playing();
+            }
         }
         if (m_screen == "game" && !m_hold) {
             m_seconds += time.delta_seconds;
@@ -137,9 +163,7 @@ private:
             } else if (event.element_id == "settings") {
                 open_settings();
             } else if (event.element_id == "back") {
-                ui.hide(m_settings);
-                ui.show(m_title);
-                m_screen = "title";
+                close_settings();
             } else if (event.element_id == "quit") {
                 app.request_quit();
             } else if (event.element_id == "pause") {
@@ -166,6 +190,7 @@ private:
         // Once a game is under way, the title menu resumes it.
         (void)ui.set_text(m_title, "play", "Resume");
         m_screen = "game";
+        m_playing = true;
     }
 
     void open_settings() {
@@ -173,6 +198,13 @@ private:
         ui.hide(m_title);
         ui.show(m_settings);
         m_screen = "settings";
+    }
+
+    void close_settings() {
+        ui::GameUi& ui = m_interface.ui();
+        ui.hide(m_settings);
+        ui.show(m_title);
+        m_screen = "title";
     }
 
     void pause() {
@@ -216,6 +248,7 @@ private:
     int m_documents = 0;
     bool m_show_timer = true;
     bool m_hold = false;
+    bool m_playing = false;
     std::int64_t m_frames = 0;
     std::int64_t m_quit_after_frames = 0;
 };
