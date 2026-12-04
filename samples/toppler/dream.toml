@@ -6,7 +6,7 @@ width = 1280
 height = 720
 
 [input.actions]
-throw = ["mouse:left", "touch"]
+throw = ["mouse:left", "touch", "gamepad:right_trigger", "gamepad:south"]
 menu = ["key:escape", "key:back", "gamepad:start"]
 
 [modules.windows]

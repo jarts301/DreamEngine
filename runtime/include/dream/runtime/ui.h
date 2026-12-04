@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -91,6 +92,11 @@ private:
     float m_until_repeat = 0.0f;
 };
 
+// Adds the reticle UserInterface draws at the aiming cursor (ADR 0075) to `list`: a light ring
+// with a dark edge around a dot, centred on `centre` and 32 pixels across at a `scale` of 1, so
+// it shows on light and dark scenes alike.
+void append_reticle(ui::DrawList& list, core::Vec2 centre, float scale);
+
 // Published on the App's event bus by UserInterface::update for each ui::UiEvent.
 struct UiEventPublished {
     ui::UiEvent event;
@@ -110,7 +116,12 @@ struct UiEventPublished {
 // (ADR 0073): ui_up, ui_down, ui_left and ui_right move the focus and ui_accept clicks, and while
 // the player last used a gamepad, a menu shown gets the focus on its first element, for style
 // sheets to mark with :focus-visible. Keys reach the interface as keys, which RmlUi steps through
-// menus with as well. Destroy this before the renderer.
+// menus with as well.
+//
+// While the aiming cursor is on (ADR 0075), the menu actions step through nothing, as the sticks
+// aim, and a reticle is drawn at the cursor while the player last used a gamepad. The cursor's
+// moves reach the interface as the mouse's do, so wants_pointer says whether it is over the
+// interface. Destroy this before the renderer.
 class UserInterface {
 public:
     UserInterface() = default;
@@ -153,6 +164,10 @@ private:
     std::vector<ui::UiEvent> m_events;
     MenuSteps m_steps;
     bool m_input_enabled = true;
+    // Where the interface was last told the cursor is, while it is shown.
+    std::optional<core::Vec2> m_cursor_sent;
+    ui::DrawList m_reticle;
+    bool m_reticle_drawn = false;
 };
 
 } // namespace dream::runtime

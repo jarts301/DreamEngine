@@ -10,6 +10,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <memory>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
@@ -445,4 +447,62 @@ TEST_CASE_FIXTURE(UiFixture, "Interfaces are laid out inside the safe area") {
     CHECK(layer.offset.x == doctest::Approx(20.0f));
     CHECK(layer.offset.y == doctest::Approx(100.0f));
     CHECK(layer.premultiplied);
+}
+
+TEST_CASE("The reticle is rings around the cursor, as large as the display scale makes it") {
+    ui::DrawList list;
+    dream::runtime::append_reticle(list, core::Vec2{100.0f, 50.0f}, 2.0f);
+    REQUIRE(list.commands.size() == 1);
+    CHECK(list.commands[0].first_index == 0);
+    CHECK(list.commands[0].index_count == list.indices.size());
+    CHECK(list.commands[0].texture == 0);
+    float farthest = 0.0f;
+    for (const ui::Vertex& vertex : list.vertices) {
+        const core::Vec2 offset = vertex.position - core::Vec2{100.0f, 50.0f};
+        farthest = std::max(farthest, std::sqrt(offset.x * offset.x + offset.y * offset.y));
+    }
+    CHECK(farthest == doctest::Approx(32.0f));
+    for (const std::uint32_t index : list.indices) {
+        CHECK(index < list.vertices.size());
+    }
+}
+
+TEST_CASE_FIXTURE(UiFixture, "UserInterface aims with the cursor, not steps, and draws a reticle") {
+    platform.safe_area = platform::SurfaceRect{20, 10, 760, 580};
+    auto backend = std::make_unique<FakeGameUi>();
+    FakeGameUi& game_ui = *backend;
+    UserInterface interface;
+    REQUIRE(interface.initialize(app, renderer, std::move(backend)).has_value());
+    const auto cursor_layer = [&] {
+        (void)frame();
+        return drawn.frames.back().ui_layers[static_cast<std::size_t>(UiLayer::Cursor)];
+    };
+
+    // An App that never ran has no actions yet.
+    app.input() = InputActions::from_config(core::Config::parse("").value()).value();
+    InputActions& input = app.input();
+    input.set_cursor_enabled(true);
+    pad_frame(input, {GamepadButton::DpadDown}, 0.9f);
+    input.move_cursor(0.1f, platform::SurfaceSize{800, 600});
+    interface.update(app, 0.016f);
+    // The stick aimed: no steps through a menu, and the interface heard where the cursor is.
+    CHECK(game_ui.steps.empty());
+    CHECK(game_ui.focus_searches == 0);
+    const float aimed_y = input.pointer_position().y;
+    CHECK(aimed_y < 300.0f);
+    CHECK(game_ui.pointer.x == doctest::Approx(400.0f - 20.0f));
+    CHECK(game_ui.pointer.y == doctest::Approx(aimed_y - 10.0f));
+    CHECK(cursor_layer().commands.size() == 1);
+
+    // Unmoved, the interface isn't told again.
+    const int events = game_ui.events_seen;
+    interface.update(app, 0.016f);
+    CHECK(game_ui.events_seen == events);
+
+    // Off, the reticle goes and the d-pad steps again.
+    input.set_cursor_enabled(false);
+    pad_frame(input, {GamepadButton::DpadUp});
+    interface.update(app, 0.016f);
+    CHECK(game_ui.steps == std::vector{ui::Navigation::Up});
+    CHECK(cursor_layer().commands.empty());
 }

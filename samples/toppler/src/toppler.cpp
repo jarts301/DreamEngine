@@ -5,6 +5,8 @@
 // cleared.
 //
 // Controls: a tap or a click throws. Escape (or Back on Android) pauses, or goes back a screen.
+// With a gamepad, either stick aims an on-screen cursor while playing (ADR 0075), the right trigger
+// or the south button throws, start pauses, and the d-pad steps through the menus.
 
 #include "dream/core/config.h"
 #include "dream/core/log.h"
@@ -12,6 +14,7 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
 #include "dream/runtime/game.h"
+#include "dream/runtime/input_actions.h"
 #include "dream/runtime/physics_3d.h"
 #include "dream/runtime/renderer.h"
 #include "dream/runtime/ui.h"
@@ -253,6 +256,10 @@ public:
         const auto delta = static_cast<float>(time.delta_seconds);
         m_sound_cooldown = std::max(m_sound_cooldown - delta, 0.0f);
 
+        // The sticks aim while playing, and step through the menus otherwise.
+        app.input().set_cursor_enabled(m_screen == Screen::Playing);
+        // A press that resumes the game from a menu isn't a throw as well.
+        m_playing_before = m_screen == Screen::Playing;
         // The interface sees input first, so its buttons can take a click before the game does.
         m_interface.update(app, delta);
         {
@@ -269,7 +276,7 @@ public:
         if (m_screen == Screen::Playing || m_screen == Screen::Result) {
             check_targets(app);
         }
-        update_hud();
+        update_hud(app);
         m_audio.update(m_world.get());
 
         if (m_quit) {
@@ -449,8 +456,14 @@ private:
         }
     }
 
-    void update_hud() {
+    void update_hud(runtime::App& app) {
         ui::GameUi& ui = m_interface.ui();
+        // The hint names what throws with whatever the player last used.
+        if (const runtime::InputActions::Source source = app.input().last_source();
+            source != m_shown_source) {
+            m_shown_source = source;
+            (void)ui.set_text(m_hud, "hint", hint(app, source));
+        }
         if (m_targets_left != m_shown_targets) {
             m_shown_targets = m_targets_left;
             (void)ui.set_text(m_hud, "targets", std::to_string(m_targets_left));
@@ -459,6 +472,26 @@ private:
             m_shown_throws = m_throws_left;
             (void)ui.set_text(m_hud, "throws", std::to_string(m_throws_left));
         }
+    }
+
+    static std::string hint(runtime::App& app, runtime::InputActions::Source source) {
+        using Source = runtime::InputActions::Source;
+        if (source == Source::KeyboardMouse) {
+            return "Click a crate to throw at it";
+        }
+        if (source != Source::Gamepad) {
+            return "Tap a crate to throw at it";
+        }
+        const std::vector<std::string> bindings = app.input().bindings("throw");
+        const auto button = std::ranges::find_if(
+            bindings, [](const std::string& binding) { return binding.starts_with("gamepad:"); });
+        const input_device::GamepadKind kind = app.gamepads().empty()
+                                                   ? input_device::GamepadKind::Other
+                                                   : app.gamepads().front().kind;
+        return button == bindings.end()
+                   ? "Aim with a stick"
+                   : std::format("Aim with a stick, throw with {}",
+                                 runtime::binding_label(*button, kind));
     }
 
     void handle_input(runtime::App& app) {
@@ -470,8 +503,8 @@ private:
         if (app.input().was_pressed("menu")) {
             go_back(app);
         }
-        if (m_screen != Screen::Playing || !app.input().was_pressed("throw") ||
-            m_interface.wants_pointer()) {
+        if (m_screen != Screen::Playing || !m_playing_before ||
+            !app.input().was_pressed("throw") || m_interface.wants_pointer()) {
             return;
         }
         const auto pointer = app.input().pointer_position();
@@ -798,6 +831,8 @@ private:
     int m_targets_left = 0;
     int m_shown_targets = -1;
     int m_shown_throws = -1;
+    runtime::InputActions::Source m_shown_source = runtime::InputActions::Source::None;
+    bool m_playing_before = false;
     int m_last_result_stars = 0;
     bool m_finished = false;
     std::optional<double> m_finish_at;

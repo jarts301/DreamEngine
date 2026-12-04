@@ -2,7 +2,9 @@
 
 This guide explains how a game reads its player, with the keyboard, mouse, touch screen and
 gamepads, and how to use gamepads well, menus included. The design is in
-[ADR 0035](../adr/0035-gamepads.md) and, for menus, [ADR 0073](../adr/0073-menu-focus-navigation.md).
+[ADR 0035](../adr/0035-gamepads.md); for menus, [ADR 0073](../adr/0073-menu-focus-navigation.md);
+for rebinding, [ADR 0074](../adr/0074-rebinding-actions.md); and for aiming with a stick,
+[ADR 0075](../adr/0075-aiming-cursor.md).
 
 ## In short
 
@@ -16,6 +18,8 @@ gamepads, and how to use gamepads well, menus included. The design is in
   `axis(negative, positive)` gives -1 to 1 for movement.
 - **Menus** made with the `ui` interface are stepped through with the d-pad or left stick, south
   clicks, and `ui_back` (east) is the game's to go back a screen with. Nothing to set up.
+- Games that aim with the pointer turn on the **aiming cursor**, which either stick moves, and
+  bind a gamepad button to the action that aims.
 
 ## Setting up
 
@@ -156,8 +160,9 @@ something else doesn't move it.
 - **Bind every action to a gamepad as well as keys,** including pause (`gamepad:start`) and back
   or cancel (`gamepad:east`). On Steam Deck and TV there may be no keyboard at all.
 - **Move with `axis()`,** not `is_down()`, so a stick pushed gently walks slowly.
-- **Aim needs a reticle.** A game that aims with the pointer can't be played with a stick unless
-  it draws a cursor or crosshair that the stick moves. The engine has no shared one yet.
+- **Aim with the cursor.** A game that aims with the pointer can't be played with a stick unless
+  something on the screen shows where it aims; turn on the
+  [aiming cursor](#aiming-with-a-stick).
 - **Mark the focus.** Style `:focus-visible` on buttons and controls, or gamepad players can't see
   where they are; see [Menus with a gamepad](#menus-with-a-gamepad).
 - **Test with the gamepad unplugged and plugged in mid-game.** The gamepad list changes between
@@ -220,6 +225,53 @@ A game can also step through menus itself, with `interface.ui().navigate(ui::Nav
 as the `ui` sample's checks do from `[demo] steps`.
 
 The `markup` module doesn't move the focus: with it, `navigate` does nothing.
+
+## Aiming with a stick
+
+Games that aim with the pointer, reading `pointer_position()` when the player clicks or taps, can
+be aimed with a stick through the engine's aiming cursor
+([ADR 0075](../adr/0075-aiming-cursor.md)). While it is on, either stick moves the pointer, and
+`UserInterface` draws a reticle there while the player last used a gamepad. Bind a gamepad button
+to the action that aims:
+
+```toml
+[input.actions]
+throw = ["mouse:left", "touch", "gamepad:right_trigger", "gamepad:south"]
+
+[input.cursor]
+enabled = true      # On as the game starts. Off unless set.
+speed = 1.0         # Screen heights a second, with the stick pushed all the way.
+```
+
+The game reads where to aim as it did before:
+
+```cpp
+if (app.input().was_pressed("throw") && !interface.wants_pointer()) {
+    const auto pointer = app.input().pointer_position();
+    throw_at_pixel(app.surface_size(), {pointer.x, pointer.y});
+}
+```
+
+The stick moves slowly pushed a little, for aiming finely, and crosses the screen's height in a
+second, at a speed of 1, pushed all the way. The cursor starts in the middle of the screen, and
+goes on from wherever the mouse or a finger leaves the pointer; `set_pointer_position` puts it
+somewhere, such as back in the middle as a level starts. The mouse and touch work as before, and
+hide the reticle until the gamepad is used again.
+
+The left stick also steps through menus, so while the cursor is on, `UserInterface` takes no menu
+steps. A game with menus turns it on while the player aims and off while a menu is shown:
+
+```cpp
+void on_update(runtime::App& app, const core::FrameTime& time) override {
+    app.input().set_cursor_enabled(screen == Screen::Playing);
+    interface.update(app, delta);
+}
+```
+
+The cursor's moves reach the interface as the mouse's do, so `wants_pointer()` is true while the
+reticle is over a button, as for the mouse. The cursor's actions are `cursor_left`,
+`cursor_right`, `cursor_up` and `cursor_down`, on both sticks unless the project binds them itself.
+Toppler aims this way: the right trigger or the south button throws.
 
 ## Letting players rebind
 
@@ -287,4 +339,3 @@ says was last used. Push a stick part way, or pull a trigger slowly, to see the 
 - Menus step with a gamepad only with the `rmlui` module, and text fields can't be typed in
   without a keyboard: there is no on-screen keyboard.
 - No gyroscopes, touchpads, lights or adaptive triggers.
-- No shared on-screen cursor for aiming with a stick.

@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
 #include <string_view>
 #include <variant>
 
@@ -165,12 +167,57 @@ std::span<const ui::Navigation> MenuSteps::update(const InputActions& input, flo
     return m_steps;
 }
 
+// --- The aiming cursor's reticle ---------------------------------------------------------------
+
+namespace {
+
+constexpr int k_reticle_segments = 32;
+
+// A ring from `inner` to `outer` pixels around `centre`, or a disc for an `inner` of 0.
+void append_ring(ui::DrawList& list, core::Vec2 centre, float inner, float outer,
+                 std::uint32_t color) {
+    const auto first = static_cast<std::uint32_t>(list.vertices.size());
+    constexpr float k_turn = 6.28318530718f;
+    for (int segment = 0; segment < k_reticle_segments; ++segment) {
+        const float angle = k_turn * static_cast<float>(segment) / k_reticle_segments;
+        const core::Vec2 direction{std::cos(angle), std::sin(angle)};
+        list.vertices.push_back(ui::Vertex{.position = centre + direction * inner, .color = color});
+        list.vertices.push_back(ui::Vertex{.position = centre + direction * outer, .color = color});
+    }
+    for (std::uint32_t segment = 0; segment < k_reticle_segments; ++segment) {
+        const std::uint32_t next = (segment + 1) % k_reticle_segments;
+        const std::uint32_t in = first + 2 * segment;
+        const std::uint32_t out = in + 1;
+        const std::uint32_t next_in = first + 2 * next;
+        const std::uint32_t next_out = next_in + 1;
+        list.indices.insert(list.indices.end(), {in, out, next_out, in, next_out, next_in});
+    }
+}
+
+} // namespace
+
+void append_reticle(ui::DrawList& list, core::Vec2 centre, float scale) {
+    const auto first_index = static_cast<std::uint32_t>(list.indices.size());
+    // Colors are RGBA with red in the lowest byte.
+    constexpr std::uint32_t k_edge = 0xa0000000;
+    constexpr std::uint32_t k_light = 0xffffffff;
+    append_ring(list, centre, 10.0f * scale, 16.0f * scale, k_edge);
+    append_ring(list, centre, 11.5f * scale, 14.5f * scale, k_light);
+    append_ring(list, centre, 0.0f, 3.5f * scale, k_edge);
+    append_ring(list, centre, 0.0f, 2.0f * scale, k_light);
+    list.commands.push_back(ui::DrawCommand{
+        .first_index = first_index,
+        .index_count = static_cast<std::uint32_t>(list.indices.size()) - first_index,
+    });
+}
+
 // --- UserInterface ------------------------------------------------------------------------------
 
 UserInterface::~UserInterface() {
     m_subscriptions.clear();
     if (m_renderer != nullptr) {
         m_renderer->clear_ui_layer(UiLayer::Game);
+        m_renderer->clear_ui_layer(UiLayer::Cursor);
     }
 }
 
@@ -205,19 +252,37 @@ core::Result<void> UserInterface::initialize(App& app, Renderer& renderer,
 void UserInterface::update(App& app, float delta_seconds) {
     DREAM_PROFILE_ZONE("Interface update");
     m_renderer->release_ui_textures();
+    // First, as the cursor's position is given relative to the safe area.
+    const ui::FrameInfo frame = frame_info(app, delta_seconds, m_origin);
+    const InputActions& input = app.input();
+    // While the cursor is on, the sticks aim rather than step through menus.
+    const bool stepping = m_input_enabled && !input.cursor_enabled();
     // Before the backend's update, which makes what the steps did this frame's events.
-    if (m_input_enabled && app.input().last_source() == InputActions::Source::Gamepad) {
+    if (stepping && input.last_source() == InputActions::Source::Gamepad) {
         m_backend->focus_first();
     }
-    if (m_input_enabled) {
-        for (const ui::Navigation step : m_steps.update(app.input(), delta_seconds)) {
+    if (stepping) {
+        for (const ui::Navigation step : m_steps.update(input, delta_seconds)) {
             m_backend->navigate(step);
         }
     } else {
         // A direction held as input comes back steps only once pressed again.
         m_steps.release();
     }
-    m_backend->update(frame_info(app, delta_seconds, m_origin));
+    const bool cursor_shown = input.cursor_visible();
+    if (cursor_shown && m_input_enabled) {
+        const InputActions::PointerPosition pointer = input.pointer_position();
+        const core::Vec2 cursor{pointer.x, pointer.y};
+        if (!m_cursor_sent.has_value() || m_cursor_sent->x != cursor.x ||
+            m_cursor_sent->y != cursor.y) {
+            m_cursor_sent = cursor;
+            m_backend->handle_event(platform::PointerMoved{cursor.x - m_origin.x,
+                                                           cursor.y - m_origin.y});
+        }
+    } else {
+        m_cursor_sent.reset();
+    }
+    m_backend->update(frame);
     // Copied first, because a listener may change the interface, into a list kept from frame to
     // frame.
     m_events.assign(m_backend->events().begin(), m_backend->events().end());
@@ -225,6 +290,16 @@ void UserInterface::update(App& app, float delta_seconds) {
         app.events().publish(UiEventPublished{event});
     }
     m_renderer->set_ui_layer(UiLayer::Game, m_backend->render(), m_origin);
+    if (cursor_shown) {
+        const InputActions::PointerPosition pointer = input.pointer_position();
+        m_reticle.clear();
+        append_reticle(m_reticle, core::Vec2{pointer.x, pointer.y}, app.display_scale());
+        m_renderer->set_ui_layer(UiLayer::Cursor, m_reticle);
+        m_reticle_drawn = true;
+    } else if (m_reticle_drawn) {
+        m_renderer->clear_ui_layer(UiLayer::Cursor);
+        m_reticle_drawn = false;
+    }
 
     if (const bool wants_text = m_backend->wants_text(); wants_text != m_text_input) {
         m_text_input = wants_text;
