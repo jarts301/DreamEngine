@@ -79,6 +79,11 @@ public:
     [[nodiscard]] std::span<const ui::Navigation> update(const InputActions& input,
                                                          float delta_seconds);
 
+    // Forgets the direction held, which then steps only once pressed again.
+    void release() noexcept {
+        m_held = -1;
+    }
+
 private:
     std::vector<ui::Navigation> m_steps;
     // The direction held, from the last one pressed, and how long until it steps again.
@@ -128,6 +133,16 @@ public:
 
     [[nodiscard]] bool wants_pointer() const;
 
+    // While off, the interface takes no input: no keys, pointer or touch, and no menu steps, such
+    // as while a settings menu catches the next input to bind (ADR 0074). On by default.
+    void set_input_enabled(bool enabled) noexcept {
+        m_input_enabled = enabled;
+    }
+
+    [[nodiscard]] bool input_enabled() const noexcept {
+        return m_input_enabled;
+    }
+
 private:
     std::unique_ptr<ui::GameUi> m_backend;
     Renderer* m_renderer = nullptr;
@@ -137,6 +152,7 @@ private:
     // The backend's events of the last update, copied before they are published.
     std::vector<ui::UiEvent> m_events;
     MenuSteps m_steps;
+    bool m_input_enabled = true;
 };
 
 } // namespace dream::runtime

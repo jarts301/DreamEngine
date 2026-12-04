@@ -1,0 +1,30 @@
+<rml>
+<head>
+    <title>Controls</title>
+    <link type="text/rcss" href="style.rcss"/>
+</head>
+<body class="cover">
+    <!-- Each cell is a button: clicking it waits for the key or gamepad input to bind (ADR 0074).
+         The game fills in their labels. -->
+    <div class="panel controls">
+        <h1>Controls</h1>
+        <div class="binding_row heading">
+            <span class="action"></span><span class="column">Keyboard</span><span class="column">Gamepad</span>
+        </div>
+        <div class="binding_row">
+            <span class="action">Pause</span><button class="bind" id="key_pause"></button><button class="bind" id="pad_pause"></button>
+        </div>
+        <div class="binding_row">
+            <span class="action">Spin</span><button class="bind" id="key_spin"></button><button class="bind" id="pad_spin"></button>
+        </div>
+        <div class="binding_row">
+            <span class="action">Accept</span><span class="column fixed">Enter</span><button class="bind" id="pad_ui_accept"></button>
+        </div>
+        <div class="binding_row">
+            <span class="action">Back</span><button class="bind" id="key_ui_back"></button><button class="bind" id="pad_ui_back"></button>
+        </div>
+        <button id="reset">Reset to defaults</button>
+        <button id="controls_back">Back</button>
+    </div>
+</body>
+</rml>

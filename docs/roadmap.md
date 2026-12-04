@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-11-27. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-04. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -108,7 +108,8 @@ and `null` modules ([ADR 0030](adr/0030-renderer-module.md)).
    mode = "auto"
    ```
 
-   Other tables are `[memory]`, `[hot_reload]`, `[profiler]`, `[crash_report]` and `[screenshot]`.
+   Other tables are `[input]`, `[cook]`, `[memory]`, `[hot_reload]`, `[profiler]`, `[crash_report]`
+   and `[screenshot]`.
 4. **Write the game in C++20.** Subclass `runtime::Game`, return it from `runtime::create_game()`,
    and fill in the hooks you need: `on_start`, `on_update`, `on_fixed_update` (physics),
    `on_render`, `on_stop`, `on_pause`/`on_resume`, the surface events and `on_low_memory`. The `App`
@@ -116,7 +117,8 @@ and `null` modules ([ADR 0030](adr/0030-renderer-module.md)).
    - the graphics device;
    - the ECS world, and scenes loaded from TOML files, which the editor edits (ADR 0046);
    - assets that hot-reload, and events;
-   - input actions, and files under `assets:/` (read-only) and `user:/` (saves);
+   - input actions, which players can rebind, and files under `assets:/` (read-only) and `user:/`
+     (saves);
    - the renderer, 3D and 2D physics, audio, game UI, debug UI and the profiler.
 5. **Build and run** with the presets:
    - `windows-debug` and `windows-release`;
@@ -132,30 +134,31 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Area | Available now |
 |---|---|
 | Platforms | Windows, and Android phones (arm64, Android 10 and up). Linux builds but is untested. |
-| Graphics | Five graphics APIs; the same picture on each. glTF models, static or skinned and animated, with metallic-roughness PBR materials, normal, occlusion and emissive maps, and opaque, cut-out, blended and double-sided surfaces; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; lighting from an HDR environment, which shiny surfaces reflect; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
+| Graphics | Five graphics APIs; the same picture on each. glTF models, static or skinned and animated (with root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, and opaque, cut-out, blended and double-sided surfaces; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; lighting from an HDR environment, which shiny surfaces reflect; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
 | Textures | PNG cooked at build time by a cooker chosen per platform: KTX2 with UASTC, or the smaller ETC1S, sent to the GPU as BC7 on PC and ASTC on phones; or PNG kept as it is, as for pixel art. |
 | Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts. 2D (Box2D or Chipmunk). |
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
-| Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`); Dear ImGui for debug tools. |
-| Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers. |
+| Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi; Dear ImGui for debug tools. |
+| Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept. |
 | Data | Scenes as TOML; levels from the Tiled map editor; saves and settings written to the user folder. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
 | Shipping | A PC folder with the executable and `assets.pak`; an Android APK signed with the debug key. |
 
 Good fits today: puzzle and physics games, arcade and casual mobile games, 2D platformers and
-pixel-art games, top-down 2D games, small 3D scenes with
-static props, prototypes and game jams.
+pixel-art games, top-down 2D games, small 3D scenes with props and animated characters, games
+played with a gamepad, prototypes and game jams.
 
 Not yet possible without writing engine code first:
 - **Characters:** inverse kinematics, blend trees, facial morph targets and ragdolls (skeletal
-  animation with fades between clips, root motion and animation events exist).
+  animation with fades between clips, root motion, animation events, crowds and clips built at
+  build time exist).
 - **Rendering:** reflection probes for interiors (one environment lights the whole scene),
   visual effects beyond particles, very large worlds (culling, instancing and LODs exist, but no
   streaming or spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
-- **Input:** rebinding while the game runs, and an on-screen keyboard for text fields.
+- **Input:** an on-screen keyboard for text fields, and an on-screen cursor for aiming with a stick.
 - **Online:** any online play.
 
 ## 3. What is missing for a professional, published game
@@ -166,7 +169,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Localization | Stores expect several languages; Play and the App Store list them | `localization`: `fluent` or `gettext`-style files, `null` |
-| Accessibility | Platform reviews and players ask for it: text size, colour-blind modes, subtitles, remapping | Settings over existing modules |
+| Accessibility | Platform reviews and players ask for it: text size, colour-blind modes, subtitles (remapping exists, ADR 0074) | Settings over existing modules |
 | Settings menu and display modes | Resolution, fullscreen and borderless, frame cap, quality presets | A `settings` service in the runtime spine, with values from each module |
 | Save system | Versioned saves, migration, corruption safety, cloud sync hook | `save_storage`: `local_files`, `steam_cloud`, `play_saved_games`, `icloud` |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
@@ -181,7 +184,11 @@ maps, tangents from `tangent_generator` (ADR 0033); transparent, cut-out and dou
 with parallax, 9-slice sprites, sorting by height and animated tiles (ADR 0049), and maps from
 Tiled through `tile_map_format`: `tiled`, `null` (ADR 0050); environment lighting from HDR images
 and bloom (ADR 0040); blending between shadow cascades, a frame limit on battery and almost no
-heap allocations per frame (ADR 0041); levels of detail made at build time (ADR 0042).
+heap allocations per frame (ADR 0041); levels of detail made at build time (ADR 0042); atlases
+packed at build time (ADR 0052); shadows from point and spot lights (ADR 0059 to 0063); compute
+shaders on every graphics API (ADR 0064); root motion, animation events, crowds and clips built at
+build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); and actions rebound by players
+(ADR 0074).
 
 ### 3.2 Tools
 
@@ -201,8 +208,8 @@ heap allocations per frame (ADR 0041); levels of detail made at build time (ADR 
   repository. It has to be a **private, out-of-tree module** (`store_services: steam`), as the plan
   already intends for consoles.
 - Steam Deck Verified expects:
-  - full gamepad support: gamepads drive actions (ADR 0035), but menus need gamepad focus
-    navigation;
+  - full gamepad support: gamepads drive actions (ADR 0035), menus (ADR 0073) and rebinding
+    (ADR 0074);
   - legible text at 1280×800;
   - an on-screen keyboard for text input;
   - running on Linux natively or under Proton.
@@ -260,20 +267,21 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 | 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites, sorting by height for top-down games, animated tiles; levels from the Tiled map editor; atlases packed at build time; a renderer for 2D alone | ADR 0039, 0049, 0050, 0052, 0053 | [2D games](guides/sprites.md) | `platformer`, `top_down` |
 | Compute | Compute shaders and storage buffers on all five graphics APIs, the barriers placed by the engine | ADR 0064 | [Compute](guides/compute.md) | `compute` |
 | Characters | Skeletal animation with fades between clips, skinned on the GPU; root motion carrying characters on with their feet planted; animation events, such as footsteps, from a file beside the model; joints sent once a frame, with characters sharing a mesh drawn together, for crowds; clips built at build time | ADR 0036, 0068, 0069, 0071, 0072 | [Animation](guides/animation.md) | `animation`, `characters` |
-| Input | Gamepads, with analog sticks and triggers bound to actions; menus stepped through with a gamepad's d-pad and buttons | ADR 0035, 0073 | [Input](guides/input.md) | `input` |
+| Input | Gamepads, with analog sticks and triggers bound to actions; menus stepped through with a gamepad's d-pad and buttons; actions rebound by players while the game runs, and kept; tried with an Xbox 360 controller on the PC and a PS4 controller on a phone | ADR 0035, 0073, 0074 | [Input](guides/input.md) | `input`, `ui` |
 
 **Missing, in the order planned**
 
-The order puts first what stops a game from being made or shipped: characters that move, menus a
-gamepad can use, and frame rates on Mali phones, whose GPU was the slow part in every measurement
-of this phase.
+The order puts first what stops a game from being made or shipped. Characters that move and
+menus a gamepad can use are done; next come the rest of input, then frame rates on Mali phones,
+whose GPU was the slow part in every measurement of this phase. The rest of character work waits
+for a game that needs it.
 
 | # | Area | What is missing | Builds on |
 |---|---|---|---|
 | 1 | Characters | Inverse kinematics, blend trees and morph targets as games need them | ADR 0036, 0068, 0069, 0071, 0072 |
-| 2 | Input | Rebinding in a settings menu, an on-screen aiming cursor for pointer-aimed games such as Toppler, a check with a real gamepad on a phone | ADR 0035, 0073 |
+| 2 | Input | An on-screen aiming cursor for pointer-aimed games such as Toppler | ADR 0035, 0073, 0074 |
 | 3 | Mali phones | Making the shaders that read lights' shadows lighter, since on Mali GPUs their size costs every pixel (ADR 0063); half-precision lighting math for phones (PBR costs 1.4 ms of GPU time per frame on the A52s at full screen); lowering the `gpu` particle module's cost there (ADR 0066). Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065, 0066 |
-| 4 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. So far the A52s's Adreno is checked for everything, with Vulkan and OpenGL ES; the A57's Xclipse 550 with Vulkan for the render demo, every feature sample (ADR 0051) and the 2D samples, the platformer drawing from an atlas (ADR 0052); and a Redmi Note 10S's Mali-G76, the first Mali, with Vulkan and OpenGL ES for the 2D samples (ADR 0053) the particles sample (ADR 0057, 0058) and the lights sample (ADR 0059, 0060), but not yet the other 3D ones | All |
+| 4 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. So far the A52s's Adreno is checked for everything, with Vulkan and OpenGL ES; the A57's Xclipse 550 with Vulkan for the render demo, every feature sample (ADR 0051) and the 2D samples, the platformer drawing from an atlas (ADR 0052); and a Redmi Note 10S's Mali-G76, the first Mali, with Vulkan and OpenGL ES for the 2D samples (ADR 0053), the particles sample (ADR 0057, 0058), the lights sample (ADR 0059, 0060) and the characters and animation samples (ADR 0071, 0072), with the GPU particles measured there (ADR 0066), but not yet the other 3D ones | All |
 | 5 | Materials and environment | Reflection probes for interiors, reading `.gltf` files so Blender's images are cooked, environments prepared at build time, order-independent transparency, antialiased cut-outs | ADR 0033, 0034, 0040 |
 | 6 | Effects | Sorted blended particles in the `gpu` module, `gpu` on Mali GPUs with OpenGL ES by reading particles as instance data, and soft particles cheap enough for Mali phones | ADR 0038, 0058, 0066, 0067 |
 | 7 | Levels of detail | Hand-made versions, such as glTF's `MSFT_lod`, taking priority over made ones | ADR 0032, 0042 |
@@ -334,8 +342,9 @@ of this phase.
   `local_log`, an open backend such as PostHog through HTTP).
 - **Crash uploads:** done ahead of the phase: `crash_upload` with `sentry`, `backtrace` and
   `null` (ADR 0043). Left for this phase: a player-facing consent setting, and uploads from Linux.
-- **Player-facing basics:** a settings menu template, display modes, localization, accessibility
-  options, input remapping.
+- **Player-facing basics:** a settings menu template, display modes, localization and
+  accessibility options. Input remapping is done (ADR 0074), and the `ui` sample's settings are a
+  start for the template.
 - **Store build artifacts:** the AAB exists (ADR 0048); left: release signing from a keystore
   outside the repo, Play App Signing, target SDK updates, Play feature checks, Steam depots, and
   code signing for Windows, which SmartScreen warns about without.
@@ -396,7 +405,8 @@ of simulated latency and 5% packet loss, and the match stays in sync.
   developer agreement: platform, graphics API, store services. The interfaces built earlier are
   the points they plug into.
 - **Web:** Emscripten, with `rhi: webgpu` and `net_transport: websocket`, as an option for demos.
-- **Android TV, Chromebooks and foldables,** once gamepads and resizable windows are in.
+- **Android TV, Chromebooks and foldables,** once resizable windows are in; gamepads and menus
+  driven by them are (ADR 0035, 0073).
 
 ## 5. Decisions to make before these phases
 
@@ -430,7 +440,7 @@ of simulated latency and 5% packet loss, and the match stays in sync.
 The engine can already ship small, polished 3D and 2D games on Windows and Android phones, built
 from modules that swap through configuration, and with the testing, profiling and crash tooling,
 crash uploads included, that professional work needs. Before a commercial release on Steam or Google Play, it most needs:
-- reflection probes, and gamepad navigation in menus;
+- reflection probes, and an on-screen keyboard for text fields;
 - a settings menu, localization and store services;
 - release packaging: AAB and real signing on Android, depots on Steam;
 - an editor beyond scene editing: an asset browser and handles in the view.

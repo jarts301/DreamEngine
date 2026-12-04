@@ -18,12 +18,14 @@
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace dream::runtime {
 namespace {
@@ -209,12 +211,26 @@ core::Result<bool> App::render_frame(Game& game, double& wait_seconds) {
     return true;
 }
 
+core::Result<void> App::save_bindings() {
+    const std::string text = m_input.saved_bindings();
+    return m_files.write(k_bindings_path, std::as_bytes(std::span(text.data(), text.size())));
+}
+
 core::Result<void> App::run(Game& game) {
     core::Result<InputActions> input = InputActions::from_config(m_config);
     if (!input.has_value()) {
         return input.error();
     }
     m_input = std::move(input).value();
+    // The player's own bindings, saved by an earlier run (ADR 0074).
+    if (const core::Result<std::vector<std::byte>> saved = m_files.read(k_bindings_path);
+        saved.has_value() && !saved.value().empty()) {
+        const std::string_view text(reinterpret_cast<const char*>(saved.value().data()),
+                                    saved.value().size());
+        for (const std::string& problem : m_input.load_bindings(text)) {
+            DREAM_LOG_WARNING("A saved binding is skipped: {}", problem);
+        }
+    }
 
     const core::Result<std::uint32_t> width = read_setting(m_config, "app.width", 1280, 1);
     if (!width.has_value()) {

@@ -18,6 +18,7 @@
         <div class="row">
             <input id="vibration" type="checkbox"/><label class="wide">Vibration</label>
         </div>
+        <button id="controls">Controls</button>
         <button id="back">Back</button>
     </div>
 </body>

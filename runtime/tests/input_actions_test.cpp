@@ -5,11 +5,13 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string_view.
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 using namespace dream;
 using namespace dream::platform;
@@ -311,4 +313,144 @@ TEST_CASE("InputActions releases gamepad inputs at once, too") {
     actions.release_all();
     CHECK(actions.was_released("right"));
     CHECK(actions.value("right") == 0.0f);
+}
+
+// --- Rebinding (ADR 0074) --------------------------------------------------------------------------
+
+TEST_CASE("InputActions rebinds an action, and names every binding as the configuration does") {
+    InputActions actions = make_actions();
+    CHECK(actions.bindings("jump") == std::vector<std::string>{"key:space", "mouse:left", "touch"});
+    CHECK(actions.bindings("missing").empty());
+
+    const std::vector<std::string> both{"key:k", "gamepad:a"};
+    REQUIRE(actions.set_bindings("jump", both).has_value());
+    // The Xbox letter is written as the position it names.
+    CHECK(actions.bindings("jump") == std::vector<std::string>{"key:k", "gamepad:south"});
+    actions.begin_frame();
+    actions.apply(press(Key::Space));
+    CHECK_FALSE(actions.is_down("jump"));
+    actions.apply(press(Key::K));
+    CHECK(actions.was_pressed("jump"));
+
+    // Nothing changes for an unknown action or binding.
+    const std::vector<std::string> unknown{"key:k", "key:nope"};
+    CHECK_FALSE(actions.set_bindings("jump", unknown).has_value());
+    CHECK_FALSE(actions.set_bindings("missing", both).has_value());
+    CHECK(actions.bindings("jump") == std::vector<std::string>{"key:k", "gamepad:south"});
+
+    // Every binding there is comes back as written.
+    std::vector<std::string> every;
+    for (char letter = 'a'; letter <= 'z'; ++letter) {
+        every.push_back(std::format("key:{}", letter));
+    }
+    for (int digit = 0; digit <= 9; ++digit) {
+        every.push_back(std::format("key:{}", digit));
+    }
+    for (int function = 1; function <= 12; ++function) {
+        every.push_back(std::format("key:f{}", function));
+    }
+    for (const char* name :
+         {"key:space", "key:enter", "key:escape", "key:tab", "key:backspace", "key:delete",
+          "key:home", "key:end", "key:left", "key:right", "key:up", "key:down", "key:left_shift",
+          "key:right_shift", "key:left_control", "key:right_control", "key:left_alt",
+          "key:right_alt", "key:back", "mouse:left", "mouse:right", "mouse:middle", "touch",
+          "gamepad:south", "gamepad:east", "gamepad:west", "gamepad:north", "gamepad:back",
+          "gamepad:guide", "gamepad:start", "gamepad:left_stick_click",
+          "gamepad:right_stick_click", "gamepad:left_shoulder", "gamepad:right_shoulder",
+          "gamepad:dpad_up", "gamepad:dpad_down", "gamepad:dpad_left", "gamepad:dpad_right",
+          "gamepad:left_stick_up", "gamepad:left_stick_down", "gamepad:left_stick_left",
+          "gamepad:left_stick_right", "gamepad:right_stick_up", "gamepad:right_stick_down",
+          "gamepad:right_stick_left", "gamepad:right_stick_right", "gamepad:left_trigger",
+          "gamepad:right_trigger"}) {
+        every.emplace_back(name);
+    }
+    REQUIRE(actions.set_bindings("fire", every).has_value());
+    CHECK(actions.bindings("fire") == every);
+}
+
+TEST_CASE("InputActions keeps what differs from the configuration, and reads it back") {
+    InputActions actions = make_actions();
+    CHECK(actions.saved_bindings().empty());
+
+    const std::vector<std::string> fire{"key:g", "gamepad:right_trigger"};
+    REQUIRE(actions.set_bindings("fire", fire).has_value());
+    const std::vector<std::string> none;
+    REQUIRE(actions.set_bindings("ui_back", none).has_value());
+    const std::string saved = actions.saved_bindings();
+    CHECK(saved == "[input.actions]\n"
+                   "fire = [\"key:g\", \"gamepad:right_trigger\"]\n"
+                   "ui_back = []\n");
+
+    // A fresh start reads them over the configuration.
+    InputActions next = make_actions();
+    CHECK(next.load_bindings(saved).empty());
+    CHECK(next.bindings("fire") == fire);
+    CHECK(next.bindings("ui_back").empty());
+    CHECK(next.bindings("jump") == std::vector<std::string>{"key:space", "mouse:left", "touch"});
+    CHECK(next.saved_bindings() == saved);
+
+    // Actions gone from the configuration, and bindings not recognized, are skipped and told.
+    InputActions later = make_actions();
+    const std::vector<std::string> problems = later.load_bindings(
+        "[input.actions]\ndash = [\"key:d\"]\nfire = [\"key:nope\"]\njump = [\"key:j\"]\n");
+    CHECK(problems.size() == 2);
+    CHECK(later.bindings("fire") == std::vector<std::string>{"key:f"});
+    CHECK(later.bindings("jump") == std::vector<std::string>{"key:j"});
+    CHECK(later.load_bindings("not toml [").size() == 1);
+
+    // And back to the configuration.
+    later.reset_bindings();
+    CHECK(later.saved_bindings().empty());
+    CHECK(later.bindings("jump") == std::vector<std::string>{"key:space", "mouse:left", "touch"});
+}
+
+TEST_CASE("InputActions tells which input was pressed, to bind it") {
+    InputActions actions = make_actions();
+    actions.begin_frame();
+    CHECK_FALSE(actions.pressed_binding().has_value());
+    CHECK_FALSE(actions.any_down());
+
+    // Touch is the whole screen, so it isn't one.
+    actions.apply(PointerButtonChanged{PointerButton::Touch, true});
+    CHECK_FALSE(actions.pressed_binding().has_value());
+    CHECK(actions.any_down());
+    actions.apply(PointerButtonChanged{PointerButton::Touch, false});
+
+    actions.begin_frame();
+    actions.apply(press(Key::Q));
+    input_device::GamepadState pad{.id = 1};
+    pad.buttons[static_cast<std::size_t>(input_device::GamepadButton::West)] = true;
+    pad.axes[static_cast<std::size_t>(input_device::GamepadAxis::RightTrigger)] = 0.9f;
+    actions.apply(std::span<const input_device::GamepadState>(&pad, 1));
+    CHECK(actions.pressed_binding() == "key:q");
+    CHECK(actions.pressed_binding("key:") == "key:q");
+    CHECK(actions.pressed_binding("gamepad:") == "gamepad:west");
+    CHECK_FALSE(actions.pressed_binding("mouse:").has_value());
+
+    // Only in the frame it went down; held, it is still down.
+    actions.begin_frame();
+    CHECK_FALSE(actions.pressed_binding().has_value());
+    CHECK(actions.any_down());
+    actions.apply(release(Key::Q));
+    actions.apply(std::span<const input_device::GamepadState>{});
+    CHECK_FALSE(actions.any_down());
+}
+
+TEST_CASE("Bindings are named for players, face buttons as each gamepad labels them") {
+    using input_device::GamepadKind;
+    using runtime::binding_label;
+    CHECK(binding_label("key:a") == "A");
+    CHECK(binding_label("key:7") == "7");
+    CHECK(binding_label("key:f11") == "F11");
+    CHECK(binding_label("key:left_shift") == "Left Shift");
+    CHECK(binding_label("mouse:right") == "Right mouse button");
+    CHECK(binding_label("gamepad:a", GamepadKind::Xbox) == "A");
+    CHECK(binding_label("gamepad:south", GamepadKind::PlayStation) == "Cross");
+    CHECK(binding_label("gamepad:south", GamepadKind::NintendoSwitch) == "B");
+    CHECK(binding_label("gamepad:south") == "South button");
+    CHECK(binding_label("gamepad:start", GamepadKind::PlayStation) == "Options");
+    CHECK(binding_label("gamepad:left_trigger", GamepadKind::Xbox) == "LT");
+    CHECK(binding_label("gamepad:right_stick_left") == "Right stick left");
+    CHECK(binding_label("gamepad:dpad_up", GamepadKind::Xbox) == "D-pad up");
+    CHECK(binding_label("nonsense") == "nonsense");
 }

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -126,4 +127,51 @@ TEST_CASE("Without an input_device module, the App has no gamepads") {
     App app(std::make_unique<FakePlatform>(platform), config);
     CHECK(app.gamepads().empty());
     CHECK_FALSE(app.rumble(1, 1.0f, 1.0f, 10));
+}
+
+namespace {
+
+// Rebinds jump on its first frame, saves, and quits, noting the bindings it started with.
+class RebindingGame final : public Game {
+public:
+    void on_update(App& app, const core::FrameTime&) override {
+        started_with = app.input().bindings("jump");
+        const std::vector<std::string> west{"gamepad:west"};
+        REQUIRE(app.input().set_bindings("jump", west).has_value());
+        saved = app.save_bindings().has_value();
+        app.request_quit();
+    }
+    std::vector<std::string> started_with;
+    bool saved = false;
+};
+
+std::string text_of(const std::vector<std::byte>& bytes) {
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+} // namespace
+
+TEST_CASE("The App starts with the player's saved bindings, and saves the ones they change") {
+    ScriptedPads script;
+    g_pads = &script;
+    core::Result<core::ModuleProject> project = core::ModuleProject::load(
+        core::ModuleProjectDefinition{"test", k_project, &register_scripted});
+    REQUIRE(project.has_value());
+
+    FakeState platform;
+    platform.script = {k_end_of_frame, k_end_of_frame};
+    const std::string earlier = "[input.actions]\njump = [\"gamepad:north\"]\ngone = [\"key:g\"]\n";
+    platform.user_files["input_bindings.toml"] =
+        std::vector<std::byte>(reinterpret_cast<const std::byte*>(earlier.data()),
+                               reinterpret_cast<const std::byte*>(earlier.data()) + earlier.size());
+    App app(std::make_unique<FakePlatform>(platform), project.value().config(), nullptr,
+            &project.value());
+    RebindingGame game;
+    REQUIRE(app.run(game).has_value());
+
+    CHECK(game.started_with == std::vector<std::string>{"gamepad:north"});
+    CHECK(game.saved);
+    CHECK(text_of(platform.user_files.at("input_bindings.toml")) ==
+          "[input.actions]\njump = [\"gamepad:west\"]\n");
+    g_pads = nullptr;
 }
