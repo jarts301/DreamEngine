@@ -305,11 +305,6 @@ constexpr std::uint32_t k_default_spot_shadows = 4;
 constexpr std::uint32_t k_max_point_shadows = 4;
 constexpr std::uint32_t k_default_point_shadows = 2;
 constexpr std::uint32_t k_point_faces = 6;
-constexpr std::uint32_t k_max_shadow_views =
-    k_max_spot_shadows + k_max_point_shadows * k_point_faces;
-// Each view takes five texels of the lights' texture: its matrix's columns, then where its square
-// of the shadow map is.
-constexpr std::uint32_t k_texels_per_shadow_view = 5;
 
 enum class ToneMapping : std::uint8_t { PbrNeutral, Clamp };
 
@@ -380,27 +375,26 @@ using OwnedBuffer = Owned<rhi::BufferHandle, &rhi::Device::destroy_buffer>;
 
 // What the project's [renderer] table and the device choose (ADR 0028, 0029).
 // The lights' texture: 256 texels across, of four floats each, and as many rows as fit the
-// lights, the clusters and their lists (ADR 0037). Its first four texels describe the rest:
+// lights, the clusters and their lists (ADR 0037). Its first three texels describe the rest:
 //
 //   0: light count, clusters across, clusters down, depth slices
 //   1: the camera's near plane, the slices' logarithmic scale, where the clusters and the lists
 //      start
 //   2: the camera's forward direction
-//   3: where the shadow views start (ADR 0059, 0060), and how many samples a pixel takes of
-//      a light's shadow (ADR 0062)
 //
-// From texel 4, each light takes four: position and range; color times intensity, and 1 for a
-// spot; the spot's direction and the cosine of its outer angle; the cosine of its inner one, its
-// first shadow view's number plus one (0 for none), and how far to move a point along its normal
-// for each meter from the light. Then five texels for each shadow view: a spot's one, or a point
-// light's six, along +X, -X, +Y, -Y, +Z and -Z: its matrix's columns, then the top left corner and
-// size of its square of the shadow map, in texels. Each
-// cluster has two floats, where its list starts and how many lights it has, two clusters a texel,
-// and the lists hold four light indices a texel.
+// From texel 3, each light takes five: position and range; color times intensity, and 1 for a
+// spot; the spot's direction and the cosine of its outer angle; the cosine of its inner one, 1 if
+// it casts a shadow (ADR 0059, 0060), and how far to move a point along its normal for each meter
+// from the light; and, read only for a light that casts a shadow, where its shadow is in the
+// shadow map and its view's focal length, from which forward.slang works the view out (ADR 0076):
+// a spot's square's top left corner and size, in texels, or for a point light the number of its
+// first square among the point lights' ones, the top of their rows, and their size. Each cluster
+// has two floats, where its list starts and how many lights it has, two clusters a texel, and the
+// lists hold four light indices a texel.
 constexpr std::uint32_t k_light_texture_width = 256;
 constexpr std::uint32_t k_light_texture_height = 32;
-constexpr std::uint32_t k_light_header_texels = 4;
-constexpr std::uint32_t k_texels_per_light = 4;
+constexpr std::uint32_t k_light_header_texels = 3;
+constexpr std::uint32_t k_texels_per_light = 5;
 // Where forward.slang reads the lights: the slot the tone-mapping pass reads its input from, which
 // the scene's pass doesn't use.
 constexpr std::uint32_t k_light_slot = 1;
@@ -438,7 +432,6 @@ constexpr std::array<std::uint32_t, 3> k_clusters{1, 1, 1};
 constexpr bool k_sprites_only = false;
 #endif
 static_assert(k_light_header_texels + k_max_lights * k_texels_per_light +
-                  k_max_shadow_views * k_texels_per_shadow_view +
                   (k_clusters[0] * k_clusters[1] * k_clusters[2] + 1) / 2 <
               k_light_texture_width * k_light_texture_height);
 
@@ -943,6 +936,9 @@ void fit_cascades(FrameUniforms& frame, const View& camera, Vec3 light_direction
 struct LightView {
     Mat4 view_projection;
     float normal_offset = 0.0f;
+    // The projection's focal length, one over the tangent of half its field, which forward.slang
+    // works the view out with (ADR 0076).
+    float focal = 1.0f;
 };
 
 LightView light_view(const Light& light, Vec3 direction, float field, std::uint32_t resolution) {
@@ -953,7 +949,7 @@ LightView light_view(const Light& light, Vec3 direction, float field, std::uint3
     const Mat4 projection = core::perspective(field, 1.0f, near, far);
     const float texel_per_meter =
         2.0f * std::tan(field * 0.5f) / static_cast<float>(std::max(resolution, 1u));
-    return LightView{projection * view, texel_per_meter * 1.5f};
+    return LightView{projection * view, texel_per_meter * 1.5f, 1.0f / std::tan(field * 0.5f)};
 }
 
 // A spot's one view, down its cone: a little wider than it, so the filtered samples at its edge
@@ -2388,9 +2384,7 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
     stats.lights_dropped = static_cast<std::uint32_t>(m_light_order.size()) - count;
 
     const std::uint32_t cluster_count = k_clusters[0] * k_clusters[1] * k_clusters[2];
-    const std::uint32_t views_start = k_light_header_texels + k_max_lights * k_texels_per_light;
-    const std::uint32_t cluster_start =
-        views_start + k_max_shadow_views * k_texels_per_shadow_view;
+    const std::uint32_t cluster_start = k_light_header_texels + k_max_lights * k_texels_per_light;
     const std::uint32_t index_start = cluster_start + (cluster_count + 1) / 2;
     const float near = std::max(view.z_near, 0.001f);
     const float far = std::max(view.z_far, near * 2.0f);
@@ -2476,8 +2470,6 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
                            static_cast<float>(index_start)};
     m_light_data[2] = extend(forward, 0.0f);
     const ShadowAtlas atlas = shadow_atlas(m_settings);
-    m_light_data[3] = Vec4{static_cast<float>(views_start),
-                           static_cast<float>(m_settings.light_shadow_samples), 0.0f, 0.0f};
     m_shadow_views.clear();
     stats.spot_shadows_dropped = 0;
     stats.point_shadows_dropped = 0;
@@ -2485,7 +2477,6 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
     // when the square already holds what it would draw (ADR 0061).
     const auto add_view = [&](const LightView& seen, const rhi::ScissorRect& square,
                               CachedSquare& cached) {
-        const auto index = static_cast<std::uint32_t>(m_shadow_views.size());
         const Mat4 in_atlas = atlas.into(square, seen.view_projection);
         const std::optional<std::uint64_t> signature =
             caster_signature(frame.meshes, seen.view_projection);
@@ -2494,13 +2485,6 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
         cached.valid = signature.has_value();
         cached.signature = signature.value_or(0);
         m_shadow_views.push_back(ShadowView{seen.view_projection, in_atlas, square, !keep});
-        const std::size_t first = views_start + std::size_t{index} * k_texels_per_shadow_view;
-        for (std::size_t column = 0; column < 4; ++column) {
-            m_light_data[first + column] = in_atlas.columns[column];
-        }
-        m_light_data[first + 4] = Vec4{static_cast<float>(square.x), static_cast<float>(square.y),
-                                       static_cast<float>(square.width), 0.0f};
-        return index;
     };
     m_shadow_lights.clear();
     std::uint32_t spots_shadowed = 0;
@@ -2578,18 +2562,25 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
         const std::uint32_t slot = *shadowed.slot;
         if (light.type == LightType::Spot) {
             const LightView seen = spot_view(light, atlas.spot_size);
-            const std::uint32_t added =
-                add_view(seen, atlas.spot(slot), m_spot_slots[slot].squares[0]);
-            m_light_data[at + 3].y = static_cast<float>(added + 1);
+            const rhi::ScissorRect square = atlas.spot(slot);
+            add_view(seen, square, m_spot_slots[slot].squares[0]);
+            m_light_data[at + 3].y = 1.0f;
             m_light_data[at + 3].z = seen.normal_offset;
+            m_light_data[at + 4] = Vec4{static_cast<float>(square.x), static_cast<float>(square.y),
+                                        static_cast<float>(square.width), seen.focal};
         } else {
             for (std::uint32_t face = 0; face < k_point_faces; ++face) {
                 const LightView seen = point_face_view(light, face, atlas.point_size);
-                const std::uint32_t added = add_view(seen, atlas.point_face(slot, face),
-                                                     m_point_slots[slot].squares[face]);
+                add_view(seen, atlas.point_face(slot, face), m_point_slots[slot].squares[face]);
                 if (face == 0) {
-                    m_light_data[at + 3].y = static_cast<float>(added + 1);
+                    // The shader finds each face's square from the first's number, as
+                    // ShadowAtlas::point_face does.
+                    m_light_data[at + 3].y = 1.0f;
                     m_light_data[at + 3].z = seen.normal_offset;
+                    m_light_data[at + 4] =
+                        Vec4{static_cast<float>(slot * k_point_faces),
+                             static_cast<float>(atlas.cascades_height() + atlas.spots_height()),
+                             static_cast<float>(atlas.point_size), seen.focal};
                 }
             }
         }
@@ -3309,6 +3300,9 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             // The map's texel size and its cascades' size, which spot lights' shadows read too.
             const ShadowAtlas atlas = shadow_atlas(m_settings);
             values.shadow_settings.y = 1.0f / static_cast<float>(atlas.width());
+            // How many samples a pixel takes of a spot or point light's shadow (ADR 0062), in the
+            // sun's direction's spare component (ADR 0076).
+            values.direction_to_light.w = static_cast<float>(m_settings.light_shadow_samples);
             values.shadow_settings.z = static_cast<float>(atlas.cascade_size);
             values.shadow_settings.w = 1.0f / static_cast<float>(atlas.height());
         }

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <iterator>
@@ -16,6 +17,7 @@
 #include <ostream> // Needed for doctest to print std::string.
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace dream::modules {
@@ -809,6 +811,11 @@ std::vector<float> light_texels(const FakeDeviceState& state) {
     return floats;
 }
 
+// A light's texels: from texel 3, five a light.
+std::size_t light_at(std::size_t light) {
+    return (3 + light * 5) * 4;
+}
+
 Light point_at(Vec3 position, float range = 2.0f) {
     return Light{.type = LightType::Point, .position = position, .intensity = 1.0f,
                  .range = range};
@@ -847,7 +854,7 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer sends the lights in view, befor
     const auto cluster_start = static_cast<std::size_t>(texels[6]);
     CHECK(texels[cluster_start * 4 + 1] == 2.0f);
     // The spot: its range, a type of 1, and its direction.
-    const std::size_t spot = (4 + 4) * 4;
+    const std::size_t spot = light_at(1);
     CHECK(texels[spot + 3] == 3.0f);
     CHECK(texels[spot + 7] == 1.0f);
     CHECK(texels[spot + 9] == Approx(-1.0f));
@@ -867,8 +874,8 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer takes the 16 nearest lights") {
     CHECK(stats.lights_dropped == 4);
     // The nearest first: the one at the origin is 5 from the camera, the farthest kept 20.
     const std::vector<float> texels = light_texels(state);
-    CHECK(texels[4 * 4 + 2] == 0.0f);
-    CHECK(texels[(4 + 15 * 4) * 4 + 2] == -15.0f);
+    CHECK(texels[light_at(0) + 2] == 0.0f);
+    CHECK(texels[light_at(15) + 2] == -15.0f);
 }
 
 TEST_CASE_FIXTURE(Fixture, "The forward renderer's light limit comes from the configuration") {
@@ -882,23 +889,82 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer's light limit comes from the co
     CHECK_FALSE(make("[renderer]\nmax_lights = 17").value()->start(device).has_value());
 }
 
-// Where a shadow view's matrix, in the lights' texture, takes `point`, in clip space.
-std::array<float, 4> shadow_clip(const std::vector<float>& texels, std::size_t view, Vec3 point) {
-    const auto first = static_cast<std::size_t>(texels[3 * 4]) + view * 5;
-    std::array<float, 4> clip{};
-    const std::array<float, 4> factors{point.x, point.y, point.z, 1.0f};
-    for (std::size_t column = 0; column < 4; ++column) {
-        for (std::size_t row = 0; row < 4; ++row) {
-            clip[row] += texels[(first + column) * 4 + row] * factors[column];
+// Where forward.slang's light_shadow looks `point` up for a light, working its view out from the
+// light's texels as the shader does (ADR 0076): its place in a shadow map `map_width` texels
+// across, in texels, and its depth there.
+std::array<float, 3> shadow_lookup(const std::vector<float>& texels, std::size_t light, Vec3 point,
+                                   float map_width) {
+    const std::size_t at = light_at(light);
+    const Vec3 position{texels[at], texels[at + 1], texels[at + 2]};
+    const float range = texels[at + 3];
+    const bool spot = texels[at + 7] > 0.5f;
+    const std::array<float, 4> square{texels[at + 16], texels[at + 17], texels[at + 18],
+                                      texels[at + 19]};
+    const Vec3 away = point - position;
+    Vec3 forward{texels[at + 8], texels[at + 9], texels[at + 10]};
+    float corner_x = square[0];
+    float corner_y = square[1];
+    if (!spot) {
+        const Vec3 extent{std::abs(away.x), std::abs(away.y), std::abs(away.z)};
+        int face = 0;
+        if (extent.x >= extent.y && extent.x >= extent.z) {
+            face = away.x >= 0.0f ? 0 : 1;
+            forward = Vec3{away.x >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f};
+        } else if (extent.y >= extent.z) {
+            face = away.y >= 0.0f ? 2 : 3;
+            forward = Vec3{0.0f, away.y >= 0.0f ? 1.0f : -1.0f, 0.0f};
+        } else {
+            face = away.z >= 0.0f ? 4 : 5;
+            forward = Vec3{0.0f, 0.0f, away.z >= 0.0f ? 1.0f : -1.0f};
         }
+        const int across = std::max(static_cast<int>(map_width / square[2] + 0.5f), 1);
+        const int index = static_cast<int>(square[0] + 0.5f) + face;
+        corner_x = static_cast<float>(index % across) * square[2];
+        corner_y = square[1] + static_cast<float>(index / across) * square[2];
     }
-    return clip;
+    const float depth = core::dot(forward, away);
+    const Vec3 up = std::abs(forward.y) > 0.99f ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
+    const Vec3 right = core::normalized(core::cross(forward, up));
+    const Vec3 view_up = core::cross(right, forward);
+    const float far = std::max(range, 0.2f);
+    const float near = std::clamp(far * 0.005f, 0.02f, 0.1f);
+    const float x = core::dot(right, away) * square[3] / depth;
+    const float y = core::dot(view_up, away) * square[3] / depth;
+    return {corner_x + (x * 0.5f + 0.5f) * square[2], corner_y + (0.5f - y * 0.5f) * square[2],
+            far * (depth - near) / ((far - near) * depth)};
 }
 
-// A shadow view's square of the shadow map: its left, top and size.
-std::array<float, 3> shadow_square(const std::vector<float>& texels, std::size_t view) {
-    const std::size_t at = (static_cast<std::size_t>(texels[3 * 4]) + view * 5 + 4) * 4;
+// The same as shadow_lookup, through the matrices core::look_at and core::perspective make, as
+// the map is drawn with, so a mistake in the shader's arithmetic shows as a difference.
+std::array<float, 3> matrix_lookup(const std::vector<float>& texels, std::size_t light, Vec3 point,
+                                   Vec3 forward, std::array<float, 2> corner) {
+    const std::size_t at = light_at(light);
+    const Vec3 position{texels[at], texels[at + 1], texels[at + 2]};
+    const float far = std::max(texels[at + 3], 0.2f);
+    const float near = std::clamp(far * 0.005f, 0.02f, 0.1f);
+    const float size = texels[at + 18];
+    const float field = 2.0f * std::atan(1.0f / texels[at + 19]);
+    const Vec3 up = std::abs(forward.y) > 0.99f ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
+    const core::Mat4 view_projection = core::perspective(field, 1.0f, near, far) *
+                                       core::look_at(position, position + forward, up);
+    const core::Vec4 clip = view_projection * core::Vec4{point.x, point.y, point.z, 1.0f};
+    return {corner[0] + (clip.x / clip.w * 0.5f + 0.5f) * size,
+            corner[1] + (0.5f - clip.y / clip.w * 0.5f) * size, clip.z / clip.w};
+}
+
+// Where a light's shadow is in the shadow map: its square's left, top and size, for a point
+// light its first square's.
+std::array<float, 3> shadow_square(const std::vector<float>& texels, std::size_t light) {
+    const std::size_t at = light_at(light) + 16;
     return {texels[at], texels[at + 1], texels[at + 2]};
+}
+
+// How many samples a pixel takes of a light's shadow: in the frame's uniforms, beside the sun's
+// direction (ADR 0076).
+float light_shadow_samples(const FakeDeviceState& state) {
+    float samples = 0.0f;
+    std::memcpy(&samples, state.last_uniforms.data() + 64 + 16 + 12, sizeof(samples));
+    return samples;
 }
 
 Light shadowed_spot(Vec3 position) {
@@ -935,29 +1001,39 @@ TEST_CASE_FIXTURE(Fixture, "Spot lights cast shadows into squares below the casc
     CHECK(std::ranges::count(calls, "scissor 1024 4096 1024 1024") == 1);
     CHECK(std::ranges::count(calls, "scissor 2048 4096 1024 1024") == 0);
 
-    // The shadowed spots, the nearest first, have views 0 and 1, given plus one; the other none.
-    // Each view says where its square is.
+    // The shadowed spots say so; the other doesn't. Each says where its square is, the nearest
+    // the first.
     const std::vector<float> texels = light_texels(state);
-    CHECK(shadow_square(texels, 0) == std::array{0.0f, 4096.0f, 1024.0f});
-    CHECK(shadow_square(texels, 1) == std::array{1024.0f, 4096.0f, 1024.0f});
-    // The header also says how many samples a pixel takes of them: on PCs, nine (ADR 0062).
-#if !defined(__ANDROID__)
-    CHECK(texels[3 * 4 + 1] == 9.0f);
-#endif
-    std::vector<float> shadows;
+    std::vector<std::size_t> shadowed;
     for (std::size_t light = 0; light < 3; ++light) {
-        shadows.push_back(texels[(4 + light * 4 + 3) * 4 + 1]);
+        if (texels[light_at(light) + 13] > 0.5f) {
+            shadowed.push_back(light);
+        }
     }
-    std::ranges::sort(shadows);
-    CHECK(shadows == std::vector{0.0f, 1.0f, 2.0f});
-    // Each matrix takes a point under its spot into its square: the first's, in the bottom-left
-    // fifth of clip space, across the first quarter.
-    const std::array<float, 4> below = shadow_clip(texels, 0, Vec3{0.0f, 0.0f, 0.0f});
-    REQUIRE(below[3] > 0.0f);
-    CHECK(below[0] / below[3] == Approx(-0.75f).epsilon(0.01));
-    CHECK(below[1] / below[3] == Approx(-0.8f).epsilon(0.01));
-    CHECK(below[2] / below[3] > 0.0f);
-    CHECK(below[2] / below[3] < 1.0f);
+    REQUIRE(shadowed.size() == 2);
+    CHECK(shadow_square(texels, shadowed[0]) == std::array{0.0f, 4096.0f, 1024.0f});
+    CHECK(shadow_square(texels, shadowed[1]) == std::array{1024.0f, 4096.0f, 1024.0f});
+    // How many samples a pixel takes of them: on PCs, nine (ADR 0062).
+#if !defined(__ANDROID__)
+    CHECK(light_shadow_samples(state) == 9.0f);
+#endif
+    // The view the shader works out from the first's texels takes the point under it into the
+    // middle of its square, as the matrix the map is drawn with does: in a map of 4096 by
+    // 4096 + 1024 texels.
+    const std::array<float, 3> below =
+        shadow_lookup(texels, shadowed[0], Vec3{0.0f, 0.0f, 0.0f}, 4096.0f);
+    CHECK(below[0] == Approx(512.0f).epsilon(0.001));
+    CHECK(below[1] == Approx(4096.0f + 512.0f).epsilon(0.001));
+    CHECK(below[2] > 0.0f);
+    CHECK(below[2] < 1.0f);
+    // Off to one side and nearer, as the matrices have it.
+    const Vec3 aside{0.6f, 1.0f, -0.3f};
+    const std::array<float, 3> looked = shadow_lookup(texels, shadowed[0], aside, 4096.0f);
+    const std::array<float, 3> drawn = matrix_lookup(texels, shadowed[0], aside,
+                                                     Vec3{0.0f, -1.0f, 0.0f}, {0.0f, 4096.0f});
+    CHECK(looked[0] == Approx(drawn[0]).epsilon(1e-4));
+    CHECK(looked[1] == Approx(drawn[1]).epsilon(1e-4));
+    CHECK(looked[2] == Approx(drawn[2]).epsilon(1e-5));
 }
 
 TEST_CASE_FIXTURE(Fixture, "Spot lights cast shadows without the sun's, up to the limit") {
@@ -1030,19 +1106,29 @@ TEST_CASE_FIXTURE(Fixture, "Point lights cast shadows into six squares, one alon
     CHECK(stats.shadow_casters == 1);
 
     const std::vector<float> texels = light_texels(state);
-    std::vector<float> first_views;
-    for (std::size_t light = 0; light < 2; ++light) {
-        first_views.push_back(texels[(4 + light * 4 + 3) * 4 + 1]);
+    // The lamp, the nearer, has the shadow: its squares are the point lights' first, in rows
+    // from 1024 down.
+    CHECK(texels[light_at(0) + 13] == 1.0f);
+    CHECK(texels[light_at(1) + 13] == 0.0f);
+    CHECK(shadow_square(texels, 0) == std::array{0.0f, 1024.0f, 256.0f});
+    // The point below the light is looked up in the view looking down, the fourth, in the
+    // middle of its square, the last quarter across the map's first row of them.
+    const std::array<float, 3> below =
+        shadow_lookup(texels, 0, Vec3{0.0f, 0.0f, 0.0f}, 1024.0f);
+    CHECK(below[0] == Approx(768.0f + 128.0f).epsilon(0.001));
+    CHECK(below[1] == Approx(1024.0f + 128.0f).epsilon(0.001));
+    CHECK(below[2] > 0.0f);
+    CHECK(below[2] < 1.0f);
+    // Off to the sides, in the views along -Y and +X, as the matrices have them.
+    for (const auto& [point, forward, corner] :
+         {std::tuple{Vec3{0.4f, 0.5f, -0.7f}, Vec3{0.0f, -1.0f, 0.0f}, std::array{768.0f, 1024.0f}},
+          std::tuple{Vec3{2.0f, 2.5f, 0.4f}, Vec3{1.0f, 0.0f, 0.0f}, std::array{0.0f, 1024.0f}}}) {
+        const std::array<float, 3> looked = shadow_lookup(texels, 0, point, 1024.0f);
+        const std::array<float, 3> drawn = matrix_lookup(texels, 0, point, forward, corner);
+        CHECK(looked[0] == Approx(drawn[0]).epsilon(1e-4));
+        CHECK(looked[1] == Approx(drawn[1]).epsilon(1e-4));
+        CHECK(looked[2] == Approx(drawn[2]).epsilon(1e-5));
     }
-    std::ranges::sort(first_views);
-    CHECK(first_views == std::vector{0.0f, 1.0f});
-    CHECK(shadow_square(texels, 3) == std::array{768.0f, 1024.0f, 256.0f});
-    // The fourth view takes the point below the light into the middle of its square: its square
-    // is the last quarter across, and the first fifth down of the map's 1024 + 512 rows.
-    const std::array<float, 4> below = shadow_clip(texels, 3, Vec3{0.0f, 0.0f, 0.0f});
-    REQUIRE(below[3] > 0.0f);
-    CHECK(below[0] / below[3] == Approx(0.75f).epsilon(0.01));
-    CHECK(below[1] / below[3] == Approx(1.0f - 2.0f * (1024.0f + 128.0f) / 1536.0f).epsilon(0.01));
     const auto map = std::ranges::find_if(state.textures, [](const auto& desc) {
         return desc.render_target && desc.format == rhi::TextureFormat::Depth32Float &&
                desc.width == 1024 && desc.height == 1024 + 512;

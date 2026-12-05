@@ -80,6 +80,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0073](0073-menu-focus-navigation.md) | Stepping through menus with a gamepad: `GameUi::navigate` and `focus_first`, buttons taking the focus with `nav: auto` in `rmlui`, default `ui_up`/`down`/`left`/`right`/`accept`/`back` actions on the gamepad, repeating while held |
 | [0074](0074-rebinding-actions.md) | Rebinding actions while the game runs: `InputActions` reads, sets and resets bindings, catches the next press, and keeps what differs in `user:/input_bindings.toml`, read as the App starts; `binding_label` names inputs as each gamepad family does |
 | [0075](0075-aiming-cursor.md) | An on-screen cursor for aiming with a stick: while on, the `cursor_` actions move `pointer_position()`, `UserInterface` draws a reticle on a layer of its own and takes no menu steps, and games turn it on while the player aims |
+| [0076](0076-lighter-light-shadow-lookups-on-mali.md) | Lighter light-shadow lookups on Mali GPUs: the lights loop picks a light's index by selects, not a variable index the compiler keeps in memory, and a shadowed light's view is worked out in the shader from its record; about 8 ms off the lights sample on a Mali-G76 |
 
 ## Template
 

@@ -31,7 +31,8 @@ The lights sample at full screen with its lantern's shadow, Vulkan, one session 
 On the A57, four samples save 0.31 ms of the 0.6 ms reading the lantern's shadow costs. On the
 Redmi, even one sample saves only about 1 ms of the 5 or so, so the number of comparisons is not
 what the Mali spends that time on; reading each light's view from the float texture, five texels
-for its matrix and square, is the likeliest rest, and is yet to be measured. The Redmi ran about
+for its matrix and square, is the likeliest rest, and is yet to be measured. (ADR 0076 found it:
+mostly the registers the lookup needs, and a light index the Mali compiler kept in memory.) The Redmi ran about
 4 ms slower in this session than in earlier ones, as phones do when warm; the three rows were
 measured one after another.
 

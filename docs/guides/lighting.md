@@ -117,8 +117,7 @@ light_samples = 4         # Filtered samples a pixel takes of a light's shadow: 
 - **Cost:** a shadowed spot draws the scene's shadow casters again, as each sun cascade does, and
   a point light draws them six times, once along each axis, though each of the six draws only the
   casters on its side. Every pixel a shadowed light reaches reads its map. Four spots in the lights
-  sample cost a Galaxy A57 0.28 ms a frame, and a Mali-G76 phone 3.6 ms; its lantern, one point
-  light, costs the A57 0.81 ms and the Mali phone 5.2 ms. Most of that is the pixels it reaches
+  sample cost a Galaxy A57 0.28 ms a frame; its lantern, one point light, costs the A57 0.81 ms. Most of that is the pixels it reaches
   reading its map, not drawing it; `light_samples = 1` saves a little more, with slightly harder
   edges, as the measurements in ADR 0062 show. On phones, give shadows to one or two
   lights that matter, and keep their `range` tight, and a spot's `outer_angle`: they draw fewer
@@ -135,7 +134,8 @@ light_samples = 4         # Filtered samples a pixel takes of a light's shadow: 
   shadows by default, has none from spot or point lights either.
 - **On Mali phones, the first shadowed light is the dearest:** while any spot or point light's
   shadow is in view, lit surfaces are drawn with shaders that can read them, which on a Mali GPU
-  are slower for every pixel, about 7 ms a frame in the lights sample on a Mali-G76 (ADR 0063).
+  are slower for every pixel: in the lights sample on a Mali-G76, its shadows cost about 10 ms a
+  frame, most of it in that shader (ADR 0063, 0076).
   Frames with none in view use lighter shaders. Where a phone game doesn't need lights' shadows,
   `spot_lights = 0` and `point_lights = 0` keep it on those.
 

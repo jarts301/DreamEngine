@@ -19,6 +19,7 @@
 struct FrameUniforms {
     float4x4 view_projection;
     float4 camera_position;
+    // w: how many samples a pixel takes of a spot or point light's shadow (ADR 0062, 0076).
     float4 direction_to_light;
     float4 light_color_and_ambient;
     // The cascade or light's view the shadow pass draws, which this shader doesn't read (ADR 0029).
@@ -297,38 +298,57 @@ float4 light_texel(int index) {
     return light_data.Load(int3(index % k_light_texture_width, index / k_light_texture_width, 0));
 }
 
-// How much of a spot or point light reaches a point by its shadow (ADR 0059, 0060). `first_view`
-// is the light's first view of its shadow: a spot's only one, or the first of a point light's six,
-// along +X, -X, +Y, -Y, +Z and -Z, of which the one the point lies along is read. `distance` is
-// the point's from the light, and `offset` how far to move it along its normal for each meter.
-float light_shadow(int first_view, bool point_light, float3 light_position, float3 world_position,
-                   float3 normal, float distance, float offset) {
+// How much of a spot or point light reaches a point by its shadow (ADR 0059, 0060). The view of
+// it is worked out here from the light, as the renderer made it to draw the map: a square
+// perspective from the light along `forward`, `focal` across, from near its position out to its
+// range (ADR 0076), which reads one texel instead of five; on a Mali GPU every texel read here
+// costs every pixel. `square` is the light's square of the shadow map: for
+// a spot its corner and size in texels; for a point light, where its six squares start, one along
+// each of +X, -X, +Y, -Y, +Z and -Z, of which the one the point lies along is read: their number
+// among the map's point light squares, the top of their rows, and their size. `distance` is the
+// point's from the light, and `offset` how far to move it along its normal for each meter.
+float light_shadow(float4 square, bool point_light, float3 spot_direction, float4 position_range,
+                   float3 world_position, float3 normal, float distance, float offset) {
     const float3 moved = world_position + normal * (offset * distance);
-    int view = first_view;
+    const float3 away = moved - position_range.xyz;
+    const float size = square.z;
+    float3 forward = spot_direction;
+    float2 corner = square.xy;
     if (point_light) {
-        const float3 away = moved - light_position;
-        const float3 size = abs(away);
-        if (size.x >= size.y && size.x >= size.z) {
-            view += away.x >= 0.0 ? 0 : 1;
-        } else if (size.y >= size.z) {
-            view += away.y >= 0.0 ? 2 : 3;
+        const float3 extent = abs(away);
+        int face;
+        if (extent.x >= extent.y && extent.x >= extent.z) {
+            face = away.x >= 0.0 ? 0 : 1;
+            forward = float3(away.x >= 0.0 ? 1.0 : -1.0, 0.0, 0.0);
+        } else if (extent.y >= extent.z) {
+            face = away.y >= 0.0 ? 2 : 3;
+            forward = float3(0.0, away.y >= 0.0 ? 1.0 : -1.0, 0.0);
         } else {
-            view += away.z >= 0.0 ? 4 : 5;
+            face = away.z >= 0.0 ? 4 : 5;
+            forward = float3(0.0, 0.0, away.z >= 0.0 ? 1.0 : -1.0);
         }
+        // The squares fill the map's rows from the left, as many to a row as fit across it.
+        const int across = max(int(1.0 / (frame.shadow_settings.y * size) + 0.5), 1);
+        const int index = int(square.x + 0.5) + face;
+        corner = float2(float(index % across) * size, square.y + float(index / across) * size);
     }
-    // Where the views start, and how many samples lights' shadows take. Each view's five texels:
-    // its matrix's columns, then its square's corner and size.
-    const float4 header = light_texel(3);
-    const int texel = int(header.x + 0.5) + view * 5;
-    const float4 clip = light_texel(texel) * moved.x + light_texel(texel + 1) * moved.y +
-                        light_texel(texel + 2) * moved.z + light_texel(texel + 3);
-    if (clip.w <= 0.0) {
+    const float depth = dot(forward, away);
+    if (depth <= 0.0) {
         return 1.0;
     }
-    const float3 position = clip.xyz / clip.w;
-    const float2 uv = float2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
-    const float4 square = light_texel(texel + 4);
-    return filtered_shadow(uv, position.z - 0.00002, square.xy, square.z, int(header.y + 0.5));
+    // As core::look_at and core::perspective make the view, which the map is drawn with.
+    const float3 up = abs(forward.y) > 0.99 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+    const float3 right = normalize(cross(forward, up));
+    const float3 view_up = cross(right, forward);
+    const float far = max(position_range.w, 0.2);
+    const float near = clamp(far * 0.005, 0.02, 0.1);
+    const float2 across_view = float2(dot(right, away), dot(view_up, away)) * (square.w / depth);
+    const float reference = far * (depth - near) / ((far - near) * depth);
+    // Clip space has +Y up, and a texture's first row is its top.
+    const float2 in_square = float2(across_view.x * 0.5 + 0.5, 0.5 - across_view.y * 0.5);
+    const float2 uv = (corner + in_square * size) * frame.shadow_settings.yw;
+    return filtered_shadow(uv, reference - 0.00002, corner, size,
+                           int(frame.direction_to_light.w + 0.5));
 }
 
 // Adds the point and spot lights of the pixel's cluster: the box of the screen it is in, at its
@@ -366,8 +386,12 @@ void add_lights(float3 world_position, float3 normal, float3 geometric, float3 t
     for (int item = 0; item < count; ++item) {
         const int slot = first + item;
         const float4 packed = light_texel(index_start + slot / 4);
-        const int light = int(packed[slot % 4] + 0.5);
-        const int base = 4 + light * 4;
+        // Picked out by branches rather than `packed[slot % 4]`: a Mali GPU's compiler copies a
+        // vector indexed by a variable to memory, and the loads cost more than the rest (ADR 0076).
+        const int lane = slot % 4;
+        const float2 pair = lane < 2 ? packed.xy : packed.zw;
+        const int light = int(((lane % 2) == 0 ? pair.x : pair.y) + 0.5);
+        const int base = 3 + light * 5;
         const float4 position_range = light_texel(base);
         const float4 color_type = light_texel(base + 1);
 
@@ -385,12 +409,13 @@ void add_lights(float3 world_position, float3 normal, float3 geometric, float3 t
         const float ratio = distance2 / (range * range);
         const float window = saturate(1.0 - ratio * ratio);
         float falloff = window * window / max(distance2, 1e-4);
-        // A spot's inner angle's cosine, the light's first shadow view plus one, and its normal
-        // offset.
+        // A spot's inner angle's cosine, 1 if the light casts a shadow, and its normal offset.
         const float4 inner_shadow = light_texel(base + 3);
         const bool spot = color_type.w > 0.5;
+        float3 spot_direction = float3(0.0, 0.0, 0.0);
         if (spot) {
             const float4 direction_outer = light_texel(base + 2);
+            spot_direction = direction_outer.xyz;
             falloff *= smoothstep(direction_outer.w, inner_shadow.x,
                                   dot(-to_light, direction_outer.xyz));
         }
@@ -398,7 +423,7 @@ void add_lights(float3 world_position, float3 normal, float3 geometric, float3 t
         // Only in the _light_shadows files' shaders: on a Mali GPU, this code makes the shader
         // slower for every pixel, even where no light casts a shadow (ADR 0063).
         if (inner_shadow.y > 0.5 && falloff > 0.0) {
-            falloff *= light_shadow(int(inner_shadow.y - 0.5), !spot, position_range.xyz,
+            falloff *= light_shadow(light_texel(base + 4), !spot, spot_direction, position_range,
                                     world_position, geometric, sqrt(distance2), inner_shadow.z);
         }
 #endif
