@@ -162,9 +162,10 @@ See [ADR 0028](docs/adr/0028-hdr-and-tone-mapping.md).
 
 The sun casts shadows, in cascades: four of 2048x2048 on PCs, and three of 1024x1024 on phones with at
 least 4 GB of memory, with soft edges. `[renderer.shadows]` sets `mode` (`auto`, `on` or `off`),
-`resolution`, `cascades`, `distance` and `blend`, the part of each cascade that blends into the
-next, and lights and meshes take `casts_shadows = false`. See
-[ADR 0029](docs/adr/0029-directional-shadows.md).
+`resolution`, `cascades`, `distance`, `blend`, the part of each cascade that gives way to the
+next, and `sun_samples`, the filtered samples a pixel takes, 9 on PCs and 4 on phones; lights and
+meshes take `casts_shadows = false`. See [ADR 0029](docs/adr/0029-directional-shadows.md) and
+[ADR 0077](docs/adr/0077-lighter-sun-shadows-on-mali.md).
 
 Parts of models out of the camera's view are skipped, and so are shadow casters outside each
 cascade, by boxes worked out when a model loads. `culling = false` under `[renderer]` turns it off.

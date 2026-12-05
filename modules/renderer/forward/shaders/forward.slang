@@ -191,6 +191,14 @@ float filtered_shadow(float2 uv, float reference, float2 corner, float size, int
     return shadow_map.SampleCmpLevelZero(clamp(uv, low, high), reference);
 }
 
+// How many filtered samples a pixel takes of the sun's shadow or of a spot or point light's: 9, 4
+// or 1, kept in the sun's direction's spare component, the lights' count and 16 times the sun's
+// (ADR 0062, 0077).
+int shadow_samples(bool lights) {
+    const int both = int(frame.direction_to_light.w + 0.5);
+    return lights ? both % 16 : both / 16;
+}
+
 // How much of the sun reaches a point by one cascade's part of the shadow map. The cascades lie
 // side by side at its top left, two across and then two down.
 float cascade_light(int cascade, float3 world_position, float3 normal) {
@@ -208,13 +216,13 @@ float cascade_light(int cascade, float3 world_position, float3 normal) {
     }
     const float size = frame.shadow_settings.z;
     const float2 corner = float2(float(cascade % 2), float(cascade / 2)) * size;
-    return filtered_shadow(uv, position.z - 0.0005, corner, size, 9);
+    return filtered_shadow(uv, position.z - 0.0005, corner, size, shadow_samples(false));
 }
 
 // How much of the sun reaches a point: 1 lit, 0 in shadow, and between at the edges, in the nearest
-// cascade that covers it, blended into the next near the cascade's end. Past the last cascade, and
-// without shadows, everything is lit.
-float sunlight(float3 world_position, float3 normal) {
+// cascade that covers it, giving way to the next near the cascade's end. Past the last cascade, and
+// without shadows, everything is lit. `pixel` is the point's on screen.
+float sunlight(float3 world_position, float3 normal, float2 pixel) {
     const int count = int(frame.shadow_settings.x + 0.5);
     if (count == 0) {
         return 1.0;
@@ -229,20 +237,27 @@ float sunlight(float3 world_position, float3 normal) {
     if (cascade < 0) {
         return 1.0;
     }
-    const float lit = cascade_light(cascade, world_position, normal);
-
     // Over the last part of its range, each cascade gives way to the next, and the last to full
     // sunlight, so no line shows where one ends. camera_forward.w is how much of the range that is.
+    // A pixel there reads one or the other, more often the next the further in it is, by a fixed
+    // pattern across the screen: on a Mali GPU, reading both, and blending, cost every pixel more
+    // than the step it smooths shows (ADR 0077).
     const float far = frame.cascade_far[cascade];
     const float near = cascade > 0 ? frame.cascade_far[cascade - 1] : 0.0;
     const float band = (far - near) * frame.camera_forward.w;
-    if (band <= 0.0 || depth < far - band) {
-        return lit;
+    int chosen = cascade;
+    if (band > 0.0 && depth >= far - band) {
+        // Interleaved gradient noise: thresholds that differ from each pixel to its neighbors.
+        const float threshold =
+            frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+        if (threshold < saturate((depth - (far - band)) / band)) {
+            chosen = cascade + 1;
+        }
     }
-    const float next = cascade + 1 < count
-                           ? cascade_light(cascade + 1, world_position, normal)
-                           : 1.0;
-    return lerp(lit, next, saturate((depth - (far - band)) / band));
+    if (chosen >= count) {
+        return 1.0;
+    }
+    return cascade_light(chosen, world_position, normal);
 }
 
 bool has_feature(VertexOutput input, uint feature) {
@@ -348,7 +363,7 @@ float light_shadow(float4 square, bool point_light, float3 spot_direction, float
     const float2 in_square = float2(across_view.x * 0.5 + 0.5, 0.5 - across_view.y * 0.5);
     const float2 uv = (corner + in_square * size) * frame.shadow_settings.yw;
     return filtered_shadow(uv, reference - 0.00002, corner, size,
-                           int(frame.direction_to_light.w + 0.5));
+                           shadow_samples(true));
 }
 
 // Adds the point and spot lights of the pixel's cluster: the box of the screen it is in, at its
@@ -498,7 +513,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
                                 visibility(n_dot_v, n_dot_l, alpha) * f * k_pi;
         const float3 diffuse = diffuse_color * (1.0 - f);
         // The shadow lookup moves along the mesh's normal, not the mapped one.
-        const float3 lit = light * (n_dot_l * sunlight(input.world_position, geometric));
+        const float3 lit = light * (n_dot_l * sunlight(input.world_position, geometric, input.position.xy));
         diffuse_light = diffuse * lit;
         specular_light = specular * lit;
     }

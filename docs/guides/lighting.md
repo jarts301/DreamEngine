@@ -108,6 +108,8 @@ point_resolution = 0      # Each of a point light's six maps; 0 picks 512 on PCs
 keep_unchanged = true     # Keep a light's shadow while nothing it sees changes (ADR 0061).
 light_samples = 4         # Filtered samples a pixel takes of a light's shadow: 9, 4 or 1.
                           # Left out: 9 on PCs, 4 on phones (ADR 0062).
+sun_samples = 4           # The same for the sun's shadow; left out, 9 on PCs, 4 on phones
+                          # (ADR 0077).
 ```
 
 - **Which ones:** of the lights in view that ask for shadows, the nearest to the camera, up to
@@ -235,7 +237,7 @@ reach 60 m.
    squares each below those, one for each way along the axes. It draws the casters into each square
    as the light sees them that way, and writes each view's matrix and square into the lights'
    texture. The shader looks a point up in its spot's view, or in the one of its point light's six
-   that it lies along, with nine filtered comparisons, as for the sun. A light keeps its squares
+   that it lies along, with `light_samples` filtered comparisons, as the sun's with `sun_samples`. A light keeps its squares
    from frame to frame, and each view is drawn again only when a signature of the casters it sees
    changes; the square is cleared first by drawing at the far plane with a pipeline whose depth
    test always passes.
