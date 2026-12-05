@@ -63,7 +63,9 @@ and OpenGL ES, against step D's.
 - Scenes without a shadowed spot or point light in view no longer pay for the code that reads them.
 - Frames with one in view pay as before: that cost remains, and is mostly the shader's size on
   Mali GPUs. Shrinking what the lights loop holds, such as reading lights' shadows after the loop
-  instead of inside it, is the next thing to measure.
+  instead of inside it, is the next thing to measure. (ADR 0076 made them lighter: reading lights'
+  shadows after the loop was slower, and what helped was a light index the compiler had kept in
+  memory, and the lights' views worked out in the shader.)
 - Twelve more pipelines are made where lights may cast shadows, and switching sets between frames
   costs nothing beyond binding them.
 - On the Redmi, OpenGL ES with the timeline profiler ran at about one frame a second, so the
