@@ -246,6 +246,16 @@ TEST_CASE("The forward renderer gives shadows per device, unless it can't draw d
     CHECK(contains(describe("[renderer.shadows]\nlight_samples = 4"), "read with 4 samples"));
     CHECK(contains(describe("[renderer.shadows]\nlight_samples = 2"), "error:"));
     CHECK(contains(describe("[renderer.shadows]\nlight_samples = \"soft\""), "error:"));
+
+    // And of the sun's (ADR 0077).
+#if defined(__ANDROID__)
+    CHECK(contains(describe(""), "camera, read with 4 samples a pixel"));
+#else
+    CHECK(contains(describe(""), "camera, read with 9 samples a pixel"));
+#endif
+    CHECK(contains(describe("[renderer.shadows]\nsun_samples = 1"), "camera, read with one sample"));
+    CHECK(contains(describe("[renderer.shadows]\nsun_samples = 4"), "camera, read with 4 samples"));
+    CHECK(contains(describe("[renderer.shadows]\nsun_samples = 3"), "error:"));
 }
 
 TEST_CASE("The forward renderer explains what's wrong when its shaders are missing") {
@@ -959,9 +969,9 @@ std::array<float, 3> shadow_square(const std::vector<float>& texels, std::size_t
     return {texels[at], texels[at + 1], texels[at + 2]};
 }
 
-// How many samples a pixel takes of a light's shadow: in the frame's uniforms, beside the sun's
-// direction (ADR 0076).
-float light_shadow_samples(const FakeDeviceState& state) {
+// How many samples a pixel takes of a light's shadow and of the sun's: in the frame's uniforms,
+// beside the sun's direction, the lights' count and 16 times the sun's (ADR 0076, 0077).
+float shadow_samples(const FakeDeviceState& state) {
     float samples = 0.0f;
     std::memcpy(&samples, state.last_uniforms.data() + 64 + 16 + 12, sizeof(samples));
     return samples;
@@ -1013,9 +1023,10 @@ TEST_CASE_FIXTURE(Fixture, "Spot lights cast shadows into squares below the casc
     REQUIRE(shadowed.size() == 2);
     CHECK(shadow_square(texels, shadowed[0]) == std::array{0.0f, 4096.0f, 1024.0f});
     CHECK(shadow_square(texels, shadowed[1]) == std::array{1024.0f, 4096.0f, 1024.0f});
-    // How many samples a pixel takes of them: on PCs, nine (ADR 0062).
+    // How many samples a pixel takes of them and of the sun's shadow: on PCs, nine (ADR 0062,
+    // 0077).
 #if !defined(__ANDROID__)
-    CHECK(light_shadow_samples(state) == 9.0f);
+    CHECK(shadow_samples(state) == 9.0f + 16.0f * 9.0f);
 #endif
     // The view the shader works out from the first's texels takes the point under it into the
     // middle of its square, as the matrix the map is drawn with does: in a map of 4096 by

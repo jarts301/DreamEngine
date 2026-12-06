@@ -461,6 +461,9 @@ struct Settings {
     // How many filtered samples a pixel takes of a spot or point light's shadow: 9, 4 or 1. Fewer
     // on phones, where reading the maps is most of what lights' shadows cost (ADR 0062).
     std::uint32_t light_shadow_samples = 9;
+    // The same for the sun's shadow. Fewer on phones, where the filter's code costs a Mali GPU's
+    // every pixel (ADR 0077).
+    std::uint32_t sun_shadow_samples = 9;
     bool culling = true;
     // How many pixels a simpler version of a part may stray on screen; 0 always draws the full one.
     float lod_error = 1.0f;
@@ -672,6 +675,14 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     }
     settings.light_shadow_samples =
         static_cast<std::uint32_t>(samples.value_or(k_phone ? 4 : 9));
+    const std::optional<std::int64_t> sun_samples = config.get_int("renderer.shadows.sun_samples");
+    if (config.contains("renderer.shadows.sun_samples") &&
+        (!sun_samples.has_value() ||
+         (*sun_samples != 1 && *sun_samples != 4 && *sun_samples != 9))) {
+        return setting_error("Setting 'renderer.shadows.sun_samples' must be 1, 4 or 9");
+    }
+    settings.sun_shadow_samples =
+        static_cast<std::uint32_t>(sun_samples.value_or(k_phone ? 4 : 9));
     if (const std::optional<bool> keep = config.get_bool("renderer.shadows.keep_unchanged")) {
         settings.shadow_cache = *keep;
     } else if (config.contains("renderer.shadows.keep_unchanged")) {
@@ -1234,6 +1245,10 @@ private:
                                        "camera",
                                        m_settings.shadow_cascades, m_settings.shadow_resolution,
                                        m_settings.shadow_distance);
+            description += m_settings.sun_shadow_samples == 1
+                               ? std::string(", read with one sample a pixel")
+                               : std::format(", read with {} samples a pixel",
+                                             m_settings.sun_shadow_samples);
             description += m_settings.spot_shadows > 0
                                ? std::format(", and up to {0} spot lights' of {1}x{1}",
                                              m_settings.spot_shadows,
@@ -3300,9 +3315,11 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             // The map's texel size and its cascades' size, which spot lights' shadows read too.
             const ShadowAtlas atlas = shadow_atlas(m_settings);
             values.shadow_settings.y = 1.0f / static_cast<float>(atlas.width());
-            // How many samples a pixel takes of a spot or point light's shadow (ADR 0062), in the
-            // sun's direction's spare component (ADR 0076).
-            values.direction_to_light.w = static_cast<float>(m_settings.light_shadow_samples);
+            // How many samples a pixel takes of a spot or point light's shadow (ADR 0062) and of
+            // the sun's, in the sun's direction's spare component: the lights' count and 16 times
+            // the sun's (ADR 0076, 0077).
+            values.direction_to_light.w = static_cast<float>(
+                m_settings.light_shadow_samples + 16 * m_settings.sun_shadow_samples);
             values.shadow_settings.z = static_cast<float>(atlas.cascade_size);
             values.shadow_settings.w = 1.0f / static_cast<float>(atlas.height());
         }
