@@ -183,7 +183,8 @@ shrinks. Keep lights at least 0.3–0.5 m from the surfaces they light, or lower
   point light inside it: the emission makes it glow, and the light lights what is around it.
 - **Phones:** each light in reach costs a few texture reads and the lighting math per pixel. On a
   mid-range phone, keep the lights covering most of the screen to a handful; many small lights in
-  separate places are cheap with `forward_plus`.
+  separate places are cheap with `forward_plus`. On Mali GPUs part of the lighting math runs at
+  16-bit precision (ADR 0078).
 - **Lights without shadows leak:** one behind a wall lights the far side of the wall too. Give it
   `casts_shadows`, or, for the many small lights that can't all have shadows, place them where that
   doesn't show, or keep their range from reaching through walls.

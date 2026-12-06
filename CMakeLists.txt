@@ -52,6 +52,8 @@ add_subdirectory(runtime)
 # Tools that run on the build machine, such as packing a PC game's assets, and `dream`, which makes
 # new game projects.
 if(NOT CMAKE_CROSSCOMPILING)
+    # First, as every game's SPIR-V shaders go through it (ADR 0078).
+    add_subdirectory(tools/shader_relax)
     add_subdirectory(tools/pack)
     add_subdirectory(tools/dream)
     if(DREAM_BUILD_EDITOR)

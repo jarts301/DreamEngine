@@ -82,6 +82,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0075](0075-aiming-cursor.md) | An on-screen cursor for aiming with a stick: while on, the `cursor_` actions move `pointer_position()`, `UserInterface` draws a reticle on a layer of its own and takes no menu steps, and games turn it on while the player aims |
 | [0076](0076-lighter-light-shadow-lookups-on-mali.md) | Lighter light-shadow lookups on Mali GPUs: the lights loop picks a light's index by selects, not a variable index the compiler keeps in memory, and a shadowed light's view is worked out in the shader from its record; about 8 ms off the lights sample on a Mali-G76 |
 | [0077](0077-lighter-sun-shadows-on-mali.md) | Lighter sun shadows on Mali GPUs: one cascade read a pixel, the band between cascades dithered instead of blended, and `[renderer.shadows] sun_samples`, 4 on phones; about 2 ms off every frame with the sun's shadows on a Mali-G76 |
+| [0078](0078-half-precision-lighting-on-mali.md) | Half-precision lighting math on Mali GPUs: shaders write `half`, and `dream_shader_relax` turns it into 32-bit floats marked RelaxedPrecision, `mediump` in OpenGL ES, at build time; about 1.5 to 2 ms off every lit frame on a Mali-G76 |
 
 ## Template
 

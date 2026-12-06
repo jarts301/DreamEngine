@@ -2,10 +2,10 @@
 # `cmake -P` by _dream_compile_shaders. Slang has no GLSL ES output, so both kinds go through
 # SPIR-V, and SPIRV-Cross turns that into GLSL for desktop OpenGL or OpenGL ES.
 #
-# Expects: SLANGC, SPIRV_CROSS, SOURCE, STAGE (vertex, fragment or compute), OUTPUT, LANGUAGE (glsl
-# or essl), VERSION (such as 430 or 310).
+# Expects: SLANGC, SPIRV_CROSS, SHADER_RELAX, SOURCE, STAGE (vertex, fragment or compute), OUTPUT,
+# LANGUAGE (glsl or essl), VERSION (such as 430 or 310).
 
-foreach(variable IN ITEMS SLANGC SPIRV_CROSS SOURCE STAGE OUTPUT LANGUAGE VERSION)
+foreach(variable IN ITEMS SLANGC SPIRV_CROSS SHADER_RELAX SOURCE STAGE OUTPUT LANGUAGE VERSION)
     if(NOT DEFINED ${variable})
         message(FATAL_ERROR "DreamCrossCompileShader.cmake needs ${variable}.")
     endif()
@@ -19,6 +19,13 @@ execute_process(
     RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "slangc could not compile ${SOURCE} (${STAGE}).")
+endif()
+# Halves become floats marked RelaxedPrecision, which SPIRV-Cross writes as mediump for OpenGL ES
+# (ADR 0078).
+execute_process(COMMAND "${SHADER_RELAX}" "${spirv}" "${spirv}" RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    file(REMOVE "${spirv}")
+    message(FATAL_ERROR "dream_shader_relax could not rewrite ${SOURCE} (${STAGE}).")
 endif()
 
 if(LANGUAGE STREQUAL "essl")

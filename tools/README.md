@@ -10,6 +10,7 @@ are not part of a shipped game.
 | `pack/` | `dream_pack`, which packs a PC game's assets into `assets.pak`, and each of its bundles into `<bundle>.pak` (ADR 0024, 0047). |
 | `model_cook/` | `dream_model_cook`, which makes models' levels of detail at build time (ADR 0042). |
 | `atlas_cook/` | `dream_atlas_cook`, which packs folders of sprite images into atlases at build time (ADR 0052). |
+| `shader_relax/` | `dream_shader_relax`, which turns compiled SPIR-V shaders' 16-bit floats into 32-bit ones marked RelaxedPrecision at build time (ADR 0078). |
 | `check_layers.py` | Fails if code breaks the layer rules. Needs Python 3 and runs in CI. |
 | `test_check_layers.py` | Tests for `check_layers.py`. |
 | `make_sample_models.py` | Generates the models in `samples/assets`, which the samples share. |
