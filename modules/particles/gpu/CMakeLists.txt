@@ -11,6 +11,5 @@ if(DREAM_BUILD_TESTS)
             tests/gpu_particle_system_test.cpp
         LIBRARIES
             dream::module_particles_gpu
-            dream::module_rhi_null
     )
 endif()
