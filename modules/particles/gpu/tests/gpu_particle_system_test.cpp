@@ -1,3 +1,5 @@
+#include "fake_device.h"
+
 #include "dream/core/config.h"
 #include "dream/core/math/matrix.h"
 #include "dream/core/module_registry.h"
@@ -17,7 +19,6 @@
 #include <vector>
 
 namespace dream::modules {
-[[nodiscard]] core::Result<void> register_rhi_null(core::ModuleRegistry& registry);
 [[nodiscard]] core::Result<void> register_particles_gpu(core::ModuleRegistry& registry);
 } // namespace dream::modules
 
@@ -30,7 +31,6 @@ constexpr platform::SurfaceSize k_size{64, 64};
 
 template <typename Interface> std::unique_ptr<Interface> make(std::string_view name) {
     core::ModuleRegistry registry;
-    REQUIRE(modules::register_rhi_null(registry).has_value());
     REQUIRE(modules::register_particles_gpu(registry).has_value());
     const core::Config config = core::Config::parse("").value();
     auto created = registry.create<Interface>(std::vector<std::string>{std::string(name)}, config);
@@ -38,7 +38,7 @@ template <typename Interface> std::unique_ptr<Interface> make(std::string_view n
     return std::move(created.value().instance);
 }
 
-// Gives any shader as a few bytes, which the null device takes.
+// Gives any shader as a few bytes, which the fake device takes.
 core::Result<std::vector<std::byte>> any_shader(std::string_view path) {
     if (path.find("particles_simulate_compute.comp") == std::string_view::npos) {
         return core::Error{core::ErrorCode::NotFound, std::string(path)};
@@ -101,7 +101,7 @@ private:
 };
 
 struct Fixture {
-    std::unique_ptr<rhi::Device> device = make<rhi::Device>("null");
+    std::unique_ptr<rhi::Device> device = std::make_unique<particles::tests::FakeDevice>();
     std::unique_ptr<ParticleSystem> system = make<ParticleSystem>("gpu");
 
     Fixture() {
@@ -129,7 +129,7 @@ TEST_CASE("The gpu particle module needs a graphics device that runs compute sha
     // Without a device, no emitters.
     CHECK_FALSE(system->create_emitter(EmitterDesc{}).has_value());
     // Without its shader, no device.
-    const auto device = make<rhi::Device>("null");
+    const auto device = std::make_unique<particles::tests::FakeDevice>();
     const auto missing = [](std::string_view path) -> core::Result<std::vector<std::byte>> {
         return core::Error{core::ErrorCode::NotFound, std::string(path)};
     };
