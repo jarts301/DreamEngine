@@ -1,0 +1,12 @@
+{
+  "name": "dream-shader-relax",
+  "version": "1",
+  "description": "DreamEngine's shader relax tool, built for the build machine, which turns compiled SPIR-V shaders' 16-bit floats into 32-bit ones marked RelaxedPrecision at build time when the engine's build can't build it itself, as for Android (ADR 0078). Raise the version whenever tools/shader_relax changes, so vcpkg rebuilds it",
+  "license": "MIT",
+  "dependencies": [
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    }
+  ]
+}

@@ -495,6 +495,27 @@ macro(_dream_find_spirv_cross)
         NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 endmacro()
 
+# The shader relax tool, which turns SPIR-V shaders' halves into floats marked RelaxedPrecision
+# (ADR 0078). PC builds build it themselves; cross-compiled builds, such as Android's, take it from
+# the dream-shader-relax port, which vcpkg builds for the build machine. Sets `relax` to run it and
+# `relax_depends` to what a command running it depends on.
+macro(_dream_find_shader_relax)
+    if(TARGET dream_shader_relax)
+        set(relax "$<TARGET_FILE:dream_shader_relax>")
+        set(relax_depends dream_shader_relax)
+    else()
+        file(GLOB relax_dirs "${VCPKG_INSTALLED_DIR}/*/tools/dream-shader-relax")
+        find_program(DREAM_SHADER_RELAX dream_shader_relax HINTS ${relax_dirs} NO_DEFAULT_PATH
+            NO_CMAKE_FIND_ROOT_PATH)
+        if(NOT DREAM_SHADER_RELAX)
+            message(FATAL_ERROR "There is no shader relax tool to compile SPIR-V shaders with: "
+                "build with the engine's vcpkg.json, whose dream-shader-relax port makes it")
+        endif()
+        set(relax "${DREAM_SHADER_RELAX}")
+        set(relax_depends "${DREAM_SHADER_RELAX}")
+    endif()
+endmacro()
+
 # Compiles Slang shaders on the build machine, so a game ships only the compiled result. `formats`
 # is the list from dream_module_shader_formats, and every shader is compiled once per format: its
 # vertex and fragment stages, or for a file whose name ends in _compute, its compute stage alone
@@ -546,22 +567,29 @@ function(_dream_compile_shaders target output_dir formats)
                     # Through SPIR-V and SPIRV-Cross, for the OpenGL backends (ADR 0026). The
                     # profile is the GLSL version.
                     _dream_find_spirv_cross()
+                    _dream_find_shader_relax()
                     set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamCrossCompileShader.cmake")
                     add_custom_command(
                         OUTPUT "${output}"
                         COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
                         COMMAND ${CMAKE_COMMAND} -DSLANGC=${DREAM_SLANGC}
-                            -DSPIRV_CROSS=${DREAM_SPIRV_CROSS} -DSOURCE=${source}
+                            -DSPIRV_CROSS=${DREAM_SPIRV_CROSS} -DSHADER_RELAX=${relax}
+                            -DSOURCE=${source}
                             -DSTAGE=${stage} -DOUTPUT=${output} -DLANGUAGE=${slang_target}
                             -DVERSION=${profile} -P "${script}"
-                        DEPENDS ${all_sources} "${script}"
+                        DEPENDS ${all_sources} "${script}" ${relax_depends}
                         COMMENT "Compiling ${stem} ${stage} shader to ${suffix}"
                         VERBATIM)
                 else()
-                    # Shaders can tell SPIR-V apart, where some semantics differ (ADR 0066).
+                    # Shaders can tell SPIR-V apart, where some semantics differ (ADR 0066), and
+                    # its halves become floats marked RelaxedPrecision (ADR 0078).
                     set(target_options "")
+                    set(relax_commands "")
+                    set(relax_depends "")
                     if(slang_target STREQUAL "spirv")
                         set(target_options -DDREAM_SPIRV=1)
+                        _dream_find_shader_relax()
+                        set(relax_commands COMMAND "${relax}" "${output}" "${output}")
                     endif()
                     add_custom_command(
                         OUTPUT "${output}"
@@ -571,7 +599,8 @@ function(_dream_compile_shaders target output_dir formats)
                             ${common_options} ${target_options}
                             -entry ${stage}_main -stage ${stage}
                             -o "${output}"
-                        DEPENDS ${all_sources}
+                        ${relax_commands}
+                        DEPENDS ${all_sources} ${relax_depends}
                         COMMENT "Compiling ${stem} ${stage} shader to ${suffix}"
                         VERBATIM)
                 endif()

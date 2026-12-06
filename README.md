@@ -189,6 +189,11 @@ as for glass, and double-sided. [Materials](docs/guides/materials.md) explains h
 that look right, and [ADR 0033](docs/adr/0033-pbr-materials-and-normal-maps.md) and
 [ADR 0034](docs/adr/0034-transparency.md) record the design.
 
+On Mali phones the lighting math runs partly at 16-bit precision: shaders write `half` for values
+that tolerate it, and at build time `dream_shader_relax` turns those into 32-bit floats marked
+RelaxedPrecision, `mediump` in OpenGL ES, which GPUs that can't use it ignore. See
+[ADR 0078](docs/adr/0078-half-precision-lighting-on-mali.md).
+
 ## Lights
 
 Besides the sun, scenes can have point lights and spot lights, which move with their entities:

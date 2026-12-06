@@ -35,6 +35,11 @@
       "platform": "android"
     },
     {
+      "name": "dream-shader-relax",
+      "host": true,
+      "platform": "android"
+    },
+    {
       "name": "opengl-registry",
       "platform": "windows"
     },

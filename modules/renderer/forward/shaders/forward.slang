@@ -279,6 +279,12 @@ float3 surface_normal(VertexOutput input, float3 geometric) {
     return normalize(t * mapped.x + b * mapped.y + geometric * mapped.z);
 }
 
+// Light computed at lower precision, which a Mali GPU does twice as fast in half the registers
+// (ADR 0078): kept under a half's largest value, which a light right against a surface can pass.
+half3 relaxed(float3 value) {
+    return half3(min(value, 60000.0));
+}
+
 // GGX, the spread of the surface's microscopic facets, with alpha = roughness squared.
 float distribution(float n_dot_h, float alpha) {
     const float alpha2 = alpha * alpha;
@@ -292,21 +298,21 @@ float visibility(float n_dot_v, float n_dot_l, float alpha) {
     return 0.5 / max(lerp(2.0 * n_dot_l * n_dot_v, n_dot_l + n_dot_v, alpha), 1e-5);
 }
 
-float3 fresnel(float3 f0, float cosine) {
-    const float x = 1.0 - cosine;
-    const float x2 = x * x;
-    return f0 + (1.0 - f0) * (x2 * x2 * x);
+half3 fresnel(half3 f0, half cosine) {
+    const half x = half(1.0) - cosine;
+    const half x2 = x * x;
+    return f0 + (half(1.0) - f0) * (x2 * x2 * x);
 }
 
 // How much ambient light a surface reflects as specular, averaged over every direction it comes
 // from: Karis's fit for mobile, standing in for a lookup table.
-float3 ambient_specular(float3 f0, float roughness, float n_dot_v) {
+half3 ambient_specular(half3 f0, float roughness, float n_dot_v) {
     const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
     const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
     const float4 r = roughness * c0 + c1;
     const float a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
     const float2 scale_bias = float2(-1.04, 1.04) * a004 + r.zw;
-    return f0 * scale_bias.x + scale_bias.y;
+    return f0 * half(scale_bias.x) + half(scale_bias.y);
 }
 
 float4 light_texel(int index) {
@@ -370,9 +376,9 @@ float light_shadow(float4 square, bool point_light, float3 spot_direction, float
 // depth. Their light falls off with the square of the distance, smoothly to nothing at their
 // range, and a spot's across the edge of its cone; lights that cast shadows are hidden by them.
 // `geometric` is the mesh's normal, which shadow lookups move along.
-void add_lights(float3 world_position, float3 normal, float3 geometric, float3 to_camera,
-                float n_dot_v, float3 f0, float3 diffuse_color, float alpha,
-                inout float3 diffuse_light, inout float3 specular_light) {
+void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_camera,
+                half n_dot_v, half3 f0, half3 diffuse_color, float alpha,
+                inout half3 diffuse_light, inout half3 specular_light) {
     const float4 counts = light_texel(0);
     if (counts.x < 0.5) {
         return;
@@ -416,9 +422,10 @@ void add_lights(float3 world_position, float3 normal, float3 geometric, float3 t
         if (distance2 >= range * range) {
             continue;
         }
-        const float3 to_light = offset * rsqrt(max(distance2, 1e-8));
-        const float n_dot_l = saturate(dot(normal, to_light));
-        if (n_dot_l <= 0.0) {
+        const float3 direction = offset * rsqrt(max(distance2, 1e-8));
+        const half3 to_light = half3(direction);
+        const half n_dot_l = saturate(dot(normal, to_light));
+        if (n_dot_l <= half(0.0)) {
             continue;
         }
         const float ratio = distance2 / (range * range);
@@ -431,8 +438,10 @@ void add_lights(float3 world_position, float3 normal, float3 geometric, float3 t
         if (spot) {
             const float4 direction_outer = light_texel(base + 2);
             spot_direction = direction_outer.xyz;
+            // The cone's edge spans a small range of cosines near 1, finer than a half's steps
+            // there: 32-bit, or it speckles where the GPU computes halves in 16 bits.
             falloff *= smoothstep(direction_outer.w, inner_shadow.x,
-                                  dot(-to_light, direction_outer.xyz));
+                                  dot(-direction, direction_outer.xyz));
         }
 #if defined(DREAM_LIGHT_SHADOWS)
         // Only in the _light_shadows files' shaders: on a Mali GPU, this code makes the shader
@@ -443,14 +452,16 @@ void add_lights(float3 world_position, float3 normal, float3 geometric, float3 t
         }
 #endif
 
-        const float3 halfway = normalize(to_light + to_camera);
-        const float n_dot_h = saturate(dot(normal, halfway));
-        const float3 f = fresnel(f0, saturate(dot(to_light, halfway)));
-        const float3 specular =
-            distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * f * k_pi;
-        const float3 lit = color_type.rgb * (n_dot_l * falloff);
-        diffuse_light += diffuse_color * (1.0 - f) * lit;
-        specular_light += specular * lit;
+        // A shiny surface's highlight peaks over a small range of n.h near 1, finer than a half's
+        // steps there: 32-bit, as the cone's edge.
+        const float3 halfway = normalize(direction + float3(to_camera));
+        const float n_dot_h = saturate(dot(float3(normal), halfway));
+        const half3 f = fresnel(f0, half(saturate(dot(direction, halfway))));
+        const float brdf = distribution(n_dot_h, alpha) *
+                           visibility(float(n_dot_v), float(n_dot_l), alpha) * k_pi;
+        const half3 lit = relaxed(color_type.rgb * (float(n_dot_l) * falloff));
+        diffuse_light += diffuse_color * (half(1.0) - f) * lit;
+        specular_light += relaxed(brdf * float3(f * lit));
     }
 }
 
@@ -477,9 +488,9 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     if (has_feature(input, k_feature_occlusion_map)) {
         occlusion += input.material.w * (occlusion_texture.Sample(input.uv).r - 1.0);
     }
-    float3 emissive = float3(0.0, 0.0, 0.0);
+    half3 emissive = half3(half(0.0));
     if (has_feature(input, k_feature_emission)) {
-        emissive = emissive_texture.Sample(input.uv).rgb * input.emissive.rgb;
+        emissive = relaxed(emissive_texture.Sample(input.uv).rgb * input.emissive.rgb);
     }
 
     const float3 to_camera = normalize(frame.camera_position.xyz - input.world_position);
@@ -495,31 +506,32 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float n_dot_v = max(dot(normal, to_camera), 1e-4);
 
     // Dielectrics reflect 4% straight on; metals reflect their color and have no diffuse.
-    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), base_color.rgb, metallic);
-    const float3 diffuse_color = base_color.rgb * (1.0 - metallic);
+    // The surface's colors, and the light they reflect, at lower precision (ADR 0078).
+    const half3 f0 = half3(lerp(float3(0.04, 0.04, 0.04), base_color.rgb, metallic));
+    const half3 diffuse_color = half3(base_color.rgb * (1.0 - metallic));
 
     const float3 light = frame.light_color_and_ambient.rgb;
     const float ambient = frame.light_color_and_ambient.a;
 
-    float3 diffuse_light = float3(0.0, 0.0, 0.0);
-    float3 specular_light = float3(0.0, 0.0, 0.0);
+    half3 diffuse_light = half3(half(0.0));
+    half3 specular_light = half3(half(0.0));
     const float n_dot_l = saturate(dot(normal, to_light));
     // Faces turned from the light stay dark, however their normal map tilts them.
     if (n_dot_l > 0.0 && dot(geometric, to_light) > 0.0) {
         const float3 halfway = normalize(to_light + to_camera);
         const float n_dot_h = saturate(dot(normal, halfway));
-        const float3 f = fresnel(f0, saturate(dot(to_light, halfway)));
-        const float3 specular = distribution(n_dot_h, alpha) *
-                                visibility(n_dot_v, n_dot_l, alpha) * f * k_pi;
-        const float3 diffuse = diffuse_color * (1.0 - f);
+        const half3 f = fresnel(f0, half(saturate(dot(to_light, halfway))));
+        const float brdf =
+            distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * k_pi;
         // The shadow lookup moves along the mesh's normal, not the mapped one.
-        const float3 lit = light * (n_dot_l * sunlight(input.world_position, geometric, input.position.xy));
-        diffuse_light = diffuse * lit;
-        specular_light = specular * lit;
+        const half3 lit = relaxed(
+            light * (n_dot_l * sunlight(input.world_position, geometric, input.position.xy)));
+        diffuse_light = diffuse_color * (half(1.0) - f) * lit;
+        specular_light = relaxed(brdf * float3(f * lit));
     }
 
-    add_lights(input.world_position, normal, geometric, to_camera, n_dot_v, f0, diffuse_color,
-               alpha, diffuse_light, specular_light);
+    add_lights(input.world_position, half3(normal), geometric, half3(to_camera), half(n_dot_v),
+               f0, diffuse_color, alpha, diffuse_light, specular_light);
 
     if (frame.environment.x > 0.0) {
         // Light from the surroundings, which occlusion darkens: the matte level toward the normal,
@@ -530,17 +542,17 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         const float3 received = environment_light(normal, turn, last);
         const float3 mirrored = environment_light(reflected, turn, roughness * (last - 1.0));
         const float strength = frame.environment.x * occlusion;
-        diffuse_light += diffuse_color * received * strength;
-        specular_light += ambient_specular(f0, roughness, n_dot_v) * mirrored * strength;
+        diffuse_light += diffuse_color * relaxed(received * strength);
+        specular_light += ambient_specular(f0, roughness, n_dot_v) * relaxed(mirrored * strength);
     } else {
         // Ambient light, the same from every side, which occlusion darkens.
-        diffuse_light += diffuse_color * (ambient * occlusion);
-        specular_light += ambient_specular(f0, roughness, n_dot_v) * (ambient * occlusion);
+        diffuse_light += diffuse_color * half(ambient * occlusion);
+        specular_light += ambient_specular(f0, roughness, n_dot_v) * half(ambient * occlusion);
     }
 
     // A blended surface lets light through where it is transparent, so its diffuse light fades
     // with its alpha, but its reflections and emission don't, as on glass. The output is
     // premultiplied by that alpha.
     const float coverage = has_feature(input, k_feature_blend) ? base_color.a : 1.0;
-    return float4(diffuse_light * coverage + specular_light + emissive, coverage);
+    return float4(float3(diffuse_light * half(coverage) + specular_light + emissive), coverage);
 }
