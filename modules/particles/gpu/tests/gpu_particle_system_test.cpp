@@ -136,13 +136,16 @@ TEST_CASE("The gpu particle module needs a graphics device that runs compute sha
     CHECK_FALSE(system->attach(*device, missing).has_value());
 }
 
-TEST_CASE_FIXTURE(Fixture, "The gpu particle module draws every slot of an emitter") {
+TEST_CASE_FIXTURE(Fixture, "The gpu particle module draws the slots its newborn took") {
     const EmitterHandle emitter =
         system->create_emitter(EmitterDesc{.rate = 100.0f, .max_particles = 500}).value();
     system->update(emitter, core::Mat4{}, 0.1f, true);
     const GpuParticles drawn = record(emitter);
     CHECK(drawn.instances.is_valid());
-    CHECK(drawn.count == 500);
+    // Ten born, in the first ten of its 500 slots.
+    CHECK(drawn.count == 10);
+    CHECK(drawn.first == 0);
+    CHECK(drawn.slots == 500);
     // Its particles live on the GPU, so the CPU has none to give.
     CHECK(system->particles(emitter).empty());
     system->destroy_emitter(emitter);
@@ -174,12 +177,46 @@ TEST_CASE_FIXTURE(Fixture, "The gpu particle module keeps trails on the GPU") {
     const GpuParticles trailed = record(with);
     CHECK(trailed.trails.is_valid());
     CHECK(trailed.trail_points == 6);
-    CHECK(trailed.count == 64);
+    CHECK(trailed.count == 10);
     // None to read on the CPU.
     CHECK(system->trail_points(with).empty());
     CHECK(system->trail_lengths(with).empty());
     system->destroy_emitter(without);
     system->destroy_emitter(with);
+}
+
+TEST_CASE_FIXTURE(Fixture, "The gpu particle module draws only the slots that may hold the living") {
+    const EmitterHandle emitter = system->create_emitter(EmitterDesc{.burst = 20,
+                                                                     .loop = false,
+                                                                     .max_particles = 64,
+                                                                     .lifetime = {0.5f, 1.0f}})
+                                      .value();
+    system->update(emitter, core::Mat4{}, 0.1f, true);
+    GpuParticles drawn = record(emitter);
+    CHECK(drawn.count == 20);
+    CHECK(drawn.first == 0);
+    // Still within the longest lifetime.
+    system->update(emitter, core::Mat4{}, 0.8f, true);
+    CHECK(record(emitter).count == 20);
+    // Past it, every one has died, and none is drawn.
+    system->update(emitter, core::Mat4{}, 0.3f, true);
+    CHECK(record(emitter).count == 0);
+
+    // Bursts take the slots after, wrapping to the first: the newest 64 may live.
+    system->burst(emitter, core::Mat4{}, 50);
+    drawn = record(emitter);
+    CHECK(drawn.count == 50);
+    CHECK(drawn.first == 20);
+    system->burst(emitter, core::Mat4{}, 30);
+    drawn = record(emitter);
+    CHECK(drawn.count == 64);
+    CHECK(drawn.first == (20 + 80) % 64);
+    CHECK(drawn.slots == 64);
+
+    // A restart empties every slot.
+    system->restart(emitter);
+    CHECK(record(emitter).count == 0);
+    system->destroy_emitter(emitter);
 }
 
 TEST_CASE_FIXTURE(Fixture, "A one-off gpu emitter finishes after its longest lifetime") {

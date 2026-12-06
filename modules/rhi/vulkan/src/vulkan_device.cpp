@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -60,6 +61,29 @@ core::Error vulkan_error(std::string_view action, VkResult result) {
                                    static_cast<int>(result))};
 }
 
+// Whether SPIR-V declares a storage buffer: a pointer into the StorageBuffer storage class, or a
+// block decorated BufferBlock, as SPIR-V 1.3 and earlier write them. Malformed code says no; Vulkan
+// refuses it anyway.
+bool declares_storage(std::span<const std::uint32_t> words) {
+    constexpr std::uint32_t op_decorate = 71;
+    constexpr std::uint32_t op_type_pointer = 32;
+    constexpr std::uint32_t buffer_block = 3;
+    constexpr std::uint32_t storage_buffer = 12;
+    for (std::size_t at = 5; at < words.size();) {
+        const std::uint32_t count = words[at] >> 16;
+        const std::uint32_t opcode = words[at] & 0xffffu;
+        if (count == 0 || at + count > words.size()) {
+            return false;
+        }
+        if ((opcode == op_decorate && count >= 3 && words[at + 2] == buffer_block) ||
+            (opcode == op_type_pointer && count >= 4 && words[at + 2] == storage_buffer)) {
+            return true;
+        }
+        at += count;
+    }
+    return false;
+}
+
 core::Error invalid(std::string_view message) {
     return core::Error{core::ErrorCode::InvalidArgument, std::string(message)};
 }
@@ -82,12 +106,16 @@ struct BufferResource {
 
 struct ShaderResource {
     VkShaderModule module = VK_NULL_HANDLE;
+    // A fragment shader that declares a storage buffer (ADR 0079).
+    bool reads_storage = false;
 };
 
 struct PipelineResource {
     VkPipeline pipeline = VK_NULL_HANDLE;
     // A compute pipeline, for dispatch, not drawing (ADR 0064).
     bool compute = false;
+    // Its fragment shader reads storage buffers, which a later dispatch may write (ADR 0079).
+    bool fragment_reads_storage = false;
     std::optional<TextureFormat> color_target;
     std::optional<TextureFormat> depth_target;
 };
@@ -529,7 +557,7 @@ public:
         }
     }
 
-    core::Result<ShaderHandle> create_shader(ShaderStage /*stage*/,
+    core::Result<ShaderHandle> create_shader(ShaderStage stage,
                                              std::span<const std::byte> code) override {
         if (code.empty() || code.size() % sizeof(std::uint32_t) != 0) {
             return invalid("Shader code is not valid SPIR-V");
@@ -544,7 +572,8 @@ public:
             .codeSize = code.size(),
             .pCode = words.data(),
         };
-        ShaderResource resource;
+        ShaderResource resource{.reads_storage =
+                                    stage == ShaderStage::Fragment && declares_storage(words)};
         if (const VkResult result = vkCreateShaderModule(m_device, &info, nullptr, &resource.module);
             result != VK_SUCCESS) {
             return vulkan_error("Creating a shader", result);
@@ -748,7 +777,9 @@ public:
             .renderPass = render_pass,
         };
 
-        PipelineResource resource{.color_target = desc.color_target,
+        PipelineResource resource{.fragment_reads_storage =
+                                      fragment != nullptr && fragment->reads_storage,
+                                  .color_target = desc.color_target,
                                   .depth_target = desc.depth_target};
         if (const VkResult result = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info,
                                                               nullptr, &resource.pipeline);
@@ -809,6 +840,8 @@ public:
         if (result != VK_SUCCESS) {
             return vulkan_error("Waiting for the GPU", result);
         }
+        // Every frame before the last one in flight has finished on the GPU now.
+        ++m_frame_number;
         read_frame_timestamps(frame);
 
         result = vkAcquireNextImageKHR(m_device, m_swapchain,
@@ -2527,6 +2560,9 @@ private:
                          resource->depth_target == m_pass_depth,
                      "The pipeline was made for other render targets than this pass has");
         vkCmdBindPipeline(m_recording, VK_PIPELINE_BIND_POINT_GRAPHICS, resource->pipeline);
+        if (resource->fragment_reads_storage) {
+            m_storage_fragment_frame = m_frame_number;
+        }
     }
 
     void bind_vertex_buffer(BufferHandle handle) override {
@@ -2738,7 +2774,16 @@ private:
         constexpr VkPipelineStageFlags k_shaders = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
                                                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
                                                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-        barrier(k_shaders, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+        // Fragment shaders only if one that reads storage buffers may still be running: waiting
+        // for every fragment shader would wait for the last frame's drawing, which a tile-based
+        // GPU, such as a Mali, overlaps with this frame's dispatches and vertices (ADR 0079).
+        const bool fragments_read =
+            m_storage_fragment_frame.has_value() &&
+            m_frame_number - *m_storage_fragment_frame < k_frames_in_flight;
+        barrier(fragments_read ? k_shaders
+                               : VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         vkCmdBindPipeline(m_recording, VK_PIPELINE_BIND_POINT_COMPUTE, resource->pipeline);
@@ -2892,6 +2937,10 @@ private:
 
     std::array<FrameResources, k_frames_in_flight> m_frames{};
     std::uint32_t m_frame_index = 0;
+    // Frames begun, and the last in which a pipeline whose fragment shader reads storage buffers was
+    // bound, so dispatches wait for fragment shaders only while one may be running (ADR 0079).
+    std::uint64_t m_frame_number = 0;
+    std::optional<std::uint64_t> m_storage_fragment_frame;
     std::uint32_t m_image_index = 0;
     VkCommandBuffer m_recording = VK_NULL_HANDLE;
     std::uint32_t m_uniform_offset = 0;

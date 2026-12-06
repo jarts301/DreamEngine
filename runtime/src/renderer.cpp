@@ -895,13 +895,17 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                         .blend = emitter.blend,
                         .gpu_instances = drawn.instances,
                         .gpu_count = drawn.count,
+                        .gpu_first = drawn.first,
+                        .gpu_slots = drawn.slots,
                         .gpu_origin = core::transform_point(transform.matrix, Vec3{})});
                 }
                 if (drawn.trails.is_valid() && drawn.count > 0 && drawn.trail_points >= 2) {
                     m_trails.push_back(renderer::TrailBatch{.blend = emitter.blend,
                                                             .gpu_trails = drawn.trails,
                                                             .gpu_count = drawn.count,
-                                                            .gpu_points = drawn.trail_points});
+                                                            .gpu_points = drawn.trail_points,
+                                                            .gpu_first = drawn.first,
+                                                            .gpu_slots = drawn.slots});
                 }
             } else if (!emitter.particles.empty()) {
                 m_particles.push_back(renderer::ParticleBatch{

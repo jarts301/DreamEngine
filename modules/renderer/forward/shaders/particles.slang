@@ -27,7 +27,9 @@ struct ParticleConstants {
     // x: 1 to read the texture, 0 to draw a soft dot. y: for soft particles, how far before the
     // scene's surfaces they fade out, in meters, or 0; z and w: the camera's near and far distances.
     float4 settings;
-    // For particles moved on the GPU (ADR 0066), whose instances don't say: x, 1 if additive.
+    // For particles moved on the GPU (ADR 0066), whose instances don't say: x, 1 if additive; y,
+    // the slot of the first instance drawn, and z, the buffer's slots, after the last of which
+    // they wrap to the first (ADR 0079).
     float4 batch;
 };
 
@@ -76,10 +78,11 @@ struct VertexOutput {
 [shader("vertex")]
 VertexOutput vertex_main(VertexInput input) {
 #if DREAM_GPU_PARTICLES
-    const float4 position_size = gpu_instances[input.instance * 4];
-    const float4 color = gpu_instances[input.instance * 4 + 1];
-    const float4 turn = gpu_instances[input.instance * 4 + 2];
-    const float4 uv_rect = gpu_instances[input.instance * 4 + 3];
+    const uint slot = (uint(constants.batch.y) + input.instance) % uint(constants.batch.z);
+    const float4 position_size = gpu_instances[slot * 4];
+    const float4 color = gpu_instances[slot * 4 + 1];
+    const float4 turn = gpu_instances[slot * 4 + 2];
+    const float4 uv_rect = gpu_instances[slot * 4 + 3];
     const float additive = constants.batch.x;
 #else
     const float4 position_size = input.position_size;
