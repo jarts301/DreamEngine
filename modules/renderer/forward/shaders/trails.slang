@@ -15,7 +15,9 @@ ConstantBuffer<FrameUniforms> frame : register(b0);
 Sampler2D trail_texture;
 
 struct TrailConstants {
-    // x: 1 to read the texture, 0 to fade to the edges; y: 1 if additive.
+    // x: 1 to read the texture, 0 to fade to the edges; y: 1 if additive. For particles moved on
+    // the GPU, z: the slot of the first trail drawn, and w: the buffer's slots, after the last of
+    // which they wrap to the first (ADR 0079).
     float4 settings;
 #if DREAM_GPU_TRAILS
     // The camera's place, and in w, how many points each trail keeps.
@@ -79,7 +81,8 @@ float3 trail_point(uint first, uint count, uint next, uint keeps, float4x4 trans
 VertexOutput vertex_main(VertexInput input) {
     VertexOutput output;
     const uint keeps = uint(constants.eye_points.w + 0.5);
-    const uint first = 4 + input.instance * (3 + keeps);
+    const uint slot = (uint(constants.settings.z) + input.instance) % uint(constants.settings.w);
+    const uint first = 4 + slot * (3 + keeps);
     const float4 header = gpu_trails[first];
     const uint count = uint(header.x + 0.5);
     if (count == 0) {

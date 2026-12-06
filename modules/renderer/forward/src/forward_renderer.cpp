@@ -2951,8 +2951,11 @@ void ForwardRenderer::draw_trails(rhi::CommandList& commands, const Frame& frame
             }
             const bool additive = batch.blend == ParticleBlend::Additive;
             const GpuTrailConstants constants{
+                // And the run of slots drawn (ADR 0079).
                 .settings = Vec4{batch.texture.is_valid() ? 1.0f : 0.0f, additive ? 1.0f : 0.0f,
-                                 0.0f, 0.0f},
+                                 static_cast<float>(batch.gpu_first),
+                                 static_cast<float>(batch.gpu_slots > 0 ? batch.gpu_slots
+                                                                        : batch.gpu_count)},
                 .eye_points = extend(eye, static_cast<float>(batch.gpu_points))};
             commands.push_constants(std::as_bytes(std::span(&constants, 1)));
             commands.bind_texture(batch.texture);
@@ -2960,7 +2963,7 @@ void ForwardRenderer::draw_trails(rhi::CommandList& commands, const Frame& frame
             commands.draw_indexed_instanced(0, 6 * batch.gpu_points, batch.gpu_count);
             commands.bind_storage_buffer(0, rhi::BufferHandle{});
             ++stats.draw_calls;
-            // Every slot's, as with the particles: which have trails is only known on the GPU.
+            // Every slot drawn, as with the particles: which have trails is only known on the GPU.
             stats.trails += batch.gpu_count;
         }
     }
@@ -3094,7 +3097,12 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
             // turn depth into distance.
             .settings = Vec4{batch.texture.is_valid() ? 1.0f : 0.0f,
                              soft ? m_settings.soft_particles : 0.0f, view.z_near, view.z_far},
-            .batch = Vec4{batch.blend == ParticleBlend::Additive ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
+            // For particles moved on the GPU, the run of slots drawn (ADR 0079).
+            .batch = Vec4{batch.blend == ParticleBlend::Additive ? 1.0f : 0.0f,
+                          static_cast<float>(batch.gpu_first),
+                          static_cast<float>(batch.gpu_slots > 0 ? batch.gpu_slots
+                                                                 : batch.gpu_count),
+                          0.0f}};
         if (soft) {
             // One over the scene depth's size, the frame's, to find a pixel's texel in it.
             constants.right.w = 1.0f / static_cast<float>(std::max(frame.size.width, 1u));
@@ -3107,8 +3115,9 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
         const ParticleBatch& batch = frame.particles[index];
         const bool additive = batch.blend == ParticleBlend::Additive;
         if (batch.particles.empty()) {
-            // Moved on the GPU (ADR 0066): every slot of the emitter, dead ones with no size, in
-            // their slots' order, from the buffer its compute shader wrote this frame.
+            // Moved on the GPU (ADR 0066): the slots that may hold living particles (ADR 0079),
+            // dead ones with no size, in their slots' order, from the buffer its compute shader
+            // wrote this frame.
             if (bound != gpu_pipeline) {
                 commands.bind_pipeline(gpu_pipeline);
                 bound = gpu_pipeline;

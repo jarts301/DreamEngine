@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <format>
 #include <memory>
 #include <string>
@@ -40,6 +41,9 @@ constexpr float k_longest_step = 0.05f;
 constexpr std::uint32_t k_most_steps = 400;
 // particles_simulate_compute.slang's threads in a group.
 constexpr std::uint32_t k_group_size = 64;
+// How much longer than its emitter's longest lifetime a particle is taken to live, for the GPU's
+// sum of steps, which rounds differently from the emitter's clock (ADR 0079).
+constexpr double k_lifetime_margin = 0.001;
 // Elements of state and of instance for each slot, and of settings for each emitter.
 constexpr std::uint32_t k_state_elements = 3;
 constexpr std::uint32_t k_instance_elements = 4;
@@ -86,6 +90,12 @@ struct Burst {
     Mat4 transform;
 };
 
+// `count` particles given off by a record that ended at `time` on the emitter's clock.
+struct Birth {
+    double time = 0.0;
+    std::uint32_t count = 0;
+};
+
 bool same_place(const Mat4& a, const Mat4& b) {
     return std::memcmp(&a, &b, sizeof(Mat4)) == 0;
 }
@@ -114,6 +124,11 @@ struct Emitter {
     std::uint32_t born = 0;
     // Since the last birth, for knowing when the last particle has died.
     float since_birth = 0.0f;
+    // The time every record has moved on by, and the births of the longest lifetime before it,
+    // newest last, for the run of slots that may hold living particles (ADR 0079). Slots are
+    // taken in turn, so those born since are the slots before next_slot.
+    double clock = 0.0;
+    std::deque<Birth> births;
 };
 
 // The emitter's settings, as particles_simulate_compute.slang reads them.
@@ -385,6 +400,8 @@ public:
             emitter->next_slot = 0;
             emitter->born = 0;
             emitter->since_birth = 0.0f;
+            emitter->clock = 0.0;
+            emitter->births.clear();
         }
     }
 
@@ -423,6 +440,11 @@ public:
                            k_most_steps)
                 : 1;
         const std::uint32_t slots = emitter->desc.max_particles;
+        // Emptying every slot forgets those born before.
+        if (emitter->pending_reset) {
+            emitter->births.clear();
+        }
+        std::uint64_t given = 0;
         commands.bind_storage_buffer(0, emitter->state);
         commands.bind_storage_buffer(1, emitter->instances);
         commands.bind_storage_buffer(2, emitter->settings);
@@ -454,6 +476,7 @@ public:
             commands.dispatch(m_simulate, {(slots + k_group_size - 1) / k_group_size, 1, 1});
             emitter->next_slot = (emitter->next_slot + newborn) % slots;
             emitter->born += newborn;
+            given += newborn;
             for (const Burst& burst : emitter->pending_bursts) {
                 if (piece_of(burst, total, pieces) != piece || !elsewhere(*emitter, burst)) {
                     continue;
@@ -469,6 +492,7 @@ public:
                 commands.dispatch(m_simulate, {(slots + k_group_size - 1) / k_group_size, 1, 1});
                 emitter->next_slot = (emitter->next_slot + born) % slots;
                 emitter->born += born;
+                given += born;
             }
         }
         for (std::uint32_t slot = 0; slot < 4; ++slot) {
@@ -478,9 +502,29 @@ public:
         emitter->pending_spread = 0;
         emitter->pending_bursts.clear();
         emitter->pending_reset = false;
+
+        // Only those born within the longest lifetime may live, in the slots they took last.
+        emitter->clock += static_cast<double>(total);
+        if (given > 0) {
+            emitter->births.push_back(Birth{
+                .time = emitter->clock,
+                .count = static_cast<std::uint32_t>(std::min<std::uint64_t>(given, slots))});
+        }
+        const double longest = static_cast<double>(emitter->desc.lifetime.max) + k_lifetime_margin;
+        while (!emitter->births.empty() &&
+               emitter->clock - emitter->births.front().time >= longest) {
+            emitter->births.pop_front();
+        }
+        std::uint64_t alive = 0;
+        for (const Birth& birth : emitter->births) {
+            alive += birth.count;
+        }
+        const auto count = static_cast<std::uint32_t>(std::min<std::uint64_t>(alive, slots));
         return GpuParticles{
             .instances = emitter->instances,
-            .count = slots,
+            .count = count,
+            .first = (emitter->next_slot + slots - count) % slots,
+            .slots = slots,
             .trails = emitter->trails,
             .trail_points = emitter->trails.is_valid() ? emitter->desc.trail_points : 0};
     }

@@ -406,14 +406,16 @@ What changes from `cpu`:
 |---|---|---|
 | Blended particles | Each batch's particles farthest first | In the order of their slots; batches are still sorted by the emitter's place |
 | At `max_particles` | No new ones until some die | The newest take the oldest's places |
-| Trails | Each particle's points kept on the CPU | Kept on the GPU, and every slot's trail is drawn |
+| Trails | Each particle's points kept on the CPU | Kept on the GPU, and drawn for every slot that may hold a living particle |
 | Most in a frame | 32,768 | No limit but each emitter's `max_particles` |
 | `Particles::particles` from code | Each particle | None: they are only on the GPU |
 | The same `seed` | The same particles every run | The same particles every run, but not `cpu`'s |
 
-- **Every slot is drawn** each frame, `max_particles` of each emitter, the dead with no size. Keep
-  `max_particles` near what the effect needs: a dead slot costs a little of the GPU's time. With
-  trails, each slot also draws a ribbon of `6 � trail_points` vertices, empty where it is dead.
+- **The slots born within the emitter's longest lifetime are drawn** each frame, the dead among
+  them with no size ([ADR 0079](../adr/0079-lighter-gpu-particles-on-mali.md)): a steady effect
+  draws about `rate` × its longest lifetime of them, and one whose particles have all died draws
+  nothing. A dead slot drawn costs a little of the GPU's time. With trails, each slot drawn also
+  draws a ribbon of `6 × trail_points` vertices, empty where it is dead.
 - **Blended effects look right when their particles are small or alike**, such as snow, drops or
   dust. Big overlapping smoke can show nearer puffs behind farther ones; give smoke to `cpu` in
   a game that needs it sorted, since one module serves the whole game.
@@ -437,9 +439,9 @@ What changes from `cpu`:
 - Particles out of view are still moved on, and drawn: there is no culling of effects yet.
 - **Tens of thousands: `gpu` when the CPU is the slow part.** With about 26,000 particles, `cpu`
   costs a phone 6 to 13 ms of CPU time a frame, mostly in sorting them, and `gpu` 1 to 2 ms. But
-  `gpu` gives the GPU more to do: 0.5 ms more on a Snapdragon 778G, and 2.7 ms on a Mali-G76,
-  where a game whose GPU is already the slow part gets longer frames with it (ADR 0066). Profile
-  both on your slowest phone.
+  `gpu` gives the GPU more to do: 0.5 ms more on a Snapdragon 778G, and on a Mali-G76, about 3 ms
+  with 35,000 particles, where a game whose GPU is already the slow part gets longer frames with
+  it, some longer still (ADR 0066, 0079). Profile both on your slowest phone.
 
 ## Checking
 
