@@ -160,6 +160,34 @@ VertexOutput vertex_main(VertexInput input) {
     return output;
 }
 
+// Whether the shadow sampler compares only the nearest texel, for the shader to filter (ADR 0081):
+// a specialization constant the Vulkan device sets where the GPU filters no depth format, as
+// Xclipse GPUs don't, fixed when the pipeline is made, so GPUs that filter compile the gather
+// away; on a Mali GPU, merely carrying it cost about half again a frame's time. OpenGL and OpenGL
+// ES, cross-compiled from SPIR-V, keep its default, as do Direct3D and Metal.
+#if DREAM_SPIRV
+[[vk::constant_id(0)]]
+const bool k_shadows_unfiltered = false;
+#else
+static const bool k_shadows_unfiltered = false;
+#endif
+
+// One filtered comparison of the shadow map at `at`: the four texels around it compared and blended
+// by how near each is. Where the device compares only the nearest texel, the four are gathered and
+// blended here (ADR 0081).
+float compare_shadow(float2 at, float reference) {
+    if (!k_shadows_unfiltered) {
+        return shadow_map.SampleCmpLevelZero(at, reference);
+    }
+    const float2 texels = at / frame.shadow_settings.yw - 0.5;
+    const float2 base = floor(texels);
+    const float2 along = texels - base;
+    // At the corner the four texels share: x and y are the lower row, left and right; z and w
+    // the upper, right and left.
+    const float4 lit = shadow_map.GatherCmp((base + 1.0) * frame.shadow_settings.yw, reference);
+    return lerp(lerp(lit.w, lit.z, along.x), lerp(lit.x, lit.y, along.x), along.y);
+}
+
 // How much light reaches a point by one square of the shadow map, whose top left is `corner`
 // texels in and which is `size` texels across, from `samples` filtered comparisons around `uv`,
 // staying inside the square: 9, a texel apart; 4, half a texel apart, each a 2x2 comparison of its
@@ -173,7 +201,7 @@ float filtered_shadow(float2 uv, float reference, float2 corner, float size, int
         for (int y = -1; y <= 1; ++y) {
             for (int x = -1; x <= 1; ++x) {
                 const float2 at = clamp(uv + float2(x, y) * texel, low, high);
-                lit += shadow_map.SampleCmpLevelZero(at, reference);
+                lit += compare_shadow(at, reference);
             }
         }
         return lit / 9.0;
@@ -183,12 +211,12 @@ float filtered_shadow(float2 uv, float reference, float2 corner, float size, int
         for (int y = 0; y < 2; ++y) {
             for (int x = 0; x < 2; ++x) {
                 const float2 at = clamp(uv + (float2(x, y) - 0.5) * texel, low, high);
-                lit += shadow_map.SampleCmpLevelZero(at, reference);
+                lit += compare_shadow(at, reference);
             }
         }
         return lit * 0.25;
     }
-    return shadow_map.SampleCmpLevelZero(clamp(uv, low, high), reference);
+    return compare_shadow(clamp(uv, low, high), reference);
 }
 
 // How many filtered samples a pixel takes of the sun's shadow or of a spot or point light's: 9, 4

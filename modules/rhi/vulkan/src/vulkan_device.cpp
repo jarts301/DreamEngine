@@ -518,7 +518,7 @@ public:
             return false;
         }
         VkFormatProperties properties{};
-        vkGetPhysicalDeviceFormatProperties(m_physical_device, to_vulkan(format), &properties);
+        vkGetPhysicalDeviceFormatProperties(m_physical_device, vulkan_format(format), &properties);
         const VkFormatFeatureFlags needed =
             is_depth(format) ? VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
@@ -636,9 +636,11 @@ public:
         const bool into_window = !desc.color_target.has_value() && !desc.depth_target.has_value();
         VkRenderPass render_pass = m_render_pass;
         if (!into_window) {
-            core::Result<VkRenderPass> pass = target_pass(TargetPassKey{
-                .color = desc.color_target ? to_vulkan(*desc.color_target) : VK_FORMAT_UNDEFINED,
-                .depth = desc.depth_target ? to_vulkan(*desc.depth_target) : VK_FORMAT_UNDEFINED});
+            core::Result<VkRenderPass> pass = target_pass(
+                TargetPassKey{.color = desc.color_target ? vulkan_format(*desc.color_target)
+                                                         : VK_FORMAT_UNDEFINED,
+                              .depth = desc.depth_target ? vulkan_format(*desc.depth_target)
+                                                         : VK_FORMAT_UNDEFINED});
             if (!pass.has_value()) {
                 return pass.error();
             }
@@ -646,6 +648,17 @@ public:
         }
         const bool has_color = into_window || desc.color_target.has_value();
 
+        // Specialization constant 0 tells fragment shaders that compare depth to filter the
+        // results themselves, where the sampler can't (ADR 0081). Shaders without it ignore it.
+        const VkBool32 shaders_filter_compares = m_depth_texture_filtered ? VK_FALSE : VK_TRUE;
+        const VkSpecializationMapEntry filter_entry{
+            .constantID = 0, .offset = 0, .size = sizeof(VkBool32)};
+        const VkSpecializationInfo fragment_specialization{
+            .mapEntryCount = 1,
+            .pMapEntries = &filter_entry,
+            .dataSize = sizeof(VkBool32),
+            .pData = &shaders_filter_compares,
+        };
         const std::array stages{
             VkPipelineShaderStageCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -658,6 +671,7 @@ public:
                 .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
                 .module = fragment != nullptr ? fragment->module : VK_NULL_HANDLE,
                 .pName = "main",
+                .pSpecializationInfo = &fragment_specialization,
             },
         };
         const auto stage_count = static_cast<std::uint32_t>(fragment != nullptr ? 2 : 1);
@@ -1204,7 +1218,45 @@ private:
                        VK_API_VERSION_MAJOR(properties.apiVersion),
                        VK_API_VERSION_MINOR(properties.apiVersion),
                        VK_API_VERSION_PATCH(properties.apiVersion));
+        choose_depth_texture_format();
         return {};
+    }
+
+    // Depth textures, such as shadow maps, are read with filtered comparisons, which blend the
+    // comparisons of the texels around a point: in D32_SFLOAT where the GPU filters it, else in
+    // X8_D24_UNORM_PACK32 where it filters that, as Adreno GPUs do (ADR 0081). Where neither
+    // filters, as on Xclipse GPUs, D32_SFLOAT, compared at the nearest texel, and the shaders
+    // filter, which filters_depth_compares tells the renderer.
+    void choose_depth_texture_format() {
+        constexpr VkFormatFeatureFlags k_needed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        m_depth_texture_format = VK_FORMAT_D32_SFLOAT;
+        m_depth_texture_filtered = false;
+        for (const VkFormat format : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_X8_D24_UNORM_PACK32}) {
+            VkFormatProperties properties{};
+            vkGetPhysicalDeviceFormatProperties(m_physical_device, format, &properties);
+            if ((properties.optimalTilingFeatures & k_needed) == k_needed) {
+                m_depth_texture_format = format;
+                m_depth_texture_filtered = true;
+                break;
+            }
+        }
+        if (m_depth_texture_format != VK_FORMAT_D32_SFLOAT) {
+            DREAM_LOG_INFO(
+                "Depth textures are 24-bit, which this GPU filters, unlike 32-bit float");
+        } else if (!m_depth_texture_filtered) {
+            DREAM_LOG_INFO("This GPU can't filter depth comparisons; shaders filter shadows");
+        }
+    }
+
+    // A texture format's Vulkan format: depth textures in the one chosen for this GPU.
+    [[nodiscard]] VkFormat vulkan_format(TextureFormat format) const {
+        return format == TextureFormat::Depth32Float ? m_depth_texture_format : to_vulkan(format);
+    }
+
+    bool filters_depth_compares() const override {
+        return m_depth_texture_filtered;
     }
 
     [[nodiscard]] static std::optional<std::uint32_t> find_graphics_queue(VkPhysicalDevice device) {
@@ -1419,15 +1471,8 @@ private:
         }
 
         // One sampler per slot, as ADR 0027 lists them. Depth compares are filtered where the
-        // depth format can be, and fall back to the nearest texel elsewhere.
-        VkFormatProperties depth_properties{};
-        vkGetPhysicalDeviceFormatProperties(m_physical_device, VK_FORMAT_D32_SFLOAT,
-                                            &depth_properties);
-        const VkFilter compare_filter =
-            (depth_properties.optimalTilingFeatures &
-             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0
-                ? VK_FILTER_LINEAR
-                : VK_FILTER_NEAREST;
+        // depth textures' format can be, and fall back to the nearest texel elsewhere (ADR 0081).
+        const VkFilter compare_filter = m_depth_texture_filtered ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
         for (std::uint32_t slot = 0; slot < k_texture_slots; ++slot) {
             const bool shadow = slot_sampler(slot) == SlotSampler::ShadowCompare;
             const bool repeat = slot_sampler(slot) == SlotSampler::Repeat;
@@ -1729,7 +1774,7 @@ private:
             return invalid("This device can't draw into textures of this format");
         }
         const bool depth = is_depth(desc.format);
-        const VkFormat format = to_vulkan(desc.format);
+        const VkFormat format = vulkan_format(desc.format);
         const VkImageCreateInfo image_info{
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = VK_IMAGE_TYPE_2D,
@@ -2417,8 +2462,8 @@ private:
                      "A pass's targets must be the same size");
 
         const TargetPassKey key{
-            .color = color != nullptr ? to_vulkan(color->format) : VK_FORMAT_UNDEFINED,
-            .depth = depth != nullptr ? to_vulkan(depth->format) : VK_FORMAT_UNDEFINED,
+            .color = color != nullptr ? vulkan_format(color->format) : VK_FORMAT_UNDEFINED,
+            .depth = depth != nullptr ? vulkan_format(depth->format) : VK_FORMAT_UNDEFINED,
             .clear_color = targets.clear_color.has_value(),
             .clear_depth = targets.clear_depth.has_value(),
         };
@@ -2932,6 +2977,10 @@ private:
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
     VkSurfaceFormatKHR m_surface_format{};
     VkFormat m_depth_format = VK_FORMAT_UNDEFINED;
+    // What TextureFormat::Depth32Float textures are made in, and whether this GPU filters
+    // comparisons of it (ADR 0081).
+    VkFormat m_depth_texture_format = VK_FORMAT_D32_SFLOAT;
+    bool m_depth_texture_filtered = false;
     VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
     VkExtent2D m_extent{};
     std::optional<CapturedFrame> m_captured;
