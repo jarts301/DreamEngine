@@ -398,7 +398,7 @@ particles = ["gpu", "cpu", "null"]
 
 List `cpu` after it, or list `cpu` first for a game that wants its smoke sorted. Where the device can't run it, `runtime::Particles` takes the next module
 listed and logs a warning: on a device without compute shaders, and on Mali GPUs with OpenGL ES,
-whose vertex shaders can't read the buffers the particles are kept in.
+whose vertex shaders can't read the buffers `gpu` keeps trails in.
 
 What changes from `cpu`:
 
@@ -474,8 +474,9 @@ from code.
 
 Each of these is a later step on the roadmap:
 
-- Sorting blended particles with the `gpu` module, and `gpu` on Mali GPUs with OpenGL ES, by
-  reading the particles as instance data rather than from a storage buffer.
+- Sorting blended particles with the `gpu` module.
+- `gpu` on Mali GPUs with OpenGL ES, once its trails don't read their points in the vertex shader;
+  its particles already don't ([ADR 0080](../adr/0080-gpu-particles-as-instances.md)).
 - Soft particles on phones by default, once they are cheap enough on Mali GPUs.
 - Lit particles, and particles casting shadows.
 - Blending between a flipbook's frames, for smoother slow animations.
@@ -498,6 +499,7 @@ Each of these is a later step on the roadmap:
    each batch as instanced squares with `particles.slang`, facing the camera, after every surface
    of the scene. With soft particles, it draws them in a pass of their own after the scene's,
    reading the scene's depth to fade each one before what is behind it. A `gpu` module's batch is
-   drawn with `particles_gpu.slang`, the same shader reading each instance from the module's
-   buffer, and its trails with `trails_gpu.slang`, one instance per slot, reading the points the
-   compute shader keeps (ADR 0067).
+   drawn with the same shader and pipeline, reading the module's buffer as the instances, in two
+   draws where the run of slots drawn wraps past the last (ADR 0080), and its trails with
+   `trails_gpu.slang`, one instance per slot, reading the points the compute shader keeps
+   (ADR 0067).

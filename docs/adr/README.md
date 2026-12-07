@@ -84,6 +84,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0077](0077-lighter-sun-shadows-on-mali.md) | Lighter sun shadows on Mali GPUs: one cascade read a pixel, the band between cascades dithered instead of blended, and `[renderer.shadows] sun_samples`, 4 on phones; about 2 ms off every frame with the sun's shadows on a Mali-G76 |
 | [0078](0078-half-precision-lighting-on-mali.md) | Half-precision lighting math on Mali GPUs: shaders write `half`, and `dream_shader_relax` turns it into 32-bit floats marked RelaxedPrecision, `mediump` in OpenGL ES, at build time; about 1.5 to 2 ms off every lit frame on a Mali-G76 |
 | [0079](0079-lighter-gpu-particles-on-mali.md) | Lighter GPU particles on Mali GPUs: only the slots that may hold living particles are drawn, with their trails, and Vulkan's dispatches wait for fragment shaders only when one reads storage buffers; about 0.9 ms off the GPU particles sample on a Mali-G76 |
+| [0080](0080-gpu-particles-as-instances.md) | GPU particles read as instances: `CommandList::bind_instance_buffer` draws a storage buffer as per-instance data on every backend, and `gpu` particles share `cpu`'s shader; no faster on a Mali-G76 with Vulkan since ADR 0079, but what `gpu` on Mali GPUs with OpenGL ES needs, with its trails |
 
 ## Template
 

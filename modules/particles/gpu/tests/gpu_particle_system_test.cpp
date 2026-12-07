@@ -91,6 +91,7 @@ public:
     bool bind_instances(std::span<const std::byte> /*instances*/) override {
         return true;
     }
+    void bind_instance_buffer(rhi::BufferHandle /*buffer*/, std::uint64_t /*offset*/) override {}
     void draw_indexed_instanced(std::uint32_t /*first_index*/, std::uint32_t /*index_count*/,
                                 std::uint32_t /*instance_count*/) override {}
     void set_scissor(std::optional<rhi::ScissorRect> /*rect*/) override {}

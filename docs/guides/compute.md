@@ -78,6 +78,12 @@ commands.end_render_pass();
   threads past the end.
 - Storage buffers stay bound for the whole frame, through every pass, until another is bound at
   their slot.
+- A draw can also read a storage buffer as its **instances**: `bind_instance_buffer(cells, offset)`
+  in place of `bind_instances`, with a pipeline whose `instance_attributes` match what the compute
+  shader wrote, from `offset` bytes on, a multiple of 16
+  ([ADR 0080](../adr/0080-gpu-particles-as-instances.md)). On a Mali GPU with Vulkan this is
+  faster than reading the buffer in the vertex shader. Direct3D 11 copies the buffer, once after
+  each dispatch, to draw it.
 - Check `device.supports_compute()` first; every backend has it, and the null backend runs nothing
   but checks the calls, so tests without a GPU still run the whole path.
 
@@ -86,8 +92,8 @@ commands.end_render_pass();
 - Compute shaders can't read textures or write images yet.
 - Storage buffers are filled when made, then only by shaders: there is no updating them from the
   CPU or reading them back yet.
-- OpenGL ES 3.1 promises storage buffers in compute shaders only. Every phone checked reads them in
-  vertex and fragment shaders too, but a device that can't would fail to link such a shader.
+- OpenGL ES 3.1 promises storage buffers in compute shaders only. Some drivers' vertex shaders,
+  such as Mali GPUs', can't read them, which `Device::supports_vertex_storage` says.
 
 ## Checking
 

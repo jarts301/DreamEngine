@@ -2325,7 +2325,19 @@ void main() {
             return false;
         }
         m_instance_offset = *offset;
+        m_instance_buffer = m_frame_buffer;
         return true;
+    }
+
+    void bind_instance_buffer(BufferHandle handle, std::uint64_t offset) override {
+        DREAM_VERIFY(m_in_pass, "Binding instances outside a render pass");
+        const BufferResource* const resource = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(resource != nullptr, "Binding instances from a buffer that doesn't exist");
+        DREAM_VERIFY(offset % k_storage_element_size == 0,
+                     "Instances start at a multiple of 16 bytes");
+        // Dispatches end with a barrier for vertex attributes too, so draws see what they wrote.
+        m_instance_buffer = resource->id;
+        m_instance_offset = static_cast<std::size_t>(offset);
     }
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
@@ -2335,7 +2347,7 @@ void main() {
         // Set with each draw, since the stride comes from the pipeline bound now. A pipeline with
         // no instance attributes reads none (ADR 0066).
         if (m_bound_instance_stride > 0) {
-            m_gl.BindVertexBuffer(1, m_frame_buffer, static_cast<GLintptr>(m_instance_offset),
+            m_gl.BindVertexBuffer(1, m_instance_buffer, static_cast<GLintptr>(m_instance_offset),
                                   m_bound_instance_stride);
         }
         const std::size_t index_size = m_index_type == GL_UNSIGNED_SHORT ? 2 : 4;
@@ -2427,6 +2439,8 @@ void main() {
     std::uint32_t m_enabled_attributes = 0;
     GLsizei m_bound_instance_stride = 0;
     std::size_t m_instance_offset = 0;
+    // The frame memory or a storage buffer (ADR 0080).
+    GLuint m_instance_buffer = 0;
     bool m_depth_write = true;
 
     core::HandlePool<TextureResource> m_textures;

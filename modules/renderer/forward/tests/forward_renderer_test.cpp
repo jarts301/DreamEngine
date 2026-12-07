@@ -1356,14 +1356,15 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws particles after the scene
     CHECK(*(sparks_draw - 1) == "bind_texture 0");
     CHECK(smoke_draw < sparks_draw);
 
-    // The last draw's instances: the spark, additive, turned a quarter.
+    // The last draw's instances: the spark, turned a quarter. Whether it adds its light is the
+    // batch's, in the draw's constants.
     const auto spark = particle_instances(state);
     REQUIRE(spark.size() == 1);
     CHECK(spark[0][0] == Approx(1.0f));
     CHECK(spark[0][3] == Approx(0.1f));
     CHECK(spark[0][8] == Approx(0.0f).epsilon(0.001));
     CHECK(spark[0][9] == Approx(1.0f));
-    CHECK(spark[0][10] == Approx(1.0f));
+    CHECK(spark[0][10] == Approx(0.0f));
     // The part of its texture it shows, such as a flipbook's frame.
     CHECK(spark[0][12] == Approx(0.25f));
     CHECK(spark[0][13] == Approx(0.5f));
@@ -1381,6 +1382,47 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws particles after the scene
     CHECK(particles->depth_test);
     CHECK_FALSE(particles->depth_write);
     CHECK(particles->cull == rhi::CullMode::None);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Particles moved on the GPU are drawn from their buffer as instances") {
+    start();
+    // 30 slots from slot 50 of 64: 14 to the end, then 16 from the first, each instance 64 bytes.
+    const std::array batches{ParticleBatch{
+        .gpu_instances = rhi::BufferHandle{.index = 5, .generation = 1},
+        .gpu_count = 30,
+        .gpu_first = 50,
+        .gpu_slots = 64,
+    }};
+    FrameStats stats;
+    const Calls calls =
+        draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .particles = batches}, &stats);
+    CHECK(stats.particles == 30);
+    const auto first = std::ranges::find(calls, "instance buffer 5 from 3200");
+    REQUIRE(first != calls.end());
+    CHECK(*(first + 1) == "draw 0+6 x14");
+    REQUIRE(first + 3 <= calls.end());
+    CHECK(*(first + 2) == "instance buffer 5 from 0");
+    CHECK(*(first + 3) == "draw 0+6 x16");
+    // Read as instances, with the same pipeline as particles moved on the CPU: none reads them as
+    // storage.
+    CHECK(std::ranges::none_of(calls, [](const std::string& call) {
+        return call.starts_with("storage 5");
+    }));
+
+    // A run that doesn't wrap is one draw.
+    const std::array whole{ParticleBatch{
+        .gpu_instances = rhi::BufferHandle{.index = 5, .generation = 1},
+        .gpu_count = 10,
+        .gpu_first = 4,
+        .gpu_slots = 64,
+    }};
+    const Calls once =
+        draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .particles = whole});
+    CHECK(std::ranges::count_if(once, [](const std::string& call) {
+              return call.starts_with("instance buffer");
+          }) == 1);
+    CHECK(std::ranges::find(once, "instance buffer 5 from 256") != once.end());
+    CHECK(std::ranges::find(once, "draw 0+6 x10") != once.end());
 }
 
 TEST_CASE_FIXTURE(Fixture, "The forward renderer draws trails as ribbons facing the camera") {

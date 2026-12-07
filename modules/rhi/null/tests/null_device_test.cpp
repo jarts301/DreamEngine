@@ -136,6 +136,9 @@ TEST_CASE("Null device runs compute pipelines on storage buffers") {
     commands->begin_render_pass(ClearColor{});
     commands->bind_pipeline(draw);
     commands->draw_indexed(3);
+    // Or reading it as instances, from a whole element on (ADR 0080).
+    commands->bind_instance_buffer(cells, k_storage_element_size);
+    commands->draw_indexed_instanced(0, 3, 1);
     commands->end_render_pass();
     commands->bind_storage_buffer(0, BufferHandle{});
     CHECK(device->end_frame().has_value());
