@@ -494,6 +494,62 @@ TEST_CASE("OpenGL device limits the vertex data drawn in one frame") {
     device.destroy_shader(shaders.vertex);
 }
 
+TEST_CASE("OpenGL device keeps each draw's data when more is written between draws") {
+    // Eight strips, each drawn with its own vertices, place and tint, all written after the strip
+    // before was drawn, as the physics sample's lines and the interface do; Mali GPUs with OpenGL
+    // ES failed such frames until ADR 0082.
+    Drawing drawing;
+    if (!drawing.ready()) {
+        return;
+    }
+    Device& device = *drawing.device;
+    const Shaders shaders = make_shaders(device);
+    const PipelineHandle pipeline = make_pipeline(device, shaders);
+    constexpr int k_strips = 8;
+    constexpr float k_width = 2.0f / k_strips;
+    // The first strip, at the left edge; each draw moves it right by its push constants.
+    constexpr std::array<Vertex, 6> k_strip{{
+        {{-1.0f, -1.0f, 0.5f}, {0.0f, 0.0f}},
+        {{-1.0f + k_width, -1.0f, 0.5f}, {1.0f, 0.0f}},
+        {{-1.0f, 1.0f, 0.5f}, {0.0f, 1.0f}},
+        {{-1.0f + k_width, -1.0f, 0.5f}, {1.0f, 0.0f}},
+        {{-1.0f + k_width, 1.0f, 0.5f}, {1.0f, 1.0f}},
+        {{-1.0f, 1.0f, 0.5f}, {0.0f, 1.0f}},
+    }};
+
+    REQUIRE(device.capture_next_frame());
+    CommandList* const commands = device.begin_frame().value();
+    REQUIRE(commands != nullptr);
+    commands->begin_render_pass(ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
+    commands->bind_pipeline(pipeline);
+    for (int strip = 0; strip < k_strips; ++strip) {
+        const std::array<float, 4> green{0.0f, 1.0f, 0.0f, 1.0f};
+        const std::array<float, 4> blue{0.0f, 0.0f, 1.0f, 1.0f};
+        commands->set_uniforms(std::as_bytes(std::span(strip % 2 == 0 ? green : blue)));
+        const std::array<float, 4> offset{static_cast<float>(strip) * k_width, 0.0f, 0.0f, 0.0f};
+        commands->push_constants(std::as_bytes(std::span(offset)));
+        CHECK(commands->draw_vertices(std::as_bytes(std::span(k_strip)), 6));
+    }
+    commands->end_render_pass();
+    REQUIRE(device.end_frame().has_value());
+
+    const std::optional<CapturedFrame> frame = device.take_captured_frame();
+    REQUIRE(frame.has_value());
+    for (int strip = 0; strip < k_strips; ++strip) {
+        const std::uint32_t x = static_cast<std::uint32_t>(
+            (static_cast<float>(strip) + 0.5f) * static_cast<float>(k_size.width) / k_strips);
+        const auto pixel = pixel_at(*frame, x, k_size.height / 2);
+        INFO("strip " << strip);
+        CHECK(pixel[0] == std::byte{0});
+        CHECK(pixel[1] == static_cast<std::byte>(strip % 2 == 0 ? 255 : 0));
+        CHECK(pixel[2] == static_cast<std::byte>(strip % 2 == 0 ? 0 : 255));
+    }
+
+    device.destroy_pipeline(pipeline);
+    device.destroy_shader(shaders.fragment);
+    device.destroy_shader(shaders.vertex);
+}
+
 TEST_CASE("OpenGL device measures how long the GPU takes for each frame") {
     Drawing drawing;
     if (!drawing.ready()) {

@@ -86,6 +86,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0079](0079-lighter-gpu-particles-on-mali.md) | Lighter GPU particles on Mali GPUs: only the slots that may hold living particles are drawn, with their trails, and Vulkan's dispatches wait for fragment shaders only when one reads storage buffers; about 0.9 ms off the GPU particles sample on a Mali-G76 |
 | [0080](0080-gpu-particles-as-instances.md) | GPU particles read as instances: `CommandList::bind_instance_buffer` draws a storage buffer as per-instance data on every backend, and `gpu` particles share `cpu`'s shader; no faster on a Mali-G76 with Vulkan since ADR 0079, but what `gpu` on Mali GPUs with OpenGL ES needs, with its trails |
 | [0081](0081-filtered-shadows-on-every-vulkan-gpu.md) | Filtered shadows on every Vulkan GPU: sampled depth textures are 24-bit where a GPU filters only that, as Adreno GPUs do, and the shaders gather and blend the four nearest comparisons where it filters none, as Xclipse GPUs do (`Device::filters_depth_compares`); the A52s's and A57's Vulkan shadows now match their OpenGL ES ones |
+| [0082](0082-buffer-writes-on-mali-opengl-es.md) | Buffer writes on Mali GPUs with OpenGL ES: before writing the frame's vertex memory or the uniform ring after draws, the device sends the draws with `glFlush` and writes through an unsynchronized map; the physics, input and interface samples no longer fail their GPU work every frame on a Mali-G76 |
 
 ## Template
 
