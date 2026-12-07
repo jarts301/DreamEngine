@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-04. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-07. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -143,7 +143,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Data | Scenes as TOML; levels from the Tiled map editor; saves and settings written to the user folder. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
-| Shipping | A PC folder with the executable and `assets.pak`; an Android APK signed with the debug key. |
+| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the debug key until release signing comes (Phase 14). |
 
 Good fits today: puzzle and physics games, arcade and casual mobile games, 2D platformers and
 pixel-art games, top-down 2D games, small 3D scenes with props and animated characters, games
@@ -245,13 +245,29 @@ build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions reb
 
 The original roadmap ended with Phase 12 (feature backlog) and Phase 13 (new platforms). This plan
 keeps Phase 12, and splits what follows into tools, store readiness, online play, Apple platforms,
-and the remaining platforms.
+and the remaining platforms. Each phase below lists what is done and what is missing, apart.
+
+### At a glance
+
+| Phase | State | Missing |
+|---|---|---|
+| 12. Features | In progress | Characters, as games need them; Mali phones, next; materials and environment; effects; hand-made levels of detail |
+| 13. Tools | Main parts done | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
+| 14. Store readiness, Windows and Android | Partly done ahead | Store services, consent and analytics, settings and display modes, localization, accessibility, an on-screen keyboard, saves, release signing, Steam depots, Linux |
+| 15. Online play | Not started | Everything |
+| 16. Apple platforms | Not started | Everything |
+| 17. More platforms | Not started | Everything |
 
 ### Phase 12: features (in progress)
 
 Phase 12 adds the features games most often need, each as a module or a renderer setting, checked
-on the five PC graphics backends and on a phone. Each one that can be seen has a sample of its
-own, whose picture is compared on every backend ([samples/README.md](../samples/README.md)).
+on the five PC graphics backends and on phones. Each one that can be seen has a sample of its own,
+whose picture is compared on every backend ([samples/README.md](../samples/README.md)). Before a
+rendering feature is called done, its pictures are also checked on an Adreno, a Mali and an Xclipse
+phone, with Vulkan and OpenGL ES. Every sample was last checked that way on 2026-12-07, on the
+Galaxy A52s's Adreno 642L, the Redmi Note 10S's Mali-G76 and the Galaxy A57's Xclipse 550; they
+draw the same, after filtered shadows on every Vulkan GPU (ADR 0081) and buffer writes that Mali
+GPUs with OpenGL ES no longer fail (ADR 0082).
 
 **Done**
 
@@ -273,41 +289,41 @@ own, whose picture is compared on every backend ([samples/README.md](../samples/
 
 The order puts first what stops a game from being made or shipped. Characters that move, and
 gamepads for menus and aiming, are done; next come frame rates on Mali phones, whose GPU was the
-slow part in every measurement of this phase. The rest of character work waits
-for a game that needs it.
+slow part in every measurement of this phase. The rest of character work waits for a game that
+needs it.
 
 | # | Area | What is missing | Builds on |
 |---|---|---|---|
-| 1 | Characters | Inverse kinematics, blend trees and morph targets as games need them | ADR 0036, 0068, 0069, 0071, 0072 |
-| 2 | Mali phones | `gpu` particles on Mali GPUs with OpenGL ES, whose trails still read their points in the vertex shader; the particles are read as instances (ADR 0066, 0079, 0080). Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065, 0066, 0076, 0077, 0078, 0079, 0080 |
-| 3 | Checking | Each rendering feature's pictures on an Adreno, a Mali and an Xclipse phone before it is called done. Every 3D sample, the render demo and the feature samples, was pictured on 2026-12-07 on the Galaxy A52s's Adreno 642L, the Redmi Note 10S's Mali-G76 and the Galaxy A57's Xclipse 550, each with Vulkan and OpenGL ES, and the 2D samples before (ADR 0051, 0053); they draw the same. On the Mali with OpenGL ES, the physics, input and interface samples, which draw debug lines or the interface over the scene, failed their GPU work every frame, and other samples now and then, until the device flushed draws before writing buffers they read (ADR 0082). Vulkan on the Adreno and the Xclipse compared the shadow map at the nearest texel, so shadow edges showed the map's texels, until filtered shadows on every Vulkan GPU (ADR 0081) | All |
-| 4 | Materials and environment | Reflection probes for interiors, reading `.gltf` files so Blender's images are cooked, environments prepared at build time, order-independent transparency, antialiased cut-outs | ADR 0033, 0034, 0040 |
-| 5 | Effects | Sorted blended particles in the `gpu` module and soft particles cheap enough for Mali phones | ADR 0038, 0058, 0066, 0067 |
-| 6 | Levels of detail | Hand-made versions, such as glTF's `MSFT_lod`, taking priority over made ones | ADR 0032, 0042 |
+| 1 | Characters | Inverse kinematics, blend trees and morph targets, as games need them | ADR 0036, 0068, 0069, 0071, 0072 |
+| 2 | Mali phones | `gpu` particles on Mali GPUs with OpenGL ES, whose trails still read their points in the vertex shader; the particles are read as instances (ADR 0066, 0079, 0080). Timings with OpenGL ES on Mali GPUs from before ADR 0082, which made the lights sample about five times faster there, are to be measured again. Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065, 0066, 0076, 0077, 0078, 0079, 0080, 0082 |
+| 3 | Materials and environment | Reflection probes for interiors, reading `.gltf` files so Blender's images are cooked, environments prepared at build time, order-independent transparency, antialiased cut-outs | ADR 0033, 0034, 0040 |
+| 4 | Effects | Sorted blended particles in the `gpu` module, and soft particles cheap enough for Mali phones | ADR 0038, 0058, 0066, 0067 |
+| 5 | Levels of detail | Hand-made versions, such as glTF's `MSFT_lod`, taking priority over made ones | ADR 0032, 0042 |
+
+Not yet given a place in any phase, though sections 2 and 3 name them: ragdolls, lit sprites, visual
+effects beyond particles, and very large worlds, with spatial structures and streaming.
 
 ### Phase 13: tools for making games
 
-- **Installable SDK:** done (ADR 0045): the SDK is the engine's sources, installed with
+**Done**
+
+- **Installable SDK** (ADR 0045): the SDK is the engine's sources, installed with
   `cmake --install`; `find_package(DreamEngine)`; `dream new <name>` with a project template; and
-  games in their own repositories. Still open: a binary SDK if first builds get too slow, and
-  `dream` commands that add modules or update a game's `vcpkg.json`.
-- **Editor v1:** done (ADR 0046): `dream_editor`, a program built on the engine with its
-  interface in Dear ImGui. It has:
+  games in their own repositories.
+- **Editor v1** (ADR 0046): `dream_editor`, a program built on the engine with its interface in
+  Dear ImGui. It has:
   - a scene view, from a camera of its own, where a click selects;
   - an entity tree and an inspector, with components describing their fields through a reflection
     registry, and a game's own components edited by their values' types;
   - saving scenes to TOML, keeping their order, with undo;
   - Play, which builds and starts the game, and sends it each save through hot reload.
 
-  Panels are `editor_panel` modules over `debug_ui`, so a project can add its own. Still open for
-  later versions: an asset browser, handles to move entities in the view, editing 2D scenes from a
-  2D camera, multi-selection and copying, and field descriptions for the remaining components.
-- **Asset database:** done (ADR 0047): the build records every asset, what it needs, its bundle,
-  and the platform and cooker it was built for, and fails for a file that names a missing one;
-  bundles ship apart, on PC in archives of their own, read through the `asset_source` interface's
-  `bundles` module while mounted. Still open: Play Asset Delivery packs on Android, loading bundles
-  on a thread of their own, and an asset browser in the editor.
-- **Release pipeline:** done (ADR 0048):
+  Panels are `editor_panel` modules over `debug_ui`, so a project can add its own.
+- **Asset database** (ADR 0047): the build records every asset, what it needs, its bundle, and the
+  platform and cooker it was built for, and fails for a file that names a missing one; bundles
+  ship apart, on PC in archives of their own, read through the `asset_source` interface's `bundles`
+  module while mounted.
+- **Release pipeline** (ADR 0048):
   - versions from tags: the engine's from `engine-v<version>`, checked against `CMakeLists.txt`;
     each game's from `v<version>`, in the game, its log, its crash reports, its Windows file
     properties and its Android `versionName` and `versionCode`;
@@ -317,41 +333,61 @@ for a game that needs it.
   - the engine's release workflow, which publishes the SDK, and a release workflow in each game
     from `dream new`, on a self-hosted runner.
 
-  Optional, for the future, when a store or a direct download needs one: **installers.** None are
-  made now, since Steam installs from depots, GOG makes its own, and a zip suits itch.io. The
-  options, with their licenses:
+**Missing**
 
-  | Tool | License | Fits |
-  |---|---|---|
-  | NSIS | zlib, permissive | A plain `.exe` installer for direct downloads; no conditions at all |
-  | Inno Setup | Permissive, zlib-style; since 6.5.0 its makers ask commercial users to buy a license, without requiring it | The same, with a friendlier scripting language |
-  | WiX Toolset | Source under MS-RL; using its releases to make money needs its Open Source Maintenance Fee above US$10,000 a year in revenue | MSI packages, which some stores and companies want |
-  | MSIX | Microsoft's format | The Microsoft Store; needs a code-signing certificate |
+| Area | What is missing |
+|---|---|
+| SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK |
+| Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components |
+| Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand |
 
-  Each would be a `<game>_installer` target, from the release's package, like `<game>_release`.
+Optional, for the future, when a store or a direct download needs one: **installers.** None are
+made now, since Steam installs from depots, GOG makes its own, and a zip suits itch.io. The
+options, with their licenses:
+
+| Tool | License | Fits |
+|---|---|---|
+| NSIS | zlib, permissive | A plain `.exe` installer for direct downloads; no conditions at all |
+| Inno Setup | Permissive, zlib-style; since 6.5.0 its makers ask commercial users to buy a license, without requiring it | The same, with a friendlier scripting language |
+| WiX Toolset | Source under MS-RL; using its releases to make money needs its Open Source Maintenance Fee above US$10,000 a year in revenue | MSI packages, which some stores and companies want |
+| MSIX | Microsoft's format | The Microsoft Store; needs a code-signing certificate |
+
+Each would be a `<game>_installer` target, from the release's package, like `<game>_release`.
 
 ### Phase 14: store readiness, Windows and Android
+
+**Done ahead of the phase**
+
+- **Crash uploads:** `crash_upload` with `sentry`, `backtrace` and `null` (ADR 0043).
+- **Input remapping** by players, kept between runs (ADR 0074); the `ui` sample's settings screen
+  is a start for a settings menu template.
+- **Android App Bundles**, built by `<game>_aab` (ADR 0048).
+
+**Missing**
 
 - **Store services interface:** `store_services`, covering achievements, leaderboards, stats, cloud
   saves, purchases and presence. Backends:
   - `null`;
   - `local`, which saves achievements to disk for testing;
-  - out-of-tree `steam` and `google_play`.
+  - out-of-tree `steam` and `google_play` (decision 1 in section 5 first).
 - **Consent and analytics:** a `consent` interface (`null`, `ump`) and `analytics` (`null`,
   `local_log`, an open backend such as PostHog through HTTP).
-- **Crash uploads:** done ahead of the phase: `crash_upload` with `sentry`, `backtrace` and
-  `null` (ADR 0043). Left for this phase: a player-facing consent setting, and uploads from Linux.
-- **Player-facing basics:** a settings menu template, display modes, localization and
-  accessibility options. Input remapping is done (ADR 0074), and the `ui` sample's settings are a
-  start for the template.
-- **Store build artifacts:** the AAB exists (ADR 0048); left: release signing from a keystore
-  outside the repo, Play App Signing, target SDK updates, Play feature checks, Steam depots, and
-  code signing for Windows, which SmartScreen warns about without.
+- **Crash uploads, the rest:** a player-facing consent setting, and uploads from Linux.
+- **Player-facing basics:** a settings menu template, display modes, localization,
+  accessibility options, and an on-screen keyboard for text fields.
+- **Saves:** `save_storage`, versioned saves with migration and protection from corruption, kept
+  locally or in a store's cloud.
+- **Store build artifacts:** release signing from a keystore outside the repo, Play App Signing,
+  target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which
+  SmartScreen warns about without.
 - **Linux:** made a tested platform, for Steam Deck.
-- **Pass condition:** Toppler, updated, passes Steam Deck Verified checks and the Google Play
-  pre-launch report.
+
+**Pass condition:** Toppler, updated, passes Steam Deck Verified checks and the Google Play
+pre-launch report.
 
 ### Phase 15: online play
+
+Not started: everything below is missing.
 
 Online play splits into four interfaces, so a game takes only what it needs and each part can be
 replaced.
@@ -383,22 +419,25 @@ of simulated latency and 5% packet loss, and the match stays in sync.
 
 ### Phase 16: Apple platforms, macOS and iOS
 
-- **Platform:** `sdl3` already supports both.
+Not started: everything below is missing. What exists already: `sdl3` supports both, `miniaudio`
+speaks CoreAudio, and the touch, lifecycle and surface-loss work done for Android carries over.
+
 - **Graphics:** a native `metal` RHI module, with shaders compiled by Slang to Metal. Vulkan on
   MoltenVK (Apache 2.0) can come first as a quick start, since Slang and the `vulkan` module
   already work.
-- **Audio:** `miniaudio` already speaks CoreAudio.
 - **Build:**
   - CMake presets with the Xcode generator;
   - `macos-universal` and `ios-arm64` toolchains, built in CI on Apple runners;
   - signing, provisioning and notarization from settings outside the repository.
 - **Packaging:** a `.app` bundle on macOS and an `.ipa` on iOS, from `dream_add_game`, as the APK
-  is today. The touch, lifecycle and surface-loss work done for Android carries over.
+  is today.
 - **Store services:** `store_services: game_center`, StoreKit purchases, `save_storage: icloud`.
 - **Pass condition:** Toppler and the render demo match their screenshot references on a Mac and an
   iPhone, and Toppler goes through TestFlight.
 
 ### Phase 17: more platforms
+
+Not started: everything below is missing.
 
 - **Consoles** (Xbox, PlayStation, Switch): private, out-of-tree modules under each vendor's
   developer agreement: platform, graphics API, store services. The interfaces built earlier are
@@ -438,11 +477,12 @@ of simulated latency and 5% packet loss, and the match stays in sync.
 
 The engine can already ship small, polished 3D and 2D games on Windows and Android phones, built
 from modules that swap through configuration, and with the testing, profiling and crash tooling,
-crash uploads included, that professional work needs. Before a commercial release on Steam or Google Play, it most needs:
-- reflection probes, and an on-screen keyboard for text fields;
-- a settings menu, localization and store services;
-- release packaging: AAB and real signing on Android, depots on Steam;
-- an editor beyond scene editing: an asset browser and handles in the view.
+crash uploads included, that professional work needs. Before a commercial release on Steam or
+Google Play, it most needs:
+- reflection probes (Phase 12), and an on-screen keyboard for text fields (Phase 14);
+- a settings menu, localization and store services (Phase 14);
+- release signing on Android and depots on Steam; the App Bundle exists (Phase 14);
+- an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
 
 Each of those is planned as a module, as is everything for online play, macOS and iOS, so a
 project only carries what it uses.
