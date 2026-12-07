@@ -171,6 +171,7 @@ core::Error failure(std::string message) {
     F(FramebufferRenderbuffer, glFramebufferRenderbuffer)                                          \
     F(FramebufferTexture2D, glFramebufferTexture2D)                                                \
     F(Finish, glFinish)                                                                            \
+    F(Flush, glFlush)                                                                              \
     F(FrontFace, glFrontFace)                                                                      \
     F(GenBuffers, glGenBuffers)                                                                    \
     F(GenFramebuffers, glGenFramebuffers)                                                          \
@@ -197,6 +198,7 @@ core::Error failure(std::string message) {
     F(GetUniformLocation, glGetUniformLocation)                                                    \
     F(GetUniformiv, glGetUniformiv)                                                                \
     F(LinkProgram, glLinkProgram)                                                                  \
+    F(MapBufferRange, glMapBufferRange)                                                            \
     F(MemoryBarrier, glMemoryBarrier)                                                              \
     F(PixelStorei, glPixelStorei)                                                                  \
     F(PolygonOffset, glPolygonOffset)                                                              \
@@ -209,6 +211,7 @@ core::Error failure(std::string message) {
     F(TexStorage2D, glTexStorage2D)                                                                \
     F(TexSubImage2D, glTexSubImage2D)                                                              \
     F(Uniform1f, glUniform1f)                                                                      \
+    F(UnmapBuffer, glUnmapBuffer)                                                                  \
     F(UseProgram, glUseProgram)                                                                    \
     F(VertexAttribBinding, glVertexAttribBinding)                                                  \
     F(VertexAttribFormat, glVertexAttribFormat)                                                    \
@@ -1301,6 +1304,7 @@ private:
                                     : std::string();
         };
         DREAM_LOG_INFO("{} device: {} ({})", k_api, text(GL_RENDERER), text(GL_VERSION));
+        m_flush_before_writes = k_es && text(GL_RENDERER).find("Mali") != std::string::npos;
         if (major < k_major_version || (major == k_major_version && minor < k_minor_version)) {
             return failure(std::format("{} {}.{} is needed, and the driver has {}.{}", k_api,
                                        k_major_version, k_minor_version, major, minor));
@@ -1945,6 +1949,43 @@ void main() {
         m_uniform_offset = 0;
     }
 
+    // Mali GPUs' OpenGL ES drivers (seen on a Mali-G76, r26p0) fail the GPU work of a frame when
+    // a buffer that draws not yet sent to the GPU read is written again, even in a part those
+    // draws don't read: the uniform ring and the frame's vertex memory are written between
+    // draws. Sending the draws first with glFlush avoids it (ADR 0082).
+    void before_buffer_write() {
+        if (m_flush_before_writes && m_unsent_draws) {
+            m_gl.Flush();
+            m_unsent_draws = false;
+        }
+    }
+
+    // Writes data at `offset` in the uniform ring or the frame's vertex memory, leaving `buffer`
+    // bound at `target`. Both get fresh storage each frame and are only added to, so no draw reads
+    // the part written. On Mali GPUs the part is mapped without synchronizing: glBufferSubData
+    // into a buffer the GPU still reads made the driver copy the buffer, until it ran out of
+    // memory (ADR 0082).
+    void write_buffer(GLenum target, GLuint buffer, std::size_t offset,
+                      std::span<const std::byte> data) {
+        m_gl.BindBuffer(target, buffer);
+        if (data.empty()) {
+            return;
+        }
+        before_buffer_write();
+        if (m_flush_before_writes) {
+            void* const mapped = m_gl.MapBufferRange(
+                target, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(data.size()),
+                GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+            if (mapped != nullptr) {
+                std::memcpy(mapped, data.data(), data.size());
+                m_gl.UnmapBuffer(target);
+                return;
+            }
+        }
+        m_gl.BufferSubData(target, static_cast<GLintptr>(offset),
+                           static_cast<GLsizeiptr>(data.size()), data.data());
+    }
+
     // Copies a block of constants into a slot of the ring, a whole `slot_bytes` long, since the
     // shader's block may be larger than what was given, and binds it at `binding`.
     void write_constants(GLuint binding, std::span<const std::byte> data, std::size_t slot_bytes) {
@@ -1954,11 +1995,7 @@ void main() {
             renew_uniform_ring();
             offset = 0;
         }
-        m_gl.BindBuffer(GL_UNIFORM_BUFFER, m_uniform_ring);
-        if (!data.empty()) {
-            m_gl.BufferSubData(GL_UNIFORM_BUFFER, static_cast<GLintptr>(offset),
-                               static_cast<GLsizeiptr>(data.size()), data.data());
-        }
+        write_buffer(GL_UNIFORM_BUFFER, m_uniform_ring, offset, data);
         m_gl.BindBufferRange(GL_UNIFORM_BUFFER, binding, m_uniform_ring,
                              static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(slot_bytes));
         m_uniform_offset = offset + slot_bytes;
@@ -1972,9 +2009,7 @@ void main() {
             return std::nullopt;
         }
         if (!data.empty()) {
-            m_gl.BindBuffer(GL_COPY_WRITE_BUFFER, m_frame_buffer);
-            m_gl.BufferSubData(GL_COPY_WRITE_BUFFER, static_cast<GLintptr>(offset),
-                               static_cast<GLsizeiptr>(data.size()), data.data());
+            write_buffer(GL_COPY_WRITE_BUFFER, m_frame_buffer, offset, data);
             m_gl.BindBuffer(GL_COPY_WRITE_BUFFER, 0);
         }
         m_frame_bytes_used = offset + data.size();
@@ -2208,6 +2243,7 @@ void main() {
         m_gl.UseProgram(resource->program);
         m_bound_program = resource->program;
         m_gl.DispatchCompute(groups[0], groups[1], groups[2]);
+        m_unsent_draws = true;
         // Later draws and dispatches see what it wrote, however they read it (ADR 0064).
         m_gl.MemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT |
                            GL_ELEMENT_ARRAY_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT);
@@ -2277,6 +2313,7 @@ void main() {
         const std::uintptr_t start = m_index_offset + std::uintptr_t{first_index} * index_size;
         m_gl.DrawElements(m_mode, static_cast<GLsizei>(index_count), m_index_type,
                           reinterpret_cast<const void*>(start));
+        m_unsent_draws = true;
     }
 
     bool draw_vertices(std::span<const std::byte> vertices, std::uint32_t vertex_count) override {
@@ -2295,6 +2332,7 @@ void main() {
         m_vertex_buffer_dirty = true;
         flush_vertex_buffer();
         m_gl.DrawArrays(m_mode, 0, static_cast<GLsizei>(vertex_count));
+        m_unsent_draws = true;
         return true;
     }
 
@@ -2355,6 +2393,7 @@ void main() {
         m_gl.DrawElementsInstanced(m_mode, static_cast<GLsizei>(index_count), m_index_type,
                                    reinterpret_cast<const void*>(start),
                                    static_cast<GLsizei>(instance_count));
+        m_unsent_draws = true;
     }
 
     // The interface's rectangles start at the top, and OpenGL's at the bottom, except in passes
@@ -2395,6 +2434,10 @@ void main() {
     // Whether vertex shaders can read storage buffers (ADR 0066).
     bool m_vertex_storage = false;
     std::size_t m_uniform_offset = 0;
+    // Whether buffers are written only after a glFlush of the draws before (ADR 0082), and whether
+    // draws were made since the last.
+    bool m_flush_before_writes = false;
+    bool m_unsent_draws = false;
     GLuint m_frame_buffer = 0;
 
     // The offscreen target, for windows that don't encode sRGB themselves.
