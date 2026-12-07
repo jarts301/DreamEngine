@@ -986,6 +986,20 @@ Light shadowed_spot(Vec3 position) {
                  .casts_shadows = true};
 }
 
+TEST_CASE_FIXTURE(Fixture, "Shaders filter shadows where the device can't (ADR 0081)") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    const auto described = [&] {
+        start("[renderer.shadows]\nmode = \"on\"");
+        return std::string(renderer->describe());
+    };
+
+    // Most devices filter comparisons themselves.
+    CHECK_FALSE(contains(described(), "filtered by the shaders"));
+    // Elsewhere the device has the shaders do it, and the renderer says so.
+    state.filters_depth_compares = false;
+    CHECK(contains(described(), "all filtered by the shaders"));
+}
+
 TEST_CASE_FIXTURE(Fixture, "Spot lights cast shadows into squares below the cascades") {
     state.render_target_formats = {rhi::TextureFormat::Depth32Float};
     start("[renderer.shadows]\nmode = \"on\"\ncascades = 4\nresolution = 2048\npoint_lights = 0");

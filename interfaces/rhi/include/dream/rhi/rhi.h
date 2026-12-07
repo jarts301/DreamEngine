@@ -562,6 +562,14 @@ public:
         return supports_compute();
     }
 
+    // Whether a comparison sampler made with linear filtering blends the four nearest texels'
+    // results, for soft shadow edges, rather than giving the nearest one's (ADR 0081). Every device
+    // does, except Vulkan ones whose GPU filters no depth format, such as Xclipse GPUs': there the
+    // shaders blend them themselves.
+    [[nodiscard]] virtual bool filters_depth_compares() const {
+        return true;
+    }
+
     // A pipeline that runs a compute shader, for CommandList::dispatch. An error where
     // supports_compute is false, which is the default.
     [[nodiscard]] virtual core::Result<PipelineHandle>

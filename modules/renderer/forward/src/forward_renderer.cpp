@@ -1265,6 +1265,9 @@ private:
                                    : std::format(", read with {} samples a pixel",
                                                  m_settings.light_shadow_samples);
             }
+            if (!m_device->filters_depth_compares()) {
+                description += ", all filtered by the shaders";
+            }
         } else {
             description += "; shadows are off";
         }

@@ -140,6 +140,12 @@ sun_samples = 4           # The same for the sun's shadow; left out, 9 on PCs, 4
   frame, most of it in that shader (ADR 0063, 0076).
   Frames with none in view use lighter shaders. Where a phone game doesn't need lights' shadows,
   `spot_lights = 0` and `point_lights = 0` keep it on those.
+- **Soft edges on every GPU:** shadow edges are softened by comparing a pixel's depth with the four
+  nearest texels of a shadow map and blending the results, which most GPUs do in one lookup. With
+  Vulkan, Adreno GPUs do it only for 24-bit depth, so their shadow maps are 24-bit there, and
+  Xclipse GPUs do it for no depth format, so their shaders gather the four results and blend them
+  themselves; the log says which, and `SceneRenderer::describe()` adds "filtered by the shaders" for
+  the latter (ADR 0081). Both look like every other GPU's shadows.
 
 ## How bright
 

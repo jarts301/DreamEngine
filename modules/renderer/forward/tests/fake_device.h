@@ -25,6 +25,8 @@ struct FakeDeviceState {
     std::vector<std::byte> last_texture_update;
     std::vector<std::byte> last_vertices;
     std::vector<std::byte> last_instances;
+    // What filters_depth_compares reports: true, as on most GPUs, unless a test clears it.
+    bool filters_depth_compares = true;
     // What memory_usage reports. Nothing, like a backend that can't tell, unless a test sets it.
     std::optional<rhi::MemoryUsage> memory;
     // What take_gpu_frame_seconds hands out, oldest first.
@@ -101,6 +103,10 @@ public:
         return !rhi::is_compressed(format) ||
                std::ranges::find(m_state.compressed_formats, format) !=
                    m_state.compressed_formats.end();
+    }
+
+    bool filters_depth_compares() const override {
+        return m_state.filters_depth_compares;
     }
 
     bool supports_render_target(rhi::TextureFormat format) const override {
