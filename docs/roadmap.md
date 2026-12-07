@@ -26,7 +26,9 @@ Only the mandatory core, which every game needs and no game would swap, is not m
 
 Every new feature in this plan follows that rule: networking, store services, animation, the
 editor, analytics and new platforms are each an interface with modules, and a `null` backend
-that lets a game run without it.
+that lets a game run without it. Modules that call proprietary SDKs, such as a store's or a
+console's, are written in the games that use them, never in the engine
+([ADR 0083](adr/0083-proprietary-sdks-in-game-modules.md)).
 
 ### Modular debt, now paid off
 
@@ -205,8 +207,9 @@ build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions reb
 - Steamworks integration: achievements, cloud saves, the overlay, rich presence, Steam Input and
   DRM if wanted. **The Steamworks SDK is not permissively licensed**, so under
   [ADR 0022](adr/0022-licenses-and-frozen-libraries.md) it can't be a dependency in this
-  repository. It has to be a **private, out-of-tree module** (`store_services: steam`), as the plan
-  already intends for consoles.
+  repository. A game implements it as a **module of its own**, such as `achievements: steam`, over
+  the engine's interfaces ([ADR 0083](adr/0083-proprietary-sdks-in-game-modules.md)), as consoles
+  will be.
 - Steam Deck Verified expects:
   - full gamepad support: gamepads drive actions (ADR 0035), menus (ADR 0073), rebinding
     (ADR 0074) and games aimed with the pointer (ADR 0075);
@@ -225,7 +228,7 @@ build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions reb
 - Version codes from the build, 64-bit only (already the case), and 16 KB memory page support for
   newer devices (check the NDK and libraries).
 - Play Billing for in-app purchases, and Play Games Services for achievements and saved games.
-  These are proprietary SDKs, so they are out-of-tree modules too.
+  These are proprietary SDKs, so they are game modules too (ADR 0083).
 - The Data safety form and a privacy policy. A consent dialog (UMP) if there are ads or analytics.
 - Adaptive icons, store screenshots, and the release-build crash and vitals data Play shows.
 
@@ -253,7 +256,7 @@ and the remaining platforms. Each phase below lists what is done and what is mis
 |---|---|---|
 | 12. Features | In progress | Characters, as games need them; Mali phones, next; materials and environment; effects; hand-made levels of detail |
 | 13. Tools | Main parts done | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
-| 14. Store readiness, Windows and Android | Partly done ahead | Store services, consent and analytics, settings and display modes, localization, accessibility, an on-screen keyboard, saves, release signing, Steam depots, Linux |
+| 14. Store readiness, Windows and Android | Partly done ahead | Game modules, store interfaces and the first store modules in Toppler Valley, saves, settings and display modes, localization, accessibility, an on-screen keyboard, consent and analytics, release signing, Steam depots, Linux |
 | 15. Online play | Not started | Everything |
 | 16. Apple platforms | Not started | Everything |
 | 17. More platforms | Not started | Everything |
@@ -363,27 +366,27 @@ Each would be a `<game>_installer` target, from the release's package, like `<ga
   is a start for a settings menu template.
 - **Android App Bundles**, built by `<game>_aab` (ADR 0048).
 
-**Missing**
+**Missing, in the order planned**
 
-- **Store services interface:** `store_services`, covering achievements, leaderboards, stats, cloud
-  saves, purchases and presence. Backends:
-  - `null`;
-  - `local`, which saves achievements to disk for testing;
-  - out-of-tree `steam` and `google_play` (decision 1 in section 5 first).
-- **Consent and analytics:** a `consent` interface (`null`, `ump`) and `analytics` (`null`,
-  `local_log`, an open backend such as PostHog through HTTP).
-- **Crash uploads, the rest:** a player-facing consent setting, and uploads from Linux.
-- **Player-facing basics:** a settings menu template, display modes, localization,
-  accessibility options, and an on-screen keyboard for text fields.
-- **Saves:** `save_storage`, versioned saves with migration and protection from corruption, kept
-  locally or in a store's cloud.
-- **Store build artifacts:** release signing from a keystore outside the repo, Play App Signing,
-  target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which
-  SmartScreen warns about without.
-- **Linux:** made a tested platform, for Steam Deck.
+Store SDKs are proprietary, so they live in games, never in the engine
+([ADR 0083](adr/0083-proprietary-sdks-in-game-modules.md)): the engine gives the interfaces, their
+`null` and `local` backends, and the means for a game to add modules of its own. Toppler Valley, a
+game in a private repository of its own, made with `dream new`, is where the store modules are
+written and checked.
 
-**Pass condition:** Toppler, updated, passes Steam Deck Verified checks and the Google Play
-pre-launch report.
+| # | Step | What is missing |
+|---|---|---|
+| 1 | Game modules | `dream_add_game` finding backends in a game's own module folders as well as the engine's; game modules declaring Gradle dependencies and Android manifest entries beside their Java code and permissions. Checked with a module in Toppler Valley |
+| 2 | Store interfaces | `achievements`, `leaderboards`, `billing`, `cloud_saves`, `presence` and `ads`, each starting requests and reporting results as events read once a frame, with `null` and `local` backends, the latter keeping their state on disk for tests and samples |
+| 3 | First store modules | In Toppler Valley: Steam achievements on Windows, and Play Games achievements and Play Billing on Android, which need the developer accounts, the store's test products and the SDKs downloaded there |
+| 4 | Saves | `save_storage`: versioned saves with migration and protection from corruption, kept locally, and in a store's cloud through `cloud_saves` |
+| 5 | Player-facing basics | A settings menu template, display modes, localization, accessibility options, and an on-screen keyboard for text fields |
+| 6 | Consent and analytics | A `consent` interface (`null`, and `ump` as a game module) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux |
+| 7 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without |
+| 8 | Linux | Made a tested platform, for Steam Deck |
+
+**Pass condition:** Toppler Valley, with its store modules, passes Steam Deck Verified checks and
+the Google Play pre-launch report.
 
 ### Phase 15: online play
 
@@ -394,9 +397,9 @@ replaced.
 
 | Interface | Job | Backends |
 |---|---|---|
-| `net_transport` | Moving packets: reliable and unreliable channels, connections | `enet` (MIT), `gns` (Valve's GameNetworkingSockets, BSD-3), `websocket` for browsers and restrictive networks, `loopback` for tests, `null`; out of tree: `steam_networking` |
+| `net_transport` | Moving packets: reliable and unreliable channels, connections | `enet` (MIT), `gns` (Valve's GameNetworkingSockets, BSD-3), `websocket` for browsers and restrictive networks, `loopback` for tests, `null`; as game modules: `steam_networking` |
 | `net_replication` | Keeping the world in sync | `snapshot` (server-authoritative state with interpolation and client prediction), `rollback` (deterministic inputs, for fighting and action games), `null` |
-| `online_services` | Accounts, friends, presence, lobbies, matchmaking, leaderboards | `nakama` (Apache 2.0, self-hostable), `local` for tests, `null`; out of tree: `steam`, `epic`, `google_play`, `game_center` |
+| `online_services` | Accounts, friends, presence, lobbies, matchmaking, leaderboards | `nakama` (Apache 2.0, self-hostable), `local` for tests, `null`; as game modules: `steam`, `epic`, `google_play`, `game_center` |
 | `voice_chat` (later) | Voice between players | `opus` (BSD), `null` |
 
 **Steps:**
@@ -408,7 +411,8 @@ replaced.
    hosting.
 4. `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind
    NAT.
-5. `net_replication: rollback` for games that need it, and `steam_networking` out of tree.
+5. `net_replication: rollback` for games that need it, and `steam_networking` as a game module
+   (ADR 0083).
 6. **Security:**
    - encrypted transport, with libsodium (ISC) where the transport has none;
    - server authority, so the client is never trusted;
@@ -431,7 +435,9 @@ speaks CoreAudio, and the touch, lifecycle and surface-loss work done for Androi
   - signing, provisioning and notarization from settings outside the repository.
 - **Packaging:** a `.app` bundle on macOS and an `.ipa` on iOS, from `dream_add_game`, as the APK
   is today.
-- **Store services:** `store_services: game_center`, StoreKit purchases, `save_storage: icloud`.
+- **Store services:** Game Center achievements and leaderboards, StoreKit purchases and iCloud
+  saves, as game modules over Phase 14's interfaces (ADR 0083), and what game modules need on
+  Apple platforms: frameworks and Info.plist keys.
 - **Pass condition:** Toppler and the render demo match their screenshot references on a Mac and an
   iPhone, and Toppler goes through TestFlight.
 
@@ -439,31 +445,23 @@ speaks CoreAudio, and the touch, lifecycle and surface-loss work done for Androi
 
 Not started: everything below is missing.
 
-- **Consoles** (Xbox, PlayStation, Switch): private, out-of-tree modules under each vendor's
-  developer agreement: platform, graphics API, store services. The interfaces built earlier are
-  the points they plug into.
+- **Consoles** (Xbox, PlayStation, Switch): game modules (ADR 0083), in private folders under each
+  vendor's developer agreement: platform, graphics API, store services. The interfaces built
+  earlier are the points they plug into.
 - **Web:** Emscripten, with `rhi: webgpu` and `net_transport: websocket`, as an option for demos.
 - **Android TV, Chromebooks and foldables,** once resizable windows are in; gamepads and menus
   driven by them are (ADR 0035, 0073).
 
 ## 5. Decisions to make before these phases
 
-1. **Proprietary store SDKs:** open, needed before Phase 14. Steamworks, Google Play Billing and
-   Play Games Services, and Game Center may be used by a game, but their files can't be published
-   in a public repository, and ADR 0022 allows only permissive licenses. Either way the engine
-   gets a `store_services` interface with `steam` and `google_play` modules; the choice is where
-   those modules' code lives.
-
-   | | A: a private repository outside the engine | B: an optional folder in the engine |
-   |---|---|---|
-   | How | The modules live in a separate private repository, found through a local path, as console modules will be | Our module code, which calls the SDK, lives in a folder such as `modules/vendor/`. Each developer downloads the SDK, and a CMake option such as `-DDREAM_STEAMWORKS_SDK=<path>` turns the module on; without it the folder isn't built. ADR 0022 gets a written exception: our code may call a platform vendor's SDK, as long as the SDK is optional and never committed |
-   | For | The public engine stays fully open source, with no exception to the license rule. No risk of pushing an SDK file by mistake. One approach, shared with consoles | One repository: a change to the interface and to the store modules lands in one commit. The code is visible and reviewable, and others can use it with their own SDK download. Our CI can build it where the SDK is installed |
-   | Against | Two repositories to keep in step: a change to `store_services` can break the private modules without the public tests noticing. Public builds can't check the store code compiles. A new machine needs extra setup | An exception to the license rule, guarded by a `.gitignore` entry and a CI check that no SDK file is committed. Public builds still can't compile these modules, so a private CI machine should. A different approach from consoles |
-
-   Consoles stay private (option A) whichever is chosen: console vendors' agreements usually forbid
-   publishing even the code that calls their APIs. Option B is the common choice for engines with
-   an open core; option A suits keeping the public repository strictly open source, or keeping the
-   store integration private.
+1. **Proprietary store SDKs:** decided: they live only in games
+   ([ADR 0083](adr/0083-proprietary-sdks-in-game-modules.md)). The engine defines the interfaces,
+   one per kind of service (`achievements`, `leaderboards`, `billing`, `cloud_saves`, `presence`,
+   `ads`), with `null` and `local` backends, and lets a game add module folders of its own; a game,
+   or a studio's private repository of modules that its games share, implements Steam, Google Play,
+   Apple and console backends there. The engine stays fully open source, with no exception to
+   ADR 0022, and no second repository has to follow it. Rejected: the engine's own store modules,
+   in a private repository beside it or in an optional folder of it.
 2. **Editor technology:** decided: an editor hosted in the engine, with its interface in Dear
    ImGui, as the debug UI is. It is quicker to build, draws with the renderer games use, and its
    panels are `editor_panel` modules over `debug_ui`.
