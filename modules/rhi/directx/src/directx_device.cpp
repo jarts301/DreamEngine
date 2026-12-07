@@ -151,6 +151,10 @@ struct BufferResource {
     // (ADR 0064).
     ComPtr<ID3D11ShaderResourceView> read;
     ComPtr<ID3D11UnorderedAccessView> write;
+    // A copy draws read as instances, since a structured buffer can't be a vertex buffer, made when
+    // first bound so, and the dispatch it was last copied after (ADR 0080).
+    ComPtr<ID3D11Buffer> instances;
+    std::optional<std::uint64_t> copied_after;
 };
 
 struct ShaderResource {
@@ -1590,6 +1594,7 @@ private:
         m_context->CSSetUnorderedAccessViews(k_storage_write_register, k_storage_slots,
                                              writes.data(), nullptr);
         m_context->Dispatch(groups[0], groups[1], groups[2]);
+        ++m_dispatches;
         const std::array<ID3D11UnorderedAccessView*, k_storage_slots> no_writes{};
         m_context->CSSetUnorderedAccessViews(k_storage_write_register, k_storage_slots,
                                              no_writes.data(), nullptr);
@@ -1694,7 +1699,37 @@ private:
             return false;
         }
         m_instance_offset = *offset;
+        m_instance_buffer = m_frame_buffer;
         return true;
+    }
+
+    void bind_instance_buffer(BufferHandle handle, std::uint64_t offset) override {
+        DREAM_VERIFY(m_in_pass, "Binding instances outside a render pass");
+        BufferResource* const resource = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(resource != nullptr && resource->write != nullptr,
+                     "Binding instances from a buffer that isn't a storage buffer");
+        DREAM_VERIFY(offset % k_storage_element_size == 0,
+                     "Instances start at a multiple of 16 bytes");
+        if (resource->instances == nullptr) {
+            D3D11_BUFFER_DESC desc{};
+            resource->buffer->GetDesc(&desc);
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            desc.MiscFlags = 0;
+            desc.StructureByteStride = 0;
+            // Should it fail, draws read no instances, which Direct3D 11 reads as zeros.
+            if (FAILED(m_device->CreateBuffer(&desc, nullptr, &resource->instances))) {
+                m_instance_buffer = nullptr;
+                return;
+            }
+        }
+        // Copied once after each dispatch that may have written it.
+        if (resource->copied_after != m_dispatches) {
+            m_context->CopyResource(resource->instances.Get(), resource->buffer.Get());
+            resource->copied_after = m_dispatches;
+        }
+        m_instance_buffer = resource->instances;
+        m_instance_offset = static_cast<UINT>(offset);
     }
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
@@ -1704,7 +1739,7 @@ private:
         // Set with each draw, since the stride comes from the pipeline bound now. A pipeline with
         // no instance attributes reads none (ADR 0066).
         if (m_bound_instance_stride > 0) {
-            ID3D11Buffer* const buffer = m_frame_buffer.Get();
+            ID3D11Buffer* const buffer = m_instance_buffer.Get();
             m_context->IASetVertexBuffers(1, 1, &buffer, &m_bound_instance_stride,
                                           &m_instance_offset);
         }
@@ -1771,6 +1806,10 @@ private:
     UINT m_bound_stride = 0;
     UINT m_bound_instance_stride = 0;
     UINT m_instance_offset = 0;
+    // The frame memory or a storage buffer's copy (ADR 0080).
+    ComPtr<ID3D11Buffer> m_instance_buffer;
+    // How many dispatches have run, to know when a storage buffer's instance copy is stale.
+    std::uint64_t m_dispatches = 0;
     bool m_vertex_buffer_dirty = true;
 
     core::HandlePool<TextureResource> m_textures;

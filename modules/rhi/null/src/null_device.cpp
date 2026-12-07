@@ -303,6 +303,12 @@ private:
         return true;
     }
 
+    void bind_instance_buffer(BufferHandle buffer, std::uint64_t offset) override {
+        DREAM_VERIFY(m_in_pass, "Binding instances outside a render pass");
+        DREAM_VERIFY(buffer.is_valid() && offset % k_storage_element_size == 0,
+                     "Binding instances from no buffer, or not at a multiple of 16 bytes");
+    }
+
     void draw_indexed_instanced(std::uint32_t /*first_index*/, std::uint32_t /*index_count*/,
                                 std::uint32_t /*instance_count*/) override {
         DREAM_VERIFY(m_in_pass && m_pipeline_bound, "Drawing without a pass and pipeline");

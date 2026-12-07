@@ -238,7 +238,8 @@ public:
             return invalid("The 'gpu' particle module needs a graphics device that runs compute "
                            "shaders");
         }
-        // The renderer reads the particles in its vertex shader.
+        // The renderer reads trails' points in its vertex shader. Particles alone don't need it, as
+        // they're read as instances (ADR 0080), but there the 'cpu' module draws both.
         if (!device.supports_vertex_storage()) {
             return invalid("The 'gpu' particle module needs a graphics device whose vertex "
                            "shaders read storage buffers, which some OpenGL ES drivers' don't");

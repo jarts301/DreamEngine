@@ -451,10 +451,16 @@ public:
     // false, binding nothing, if it doesn't fit.
     virtual bool bind_instances(std::span<const std::byte> instances) = 0;
 
+    // Binds a storage buffer, from `offset` bytes on, as the per-instance data, in place of
+    // bind_instances: what dispatches wrote there is read as the instanced pipeline's per-instance
+    // attributes, for draws to read it as vertex input rather than from shaders (ADR 0080). The
+    // offset is a multiple of 16.
+    virtual void bind_instance_buffer(BufferHandle buffer, std::uint64_t offset) = 0;
+
     // Draws part of the bound index buffer once for each of `instance_count` instances, which read
-    // their attributes from the data bind_instances bound last. A pipeline with no instance
-    // attributes needs none bound: its shaders tell instances apart by SV_InstanceID, such as to
-    // read a storage buffer (ADR 0066).
+    // their attributes from what bind_instances or bind_instance_buffer bound last. A pipeline with
+    // no instance attributes needs none bound: its shaders tell instances apart by SV_InstanceID,
+    // such as to read a storage buffer (ADR 0066).
     virtual void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                         std::uint32_t instance_count) = 0;
 

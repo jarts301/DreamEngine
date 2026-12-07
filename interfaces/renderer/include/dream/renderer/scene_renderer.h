@@ -220,7 +220,8 @@ struct ParticleBatch {
     // color with opacity, the rotation's cosine and sine, and the part of the texture shown, left,
     // top, right and bottom. Those of size 0 aren't drawn. They are drawn in the buffer's order,
     // not sorted. Only `gpu_count` are drawn, from `gpu_first`, wrapping after the last of the
-    // buffer's `gpu_slots` (ADR 0079); 0 slots means `gpu_count`.
+    // buffer's `gpu_slots` (ADR 0079); 0 slots means `gpu_count`. The renderer reads them as its
+    // draws' instances (ADR 0080).
     rhi::BufferHandle gpu_instances;
     std::uint32_t gpu_count = 0;
     std::uint32_t gpu_first = 0;

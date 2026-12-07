@@ -204,6 +204,9 @@ private:
         m_state.last_instances.assign(instances.begin(), instances.end());
         return true;
     }
+    void bind_instance_buffer(rhi::BufferHandle buffer, std::uint64_t offset) override {
+        m_state.calls.push_back(std::format("instance buffer {} from {}", buffer.index, offset));
+    }
 
     void draw_indexed_instanced(std::uint32_t first, std::uint32_t count,
                                 std::uint32_t instances) override {

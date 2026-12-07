@@ -63,6 +63,11 @@ static_assert(k_texture_register + k_texture_slots <= k_storage_read_register);
 constexpr D3D12_RESOURCE_STATES k_shader_read =
     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
+// Storage buffers not being written wait in this state, ready for any shader to read and for draws
+// to read as instances (ADR 0080).
+constexpr D3D12_RESOURCE_STATES k_storage_read =
+    k_shader_read | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+
 static_assert(k_max_push_constant_size % 4 == 0);
 constexpr UINT k_push_constant_values = static_cast<UINT>(k_max_push_constant_size / 4);
 
@@ -563,7 +568,7 @@ public:
         const D3D12_RESOURCE_STATES final_state =
             usage == BufferUsage::Vertex  ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
             : usage == BufferUsage::Index ? D3D12_RESOURCE_STATE_INDEX_BUFFER
-                                          : k_shader_read;
+                                          : k_storage_read;
         resource.state = final_state;
         auto copied = run_upload([&](ID3D12GraphicsCommandList& list) {
             const D3D12_RESOURCE_BARRIER to_copy = transition(
@@ -1927,7 +1932,7 @@ private:
             const BufferResource* const resource =
                 m_buffers.get(handle_cast<BufferResource>(handle));
             DREAM_VERIFY(resource != nullptr &&
-                             (resource->state == k_shader_read ||
+                             (resource->state == k_storage_read ||
                               resource->state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
                          "Binding a storage buffer that doesn't exist");
             m_list->SetGraphicsRootShaderResourceView(k_root_storage_read + slot,
@@ -1976,7 +1981,7 @@ private:
             }
         }
         m_list->Dispatch(groups[0], groups[1], groups[2]);
-        move_storage(k_shader_read);
+        move_storage(k_storage_read);
     }
 
     // Only what was last set is copied, but the block's whole size is kept, as shaders may read
@@ -2343,6 +2348,19 @@ private:
                                                    .SizeInBytes = static_cast<UINT>(instances.size()),
                                                    .StrideInBytes = 0};
         return true;
+    }
+
+    void bind_instance_buffer(BufferHandle handle, std::uint64_t offset) override {
+        DREAM_VERIFY(m_in_pass, "Binding instances outside a render pass");
+        BufferResource* const resource = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(resource != nullptr && resource->state == k_storage_read,
+                     "Binding instances from a buffer that isn't a storage buffer");
+        DREAM_VERIFY(offset % k_storage_element_size == 0 && offset < resource->size,
+                     "Instances start at a multiple of 16 bytes, inside the buffer");
+        m_instance_view = D3D12_VERTEX_BUFFER_VIEW{
+            .BufferLocation = resource->buffer->GetGPUVirtualAddress() + offset,
+            .SizeInBytes = resource->size - static_cast<UINT>(offset),
+            .StrideInBytes = 0};
     }
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,

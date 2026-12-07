@@ -448,7 +448,9 @@ public:
         const VkBufferUsageFlags kind =
             usage == BufferUsage::Vertex  ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
             : usage == BufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-                                          : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+                                          // Draws may also read it as instances (ADR 0080).
+                                          : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
         const VkBufferCreateInfo buffer_info{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = contents.size(),
@@ -2780,9 +2782,11 @@ private:
         const bool fragments_read =
             m_storage_fragment_frame.has_value() &&
             m_frame_number - *m_storage_fragment_frame < k_frames_in_flight;
-        barrier(fragments_read ? k_shaders
-                               : VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        // Draws may read storage buffers as instances too, before their vertex shaders (ADR 0080).
+        barrier(VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                    (fragments_read ? k_shaders
+                                    : VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
@@ -2790,8 +2794,10 @@ private:
         m_descriptors_dirty = true;
         flush_descriptors(VK_PIPELINE_BIND_POINT_COMPUTE);
         vkCmdDispatch(m_recording, groups[0], groups[1], groups[2]);
-        barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, k_shaders,
-                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                k_shaders | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                    VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
         // The next draw binds the descriptors for drawing again.
         m_descriptors_dirty = true;
     }
@@ -2842,6 +2848,15 @@ private:
         }
         vkCmdBindVertexBuffers(m_recording, 1, 1, &m_frames[m_frame_index].vertex_buffer, &*offset);
         return true;
+    }
+
+    void bind_instance_buffer(BufferHandle handle, std::uint64_t offset) override {
+        const BufferResource* const resource = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(resource != nullptr, "Binding instances from a buffer that doesn't exist");
+        DREAM_VERIFY(offset % k_storage_element_size == 0,
+                     "Instances start at a multiple of 16 bytes");
+        const VkDeviceSize start = offset;
+        vkCmdBindVertexBuffers(m_recording, 1, 1, &resource->buffer, &start);
     }
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
