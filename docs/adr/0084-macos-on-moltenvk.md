@@ -38,6 +38,11 @@ found what stood in the way:
   every other preset, and a minimum of macOS 13.3. The game template has them too, so games made
   with `dream new` build on a Mac. Universal binaries and the Xcode generator, which iOS signing
   may want, come with the Mac packages and iOS steps.
+- **vcpkg builds dependencies for macOS 13.3 too**, through an overlay triplet,
+  `cmake/triplets/arm64-osx.cmake`, which the presets add as the Windows one is
+  ([ADR 0011](0011-physics.md)). vcpkg's own `arm64-osx` ignores `CMAKE_OSX_DEPLOYMENT_TARGET` and
+  builds for the macOS of the machine building: here macOS 27.2, which the linker warned about for
+  every library, and which a Mac older than the build machine might not start.
 - **`platform::MetalLayer`**, a new kind of native window: the `CAMetalLayer` a window draws into.
   The `sdl3` platform makes a Metal view with each window on macOS and iOS, when the video driver
   is Apple's own (`cocoa` or `uikit`); the `dummy` driver, which tests use, has none. The `metal`
