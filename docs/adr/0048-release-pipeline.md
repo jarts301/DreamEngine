@@ -115,5 +115,5 @@ direct downloads. The roadmap lists the options for later: NSIS, Inno Setup, WiX
   compiler and CPU, and saves vcpkg's libraries even when a step fails.
 - `DREAM_RELEASE_SYMBOLS` (on by default) turns release builds' debug information off where it isn't
   wanted; a Windows release then has no symbols archive.
-- Still to do in Phase 14: signing with real keys kept outside the repositories, Play App Signing,
+- Still to do in Phase 15: signing with real keys kept outside the repositories, Play App Signing,
   store uploads, and Steam depots; and a Linux SDK, once the editor and tools are checked there.
