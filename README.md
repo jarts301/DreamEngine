@@ -1,6 +1,6 @@
 # DreamEngine
 
-A modular C++20 game engine for PC and Android, designed so platforms and subsystems can be swapped
+A modular C++20 game engine for PC, Mac and Android, designed so platforms and subsystems can be swapped
 through configuration.
 
 Architecture rules and conventions are in [docs/adr](docs/adr/README.md).
@@ -13,6 +13,8 @@ Architecture rules and conventions are in [docs/adr](docs/adr/README.md).
 | Ninja | Any recent | All builds |
 | [vcpkg](https://github.com/microsoft/vcpkg) | Any; `VCPKG_ROOT` must point to it | All builds |
 | Visual Studio C++ tools | 2022 or newer | Windows builds |
+| Xcode command-line tools | 16 or newer | macOS builds |
+| [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#mac) | 1.4 or newer, installed system-wide; it brings MoltenVK | Running on macOS |
 | [Android NDK](https://developer.android.com/ndk/downloads) | r30; `ANDROID_NDK_HOME` must point to it | Android builds |
 | [Android SDK](https://developer.android.com/tools/releases/cmdline-tools) | Platform 35, build-tools 35.0.0; `ANDROID_HOME` must point to it | Android APKs |
 | JDK | 17 or newer; `JAVA_HOME` must point to it | Android APKs |
@@ -26,6 +28,13 @@ Build and run the tests on Windows:
 
 ```bash
 cmake --workflow --preset windows-debug
+```
+
+Build and run the tests on a Mac with Apple silicon, where games draw with Vulkan through MoltenVK
+([ADR 0084](docs/adr/0084-macos-on-moltenvk.md)):
+
+```bash
+cmake --workflow --preset macos-debug
 ```
 
 Build for Android (tests are compiled but not run):

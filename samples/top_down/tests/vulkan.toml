@@ -58,5 +58,14 @@ physics2d = ["box2d"]
 texture_decoder = ["ktx", "null"]
 tile_map_format = ["tiled", "null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["vulkan"]
+renderer = ["sprites"]
+physics2d = ["box2d"]
+texture_decoder = ["ktx", "null"]
+tile_map_format = ["tiled", "null"]
+
 [audio]
 muted = true

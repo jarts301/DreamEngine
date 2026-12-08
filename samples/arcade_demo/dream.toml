@@ -77,6 +77,21 @@ debug_ui = ["imgui"]
 profiler = ["timeline"]
 texture_decoder = ["ktx", "null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+animation = ["ozz", "null"]
+physics3d = ["jolt"]
+audio = ["miniaudio", "null"]
+ui = ["rmlui"]
+debug_ui = ["imgui"]
+profiler = ["timeline"]
+texture_decoder = ["ktx", "null"]
+
 # What the editor opens (ADR 0046): dream_editor samples/arcade_demo
 [editor]
 scene = "assets:/scenes/range.toml"

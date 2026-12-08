@@ -56,5 +56,15 @@ animation = ["ozz"]
 particles = ["gpu"]
 audio = ["null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+texture_decoder = ["ktx", "null"]
+animation = ["ozz"]
+particles = ["gpu"]
+audio = ["null"]
+
 [audio]
 muted = true

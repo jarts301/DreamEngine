@@ -120,7 +120,7 @@ private:
             }
         }
         if (ui.combo("Parent", current, parents)) {
-            const std::string chosen = current == 0 ? std::string() : parents[current];
+            const std::string chosen = current == 0 ? std::string() : parents[static_cast<std::size_t>(current)];
             if (const core::Result<void> set = scene.set_parent(scene.selected(), chosen);
                 !set.has_value()) {
                 m_message = set.error().message;

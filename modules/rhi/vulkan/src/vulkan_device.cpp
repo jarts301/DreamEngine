@@ -48,6 +48,9 @@ constexpr std::size_t k_kept_gpu_frame_times = 16;
 constexpr VkDeviceSize k_uniform_buffer_size = 4 * 1024 * 1024;
 constexpr std::uint32_t k_max_descriptor_sets_per_frame = 512;
 constexpr const char* k_validation_layer = "VK_LAYER_KHRONOS_validation";
+// VK_KHR_portability_subset, a provisional extension whose name the headers give only to programs
+// that turn on beta extensions.
+constexpr std::string_view k_portability_subset = "VK_KHR_portability_subset";
 
 #if defined(NDEBUG)
 constexpr bool k_validation_by_default = false;
@@ -1126,8 +1129,17 @@ private:
             VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
 #elif defined(VK_USE_PLATFORM_ANDROID_KHR)
             VK_KHR_ANDROID_SURFACE_EXTENSION_NAME,
+#elif defined(VK_USE_PLATFORM_METAL_EXT)
+            VK_EXT_METAL_SURFACE_EXTENSION_NAME,
 #endif
         };
+        // Vulkan on Metal, through MoltenVK, is a portability implementation: it doesn't have all
+        // of Vulkan, so the loader lists its GPUs only to programs that ask for them.
+        VkInstanceCreateFlags flags = 0;
+        if (has_instance_extension(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+            extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+            flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+        }
 
         std::vector<const char*> layers;
         const bool wants_validation =
@@ -1146,6 +1158,7 @@ private:
         };
         const VkInstanceCreateInfo info{
             .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+            .flags = flags,
             .pApplicationInfo = &application,
             .enabledLayerCount = static_cast<std::uint32_t>(layers.size()),
             .ppEnabledLayerNames = layers.data(),
@@ -1179,6 +1192,16 @@ private:
         vkEnumerateInstanceLayerProperties(&count, layers.data());
         return std::ranges::any_of(layers, [](const VkLayerProperties& layer) {
             return std::string_view(layer.layerName) == k_validation_layer;
+        });
+    }
+
+    [[nodiscard]] static bool has_instance_extension(std::string_view name) {
+        std::uint32_t count = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> extensions(count);
+        vkEnumerateInstanceExtensionProperties(nullptr, &count, extensions.data());
+        return std::ranges::any_of(extensions, [name](const VkExtensionProperties& extension) {
+            return std::string_view(extension.extensionName) == name;
         });
     }
 
@@ -1355,6 +1378,11 @@ private:
         if (has_memory_budget) {
             extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         }
+        // A portability implementation, such as MoltenVK, lists what it lacks in this extension,
+        // which Vulkan requires a program to turn on wherever a GPU has it.
+        if (has_extension(m_physical_device, k_portability_subset)) {
+            extensions.push_back(k_portability_subset.data());
+        }
         // Compressed textures need their feature turned on: BC on PCs, ASTC on phones. Each is
         // used only where the GPU has it.
         VkPhysicalDeviceFeatures available{};
@@ -1405,6 +1433,33 @@ private:
             std::max<VkDeviceSize>(properties.limits.minUniformBufferOffsetAlignment, 1);
         create_timestamps(properties);
 
+        // One sampler per slot, as ADR 0027 lists them. Depth compares are filtered where the
+        // depth textures' format can be, and fall back to the nearest texel elsewhere (ADR 0081).
+        const VkFilter compare_filter = m_depth_texture_filtered ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        for (std::uint32_t slot = 0; slot < k_texture_slots; ++slot) {
+            const bool shadow = slot_sampler(slot) == SlotSampler::ShadowCompare;
+            const bool repeat = slot_sampler(slot) == SlotSampler::Repeat;
+            const VkSamplerAddressMode address = repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT
+                                                        : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            const VkFilter filter = shadow ? compare_filter : VK_FILTER_LINEAR;
+            const VkSamplerCreateInfo sampler{
+                .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                .magFilter = filter,
+                .minFilter = filter,
+                .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+                .addressModeU = address,
+                .addressModeV = address,
+                .addressModeW = address,
+                .compareEnable = shadow ? VK_TRUE : VK_FALSE,
+                .compareOp = shadow ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_NEVER,
+                .maxLod = repeat ? VK_LOD_CLAMP_NONE : 0.0f,
+            };
+            if (const VkResult result =
+                    vkCreateSampler(m_device, &sampler, nullptr, &m_samplers[slot]);
+                result != VK_SUCCESS) {
+                return vulkan_error("Creating the samplers", result);
+            }
+        }
         // One layout for every pipeline: a uniform block, a texture per slot at bindings 1 to 7 and
         // 9 (ADR 0027, 0033, 0040), the per-draw block at binding 8 (ADR 0036), and push
         // constants.
@@ -1419,11 +1474,16 @@ private:
             .stageFlags = k_all_stages,
         };
         for (std::uint32_t slot = 0; slot < k_texture_slots; ++slot) {
+            // The shadow slot's comparison sampler is part of the layout, as Vulkan on Metal
+            // needs: MoltenVK takes comparison samplers only that way. It is the same sampler
+            // every write would give it.
+            const bool shadow = slot_sampler(slot) == SlotSampler::ShadowCompare;
             bindings[1 + slot] = VkDescriptorSetLayoutBinding{
                 .binding = texture_binding(slot),
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .descriptorCount = 1,
                 .stageFlags = k_all_stages,
+                .pImmutableSamplers = shadow ? &m_samplers[slot] : nullptr,
             };
         }
         for (std::uint32_t slot = 0; slot < k_storage_slots; ++slot) {
@@ -1470,33 +1530,6 @@ private:
             return vulkan_error("Creating the pipeline layout", result);
         }
 
-        // One sampler per slot, as ADR 0027 lists them. Depth compares are filtered where the
-        // depth textures' format can be, and fall back to the nearest texel elsewhere (ADR 0081).
-        const VkFilter compare_filter = m_depth_texture_filtered ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-        for (std::uint32_t slot = 0; slot < k_texture_slots; ++slot) {
-            const bool shadow = slot_sampler(slot) == SlotSampler::ShadowCompare;
-            const bool repeat = slot_sampler(slot) == SlotSampler::Repeat;
-            const VkSamplerAddressMode address = repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT
-                                                        : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            const VkFilter filter = shadow ? compare_filter : VK_FILTER_LINEAR;
-            const VkSamplerCreateInfo sampler{
-                .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                .magFilter = filter,
-                .minFilter = filter,
-                .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-                .addressModeU = address,
-                .addressModeV = address,
-                .addressModeW = address,
-                .compareEnable = shadow ? VK_TRUE : VK_FALSE,
-                .compareOp = shadow ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_NEVER,
-                .maxLod = repeat ? VK_LOD_CLAMP_NONE : 0.0f,
-            };
-            if (const VkResult result =
-                    vkCreateSampler(m_device, &sampler, nullptr, &m_samplers[slot]);
-                result != VK_SUCCESS) {
-                return vulkan_error("Creating the samplers", result);
-            }
-        }
         // Depth read outside the shadow slot, such as for soft particles: unfiltered, as phones
         // can't filter depth, and clamped.
         const VkSamplerCreateInfo depth_read{
@@ -2101,6 +2134,16 @@ private:
             result = vkCreateAndroidSurfaceKHR(m_instance, &info, nullptr, &m_surface);
         } else {
             return invalid("Vulkan needs an Android window here");
+        }
+#elif defined(VK_USE_PLATFORM_METAL_EXT)
+        if (const auto* const metal = std::get_if<platform::MetalLayer>(&window)) {
+            const VkMetalSurfaceCreateInfoEXT info{
+                .sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
+                .pLayer = static_cast<const CAMetalLayer*>(metal->layer),
+            };
+            result = vkCreateMetalSurfaceEXT(m_instance, &info, nullptr, &m_surface);
+        } else {
+            return invalid("Vulkan needs a Metal layer here");
         }
 #else
         (void)window;

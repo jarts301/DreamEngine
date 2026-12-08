@@ -26,5 +26,10 @@ platform = ["null"]
 input_device = ["null"]
 profiler = ["timeline"]
 
+[modules.macos]
+platform = ["null"]
+input_device = ["null"]
+profiler = ["timeline"]
+
 [audio]
 muted = true

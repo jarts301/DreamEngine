@@ -71,11 +71,13 @@ TEST_CASE("with the reserve spent, the handler reports the failure and steps asi
 
 TEST_CASE("an allocation that may fail still returns null when memory runs out") {
     MemoryReserve reserve(1024 * 1024);
-    // Far more than any machine has. volatile keeps the compiler from rejecting it outright.
+    // Far more than any machine has. volatile keeps the compiler from rejecting it outright, and
+    // calling operator new itself, not a new-expression, keeps clang from leaving the allocation
+    // out, as it may for a block nothing uses.
     volatile std::size_t huge = std::numeric_limits<std::size_t>::max() / 4;
-    char* const block = new (std::nothrow) char[huge];
+    void* const block = ::operator new[](huge, std::nothrow);
     const bool failed = block == nullptr;
-    delete[] block;
+    ::operator delete[](block);
 
     CHECK(failed);
 #if !defined(DREAM_TEST_SANITIZED_NEW)

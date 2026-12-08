@@ -1,5 +1,7 @@
 # stb_truetype rasterizes the glyphs. stb is MIT or public domain, and the runtime already uses it.
 find_package(Stb REQUIRED)
+# Reads numbers: std::from_chars reads floats on Apple platforms only from macOS 26 and iOS 26.
+find_package(FastFloat CONFIG REQUIRED)
 
 dream_add_library(markup
     SOURCES
@@ -9,6 +11,8 @@ dream_add_library(markup
         src/parser.cpp
         src/render.cpp
         src/style.cpp
+    LIBRARIES
+        FastFloat::fast_float
 )
 target_include_directories(dream_library_markup SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 

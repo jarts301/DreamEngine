@@ -1,5 +1,7 @@
 #include "style.h"
 
+#include <fast_float/fast_float.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -38,7 +40,7 @@ bool parse_number(std::string_view text, float& value) {
     if (!text.empty() && text.front() == '+') {
         text.remove_prefix(1);
     }
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    const auto result = fast_float::from_chars(text.data(), text.data() + text.size(), value);
     return result.ec == std::errc{} && result.ptr == text.data() + text.size();
 }
 

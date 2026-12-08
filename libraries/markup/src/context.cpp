@@ -7,6 +7,8 @@
 #include "render.h"
 #include "style.h"
 
+#include <fast_float/fast_float.h>
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -56,7 +58,7 @@ std::string join_path(std::string_view document, std::string_view path) {
 
 float number(const std::string& text, float fallback) {
     float value = fallback;
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    const auto result = fast_float::from_chars(text.data(), text.data() + text.size(), value);
     return result.ec == std::errc{} ? value : fallback;
 }
 

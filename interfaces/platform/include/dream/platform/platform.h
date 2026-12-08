@@ -34,6 +34,11 @@ struct WindowSettings {
     std::uint32_t width = 1280;
     std::uint32_t height = 720;
     WindowMode mode = WindowMode::Normal;
+
+    // Whether the window draws at the screen's full resolution where it has more pixels than window
+    // units, as Retina displays do: a 960x540 window there is 1920x1080 pixels. Off draws one pixel
+    // a unit, which the system scales up, as screenshots compared with a reference need.
+    bool high_pixel_density = true;
 };
 
 enum class FileRoot : std::uint8_t {

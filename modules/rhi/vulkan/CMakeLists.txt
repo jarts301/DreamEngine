@@ -19,4 +19,5 @@ endif()
 target_compile_definitions(dream_module_rhi_vulkan PRIVATE
     $<$<PLATFORM_ID:Windows>:VK_USE_PLATFORM_WIN32_KHR>
     $<$<PLATFORM_ID:Android>:VK_USE_PLATFORM_ANDROID_KHR>
+    $<$<PLATFORM_ID:Darwin,iOS>:VK_USE_PLATFORM_METAL_EXT>
 )

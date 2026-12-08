@@ -39,6 +39,15 @@ mesh_simplifier = ["meshoptimizer", "null"]
 tangent_generator = ["mikktspace", "null"]
 texture_decoder = ["ktx", "null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+texture_decoder = ["ktx", "null"]
+
 # What the editor opens, and how its Play button builds and starts the game:
 #     <SDK>/editor/dream_editor .
 [editor]

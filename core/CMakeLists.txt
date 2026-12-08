@@ -1,4 +1,6 @@
 find_package(Threads REQUIRED)
+# Reads floats for core::parse_number. Header-only, MIT, Apache 2.0 or Boost.
+find_package(FastFloat CONFIG REQUIRED)
 
 # Header-only use of toml++, private to src/config.cpp. See the comment in that file.
 find_path(DREAM_TOMLPLUSPLUS_INCLUDE_DIR toml++/toml.hpp REQUIRED)
@@ -8,7 +10,7 @@ add_library(dream_core STATIC
     src/asset_database.cpp
     src/assert.cpp
     src/config.cpp
-    src/crash_handler_linux.cpp
+    src/crash_handler_posix.cpp
     src/crash_handler_windows.cpp
     src/crash_report.cpp
     src/job_system.cpp
@@ -18,6 +20,7 @@ add_library(dream_core STATIC
     src/memory_reserve.cpp
     src/module_project.cpp
     src/module_registry.cpp
+    src/numbers.cpp
     src/pool_allocator.cpp
     src/process_stats.cpp
     src/profile.cpp
@@ -28,6 +31,7 @@ add_library(dream::core ALIAS dream_core)
 target_include_directories(dream_core PUBLIC include)
 target_include_directories(dream_core SYSTEM PRIVATE ${DREAM_TOMLPLUSPLUS_INCLUDE_DIR})
 target_link_libraries(dream_core PUBLIC Threads::Threads)
+target_link_libraries(dream_core PRIVATE FastFloat::fast_float)
 if(ANDROID)
     target_link_libraries(dream_core PRIVATE log)
 elseif(WIN32)
@@ -79,7 +83,7 @@ if(DREAM_BUILD_TESTS)
     # Real crashes happen in a program of their own, which crashes the way it is told, and a
     # script checks the report each one leaves. On Android the probe is built to be run on a phone
     # by hand, since CTest can't run it there.
-    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID)
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID OR APPLE)
         add_executable(dream_crash_probe tests/crash_probe.cpp)
         target_link_libraries(dream_crash_probe PRIVATE dream::core)
         dream_configure_target(dream_crash_probe)

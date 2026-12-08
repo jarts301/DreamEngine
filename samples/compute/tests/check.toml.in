@@ -33,5 +33,10 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["@RHI@"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+
 [audio]
 muted = true

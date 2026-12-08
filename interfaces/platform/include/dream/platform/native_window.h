@@ -16,6 +16,12 @@ struct AndroidWindow {
     void* window = nullptr; // ANativeWindow*
 };
 
-using NativeWindow = std::variant<std::monostate, Win32Window, AndroidWindow>;
+// macOS and iOS: the Core Animation layer a window draws into, for Vulkan through MoltenVK and
+// for Metal.
+struct MetalLayer {
+    void* layer = nullptr; // CAMetalLayer*
+};
+
+using NativeWindow = std::variant<std::monostate, Win32Window, AndroidWindow, MetalLayer>;
 
 } // namespace dream::platform

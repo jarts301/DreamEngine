@@ -12,6 +12,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+
+#include <ctime>
 #endif
 
 namespace dream::core {
@@ -166,6 +171,64 @@ std::optional<SystemMemory> system_memory() {
         }
     }
     return memory;
+}
+
+std::optional<double> process_cpu_seconds() {
+    timespec time{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time) != 0) {
+        return std::nullopt;
+    }
+    return static_cast<double>(time.tv_sec) + static_cast<double>(time.tv_nsec) * 1e-9;
+}
+
+#elif defined(__APPLE__)
+
+std::optional<ProcessMemory> process_memory() {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) !=
+        KERN_SUCCESS) {
+        return std::nullopt;
+    }
+    // The physical footprint is what the system charges the process for: its own memory in RAM,
+    // compressed or swapped out. It is the figure Activity Monitor and iOS's memory limits use.
+    return ProcessMemory{
+        .resident_bytes = info.resident_size,
+        .peak_resident_bytes = std::max(info.resident_size_peak, info.resident_size),
+        .private_bytes = info.phys_footprint,
+    };
+}
+
+std::optional<SystemMemory> system_memory() {
+    std::uint64_t total = 0;
+    std::size_t size = sizeof(total);
+    if (sysctlbyname("hw.memsize", &total, &size, nullptr, 0) != 0) {
+        return std::nullopt;
+    }
+    vm_statistics64_data_t statistics{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    const mach_port_t host = mach_host_self();
+    vm_size_t page_size = 0;
+    const bool known = host_statistics64(host, HOST_VM_INFO64,
+                                         reinterpret_cast<host_info64_t>(&statistics),
+                                         &count) == KERN_SUCCESS &&
+                       host_page_size(host, &page_size) == KERN_SUCCESS;
+    mach_port_deallocate(mach_task_self(), host);
+    if (!known) {
+        return std::nullopt;
+    }
+    // Free pages, and pages the system drops without writing anything: inactive file pages and
+    // purgeable ones. macOS compresses memory and grows its swap as programs need, so what is left
+    // to allocate is about the same as what is free, short of the disk filling up.
+    const std::uint64_t available =
+        (std::uint64_t{statistics.free_count} + statistics.inactive_count +
+         statistics.purgeable_count) *
+        page_size;
+    return SystemMemory{
+        .total_physical_bytes = total,
+        .available_physical_bytes = std::min(available, total),
+        .available_commit_bytes = std::min(available, total),
+    };
 }
 
 std::optional<double> process_cpu_seconds() {

@@ -50,6 +50,7 @@ constexpr std::size_t k_mb = 1024 * 1024;
 #endif
 #endif
 
+#if DREAM_TEST_CAN_LIMIT_MEMORY
 // Lets this process use only `extra` bytes more than it does now, so allocations beyond that fail.
 bool limit_memory(std::uint64_t extra) {
 #if defined(_WIN32)
@@ -83,11 +84,9 @@ bool limit_memory(std::uint64_t extra) {
     std::fclose(file);
     const rlimit limit{.rlim_cur = address_space + extra, .rlim_max = address_space + extra};
     return address_space > 0 && setrlimit(RLIMIT_AS, &limit) == 0;
-#else
-    static_cast<void>(extra);
-    return false;
 #endif
 }
+#endif
 
 // Takes 8 MB more every frame, and lets most of it go when told memory is low.
 class HungryGame final : public Game {

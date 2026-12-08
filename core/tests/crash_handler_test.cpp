@@ -13,7 +13,7 @@
 #include <string_view>
 #include <system_error>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 #include <csignal>
 #endif
 
@@ -28,7 +28,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // Only the tests of installing a handler use these, and those run where crash reports are caught.
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 
 fs::path fresh_folder(std::string_view name) {
     const fs::path folder = fs::temp_directory_path() / "dream_crash_handler_tests" / name;
@@ -85,12 +85,12 @@ TEST_CASE("crash kinds have names, both ways") {
     CHECK_FALSE(crash_kind_from_name("").has_value());
 }
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 
 TEST_CASE("a crash handler makes its folder, and puts back the handlers it replaced") {
     const fs::path folder = fresh_folder("installs") / "nested";
     const std::terminate_handler before = swap_terminate(&test_terminate);
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
     struct sigaction previous {};
     sigaction(SIGSEGV, nullptr, &previous);
 #endif
@@ -100,14 +100,14 @@ TEST_CASE("a crash handler makes its folder, and puts back the handlers it repla
         CHECK(fs::is_directory(folder));
         CHECK(handler.value()->directory().is_absolute());
         CHECK(current_terminate() != &test_terminate);
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
         struct sigaction during {};
         sigaction(SIGSEGV, nullptr, &during);
         CHECK((during.sa_flags & SA_SIGINFO) != 0);
 #endif
     }
     CHECK(current_terminate() == &test_terminate);
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
     struct sigaction after {};
     sigaction(SIGSEGV, nullptr, &after);
     // The flags aren't compared whole, because the C library adds its own when an action is set.
