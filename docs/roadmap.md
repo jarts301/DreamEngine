@@ -257,7 +257,7 @@ and the remaining platforms. Each phase below lists what is done and what is mis
 | 12. Features | In progress | Characters, as games need them; Mali phones, next; materials and environment; effects; hand-made levels of detail |
 | 13. Tools | Main parts done | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | 14. Apple platforms | Not started | Everything |
-| 15. Store readiness, Windows and Android | Partly done ahead | Game modules, store interfaces and the first store modules in Toppler Valley, saves, settings and display modes, localization, accessibility, an on-screen keyboard, consent and analytics, release signing, Steam depots, Linux |
+| 15. Store readiness, Windows, Android, macOS and iOS | Partly done ahead | Game modules, store interfaces and the first store modules in Toppler Valley on Steam, Google Play and the App Store, saves with iCloud, settings and display modes, localization, accessibility, an on-screen keyboard, consent, tracking permission and analytics, release signing, Steam depots, App Store uploads and notarization, Linux |
 | 16. Online play | Not started | Everything |
 | 17. More platforms | Not started | Everything |
 
@@ -371,14 +371,12 @@ speaks CoreAudio, and the touch, lifecycle and surface-loss work done for Androi
   - signing, provisioning and notarization from settings outside the repository.
 - **Packaging:** a `.app` bundle on macOS and an `.ipa` on iOS, from `dream_add_game`, as the APK
   is today.
-- **Store services** wait for Phase 15, which makes game modules and the store interfaces. Game
-  Center achievements and leaderboards, StoreKit purchases and iCloud saves then come as game
-  modules over them (ADR 0083), with what game modules need on Apple platforms: frameworks and
-  Info.plist keys.
+- **Store services** wait for Phase 15, which makes game modules and the store interfaces, and
+  writes Game Center, StoreKit and iCloud modules over them on both Apple platforms.
 - **Pass condition:** Toppler and the render demo match their screenshot references on a Mac and an
   iPhone, and Toppler goes through TestFlight.
 
-### Phase 15: store readiness, Windows and Android
+### Phase 15: store readiness, Windows, Android, macOS and iOS
 
 **Done ahead of the phase**
 
@@ -387,27 +385,33 @@ speaks CoreAudio, and the touch, lifecycle and surface-loss work done for Androi
   is a start for a settings menu template.
 - **Android App Bundles**, built by `<game>_aab` (ADR 0048).
 
+From Phase 14, before this one starts: macOS and iOS builds, the `.app` and `.ipa` packages,
+signing and provisioning from settings outside the repository, and TestFlight builds. Safe areas
+are already reported to games.
+
 **Missing, in the order planned**
 
 Store SDKs are proprietary, so they live in games, never in the engine
 ([ADR 0083](adr/0083-proprietary-sdks-in-game-modules.md)): the engine gives the interfaces, their
 `null` and `local` backends, and the means for a game to add modules of its own. Toppler Valley, a
 game in a private repository of its own, made with `dream new`, is where the store modules are
-written and checked.
+written and checked, on Steam, Google Play, the App Store and the Mac App Store. Apple's store
+services are system frameworks, so only Apple's terms limit them, not the license policy; they are
+still game modules, as the other stores' are, so every store's modules live in one place.
 
 | # | Step | What is missing |
 |---|---|---|
-| 1 | Game modules | `dream_add_game` finding backends in a game's own module folders as well as the engine's; game modules declaring Gradle dependencies and Android manifest entries beside their Java code and permissions. Checked with a module in Toppler Valley |
+| 1 | Game modules | `dream_add_game` finding backends in a game's own module folders as well as the engine's; game modules declaring Gradle dependencies and Android manifest entries beside their Java code and permissions, and on Apple platforms the frameworks they link, Info.plist keys, entitlements and Objective-C or Swift code. Checked with a module in Toppler Valley on each platform |
 | 2 | Store interfaces | `achievements`, `leaderboards`, `billing`, `cloud_saves`, `presence` and `ads`, each starting requests and reporting results as events read once a frame, with `null` and `local` backends, the latter keeping their state on disk for tests and samples |
-| 3 | First store modules | In Toppler Valley: Steam achievements on Windows, and Play Games achievements and Play Billing on Android, which need the developer accounts, the store's test products and the SDKs downloaded there |
-| 4 | Saves | `save_storage`: versioned saves with migration and protection from corruption, kept locally, and in a store's cloud through `cloud_saves` |
-| 5 | Player-facing basics | A settings menu template, display modes, localization, accessibility options, and an on-screen keyboard for text fields |
-| 6 | Consent and analytics | A `consent` interface (`null`, and `ump` as a game module) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux |
-| 7 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without |
+| 3 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. They need the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
+| 4 | Saves | `save_storage`: versioned saves with migration and protection from corruption, kept locally, and in a store's cloud through `cloud_saves`: Steam Cloud, Play Games saved games, and iCloud on iOS and macOS |
+| 5 | Player-facing basics | A settings menu template; display modes, including the Mac's full screen and windows; localization; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
+| 6 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect |
+| 7 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized universal Mac builds for Steam and direct downloads |
 | 8 | Linux | Made a tested platform, for Steam Deck |
 
-**Pass condition:** Toppler Valley, with its store modules, passes Steam Deck Verified checks and
-the Google Play pre-launch report.
+**Pass condition:** Toppler Valley, with its store modules, passes Steam Deck Verified checks, the
+Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
@@ -476,11 +480,13 @@ Not started: everything below is missing.
 
 The engine can already ship small, polished 3D and 2D games on Windows and Android phones, built
 from modules that swap through configuration, and with the testing, profiling and crash tooling,
-crash uploads included, that professional work needs. Before a commercial release on Steam or
-Google Play, it most needs:
+crash uploads included, that professional work needs. Before a commercial release on Steam,
+Google Play or the App Store, it most needs:
+- macOS and iOS themselves (Phase 14);
 - reflection probes (Phase 12), and an on-screen keyboard for text fields (Phase 15);
-- a settings menu, localization and store services (Phase 15);
-- release signing on Android and depots on Steam; the App Bundle exists (Phase 15);
+- a settings menu, localization and store services, Apple's included (Phase 15);
+- release signing on Android, depots on Steam and App Store uploads; the App Bundle exists
+  (Phase 15);
 - an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
 
 Each of those is planned as a module, as is everything for online play, macOS and iOS, so a
