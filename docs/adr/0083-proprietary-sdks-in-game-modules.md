@@ -59,7 +59,7 @@ one exception, with project folders in `DREAM_TEXTURE_COOKER_DIRS` (ADR 0043).
   | `presence` | What the player is doing, shown to friends |
   | `ads` | Banners, interstitials and rewarded ads, after consent |
 
-  Accounts, friends, lobbies and matchmaking stay with Phase 15's `online_services`.
+  Accounts, friends, lobbies and matchmaking stay with Phase 16's `online_services`.
 - **Results arrive as events.** Purchases, sign-in, uploads and reads finish later, often after a
   platform's dialog. Each interface starts requests and reports their results as events the game
   reads once a frame, as input does; no call blocks.

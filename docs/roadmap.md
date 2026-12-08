@@ -145,7 +145,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Data | Scenes as TOML; levels from the Tiled map editor; saves and settings written to the user folder. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
-| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the debug key until release signing comes (Phase 14). |
+| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the debug key until release signing comes (Phase 15). |
 
 Good fits today: puzzle and physics games, arcade and casual mobile games, 2D platformers and
 pixel-art games, top-down 2D games, small 3D scenes with props and animated characters, games
@@ -247,7 +247,7 @@ build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions reb
 ## 4. The plan
 
 The original roadmap ended with Phase 12 (feature backlog) and Phase 13 (new platforms). This plan
-keeps Phase 12, and splits what follows into tools, store readiness, online play, Apple platforms,
+keeps Phase 12, and splits what follows into tools, Apple platforms, store readiness, online play,
 and the remaining platforms. Each phase below lists what is done and what is missing, apart.
 
 ### At a glance
@@ -256,9 +256,9 @@ and the remaining platforms. Each phase below lists what is done and what is mis
 |---|---|---|
 | 12. Features | In progress | Characters, as games need them; Mali phones, next; materials and environment; effects; hand-made levels of detail |
 | 13. Tools | Main parts done | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
-| 14. Store readiness, Windows and Android | Partly done ahead | Game modules, store interfaces and the first store modules in Toppler Valley, saves, settings and display modes, localization, accessibility, an on-screen keyboard, consent and analytics, release signing, Steam depots, Linux |
-| 15. Online play | Not started | Everything |
-| 16. Apple platforms | Not started | Everything |
+| 14. Apple platforms | Not started | Everything |
+| 15. Store readiness, Windows and Android | Partly done ahead | Game modules, store interfaces and the first store modules in Toppler Valley, saves, settings and display modes, localization, accessibility, an on-screen keyboard, consent and analytics, release signing, Steam depots, Linux |
+| 16. Online play | Not started | Everything |
 | 17. More platforms | Not started | Everything |
 
 ### Phase 12: features (in progress)
@@ -357,7 +357,28 @@ options, with their licenses:
 
 Each would be a `<game>_installer` target, from the release's package, like `<game>_release`.
 
-### Phase 14: store readiness, Windows and Android
+### Phase 14: Apple platforms, macOS and iOS
+
+Not started: everything below is missing. What exists already: `sdl3` supports both, `miniaudio`
+speaks CoreAudio, and the touch, lifecycle and surface-loss work done for Android carries over.
+
+- **Graphics:** a native `metal` RHI module, with shaders compiled by Slang to Metal. Vulkan on
+  MoltenVK (Apache 2.0) can come first as a quick start, since Slang and the `vulkan` module
+  already work.
+- **Build:**
+  - CMake presets with the Xcode generator;
+  - `macos-universal` and `ios-arm64` toolchains, built in CI on Apple runners;
+  - signing, provisioning and notarization from settings outside the repository.
+- **Packaging:** a `.app` bundle on macOS and an `.ipa` on iOS, from `dream_add_game`, as the APK
+  is today.
+- **Store services** wait for Phase 15, which makes game modules and the store interfaces. Game
+  Center achievements and leaderboards, StoreKit purchases and iCloud saves then come as game
+  modules over them (ADR 0083), with what game modules need on Apple platforms: frameworks and
+  Info.plist keys.
+- **Pass condition:** Toppler and the render demo match their screenshot references on a Mac and an
+  iPhone, and Toppler goes through TestFlight.
+
+### Phase 15: store readiness, Windows and Android
 
 **Done ahead of the phase**
 
@@ -388,7 +409,7 @@ written and checked.
 **Pass condition:** Toppler Valley, with its store modules, passes Steam Deck Verified checks and
 the Google Play pre-launch report.
 
-### Phase 15: online play
+### Phase 16: online play
 
 Not started: everything below is missing.
 
@@ -421,26 +442,6 @@ replaced.
 **Pass condition:** two phones and a PC play the same match through a dedicated server, at 150 ms
 of simulated latency and 5% packet loss, and the match stays in sync.
 
-### Phase 16: Apple platforms, macOS and iOS
-
-Not started: everything below is missing. What exists already: `sdl3` supports both, `miniaudio`
-speaks CoreAudio, and the touch, lifecycle and surface-loss work done for Android carries over.
-
-- **Graphics:** a native `metal` RHI module, with shaders compiled by Slang to Metal. Vulkan on
-  MoltenVK (Apache 2.0) can come first as a quick start, since Slang and the `vulkan` module
-  already work.
-- **Build:**
-  - CMake presets with the Xcode generator;
-  - `macos-universal` and `ios-arm64` toolchains, built in CI on Apple runners;
-  - signing, provisioning and notarization from settings outside the repository.
-- **Packaging:** a `.app` bundle on macOS and an `.ipa` on iOS, from `dream_add_game`, as the APK
-  is today.
-- **Store services:** Game Center achievements and leaderboards, StoreKit purchases and iCloud
-  saves, as game modules over Phase 14's interfaces (ADR 0083), and what game modules need on
-  Apple platforms: frameworks and Info.plist keys.
-- **Pass condition:** Toppler and the render demo match their screenshot references on a Mac and an
-  iPhone, and Toppler goes through TestFlight.
-
 ### Phase 17: more platforms
 
 Not started: everything below is missing.
@@ -468,8 +469,8 @@ Not started: everything below is missing.
 3. **Scripting:** decided: none. Games are written in C++, and hot reload covers assets. A
    `scripting` interface can still be added later as a module if a project needs one.
 4. **The renderer as a module:** decided and done ([ADR 0030](adr/0030-renderer-module.md)).
-5. **Order after Phase 12:** decided: tools (Phase 13), then stores (Phase 14), then online play
-   (Phase 15), then Apple platforms (Phase 16), then the remaining platforms (Phase 17).
+5. **Order after Phase 12:** decided: tools (Phase 13), then Apple platforms (Phase 14), then
+   stores (Phase 15), then online play (Phase 16), then the remaining platforms (Phase 17).
 
 ## 6. Summary
 
@@ -477,9 +478,9 @@ The engine can already ship small, polished 3D and 2D games on Windows and Andro
 from modules that swap through configuration, and with the testing, profiling and crash tooling,
 crash uploads included, that professional work needs. Before a commercial release on Steam or
 Google Play, it most needs:
-- reflection probes (Phase 12), and an on-screen keyboard for text fields (Phase 14);
-- a settings menu, localization and store services (Phase 14);
-- release signing on Android and depots on Steam; the App Bundle exists (Phase 14);
+- reflection probes (Phase 12), and an on-screen keyboard for text fields (Phase 15);
+- a settings menu, localization and store services (Phase 15);
+- release signing on Android and depots on Steam; the App Bundle exists (Phase 15);
 - an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
 
 Each of those is planned as a module, as is everything for online play, macOS and iOS, so a
