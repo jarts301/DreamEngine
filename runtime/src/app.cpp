@@ -316,6 +316,10 @@ core::Result<void> App::run(Game& game) {
         .width = width.value(),
         .height = height.value(),
         .mode = window_mode,
+        // A frame compared with a reference image must be drawn at the reference's size, which is
+        // the configured one, also on Retina displays.
+        .high_pixel_density = !screenshot.value().has_value() ||
+                              screenshot.value()->reference.empty(),
     };
     {
         // Creating the window and the game's on_start, where most loading happens.

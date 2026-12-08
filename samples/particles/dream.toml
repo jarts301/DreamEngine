@@ -38,6 +38,14 @@ renderer = ["forward_plus", "forward", "null"]
 texture_decoder = ["ktx", "null"]
 particles = ["gpu", "cpu", "null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+texture_decoder = ["ktx", "null"]
+particles = ["gpu", "cpu", "null"]
+
 # What the editor opens (ADR 0046): dream_editor samples/particles
 [editor]
 scene = "assets:/scenes/particles.toml"

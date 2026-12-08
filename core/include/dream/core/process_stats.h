@@ -11,12 +11,14 @@ namespace dream::core {
 
 struct ProcessMemory {
     // Physical memory the process uses now, and the most it has used since it started: the
-    // resident set on Linux (VmRSS, VmHWM), the working set on Windows. Shared libraries count.
+    // resident set on Linux (VmRSS, VmHWM) and Apple platforms, the working set on Windows.
+    // Shared libraries count.
     std::uint64_t resident_bytes = 0;
     std::uint64_t peak_resident_bytes = 0;
 
     // Memory that belongs to this process alone. On Windows, private bytes: everything committed,
-    // in RAM or in the page file. On Linux, anonymous memory in RAM plus what is swapped out.
+    // in RAM or in the page file. On Linux, anonymous memory in RAM plus what is swapped out. On
+    // Apple platforms, the physical footprint: its own memory in RAM, compressed or swapped out.
     std::uint64_t private_bytes = 0;
 };
 

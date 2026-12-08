@@ -7,6 +7,7 @@
 // pauses, and F1 shows the debug tools.
 
 #include "dream/core/log.h"
+#include "dream/core/numbers.h"
 #include "dream/core/profile.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
@@ -52,7 +53,7 @@ core::Result<void> read_target(runtime::ComponentContext& context) {
 
 float parse_volume(const std::string& text, float fallback) {
     float value = fallback;
-    std::from_chars(text.data(), text.data() + text.size(), value);
+    core::parse_number(text.data(), text.data() + text.size(), value);
     return std::clamp(value, 0.0f, 1.0f);
 }
 

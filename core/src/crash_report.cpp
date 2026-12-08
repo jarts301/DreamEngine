@@ -346,8 +346,8 @@ void stop_log_capture() {
     remove_log_sink(g_log_ring);
 }
 
-#if !defined(_WIN32) && !defined(__linux__)
-// Crash reports are caught on Windows, Linux and Android.
+#if !defined(_WIN32) && !defined(__linux__) && !defined(__APPLE__)
+// Crash reports are caught on Windows, Linux, Android, macOS and iOS.
 bool install_platform() noexcept {
     return false;
 }

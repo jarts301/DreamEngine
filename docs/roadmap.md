@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-07. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-08. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -124,6 +124,7 @@ and `null` modules ([ADR 0030](adr/0030-renderer-module.md)).
    - the renderer, 3D and 2D physics, audio, game UI, debug UI and the profiler.
 5. **Build and run** with the presets:
    - `windows-debug` and `windows-release`;
+   - `macos-debug` and `macos-release`, on a Mac with Apple silicon and the Vulkan SDK;
    - `android-arm64-debug` and `android-arm64-release`, then install the APK with `adb`.
 6. **Test** with screenshot checks, which compare a frame with a reference image, and with scripted
    runs on the `null` backends in CTest. Profile with the `timeline` profiler and Perfetto.
@@ -135,7 +136,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 
 | Area | Available now |
 |---|---|
-| Platforms | Windows, and Android phones (arm64, Android 10 and up). Linux builds but is untested. |
+| Platforms | Windows, Android phones (arm64, Android 10 and up), and Macs with Apple silicon, drawing with Vulkan through MoltenVK. Linux builds but is untested. |
 | Graphics | Five graphics APIs; the same picture on each. glTF models, static or skinned and animated (with root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, and opaque, cut-out, blended and double-sided surfaces; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; lighting from an HDR environment, which shiny surfaces reflect; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
 | Textures | PNG cooked at build time by a cooker chosen per platform: KTX2 with UASTC, or the smaller ETC1S, sent to the GPU as BC7 on PC and ASTC on phones; or PNG kept as it is, as for pixel art. |
 | Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts. 2D (Box2D or Chipmunk). |
@@ -256,7 +257,7 @@ and the remaining platforms. Each phase below lists what is done and what is mis
 |---|---|---|
 | 12. Features | In progress | Characters, as games need them; Mali phones, next; materials and environment; effects; hand-made levels of detail |
 | 13. Tools | Main parts done | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
-| 14. Apple platforms | Not started | macOS and iOS on MoltenVK, `.app` and `.ipa` packages, a native `metal` backend, Apple GPUs in the rendering checks, notarization, CI on Apple runners, TestFlight |
+| 14. Apple platforms | In progress | `.app` and `.ipa` packages, iOS on MoltenVK, a native `metal` backend, Apple GPUs in the rendering checks, notarization, CI on Apple runners, TestFlight |
 | 15. Store readiness, Windows, Android, macOS and iOS | Partly done ahead | Game modules, store interfaces and the first store modules in Toppler Valley on Steam, Google Play and the App Store, saves with iCloud, settings and display modes, localization, accessibility, an on-screen keyboard, consent, tracking permission and analytics, release signing, Steam depots, App Store uploads and notarization, Linux |
 | 16. Online play | Not started | Everything |
 | 17. More platforms | Not started | Everything |
@@ -359,9 +360,15 @@ Each would be a `<game>_installer` target, from the release's package, like `<ga
 
 ### Phase 14: Apple platforms, macOS and iOS
 
+**Done**
+
+| Area | What works now | Design |
+|---|---|---|
+| macOS on MoltenVK | `macos-debug` and `macos-release` presets for Apple silicon, in the engine and the game template; windows that draw into a Metal layer; the `vulkan` module on MoltenVK; a `[modules.macos]` table in every configuration, without OpenGL; the crash handler, process statistics and heap counting on Apple platforms; all tests pass, and every sample's picture matches its reference on an M1 Pro | ADR 0084 |
+
 **Done ahead of the phase**
 
-Nothing of the phase itself is started. What it builds on already works on Windows and Android:
+What the rest of the phase builds on, written for Windows and Android:
 
 | Area | What works now | Design |
 |---|---|---|
@@ -379,12 +386,11 @@ The order gets games running on Apple hardware first, through MoltenVK, and writ
 
 | # | Step | What is missing |
 |---|---|---|
-| 1 | macOS on MoltenVK | `macos` CMake presets with the Xcode generator; the engine, the `null`-backend tests and the samples built and run on Vulkan through MoltenVK (Apache 2.0); which graphics backends Apple platforms list, without the OpenGL ones, which Apple has deprecated |
-| 2 | Mac packages | A `.app` bundle from `dream_add_game`, as the APK is today; universal binaries (arm64 and x86-64) from a `macos-universal` toolchain; texture cookers for the Mac, BC7 or ASTC |
-| 3 | iOS on MoltenVK | An `ios-arm64` toolchain; an `.ipa` from `dream_add_game`; signing and provisioning from settings outside the repository; ASTC textures; Toppler running on an iPhone, with the Android lifecycle work checked there |
-| 4 | Native Metal | A `metal` RHI module, with shaders compiled by Slang to Metal, compute shaders and storage buffers, as on the other five graphics APIs; listed before `vulkan` on both platforms; every sample's picture compared with the others' |
-| 5 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK |
-| 6 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
+| 1 | Mac packages | A `.app` bundle from `dream_add_game`, as the APK is today, carrying MoltenVK so players need no Vulkan SDK; universal binaries (arm64 and x86-64) from a `macos-universal` toolchain, checked on an Intel Mac; texture cookers for the Mac, BC7 or ASTC |
+| 2 | iOS on MoltenVK | An `ios-arm64` toolchain; an `.ipa` from `dream_add_game`; signing and provisioning from settings outside the repository; ASTC textures; Toppler running on an iPhone, with the Android lifecycle work checked there |
+| 3 | Native Metal | A `metal` RHI module, with shaders compiled by Slang to Metal, compute shaders and storage buffers, as on the other five graphics APIs; listed before `vulkan` on both platforms; every sample's picture compared with the others' |
+| 4 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK |
+| 5 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
 
 Store services wait for Phase 15, which makes game modules and the store interfaces, and writes
 Game Center, StoreKit and iCloud modules over them on both Apple platforms.

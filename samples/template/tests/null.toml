@@ -30,5 +30,12 @@ rhi = ["null"]
 renderer = ["forward"]
 texture_decoder = ["ktx", "null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+texture_decoder = ["ktx", "null"]
+
 [audio]
 muted = true

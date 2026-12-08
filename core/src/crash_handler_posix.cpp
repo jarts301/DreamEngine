@@ -1,9 +1,9 @@
-// Crash reports on Linux and Android: a signal handler that writes the report with system calls
-// only, on a stack of its own. See crash_report.h.
+// Crash reports on Linux, Android, macOS and iOS: a signal handler that writes the report with
+// system calls only, on a stack of its own. See crash_report.h.
 
 #include "crash_report.h"
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 
 #include <array>
 #include <cerrno>
@@ -19,9 +19,16 @@
 #include <cxxabi.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <sys/syscall.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+
+#if defined(__APPLE__)
+#include <execinfo.h>
+#include <mach/mach.h>
+#include <pthread.h>
+#else
+#include <sys/syscall.h>
+#endif
 
 #if defined(__GLIBC__)
 #include <execinfo.h>
@@ -93,6 +100,26 @@ bool has_address(int number) noexcept {
            number == SIGTRAP;
 }
 
+#if defined(__APPLE__)
+// The figures process_memory reports, from the kernel, which a Mach call asks without allocating.
+void write_process_memory(ReportWriter& writer) noexcept {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) !=
+        KERN_SUCCESS) {
+        return;
+    }
+    const auto line = [&writer](std::string_view name, std::uint64_t bytes) {
+        writer.text("  ");
+        writer.text(name);
+        writer.number(bytes / 1024);
+        writer.text(" kB\n");
+    };
+    line("Resident: ", info.resident_size);
+    line("Peak resident: ", info.resident_size_peak);
+    line("Physical footprint: ", info.phys_footprint);
+}
+#else
 // Copies the memory lines of /proc/self/status, read with plain system calls.
 void write_process_memory(ReportWriter& writer) noexcept {
     const int file = ::open("/proc/self/status", O_RDONLY | O_CLOEXEC);
@@ -119,6 +146,7 @@ void write_process_memory(ReportWriter& writer) noexcept {
         }
     }
 }
+#endif
 
 #if defined(__ANDROID__)
 struct StackWalk {
@@ -166,7 +194,12 @@ void write_stack(ReportWriter& writer) noexcept {
 void write_report(std::string_view reason) noexcept {
     const std::int64_t seconds = std::time(nullptr);
     const auto process = static_cast<std::uint64_t>(::getpid());
+#if defined(__APPLE__)
+    std::uint64_t thread = 0;
+    ::pthread_threadid_np(nullptr, &thread);
+#else
     const auto thread = static_cast<std::uint64_t>(::syscall(SYS_gettid));
+#endif
 
     char path[sizeof(g_state.directory) + 64];
     const std::size_t length = report_stem(path, sizeof(path) - 8, seconds, process);
@@ -185,12 +218,19 @@ void write_report(std::string_view reason) noexcept {
         write_process_memory(writer);
         write_heap(writer);
         write_recent_log(writer);
+#if defined(__APPLE__)
+        writer.text("\nStack trace of the crashing thread, innermost first. Each line names the "
+                    "program or library, an address, and the\nnearest symbol with an offset; "
+                    "`atos` turns an address into a function and line, with the program's .dSYM:"
+                    "\n");
+#else
         writer.text("\nStack trace of the crashing thread, innermost first. Each line names the "
                     "program or library and an offset, which\n`addr2line -f -C -e <program> "
                     "<offset>` turns into a function and line when the program has debug "
                     "information:\n");
+#endif
         writer.flush();
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) || defined(__APPLE__)
         void* frames[64];
         const int count = ::backtrace(frames, static_cast<int>(std::size(frames)));
         ::backtrace_symbols_fd(frames, count, out);
@@ -234,7 +274,20 @@ std::size_t index_of(int number) noexcept {
 // thread's stack pointer.
 bool looks_like_stack_overflow([[maybe_unused]] const void* context,
                                [[maybe_unused]] std::uintptr_t address) noexcept {
-#if defined(__x86_64__) || defined(__aarch64__)
+#if defined(__APPLE__) && (defined(__x86_64__) || defined(__aarch64__))
+    if (context == nullptr) {
+        return false;
+    }
+    const mcontext_t machine = static_cast<const ucontext_t*>(context)->uc_mcontext;
+#if defined(__x86_64__)
+    const auto stack_pointer = static_cast<std::uintptr_t>(machine->__ss.__rsp);
+#else
+    const auto stack_pointer = static_cast<std::uintptr_t>(machine->__ss.__sp);
+#endif
+    const std::uintptr_t distance =
+        address > stack_pointer ? address - stack_pointer : stack_pointer - address;
+    return distance < 64 * 1024;
+#elif defined(__x86_64__) || defined(__aarch64__)
     if (context == nullptr) {
         return false;
     }
@@ -261,7 +314,9 @@ void on_signal(int number, siginfo_t* info, void* context) {
             const auto address = reinterpret_cast<std::uintptr_t>(info->si_addr);
             reason.append(", at address ");
             reason.append_hex(address);
-            if (number == SIGSEGV && looks_like_stack_overflow(context, address)) {
+            // macOS reports running into the stack's guard page as SIGBUS as well as SIGSEGV.
+            if ((number == SIGSEGV || number == SIGBUS) &&
+                looks_like_stack_overflow(context, address)) {
                 reason.append(", just past the stack: most likely a stack overflow, from too much "
                               "recursion or too much on the stack");
             }
@@ -299,7 +354,7 @@ void on_terminate() {
 } // namespace
 
 bool install_platform() noexcept {
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) || defined(__APPLE__)
     // The first call loads the unwinder, which allocates. Doing it now keeps that out of a crash.
     void* warm_up[1];
     static_cast<void>(::backtrace(warm_up, 1));

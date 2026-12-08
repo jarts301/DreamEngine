@@ -48,6 +48,19 @@ audio = ["miniaudio", "null"]
 ui = ["rmlui", "markup"]
 texture_decoder = ["ktx", "null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+animation = ["ozz", "null"]
+physics3d = ["jolt", "impulse"]
+audio = ["miniaudio", "null"]
+ui = ["rmlui", "markup"]
+texture_decoder = ["ktx", "null"]
+
 # What the editor opens (ADR 0046): dream_editor samples/toppler
 [editor]
 scene = "assets:/levels/level01.toml"

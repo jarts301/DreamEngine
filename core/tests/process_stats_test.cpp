@@ -9,7 +9,12 @@
 
 using namespace dream::core;
 
-#if defined(_WIN32) || defined(__linux__)
+namespace {
+// Where a test's memory escapes to, so the compiler keeps it.
+const void* volatile g_escaped = nullptr;
+} // namespace
+
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 
 TEST_CASE("process memory is known, and grows when the process uses more") {
     const std::optional<ProcessMemory> before = process_memory();
@@ -18,10 +23,13 @@ TEST_CASE("process memory is known, and grows when the process uses more") {
     CHECK(before->private_bytes > 0);
     CHECK(before->peak_resident_bytes >= before->resident_bytes);
 
-    // Zeroing the memory touches every page, so the system has to provide all of it. Half of it
+    // Filling the memory touches every page, so the system has to provide all of it. Half of it
     // is asked of each figure, leaving room for what the allocator and the system round or share.
+    // Ones, not zeros, as a system may hand out zeroed pages without providing them, and the
+    // pointer escapes, so clang doesn't leave out a block whose contents nothing reads.
     constexpr std::size_t k_size = 64 * 1024 * 1024;
-    const std::vector<std::byte> held(k_size);
+    const std::vector<std::byte> held(k_size, std::byte{1});
+    g_escaped = held.data();
 
     const std::optional<ProcessMemory> during = process_memory();
     REQUIRE(during.has_value());

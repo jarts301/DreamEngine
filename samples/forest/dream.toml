@@ -45,6 +45,14 @@ renderer = ["forward_plus", "forward", "null"]
 texture_decoder = ["ktx", "null"]
 mesh_simplifier = ["meshoptimizer", "null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+texture_decoder = ["ktx", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+
 # What the editor opens (ADR 0046): dream_editor samples/forest
 [editor]
 scene = "assets:/scenes/forest.toml"

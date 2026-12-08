@@ -36,6 +36,14 @@ renderer = ["forward", "null"]
 physics2d = ["box2d"]
 texture_decoder = ["ktx", "null"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward", "null"]
+physics2d = ["box2d"]
+texture_decoder = ["ktx", "null"]
+
 # What the editor opens (ADR 0046): dream_editor samples/platformer
 [editor]
 scene = "assets:/scenes/level.toml"

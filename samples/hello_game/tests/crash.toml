@@ -27,5 +27,9 @@ input_device = ["null"]
 platform = ["null"]
 input_device = ["null"]
 
+[modules.macos]
+platform = ["null"]
+input_device = ["null"]
+
 [audio]
 muted = true

@@ -3,16 +3,21 @@
 // compiles this directly into a game whose configuration lists a profiler, because a replacement
 // inside a static library might not be linked. See docs/adr/0016-profiling-resources.md.
 //
-// It is empty when DREAM_PROFILING is off. Android counts as Linux here.
+// It is empty when DREAM_PROFILING is off. Android counts as Linux here, and iOS as macOS.
 
 #include "dream/core/process_stats.h"
 
-#if !defined(DREAM_DISABLE_PROFILING) && (defined(_WIN32) || defined(__linux__))
+#if !defined(DREAM_DISABLE_PROFILING) && (defined(_WIN32) || defined(__linux__) || defined(__APPLE__))
 
 #include <cstddef>
 #include <cstdlib>
-#include <malloc.h>
 #include <new>
+
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#else
+#include <malloc.h>
+#endif
 
 namespace {
 
@@ -29,6 +34,9 @@ bool is_over_aligned(std::size_t alignment) noexcept {
 std::size_t block_size(void* pointer, std::size_t alignment) noexcept {
 #if defined(_WIN32)
     return is_over_aligned(alignment) ? _aligned_msize(pointer, alignment, 0) : _msize(pointer);
+#elif defined(__APPLE__)
+    static_cast<void>(alignment);
+    return malloc_size(pointer);
 #else
     static_cast<void>(alignment);
     return malloc_usable_size(pointer);

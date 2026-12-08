@@ -39,5 +39,10 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["vulkan"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["vulkan"]
+
 [audio]
 muted = true

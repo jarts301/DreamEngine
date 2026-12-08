@@ -52,5 +52,13 @@ renderer = ["forward_plus"]
 texture_decoder = ["ktx", "null"]
 mesh_simplifier = ["meshoptimizer"]
 
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+texture_decoder = ["ktx", "null"]
+mesh_simplifier = ["meshoptimizer"]
+
 [audio]
 muted = true

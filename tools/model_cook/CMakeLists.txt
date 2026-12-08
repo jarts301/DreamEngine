@@ -32,7 +32,7 @@ add_executable(dream_model_cook
     "${root}/core/src/archive.cpp"
     "${root}/core/src/assert.cpp"
     "${root}/core/src/config.cpp"
-    "${root}/core/src/crash_handler_linux.cpp"
+    "${root}/core/src/crash_handler_posix.cpp"
     "${root}/core/src/crash_handler_windows.cpp"
     "${root}/core/src/crash_report.cpp"
     "${root}/core/src/job_system.cpp"

@@ -121,6 +121,11 @@ public:
 
     ~SdlPlatform() override {
         SDL_RemoveEventWatch(&SdlPlatform::watch_app_event, this);
+#if defined(SDL_PLATFORM_APPLE)
+        if (m_metal_view != nullptr) {
+            SDL_Metal_DestroyView(m_metal_view);
+        }
+#endif
         if (m_window != nullptr) {
             SDL_DestroyWindow(m_window);
         }
@@ -131,7 +136,20 @@ public:
     SdlPlatform& operator=(const SdlPlatform&) = delete;
 
     core::Result<void> create_window(const WindowSettings& settings) override {
-        SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
+        if (settings.high_pixel_density) {
+            flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        }
+#if defined(SDL_PLATFORM_APPLE)
+        // Graphics on Apple platforms draw into a Metal layer, which Vulkan reaches through
+        // MoltenVK. Only Apple's own video drivers have one: tests run with the dummy driver.
+        const char* const driver = SDL_GetCurrentVideoDriver();
+        const bool metal = driver != nullptr && (std::string_view(driver) == "cocoa" ||
+                                                 std::string_view(driver) == "uikit");
+        if (metal) {
+            flags |= SDL_WINDOW_METAL;
+        }
+#endif
         switch (settings.mode) {
         case WindowMode::Normal:
             break;
@@ -149,6 +167,12 @@ public:
         if (m_window == nullptr) {
             return sdl_error(core::ErrorCode::Unknown, "Could not create a window");
         }
+#if defined(SDL_PLATFORM_APPLE)
+        m_metal_view = metal ? SDL_Metal_CreateView(m_window) : nullptr;
+        if (metal && m_metal_view == nullptr) {
+            return sdl_error(core::ErrorCode::Unknown, "Could not create a Metal view");
+        }
+#endif
         return {};
     }
 
@@ -179,6 +203,10 @@ public:
         void* const instance =
             SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);
         return window != nullptr ? NativeWindow{Win32Window{instance, window}} : NativeWindow{};
+#elif defined(SDL_PLATFORM_APPLE)
+        (void)properties;
+        void* const layer = m_metal_view != nullptr ? SDL_Metal_GetLayer(m_metal_view) : nullptr;
+        return layer != nullptr ? NativeWindow{MetalLayer{layer}} : NativeWindow{};
 #else
         return {};
 #endif
@@ -568,6 +596,10 @@ private:
     bool m_archive_checked = false;
 #endif
     SDL_Window* m_window = nullptr;
+#if defined(SDL_PLATFORM_APPLE)
+    // The view whose Metal layer the graphics device draws into, made with the window.
+    SDL_MetalView m_metal_view = nullptr;
+#endif
     std::mutex m_pending_mutex;
     std::deque<Event> m_pending;
     int m_fingers_down = 0;
