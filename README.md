@@ -189,6 +189,12 @@ the same compiled shaders and need nothing installed. Debug builds turn their de
 Windows' "Graphics Tools" feature is present, and the messages appear in the engine log. See
 [ADR 0023](docs/adr/0023-direct3d-12.md).
 
+On Macs and iPhones, `metal` draws with Metal itself, where `vulkan` goes through MoltenVK. Its
+shaders are compiled from the same Slang files to the Metal Shading Language, which the device
+compiles as it loads them, so builds need no Metal compiler. Each sample has a `_metal_check`
+program on Macs, compared with the same reference picture; `MTL_DEBUG_LAYER=1` in the environment
+turns Metal's validation on. See [ADR 0090](docs/adr/0090-metal.md).
+
 The OpenGL backends are the widest fallback: `opengl` is OpenGL 4.3 on Windows, and `opengles` is
 OpenGL ES 3.1 on Android, and on Windows where the GPU driver offers ES contexts, as NVIDIA's does.
 Their shaders are compiled from the same Slang files, through SPIR-V and SPIRV-Cross. Each sample
@@ -572,7 +578,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 
 | Interface | Backends | Windows | Android | Notes |
 |---|---|---|---|---|
-| `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `null` | all | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. A game's shaders are compiled for whichever its list names. |
+| `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
 | `renderer` | `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |

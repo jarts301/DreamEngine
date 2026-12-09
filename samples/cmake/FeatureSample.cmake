@@ -6,8 +6,8 @@
 #
 # Makes dream_<name>, the game itself from dream.toml, and its checks from tests/check.toml.in:
 #
-# - dream_<name>_<backend>_check for vulkan, and on Windows directx, directx12, opengl and
-#   opengles: frame FRAMES (60 by default) on the real GPU, compared with
+# - dream_<name>_<backend>_check for vulkan, on Macs metal, and on Windows directx, directx12,
+#   opengl and opengles: frame FRAMES (60 by default) on the real GPU, compared with
 #   tests/reference/screenshots/<name>.png. Not CTests, because build servers have no GPU.
 # - dream_<name>_null, a CTest with no display or GPU, passing when its output matches NULL_PASS.
 # - With WARP, dream_<name>_warp_check, a CTest comparing the picture on Windows' software
@@ -38,6 +38,10 @@ function(dream_add_feature_sample name)
 
     # backend, the rhi module, its settings, and whether the picture is checked.
     set(checks "vulkan|vulkan|[rhi.vulkan]\nvalidation = true")
+    # Metal has no validation setting: MTL_DEBUG_LAYER=1 in the environment turns it on (ADR 0090).
+    if(APPLE)
+        list(APPEND checks "metal|metal|")
+    endif()
     if(WIN32)
         list(APPEND checks
             "directx|directx|[rhi.directx]\ndebug = true"

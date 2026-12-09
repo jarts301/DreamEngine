@@ -12,6 +12,12 @@ if(DREAM_BUILD_TESTS)
     dream_add_game(dream_cube_vulkan_check SOURCES src/cube_game.cpp CONFIG tests/vulkan.toml
         SHADERS shaders/cube.slang ASSETS tests/reference)
 
+    # The same on Metal, which only Macs and iPhones have (ADR 0090).
+    if(APPLE)
+        dream_add_game(dream_cube_metal_check SOURCES src/cube_game.cpp CONFIG tests/metal.toml
+            SHADERS shaders/cube.slang ASSETS tests/reference)
+    endif()
+
     # The same view on DirectX, which only Windows can build.
     if(WIN32)
         dream_add_game(dream_cube_directx_check SOURCES src/cube_game.cpp

@@ -19,6 +19,12 @@ if(DREAM_BUILD_TESTS)
     dream_add_game(dream_toppler_vulkan_check SOURCES src/toppler.cpp CONFIG tests/vulkan.toml
         ASSETS assets ../assets tests/reference)
 
+    # The same on Metal, which only Macs and iPhones have (ADR 0090).
+    if(APPLE)
+        dream_add_game(dream_toppler_metal_check SOURCES src/toppler.cpp CONFIG tests/metal.toml
+            ASSETS assets ../assets tests/reference)
+    endif()
+
     if(WIN32)
         dream_add_game(dream_toppler_directx_check SOURCES src/toppler.cpp
             CONFIG tests/directx.toml ASSETS assets ../assets tests/reference)

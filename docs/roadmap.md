@@ -286,7 +286,7 @@ GPUs with OpenGL ES no longer fail (ADR 0082).
 | Environment | Lighting and reflections from HDR images, drawn as the sky; bloom | ADR 0040 | [Environment](guides/environment.md) | `environment` |
 | Effects | Particles on the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities; soft particles that fade before surfaces. A `gpu` module, listed first by default, moving tens of thousands and their trails with compute shaders, falling back to `cpu` where the device can't | ADR 0038, 0054, 0055, 0056, 0057, 0058, 0066, 0067 | [Particles](guides/particles.md) | `particles`, `gpu_particles` |
 | 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites, sorting by height for top-down games, animated tiles; levels from the Tiled map editor; atlases packed at build time; a renderer for 2D alone | ADR 0039, 0049, 0050, 0052, 0053 | [2D games](guides/sprites.md) | `platformer`, `top_down` |
-| Compute | Compute shaders and storage buffers on all five graphics APIs, the barriers placed by the engine | ADR 0064 | [Compute](guides/compute.md) | `compute` |
+| Compute | Compute shaders and storage buffers on all six graphics APIs, the barriers placed by the engine | ADR 0064 | [Compute](guides/compute.md) | `compute` |
 | Characters | Skeletal animation with fades between clips, skinned on the GPU; root motion carrying characters on with their feet planted; animation events, such as footsteps, from a file beside the model; joints sent once a frame, with characters sharing a mesh drawn together, for crowds; clips built at build time | ADR 0036, 0068, 0069, 0071, 0072 | [Animation](guides/animation.md) | `animation`, `characters` |
 | Input | Gamepads, with analog sticks and triggers bound to actions; menus stepped through with a gamepad's d-pad and buttons; actions rebound by players while the game runs, and kept; an on-screen cursor that a stick aims, for games aimed with the pointer; tried with an Xbox 360 controller on the PC and a PS4 controller on a phone | ADR 0035, 0073, 0074, 0075 | [Input](guides/input.md) | `input`, `ui`, `toppler` |
 
@@ -371,6 +371,7 @@ Each would be a `<game>_installer` target, from the release's package, like `<ga
 | Apple silicon only | Macs with Apple silicon are the ones supported: no universal binaries for Intel Macs, and packages carry arm64 code alone | ADR 0087 |
 | iOS on MoltenVK | `ios-arm64` and `ios-simulator` presets for iOS 16.3, in the engine and the game template; MoltenVK linked into the program; a `[modules.ios]` table in every configuration; `.app` and `.ipa` packages with icons, signed from settings outside the repository; Toppler plays in the Simulator, with touch and safe areas, and resumes after going to the background, and runs on an iPhone 11 | ADR 0088 |
 | iOS on a device | An `orientation` setting in `[app]`, for iOS and Android; pausing, resuming and losing the surface checked on an iPhone 11; menus dimming past the safe area | ADR 0089 |
+| Metal on the Mac | A `metal` graphics module, with shaders compiled by Slang to the Metal Shading Language, compute shaders and storage buffers; a `_metal_check` for every sample, each matching its reference picture on an M1 Pro under Metal's validation | ADR 0090 |
 
 **Done ahead of the phase**
 
@@ -392,7 +393,7 @@ The order gets games running on Apple hardware first, through MoltenVK, and writ
 
 | # | Step | What is missing |
 |---|---|---|
-| 1 | Native Metal | A `metal` RHI module, with shaders compiled by Slang to Metal, compute shaders and storage buffers, as on the other five graphics APIs; listed before `vulkan` on both platforms; every sample's picture compared with the others' |
+| 1 | Metal first | The `metal` module on the iPhone and in the Simulator; listed before `vulkan` in every Mac and iPhone table, MoltenVK packaged only for games that list `vulkan`; shader load times and frame times measured against MoltenVK's |
 | 2 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK |
 | 3 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
 
