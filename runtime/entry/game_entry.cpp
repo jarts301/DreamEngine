@@ -58,7 +58,11 @@ int run_ios_game(int argc, char** argv) {
         std::filesystem::create_directories(folder, error);
         std::filesystem::current_path(folder, error);
     }
-    return dream::runtime::run_program();
+    // iOS has no way for apps to quit: once this returns, UIKit carries on with nothing drawing,
+    // and the app stays open with a black screen. So the process ends with the game, which has
+    // shut down and saved what it keeps. Games should rather leave quitting to the Home gesture
+    // on iPhones, as on Android.
+    std::exit(dream::runtime::run_program());
 }
 
 } // namespace

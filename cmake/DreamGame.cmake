@@ -683,6 +683,45 @@ macro(_dream_find_shader_relax)
     endif()
 endmacro()
 
+# Sets metal_sdk and metal_options in the caller for compiling Metal libraries for the platform
+# being built (ADR 0091), or leaves metal_sdk empty where Xcode's Metal Toolchain isn't installed
+# or DREAM_METAL_LIBRARIES is off: the metal backend then compiles the source when loading it.
+function(_dream_find_metal_compiler)
+    set(sdk "")
+    set(options "")
+    if(APPLE AND (NOT DEFINED DREAM_METAL_LIBRARIES OR DREAM_METAL_LIBRARIES))
+        set(minimum "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+        if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+            set(sdk iphonesimulator)
+            set(minimum_option -mios-simulator-version-min=)
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+            set(sdk iphoneos)
+            set(minimum_option -mios-version-min=)
+        else()
+            set(sdk macosx)
+            set(minimum_option -mmacosx-version-min=)
+        endif()
+        if(NOT minimum STREQUAL "")
+            set(options "${minimum_option}${minimum}")
+        endif()
+        execute_process(COMMAND xcrun -sdk ${sdk} metal --version
+            RESULT_VARIABLE result OUTPUT_QUIET ERROR_QUIET)
+        if(NOT result EQUAL 0)
+            get_property(told GLOBAL PROPERTY _DREAM_TOLD_ABOUT_METAL)
+            if(NOT told)
+                message(STATUS "Xcode's Metal Toolchain isn't installed, so Metal shaders are "
+                    "compiled when games load them. To compile them at build time, run "
+                    "`xcodebuild -downloadComponent MetalToolchain` and configure again.")
+                set_property(GLOBAL PROPERTY _DREAM_TOLD_ABOUT_METAL TRUE)
+            endif()
+            set(sdk "")
+            set(options "")
+        endif()
+    endif()
+    set(metal_sdk "${sdk}" PARENT_SCOPE)
+    set(metal_options "${options}" PARENT_SCOPE)
+endfunction()
+
 # Compiles Slang shaders on the build machine, so a game ships only the compiled result. `formats`
 # is the list from dream_module_shader_formats, and every shader is compiled once per format: its
 # vertex and fragment stages, or for a file whose name ends in _compute, its compute stage alone
@@ -732,13 +771,16 @@ function(_dream_compile_shaders target output_dir formats)
                 set(output "${output_dir}/${stem}.${short_stage}${suffix}")
                 if(slang_target STREQUAL "metal")
                     # The Metal Shading Language, with storage buffers moved clear of the uniform
-                    # blocks and each binding checked (ADR 0090). The device compiles it on loading.
+                    # blocks and each binding checked (ADR 0090), compiled into a Metal library
+                    # where Xcode's Metal compiler is installed (ADR 0091).
+                    _dream_find_metal_compiler()
                     set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamMetalShader.cmake")
                     add_custom_command(
                         OUTPUT "${output}"
                         COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
                         COMMAND ${CMAKE_COMMAND} -DSLANGC=${DREAM_SLANGC} -DSOURCE=${source}
-                            -DSTAGE=${stage} -DOUTPUT=${output} -P "${script}"
+                            -DSTAGE=${stage} -DOUTPUT=${output} -DMETAL_SDK=${metal_sdk}
+                            -DMETAL_OPTIONS=${metal_options} -P "${script}"
                         DEPENDS ${all_sources} "${script}"
                         COMMENT "Compiling ${stem} ${stage} shader to ${suffix}"
                         VERBATIM)

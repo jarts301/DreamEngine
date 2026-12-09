@@ -75,6 +75,9 @@ struct Style {
     float border_radius = 0.0f;
     Color background;
     float opacity = 1.0f;
+    // transform's translations, a percentage being of the element's own border box.
+    Length translate_x = Length::pixels(0.0f);
+    Length translate_y = Length::pixels(0.0f);
 
     // Inherited.
     Color color{1.0f, 1.0f, 1.0f, 1.0f};

@@ -6,6 +6,7 @@
 #include "dream/core/handle.h"
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
+#include "dream/core/profile.h"
 #include "dream/rhi/rhi.h"
 
 #import <Foundation/Foundation.h>
@@ -41,6 +42,9 @@ using namespace rhi;
 // buffers, which Slang would put at their u or t register's number, are moved to buffer 16 and on
 // when shaders are built, by DreamMetalShader.cmake. Vertices and instances come last, where
 // nothing else is.
+// A compiled Metal library starts with these four bytes.
+constexpr std::string_view k_metal_library_magic = "MTLB";
+
 constexpr NSUInteger k_uniform_index = 0;
 constexpr NSUInteger k_push_constant_index = 1;
 constexpr NSUInteger k_draw_uniform_index = 2;
@@ -384,40 +388,54 @@ public:
         }
     }
 
-    // The code is a stage's Metal Shading Language, compiled here. A compute shader's starts with
-    // its group size, which DreamMetalShader.cmake writes.
+    // The code is a stage's Metal library, which DreamMetalShader.cmake compiles where the build
+    // has Metal's compiler, or else its Metal Shading Language, compiled here. A compute shader's
+    // starts with its group size, in a line of text.
     core::Result<ShaderHandle> create_shader(ShaderStage stage,
                                              std::span<const std::byte> code) override {
+        DREAM_PROFILE_ZONE("Create shader");
         @autoreleasepool {
-            const std::string_view text(reinterpret_cast<const char*>(code.data()), code.size());
-            if (text.find("#include <metal_stdlib>") == std::string_view::npos) {
-                return invalid("Shader code is not the Metal Shading Language");
-            }
+            std::string_view body(reinterpret_cast<const char*>(code.data()), code.size());
             ShaderResource resource{.stage = stage};
             if (stage == ShaderStage::Compute) {
-                core::Result<MTLSize> threads = read_threads(text);
+                core::Result<MTLSize> threads = read_threads(body);
                 if (!threads.has_value()) {
                     return threads.error();
                 }
                 resource.threads = threads.value();
+                const std::size_t line_end = body.find('\n');
+                body.remove_prefix(line_end == std::string_view::npos ? body.size()
+                                                                       : line_end + 1);
             }
 
-            NSString* const source = [[NSString alloc] initWithBytes:code.data()
-                                                              length:code.size()
-                                                            encoding:NSUTF8StringEncoding];
-            MTLCompileOptions* const options = [MTLCompileOptions new];
-            // Floating point as the other backends compute it: fast math may reorder and drop
-            // the handling of infinities and NaNs, which pictures compared across backends show.
+            NSError* error = nil;
+            id<MTLLibrary> library = nil;
+            if (body.starts_with(k_metal_library_magic)) {
+                dispatch_data_t data = dispatch_data_create(body.data(), body.size(), nullptr,
+                                                            DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+                library = [m_device newLibraryWithData:data error:&error];
+                if (library == nil) {
+                    return metal_error("Loading a Metal shader library", error);
+                }
+            } else if (body.find("#include <metal_stdlib>") != std::string_view::npos) {
+                NSString* const source =
+                    [[NSString alloc] initWithBytes:body.data()
+                                             length:body.size()
+                                           encoding:NSUTF8StringEncoding];
+                MTLCompileOptions* const options = [MTLCompileOptions new];
+                // Floating point as the other backends compute it: fast math may reorder and
+                // drop the handling of infinities and NaNs, which pictures compared across
+                // backends show.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            options.fastMathEnabled = NO;
+                options.fastMathEnabled = NO;
 #pragma clang diagnostic pop
-            NSError* error = nil;
-            id<MTLLibrary> library = [m_device newLibraryWithSource:source
-                                                            options:options
-                                                              error:&error];
-            if (library == nil) {
-                return metal_error("Compiling a Metal shader", error);
+                library = [m_device newLibraryWithSource:source options:options error:&error];
+                if (library == nil) {
+                    return metal_error("Compiling a Metal shader", error);
+                }
+            } else {
+                return invalid("Shader code is neither a Metal library nor Metal source");
             }
             NSString* const entry = stage == ShaderStage::Vertex     ? @"vertex_main"
                                     : stage == ShaderStage::Fragment ? @"fragment_main"
@@ -432,6 +450,7 @@ public:
     }
 
     core::Result<PipelineHandle> create_pipeline(const PipelineDesc& desc) override {
+        DREAM_PROFILE_ZONE("Create pipeline");
         @autoreleasepool {
             if (!m_was_attached) {
                 return invalid("A pipeline needs a surface to have been attached");
@@ -537,6 +556,7 @@ public:
     }
 
     core::Result<PipelineHandle> create_compute_pipeline(ShaderHandle compute_shader) override {
+        DREAM_PROFILE_ZONE("Create compute pipeline");
         @autoreleasepool {
             const ShaderResource* const shader =
                 m_shaders.get(handle_cast<ShaderResource>(compute_shader));

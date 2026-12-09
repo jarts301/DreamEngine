@@ -55,7 +55,7 @@ button:focus-visible {
     display: none;
 }
 
-/* A dark panel in the middle of the screen. */
+/* A dark panel in the middle of the screen, however tall it is: moved back by half its own size. */
 
 body.screen {
     background-color: #00000088;
@@ -66,8 +66,7 @@ body.screen {
     left: 50%;
     top: 50%;
     width: 300dp;
-    margin-left: -170dp;
-    margin-top: -190dp;
+    transform: translate(-50%, -50%);
     padding: 20dp;
     background-color: #1b2333ee;
     border-radius: 12dp;
@@ -90,7 +89,6 @@ body.screen {
 
 .wide {
     width: 340dp;
-    margin-left: -190dp;
 }
 
 .levels {

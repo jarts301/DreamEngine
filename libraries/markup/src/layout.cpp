@@ -374,6 +374,12 @@ private:
                                                        : 0.0f;
             translate(element, dx, dy);
         }
+        // A transform moves what is drawn and clicked, not the space the element takes.
+        const float shift_x = style.translate_x.resolve(element.box.width);
+        const float shift_y = style.translate_y.resolve(element.box.height);
+        if (shift_x != 0.0f || shift_y != 0.0f) {
+            translate(element, shift_x, shift_y);
+        }
         return element.box.height + e.margin[k_top] + e.margin[k_bottom];
     }
 

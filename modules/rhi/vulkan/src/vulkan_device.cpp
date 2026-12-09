@@ -2,6 +2,7 @@
 #include "dream/core/handle.h"
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
+#include "dream/core/profile.h"
 #include "dream/rhi/rhi.h"
 
 #if defined(__APPLE__)
@@ -590,6 +591,7 @@ public:
 
     core::Result<ShaderHandle> create_shader(ShaderStage stage,
                                              std::span<const std::byte> code) override {
+        DREAM_PROFILE_ZONE("Create shader");
         if (code.empty() || code.size() % sizeof(std::uint32_t) != 0) {
             return invalid("Shader code is not valid SPIR-V");
         }
@@ -617,6 +619,7 @@ public:
     }
 
     core::Result<PipelineHandle> create_compute_pipeline(ShaderHandle compute_shader) override {
+        DREAM_PROFILE_ZONE("Create compute pipeline");
         const ShaderResource* const shader =
             m_shaders.get(handle_cast<ShaderResource>(compute_shader));
         if (shader == nullptr) {
@@ -644,6 +647,7 @@ public:
     }
 
     core::Result<PipelineHandle> create_pipeline(const PipelineDesc& desc) override {
+        DREAM_PROFILE_ZONE("Create pipeline");
         if (m_render_pass == VK_NULL_HANDLE) {
             return invalid("A pipeline needs a surface to have been attached");
         }

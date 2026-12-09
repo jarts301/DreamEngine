@@ -11,6 +11,8 @@ option(DREAM_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(DREAM_COOK_TEXTURES "Cook game textures into compressed KTX2 files" ON)
 option(DREAM_COOK_MODELS "Make models' levels of detail at build time (ADR 0042)" ON)
 option(DREAM_PROFILING "Compile profiling zones into the engine and games" ON)
+# Where Xcode's Metal Toolchain is installed (ADR 0091).
+option(DREAM_METAL_LIBRARIES "Compile Metal shaders into libraries at build time" ON)
 # The editor (ADR 0046), a program like a game, built where the build is for the build machine.
 option(DREAM_BUILD_EDITOR "Build the editor" ${PROJECT_IS_TOP_LEVEL})
 # Off when a game builds the engine through find_package, so the game's own install doesn't copy it.

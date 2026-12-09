@@ -21,6 +21,10 @@
 #include "dream/runtime/ui.h"
 #include "dream/runtime/world.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -331,8 +335,8 @@ private:
             }
             *document = loaded.value();
         }
-#if defined(__ANDROID__)
-        // Android apps are left with Back or Home rather than quit.
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+        // Phone apps are left with Back or Home rather than quit.
         (void)ui.set_class(m_title, "quit", "hidden", true);
 #endif
         return {};

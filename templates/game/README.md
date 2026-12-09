@@ -6,8 +6,9 @@ A game made with [DreamEngine](https://github.com/jarts301/DreamEngine), from it
 ## Building
 
 The build needs DreamEngine's SDK and the tools the engine's README lists for each platform:
-CMake 3.25 or later, Ninja, vcpkg, and Visual Studio 2022 on Windows, Xcode's command-line tools
-and the Vulkan SDK, which brings MoltenVK, on macOS, or the Android NDK for Android.
+CMake 3.25 or later, Ninja, vcpkg, and Visual Studio 2022 on Windows, Xcode's command-line tools,
+the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`) and the Vulkan SDK, which
+brings MoltenVK, on macOS, or the Android NDK for Android.
 Two environment variables tell the presets where things are:
 
 | Variable | Names |
