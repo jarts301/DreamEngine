@@ -72,7 +72,11 @@ CoreAudio; and the `vulkan` module on MoltenVK. What iOS asks for differently:
   comes back where it was after going to the Home screen.
 - Every engine library, sample and test builds for the Simulator and for iPhones. As on Android,
   the tests are built but not run.
-- Not yet checked on an iPhone: this Mac had no Apple Development certificate. The iPhone build is
-  made, and signs once the two settings are given.
+- On an iPhone 11 (A13 GPU), signed with an Apple Development certificate and a profile that
+  Xcode's automatic signing made for `org.dreamengine.toppler`, Toppler installs with `devicectl`
+  and runs: MoltenVK on the A13, ASTC textures, shaders filtering shadows, as the A13 can't filter
+  depth comparisons, and Jolt, miniaudio and RmlUi started, with nothing logged after start-up. It
+  looks and plays as it does in the Simulator, by hand on the phone.
+  Added on 2026-12-09, a day after the rest.
 - Games aren't restricted to an orientation yet: Toppler is drawn in portrait on a phone, as its
   window is, and an orientation setting in `dream.toml` is still to come.
