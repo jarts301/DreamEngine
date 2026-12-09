@@ -5,6 +5,7 @@ title = "Dream Particles Check"
 width = 960
 height = 540
 max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [demo]
 particle_time = 8.0

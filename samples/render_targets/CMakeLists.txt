@@ -12,6 +12,10 @@ if(DREAM_BUILD_TESTS)
     # A fixed view on the real GPU that ends by itself, compared with one reference image on every
     # graphics backend (ADR 0027). Not CTests, because build servers have no GPU.
     set(render_targets_backends vulkan)
+    # Metal, which only Macs and iPhones have (ADR 0090).
+    if(APPLE)
+        list(APPEND render_targets_backends metal)
+    endif()
     if(WIN32)
         list(APPEND render_targets_backends directx directx12 opengl opengles)
     endif()

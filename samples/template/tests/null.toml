@@ -1,6 +1,7 @@
 [app]
 window = "hidden"
 max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [game]
 quit_after_frames = 10

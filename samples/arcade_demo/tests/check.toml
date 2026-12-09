@@ -4,6 +4,7 @@
 window = "hidden"
 max_fps = 120
 fixed_rate = 120
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [demo]
 scripted = true

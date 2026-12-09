@@ -3,6 +3,7 @@ window = "hidden"
 title = "Dream Platformer Metal Check"
 width = 960
 height = 540
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [demo]
 hold_animation = true

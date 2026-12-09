@@ -2,6 +2,7 @@
 window = "hidden"
 title = "Dream Render Targets Null"
 max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [demo]
 quit_after_frames = 5

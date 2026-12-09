@@ -5,6 +5,7 @@ title = "Dream Lights Check"
 width = 960
 height = 540
 max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [demo]
 # When each spot light points straight at a pillar, so its shadow shows (ADR 0059).

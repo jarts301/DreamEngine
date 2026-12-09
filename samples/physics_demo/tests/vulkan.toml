@@ -5,6 +5,7 @@ title = "Dream Physics Check"
 width = 960
 height = 540
 fixed_rate = 120
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [demo]
 scripted = true

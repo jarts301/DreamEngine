@@ -7,6 +7,7 @@ width = 960
 height = 540
 max_fps = 0
 fixed_rate = 120
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [demo]
 quit_after_frames = @QUIT_AFTER@

@@ -11,6 +11,10 @@
 #include "memory_guard.h"
 #include "resource_monitor.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -29,6 +33,13 @@
 
 namespace dream::runtime {
 namespace {
+
+// iPhones, and the Simulator.
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+constexpr bool k_iphone = true;
+#else
+constexpr bool k_iphone = false;
+#endif
 
 // Reads a whole number that must be at least `minimum`.
 core::Result<std::uint32_t> read_setting(const core::Config& config, std::string_view key,
@@ -217,6 +228,8 @@ core::Result<void> App::save_bindings() {
 }
 
 core::Result<void> App::run(Game& game) {
+    // For the start time logged with the first frame (ADR 0092).
+    const core::TimePoint run_start = core::now();
     core::Result<InputActions> input = InputActions::from_config(m_config);
     if (!input.has_value()) {
         return input.error();
@@ -330,8 +343,9 @@ core::Result<void> App::run(Game& game) {
         .height = height.value(),
         .mode = window_mode,
         // A frame compared with a reference image must be drawn at the reference's size, which is
-        // the configured one, also on Retina displays.
-        .high_pixel_density = !screenshot.value().has_value() ||
+        // the configured one, also on Retina displays. A phone's screen is never that size, so
+        // its checks draw at full resolution, as games do, and as Android's always have.
+        .high_pixel_density = k_iphone || !screenshot.value().has_value() ||
                               screenshot.value()->reference.empty(),
         .orientation = orientation,
     };
@@ -367,6 +381,8 @@ core::Result<void> App::run(Game& game) {
             return started;
         }
     }
+    const double start_seconds = seconds_since(run_start);
+    bool start_logged = false;
 
     using Duration = std::chrono::steady_clock::duration;
     // The limit in force, which a battery limit lowers while the device is unplugged.
@@ -507,6 +523,12 @@ core::Result<void> App::run(Game& game) {
             if (!drawn.has_value()) {
                 outcome = drawn.error();
                 break;
+            }
+            if (drawn.value() && !start_logged) {
+                start_logged = true;
+                DREAM_LOG_INFO("Started in {:.0f} ms: {:.0f} ms to on_start's end, the rest to the "
+                               "first frame",
+                               seconds_since(run_start) * 1000.0, start_seconds * 1000.0);
             }
 
             if (screenshot_asked && !screenshot_done) {

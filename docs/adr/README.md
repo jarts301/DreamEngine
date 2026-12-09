@@ -96,6 +96,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0089](0089-orientation-and-the-ios-lifecycle.md) | An `[app]` `orientation` setting for phones and tablets, in the iOS `Info.plist` too; lifecycle changes logged and checked on an iPhone; a document's background reaches past the safe area |
 | [0090](0090-metal.md) | A `metal` graphics module: Slang's Metal source, checked and with storage buffers renumbered at build time, compiled by the device; every sample's picture matches on a Mac |
 | [0091](0091-metal-first.md) | `metal` listed before `vulkan` on Macs and iPhones; shaders compiled into Metal libraries at build time where the Metal Toolchain is installed; Metal measured against MoltenVK |
+| [0092](0092-iphone-checks.md) | Every sample's Metal and MoltenVK checks run on an iPhone at full resolution, their pictures compared with each other; one bundle identifier for test builds; start times logged and measured |
 
 ## Template
 
