@@ -27,7 +27,7 @@ The first configure builds the engine's libraries with vcpkg, which takes a whil
 them. The engine itself builds inside the game's build folder, with only the modules `dream.toml`
 lists.
 
-On a Mac with Apple silicon:
+On a Mac with Apple silicon (Intel Macs aren't supported):
 
 ```sh
 cmake --preset macos-debug

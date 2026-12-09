@@ -91,6 +91,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0084](0084-macos-on-moltenvk.md) | macOS on MoltenVK: `macos` presets, a Metal layer for windows, Vulkan's portability extensions, the shadow slot's comparison sampler made immutable, floats read through fast_float, checks drawn one pixel per window unit, and the crash handler, process statistics and heap counting on Apple platforms; every sample's picture matches its reference on an M1 Pro |
 | [0085](0085-mac-app-packages.md) | Mac packages: `<game>_package` makes a signed `.app` carrying the Vulkan loader and MoltenVK, which the `vulkan` module loads first, so players need no Vulkan SDK; `.dSYM` symbols and zipped releases with `ditto` |
 | [0086](0086-mac-icons-and-textures.md) | Mac app icons from `dream_add_game`'s `ICON`, made into `AppIcon.icns`; the `ktx` decoder tries ASTC 4x4 before BC7, so Apple silicon loads UASTC textures unchanged |
+| [0087](0087-apple-silicon-only.md) | Macs with Apple silicon only: no universal binaries or Intel Macs; packages thin the Vulkan loader and MoltenVK to arm64 |
 
 ## Template
 

@@ -31,7 +31,8 @@ cmake --workflow --preset windows-debug
 ```
 
 Build and run the tests on a Mac with Apple silicon, where games draw with Vulkan through MoltenVK
-([ADR 0084](docs/adr/0084-macos-on-moltenvk.md)):
+([ADR 0084](docs/adr/0084-macos-on-moltenvk.md)). Intel Macs aren't supported
+([ADR 0087](docs/adr/0087-apple-silicon-only.md)):
 
 ```bash
 cmake --workflow --preset macos-debug
