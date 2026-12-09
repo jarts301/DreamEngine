@@ -58,7 +58,29 @@ xcrun simctl launch booted org.dreamengine.toppler
 An iPhone build is signed with the certificate `DREAM_IOS_SIGNING_IDENTITY` names and the
 provisioning profile `DREAM_IOS_PROVISIONING_PROFILE` points to, set in the environment or on the
 command line, never in a committed file. A free Apple ID's personal team, added in Xcode's
-settings, makes both for your own devices.
+settings, makes the certificate. Xcode makes a profile for a bundle identifier when it builds an
+app with it, so a throwaway app made with CMake's Xcode generator gets one:
+
+```cmake
+# CMakeLists.txt beside an empty main.cpp; configure with -G Xcode -DCMAKE_SYSTEM_NAME=iOS
+cmake_minimum_required(VERSION 3.25)
+project(profile_app LANGUAGES CXX)
+add_executable(profile_app MACOSX_BUNDLE main.cpp)
+set_target_properties(profile_app PROPERTIES
+    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER org.dreamengine.toppler
+    XCODE_ATTRIBUTE_DEVELOPMENT_TEAM <your team ID>
+    XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic)
+```
+
+```bash
+xcodebuild -project build/profile_app.xcodeproj -scheme profile_app -destination id=<iPhone UDID> -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
+```
+
+The profile lands in `~/Library/Developer/Xcode/UserData/Provisioning Profiles`. Then:
+
+```bash
+xcrun devicectl device install app --device <iPhone UDID> build/ios-arm64-debug/samples/toppler/dream_toppler_package/Toppler.app
+```
 
 Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
