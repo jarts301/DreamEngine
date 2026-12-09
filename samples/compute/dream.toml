@@ -28,3 +28,8 @@ rhi = ["vulkan", "null"]
 platform = ["sdl3"]
 input_device = ["sdl3_gamepad", "null"]
 rhi = ["vulkan", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]

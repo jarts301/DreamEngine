@@ -33,6 +33,12 @@ platform = ["sdl3"]
 input_device = ["sdl3_gamepad", "null"]
 rhi = ["vulkan", "null"]
 
+[modules.ios]
+asset_source = ["bundles"]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+
 # What the editor opens (ADR 0046): dream_editor samples/scene_demo
 [editor]
 scene = "assets:/scenes/orbit.toml"

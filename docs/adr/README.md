@@ -92,6 +92,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0085](0085-mac-app-packages.md) | Mac packages: `<game>_package` makes a signed `.app` carrying the Vulkan loader and MoltenVK, which the `vulkan` module loads first, so players need no Vulkan SDK; `.dSYM` symbols and zipped releases with `ditto` |
 | [0086](0086-mac-icons-and-textures.md) | Mac app icons from `dream_add_game`'s `ICON`, made into `AppIcon.icns`; the `ktx` decoder tries ASTC 4x4 before BC7, so Apple silicon loads UASTC textures unchanged |
 | [0087](0087-apple-silicon-only.md) | Macs with Apple silicon only: no universal binaries or Intel Macs; packages thin the Vulkan loader and MoltenVK to arm64 |
+| [0088](0088-ios-on-moltenvk.md) | iOS on MoltenVK: `ios` presets and triplets for iOS 16.3, MoltenVK linked statically through volk's namespace, `SDL_RunApp` as the entry, `.app` and `.ipa` packages with icons and signing from outside the repository; Toppler runs in the Simulator |
 
 ## Template
 

@@ -42,6 +42,13 @@ rhi = ["vulkan", "null"]
 renderer = ["forward_plus", "forward", "null"]
 texture_decoder = ["ktx", "null"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+texture_decoder = ["ktx", "null"]
+
 # What the editor opens (ADR 0046): dream_editor samples/lights
 [editor]
 scene = "assets:/scenes/lights.toml"

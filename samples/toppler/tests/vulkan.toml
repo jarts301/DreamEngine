@@ -79,5 +79,18 @@ audio = ["miniaudio"]
 ui = ["rmlui"]
 texture_decoder = ["ktx", "null"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["vulkan"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+animation = ["ozz"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+
 [audio]
 muted = true

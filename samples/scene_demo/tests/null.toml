@@ -34,6 +34,12 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["null"]
 
+[modules.ios]
+asset_source = ["bundles"]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+
 [audio]
 muted = true
 

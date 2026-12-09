@@ -65,9 +65,15 @@ function(dream_add_game name)
     endif()
     dream_link_modules(${name} CONFIG "${ARG_CONFIG}")
 
+    # On iOS, a game that runs on SDL's platform module starts through SDL, which starts UIKit
+    # (ADR 0088); one on the null platform alone, such as a scripted check, runs directly.
+    get_target_property(module_targets ${name} DREAM_MODULE_TARGETS)
+    if(IOS AND "dream_module_platform_sdl3" IN_LIST module_targets)
+        target_compile_definitions(${name} PRIVATE DREAM_START_THROUGH_SDL)
+    endif()
+
     # A game that lists a profiler counts its heap allocations, which costs a little on every one,
     # so games that don't list one are left alone. See docs/adr/0016-profiling-resources.md.
-    get_target_property(module_targets ${name} DREAM_MODULE_TARGETS)
     foreach(module_target IN LISTS module_targets)
         get_target_property(module_shaders ${module_target} DREAM_MODULE_SHADERS)
         if(module_shaders)
@@ -178,17 +184,20 @@ function(dream_add_game name)
     else()
         add_dependencies(${name} ${name}_assets)
 
+        set(icon "")
+        if(ARG_ICON)
+            cmake_path(ABSOLUTE_PATH ARG_ICON NORMALIZE OUTPUT_VARIABLE icon)
+            if(NOT EXISTS "${icon}")
+                message(FATAL_ERROR "${name}'s ICON, ${icon}, doesn't exist")
+            endif()
+        endif()
         # The game ready to hand out: the program, and its assets packed into assets.pak, which it
         # reads in place of the assets folder. See docs/adr/0024-texture-cooking.md. On macOS, an
-        # .app with them inside (ADR 0085).
-        if(TARGET dream_pack AND APPLE)
-            set(icon "")
-            if(ARG_ICON)
-                cmake_path(ABSOLUTE_PATH ARG_ICON NORMALIZE OUTPUT_VARIABLE icon)
-                if(NOT EXISTS "${icon}")
-                    message(FATAL_ERROR "${name}'s ICON, ${icon}, doesn't exist")
-                endif()
-            endif()
+        # .app with them inside (ADR 0085), and on iOS, an .app and an .ipa (ADR 0088).
+        if(IOS)
+            _dream_add_ios_package(${name} "${staged_dir}" "${ARG_APPLICATION_ID}"
+                "${ARG_DISPLAY_NAME}" "${icon}")
+        elseif(TARGET dream_pack AND APPLE)
             _dream_add_mac_package(${name} "${staged_dir}" "${ARG_APPLICATION_ID}"
                 "${ARG_DISPLAY_NAME}" "${icon}")
         elseif(TARGET dream_pack)
@@ -278,6 +287,63 @@ function(_dream_add_mac_package name staged_dir application_id display_name icon
             "-DPLATFORM=${DREAM_PLATFORM}"
             "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${name}_release"
             "-DPACKAGE=${package_dir}" "-DSYMBOLS=${symbols}"
+            -P "${DreamEngine_SOURCE_DIR}/cmake/DreamRelease.cmake"
+        VERBATIM)
+    add_dependencies(${name}_release ${name}_package)
+endfunction()
+
+# Signing for iPhones (ADR 0088), from outside the repository: a game's own project, an
+# environment variable or the command line sets them, never a file that is committed.
+set(DREAM_IOS_SIGNING_IDENTITY "$ENV{DREAM_IOS_SIGNING_IDENTITY}" CACHE STRING
+    "The certificate for iPhone builds, as \"Apple Development: Jane Doe (AB12CD34EF)\"")
+set(DREAM_IOS_PROVISIONING_PROFILE "$ENV{DREAM_IOS_PROVISIONING_PROFILE}" CACHE FILEPATH
+    "The .mobileprovision file iPhone builds carry")
+
+# <name>_package, the game's .app in <name>_package/<display name>.app, and <name>_release, which
+# makes the .ipa and zips its symbols apart (ADR 0048, 0088). The Simulator's app is signed ad hoc;
+# an iPhone's with DREAM_IOS_SIGNING_IDENTITY and DREAM_IOS_PROVISIONING_PROFILE.
+function(_dream_add_ios_package name staged_dir application_id display_name icon)
+    if(display_name STREQUAL "")
+        set(display_name "${name}")
+    endif()
+    if(application_id STREQUAL "")
+        set(application_id "org.dreamengine.${name}")
+    endif()
+    get_target_property(version ${name} DREAM_GAME_VERSION)
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        set(sdk iphonesimulator)
+    else()
+        set(sdk iphoneos)
+    endif()
+
+    set(package_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}_package")
+    set(app "${package_dir}/${display_name}.app")
+    set(ipa "${CMAKE_CURRENT_BINARY_DIR}/${name}_ipa/${name}.ipa")
+    set(symbols_dir "")
+    set(symbols "")
+    if(DREAM_RELEASE_SYMBOLS)
+        set(symbols_dir "$<$<CONFIG:Release>:${CMAKE_CURRENT_BINARY_DIR}/${name}_symbols>")
+        set(symbols "$<$<CONFIG:Release>:${CMAKE_CURRENT_BINARY_DIR}/${name}_symbols/${name}.dSYM>")
+    endif()
+    add_custom_target(${name}_package
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${package_dir}"
+        COMMAND ${CMAKE_COMMAND} "-DNAME=${name}" "-DAPP=${app}"
+            "-DEXECUTABLE=$<TARGET_FILE:${name}>" "-DASSETS=${staged_dir}"
+            "-DIDENTIFIER=${application_id}" "-DDISPLAY_NAME=${display_name}"
+            "-DVERSION=${version}" "-DMINIMUM_IOS=${CMAKE_OSX_DEPLOYMENT_TARGET}" "-DSDK=${sdk}"
+            "-DICON=${icon}" "-DSYMBOLS=${symbols_dir}" "-DIPA=${ipa}"
+            "-DSIGNING_IDENTITY=${DREAM_IOS_SIGNING_IDENTITY}"
+            "-DPROVISIONING_PROFILE=${DREAM_IOS_PROVISIONING_PROFILE}"
+            -P "${DreamEngine_SOURCE_DIR}/cmake/DreamIosPackage.cmake"
+        COMMENT "Packaging ${name} in ${app}"
+        VERBATIM)
+    add_dependencies(${name}_package ${name})
+
+    add_custom_target(${name}_release
+        COMMAND ${CMAKE_COMMAND} "-DNAME=${name}" "-DVERSION=${version}"
+            "-DPLATFORM=${DREAM_PLATFORM}"
+            "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${name}_release"
+            "-DFILES=${ipa}" "-DSYMBOLS=${symbols}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamRelease.cmake"
         VERBATIM)
     add_dependencies(${name}_release ${name}_package)

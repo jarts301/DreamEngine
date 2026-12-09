@@ -37,5 +37,12 @@ rhi = ["null"]
 renderer = ["forward"]
 texture_decoder = ["ktx", "null"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+texture_decoder = ["ktx", "null"]
+
 [audio]
 muted = true

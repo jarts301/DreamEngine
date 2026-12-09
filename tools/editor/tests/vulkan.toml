@@ -45,6 +45,15 @@ texture_decoder = ["ktx", "null"]
 debug_ui = ["imgui"]
 editor_panel = ["hierarchy", "inspector"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["vulkan"]
+renderer = ["forward"]
+texture_decoder = ["ktx", "null"]
+debug_ui = ["imgui"]
+editor_panel = ["hierarchy", "inspector"]
+
 [audio]
 muted = true
 

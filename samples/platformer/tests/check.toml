@@ -44,6 +44,14 @@ renderer = ["forward"]
 physics2d = ["box2d"]
 texture_decoder = ["ktx", "null"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+physics2d = ["box2d"]
+texture_decoder = ["ktx", "null"]
+
 [audio]
 muted = true
 

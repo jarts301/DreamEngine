@@ -55,5 +55,13 @@ renderer = ["forward_plus"]
 texture_decoder = ["ktx", "null"]
 animation = ["ozz"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+texture_decoder = ["ktx", "null"]
+animation = ["ozz"]
+
 [audio]
 muted = true

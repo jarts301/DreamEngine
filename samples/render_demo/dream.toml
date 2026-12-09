@@ -58,6 +58,17 @@ animation = ["ozz", "null"]
 particles = ["gpu", "cpu", "null"]
 texture_decoder = ["ktx", "null"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+animation = ["ozz", "null"]
+particles = ["gpu", "cpu", "null"]
+texture_decoder = ["ktx", "null"]
+
 # What the editor opens (ADR 0046): dream_editor samples/render_demo
 [editor]
 scene = "assets:/scenes/yard.toml"

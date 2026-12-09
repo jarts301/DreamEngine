@@ -28,17 +28,17 @@
     {
       "name": "dream-model-cook",
       "host": true,
-      "platform": "android"
+      "platform": "android | ios"
     },
     {
       "name": "dream-atlas-cook",
       "host": true,
-      "platform": "android"
+      "platform": "android | ios"
     },
     {
       "name": "dream-shader-relax",
       "host": true,
-      "platform": "android"
+      "platform": "android | ios"
     },
     {
       "name": "opengl-registry",
@@ -46,7 +46,7 @@
     },
     {
       "name": "portaudio",
-      "platform": "!android"
+      "platform": "!android & !ios"
     },
     "rmlui",
     "sdl3",

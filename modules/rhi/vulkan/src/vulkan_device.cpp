@@ -4,13 +4,28 @@
 #include "dream/core/module_registry.h"
 #include "dream/rhi/rhi.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 // volk loads Vulkan at run time, so the program starts on machines without a Vulkan driver and can
-// fall back to another backend.
+// fall back to another backend. On iOS, where MoltenVK is linked into the program, volk's function
+// pointers live in a namespace, as MoltenVK's functions have their names (ADR 0088).
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+#define VOLK_NAMESPACE
+#endif
 #define VOLK_IMPLEMENTATION
 #include <volk.h>
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+using namespace volk;
+
+// MoltenVK's own entry point, which gives every other function, as a loader's would.
+extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance,
+                                                                              const char* name);
+#endif
+
 #if defined(__APPLE__)
-#include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 
@@ -1126,9 +1141,14 @@ private:
     }
 
     // A Mac package carries the Vulkan loader in its .app, beside MoltenVK (ADR 0085), so players
-    // need no Vulkan SDK. Elsewhere, and in builds that aren't packaged, volk finds the system's.
+    // need no Vulkan SDK; an iOS program has MoltenVK linked in, with no loader at all (ADR 0088).
+    // Elsewhere, and in Mac builds that aren't packaged, volk finds the system's loader.
     static bool load_packaged_loader() {
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        volkInitializeCustom(&vk_icdGetInstanceProcAddr);
+        DREAM_LOG_INFO("Using MoltenVK, linked into the program");
+        return true;
+#elif defined(__APPLE__)
         void* const loader = dlopen("@executable_path/../Frameworks/libvulkan.1.dylib",
                                     RTLD_NOW | RTLD_LOCAL);
         if (loader == nullptr) {
