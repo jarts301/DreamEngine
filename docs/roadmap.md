@@ -239,7 +239,8 @@ build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions reb
   are system frameworks, so the restriction is Apple's terms, not the license policy.
 - A privacy manifest, app icons and launch screens, ProMotion frame pacing, and safe areas (the
   engine already reports these).
-- On the Mac outside the store: notarization and universal binaries (arm64 and x86-64).
+- On the Mac outside the store: notarization. Macs with Apple silicon only, without universal
+  binaries for Intel Macs (ADR 0087).
 
 **Every store**
 - Age ratings (IARC), store pages, a crash-report backend (uploads to Sentry or Backtrace exist,
@@ -367,6 +368,8 @@ Each would be a `<game>_installer` target, from the release's package, like `<ga
 | macOS on MoltenVK | `macos-debug` and `macos-release` presets for Apple silicon, in the engine and the game template; windows that draw into a Metal layer; the `vulkan` module on MoltenVK; a `[modules.macos]` table in every configuration, without OpenGL; the crash handler, process statistics and heap counting on Apple platforms; all tests pass, and every sample's picture matches its reference on an M1 Pro | ADR 0084 |
 | Mac `.app` packages | `<game>_package` makes a signed `.app` carrying the Vulkan loader and MoltenVK, so players need no Vulkan SDK; `<game>_release` zips it, with its `.dSYM` apart | ADR 0085 |
 | Mac icons and textures | `dream_add_game`'s `ICON` becomes the `.app`'s icon; cooked textures load as ASTC 4x4 on Apple silicon | ADR 0086 |
+| Apple silicon only | Macs with Apple silicon are the ones supported: no universal binaries for Intel Macs, and packages carry arm64 code alone | ADR 0087 |
+| iOS on MoltenVK | `ios-arm64` and `ios-simulator` presets for iOS 16.3, in the engine and the game template; MoltenVK linked into the program; a `[modules.ios]` table in every configuration; `.app` and `.ipa` packages with icons, signed from settings outside the repository; Toppler plays in the Simulator, with touch and safe areas, and resumes after going to the background | ADR 0088 |
 
 **Done ahead of the phase**
 
@@ -388,11 +391,10 @@ The order gets games running on Apple hardware first, through MoltenVK, and writ
 
 | # | Step | What is missing |
 |---|---|---|
-| 1 | Mac packages | Universal binaries (arm64 and x86-64) from a `macos-universal` toolchain, checked on an Intel Mac |
-| 2 | iOS on MoltenVK | An `ios-arm64` toolchain; an `.ipa` from `dream_add_game`; signing and provisioning from settings outside the repository; ASTC textures; Toppler running on an iPhone, with the Android lifecycle work checked there |
-| 3 | Native Metal | A `metal` RHI module, with shaders compiled by Slang to Metal, compute shaders and storage buffers, as on the other five graphics APIs; listed before `vulkan` on both platforms; every sample's picture compared with the others' |
-| 4 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK |
-| 5 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
+| 1 | iOS on a device | Toppler running on an iPhone, signed with an Apple Development certificate; the Android lifecycle work checked there, low-memory warnings and losing the surface included; an orientation setting for games |
+| 2 | Native Metal | A `metal` RHI module, with shaders compiled by Slang to Metal, compute shaders and storage buffers, as on the other five graphics APIs; listed before `vulkan` on both platforms; every sample's picture compared with the others' |
+| 3 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK |
+| 4 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
 
 Store services wait for Phase 15, which makes game modules and the store interfaces, and writes
 Game Center, StoreKit and iCloud modules over them on both Apple platforms.
@@ -431,7 +433,7 @@ still game modules, as the other stores' are, so every store's modules live in o
 | 4 | Saves | `save_storage`: versioned saves with migration and protection from corruption, kept locally, and in a store's cloud through `cloud_saves`: Steam Cloud, Play Games saved games, and iCloud on iOS and macOS |
 | 5 | Player-facing basics | A settings menu template; display modes, including the Mac's full screen and windows; localization; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
 | 6 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect |
-| 7 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized universal Mac builds for Steam and direct downloads |
+| 7 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads |
 | 8 | Linux | Made a tested platform, for Steam Deck |
 
 **Pass condition:** Toppler Valley, with its store modules, passes Steam Deck Verified checks, the

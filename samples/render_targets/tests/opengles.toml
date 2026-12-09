@@ -44,5 +44,10 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["opengles"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["opengles"]
+
 [audio]
 muted = true

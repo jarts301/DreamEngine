@@ -27,5 +27,9 @@ input_device = ["null"]
 platform = ["sdl3"]
 input_device = ["null"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+
 [audio]
 muted = true

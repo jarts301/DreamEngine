@@ -11,6 +11,15 @@ target_compile_definitions(dream_module_audio_miniaudio PRIVATE MA_NO_ENCODING M
 
 if(MSVC)
     set_source_files_properties(src/miniaudio_impl.cpp PROPERTIES COMPILE_OPTIONS "/W0")
+elseif(IOS)
+    # On iOS miniaudio sets up the app's audio session through AVFoundation, which is Objective-C
+    # (ADR 0088).
+    set_source_files_properties(src/miniaudio_impl.cpp PROPERTIES
+        COMPILE_OPTIONS "-w;-xobjective-c++")
+    target_link_libraries(dream_module_audio_miniaudio PRIVATE "-framework AVFoundation"
+        "-framework AudioToolbox" "-framework CoreAudio" "-framework Foundation")
+    find_package(Threads REQUIRED)
+    target_link_libraries(dream_module_audio_miniaudio PRIVATE Threads::Threads m)
 else()
     set_source_files_properties(src/miniaudio_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
     find_package(Threads REQUIRED)

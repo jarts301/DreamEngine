@@ -31,5 +31,9 @@ input_device = ["null"]
 platform = ["null"]
 input_device = ["null"]
 
+[modules.ios]
+platform = ["null"]
+input_device = ["null"]
+
 [audio]
 muted = true

@@ -1,0 +1,10 @@
+# vcpkg's community triplet of the same name, for the iOS Simulator on Apple silicon, plus the
+# oldest iOS the engine supports, as in arm64-ios.cmake (ADR 0088).
+set(VCPKG_TARGET_ARCHITECTURE arm64)
+set(VCPKG_CRT_LINKAGE dynamic)
+set(VCPKG_LIBRARY_LINKAGE static)
+
+set(VCPKG_CMAKE_SYSTEM_NAME iOS)
+set(VCPKG_OSX_SYSROOT iphonesimulator)
+set(VCPKG_OSX_ARCHITECTURES arm64)
+set(VCPKG_OSX_DEPLOYMENT_TARGET 16.3)

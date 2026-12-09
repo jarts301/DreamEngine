@@ -54,5 +54,13 @@ renderer = ["forward_plus"]
 ui = ["rmlui"]
 texture_decoder = ["ktx", "null"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+
 [audio]
 muted = true

@@ -31,7 +31,8 @@ cmake --workflow --preset windows-debug
 ```
 
 Build and run the tests on a Mac with Apple silicon, where games draw with Vulkan through MoltenVK
-([ADR 0084](docs/adr/0084-macos-on-moltenvk.md)):
+([ADR 0084](docs/adr/0084-macos-on-moltenvk.md)). Intel Macs aren't supported
+([ADR 0087](docs/adr/0087-apple-silicon-only.md)):
 
 ```bash
 cmake --workflow --preset macos-debug
@@ -43,7 +44,23 @@ Build for Android (tests are compiled but not run):
 cmake --workflow --preset android-arm64-debug
 ```
 
-Each preset also has a `-release` version. Output goes to `build/<preset>/`.
+Build for iOS on a Mac, for the Simulator or for iPhones (`ios-arm64-debug`), which needs the Vulkan
+SDK's iOS part, its `MoltenVK.xcframework`. `<game>_package` makes the game's `.app` and `.ipa`
+([ADR 0088](docs/adr/0088-ios-on-moltenvk.md)):
+
+```bash
+cmake --preset ios-simulator-debug
+cmake --build --preset ios-simulator-debug --target dream_toppler_package
+xcrun simctl install booted build/ios-simulator-debug/samples/toppler/dream_toppler_package/Toppler.app
+xcrun simctl launch booted org.dreamengine.toppler
+```
+
+An iPhone build is signed with the certificate `DREAM_IOS_SIGNING_IDENTITY` names and the
+provisioning profile `DREAM_IOS_PROVISIONING_PROFILE` points to, set in the environment or on the
+command line, never in a committed file. A free Apple ID's personal team, added in Xcode's
+settings, makes both for your own devices.
+
+Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
 Every feature that can be seen has a small sample of its own, such as `samples/materials`,
 `samples/shadows` or `samples/forest`; [samples/README.md](samples/README.md) lists them.

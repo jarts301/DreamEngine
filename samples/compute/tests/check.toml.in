@@ -38,5 +38,10 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["@RHI@"]
 
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+
 [audio]
 muted = true

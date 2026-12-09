@@ -27,13 +27,17 @@ The first configure builds the engine's libraries with vcpkg, which takes a whil
 them. The engine itself builds inside the game's build folder, with only the modules `dream.toml`
 lists.
 
-On a Mac with Apple silicon:
+On a Mac with Apple silicon (Intel Macs aren't supported):
 
 ```sh
 cmake --preset macos-debug
 cmake --build --preset macos-debug
 build/macos-debug/__GAME_NAME__/__GAME_NAME__
 ```
+
+For an iPhone, `ios-arm64-debug`, or the Simulator, `ios-simulator-debug`, the
+`__GAME_NAME___package` target makes the game's `.app` and `.ipa`. An iPhone build is signed with
+`DREAM_IOS_SIGNING_IDENTITY` and `DREAM_IOS_PROVISIONING_PROFILE`, set in the environment.
 
 For Android, set `ANDROID_NDK_HOME` and `ANDROID_HOME` as well, then:
 

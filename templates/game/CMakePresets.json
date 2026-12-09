@@ -39,6 +39,37 @@
       }
     },
     {
+      "name": "ios-base",
+      "hidden": true,
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "CMAKE_SYSTEM_NAME": "iOS",
+        "VCPKG_HOST_TRIPLET": "arm64-osx",
+        "VCPKG_OVERLAY_TRIPLETS": "$env{DREAM_ENGINE_SDK}/cmake/triplets",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "16.3"
+      }
+    },
+    {
+      "name": "ios-arm64-base",
+      "hidden": true,
+      "inherits": "ios-base",
+      "cacheVariables": {
+        "CMAKE_OSX_SYSROOT": "iphoneos",
+        "VCPKG_TARGET_TRIPLET": "arm64-ios"
+      }
+    },
+    {
+      "name": "ios-simulator-base",
+      "hidden": true,
+      "inherits": "ios-base",
+      "cacheVariables": {
+        "CMAKE_OSX_SYSROOT": "iphonesimulator",
+        "VCPKG_TARGET_TRIPLET": "arm64-ios-simulator"
+      }
+    },
+    {
       "name": "android-arm64-base",
       "hidden": true,
       "inherits": "base",
@@ -75,6 +106,24 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "ios-arm64-debug",
+      "displayName": "iOS arm64 Debug",
+      "inherits": "ios-arm64-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "ios-arm64-release",
+      "displayName": "iOS arm64 Release",
+      "inherits": "ios-arm64-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "ios-simulator-debug",
+      "displayName": "iOS Simulator arm64 Debug",
+      "inherits": "ios-simulator-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
       "name": "android-arm64-debug",
       "displayName": "Android arm64 Debug",
       "inherits": "android-arm64-base",
@@ -92,6 +141,9 @@
     { "name": "windows-release", "configurePreset": "windows-release" },
     { "name": "macos-debug", "configurePreset": "macos-debug" },
     { "name": "macos-release", "configurePreset": "macos-release" },
+    { "name": "ios-arm64-debug", "configurePreset": "ios-arm64-debug" },
+    { "name": "ios-arm64-release", "configurePreset": "ios-arm64-release" },
+    { "name": "ios-simulator-debug", "configurePreset": "ios-simulator-debug" },
     { "name": "android-arm64-debug", "configurePreset": "android-arm64-debug" },
     { "name": "android-arm64-release", "configurePreset": "android-arm64-release" }
   ]

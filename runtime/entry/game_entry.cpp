@@ -8,6 +8,10 @@
 #define DREAM_GAME_VERSION ""
 #endif
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #if defined(__ANDROID__)
 
 #include <filesystem>
@@ -23,6 +27,48 @@ extern "C" __attribute__((visibility("default"))) int dream_android_main(int arg
         std::filesystem::current_path(argv[1], error);
     }
     return dream::runtime::run_program();
+}
+
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+
+#include <cstdlib>
+#include <filesystem>
+#include <system_error>
+
+#if defined(DREAM_START_THROUGH_SDL)
+// SDL's, which starts UIKit and calls the function it is given once the app has launched; declared
+// here, since dream_add_game links SDL only through the platform module. A game without it, on the
+// null platform, runs directly.
+extern "C" int SDL_RunApp(int argc, char* argv[], int (*main_function)(int, char**),
+                          void* reserved);
+#endif
+
+namespace {
+
+// iOS starts apps in /, which they can't write to, so files written to relative paths, such as
+// profiles, go to the app's Library/Application Support folder, as Android's go to its private
+// files folder.
+int run_ios_game(int argc, char** argv) {
+    dream::runtime::set_program_arguments(argc, argv);
+    dream::runtime::set_game_version(DREAM_GAME_VERSION);
+    if (const char* const home = std::getenv("HOME")) {
+        const std::filesystem::path folder =
+            std::filesystem::path(home) / "Library" / "Application Support";
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        std::filesystem::current_path(folder, error);
+    }
+    return dream::runtime::run_program();
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+#if defined(DREAM_START_THROUGH_SDL)
+    return SDL_RunApp(argc, argv, &run_ios_game, nullptr);
+#else
+    return run_ios_game(argc, argv);
+#endif
 }
 
 #else

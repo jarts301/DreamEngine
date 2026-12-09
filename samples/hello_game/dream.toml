@@ -24,3 +24,7 @@ input_device = ["sdl3_gamepad", "null"]
 [modules.macos]
 platform = ["sdl3"]
 input_device = ["sdl3_gamepad", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]

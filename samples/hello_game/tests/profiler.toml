@@ -31,5 +31,10 @@ platform = ["null"]
 input_device = ["null"]
 profiler = ["timeline"]
 
+[modules.ios]
+platform = ["null"]
+input_device = ["null"]
+profiler = ["timeline"]
+
 [audio]
 muted = true

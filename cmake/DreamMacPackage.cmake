@@ -51,8 +51,25 @@ if(DEFINED VULKAN_LOADER AND NOT VULKAN_LOADER STREQUAL "")
     # The files themselves, not the symbolic links the SDK names them by.
     file(REAL_PATH "${VULKAN_LOADER}" loader)
     file(REAL_PATH "${MOLTENVK}" moltenvk)
-    file(COPY_FILE "${loader}" "${contents}/Frameworks/libvulkan.1.dylib")
-    file(COPY_FILE "${moltenvk}" "${contents}/Frameworks/libMoltenVK.dylib")
+    # The SDK's are universal; only their arm64 code can run, on Apple silicon (ADR 0087).
+    foreach(pair IN ITEMS "${loader}|libvulkan.1.dylib" "${moltenvk}|libMoltenVK.dylib")
+        string(REPLACE "|" ";" pair "${pair}")
+        list(GET pair 0 source)
+        list(GET pair 1 copy)
+        execute_process(COMMAND lipo -archs "${source}" OUTPUT_VARIABLE archs
+            OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(archs STREQUAL "arm64")
+            file(COPY_FILE "${source}" "${contents}/Frameworks/${copy}")
+        elseif(archs MATCHES "(^| )arm64( |$)")
+            execute_process(COMMAND lipo "${source}" -thin arm64
+                -output "${contents}/Frameworks/${copy}" RESULT_VARIABLE result)
+            if(NOT result EQUAL 0)
+                message(FATAL_ERROR "Could not take the arm64 code from ${source}")
+            endif()
+        else()
+            message(FATAL_ERROR "${source} has no arm64 code, only: ${archs}")
+        endif()
+    endforeach()
     # The loader looks for drivers in the app's Resources/vulkan/icd.d, before the system's, and
     # finds MoltenVK through this file's path, relative to the file.
     file(WRITE "${contents}/Resources/vulkan/icd.d/MoltenVK_icd.json" [=[{

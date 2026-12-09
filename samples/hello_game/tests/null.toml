@@ -31,5 +31,10 @@ platform = ["null"]
 input_device = ["null"]
 profiler = ["null"]
 
+[modules.ios]
+platform = ["null"]
+input_device = ["null"]
+profiler = ["null"]
+
 [audio]
 muted = true
