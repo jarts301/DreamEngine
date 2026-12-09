@@ -8,6 +8,8 @@ find_package(DreamEngine __ENGINE_VERSION__ REQUIRED)
 # The game: its code, its configuration, and its assets, which the build cooks and stages beside
 # the program. On Android, the __GAME_NAME___apk target packages it. ICON, a square PNG of at least
 # 1024x1024, such as `ICON icon.png`, gives a Mac's .app its icon.
+# MODULE_DIRS names folders of the game's own modules, such as `MODULE_DIRS modules` for
+# modules/<interface>/<backend>, chosen in dream.toml like the engine's (ADR 0093).
 dream_add_game(__GAME_NAME__
     SOURCES src/__GAME_NAME__.cpp
     CONFIG dream.toml

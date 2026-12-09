@@ -1,0 +1,3 @@
+        <meta-data
+            android:name="org.dreamengine.hello.game_module"
+            android:value="@string/hello_log_name" />

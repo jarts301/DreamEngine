@@ -2,7 +2,12 @@
 #
 # Usage: dream_add_game(<name> SOURCES <files...> CONFIG <toml-file> [ASSETS <directories...>]
 #                       [SHADERS <slang-files...>] [APPLICATION_ID <id> DISPLAY_NAME <text>]
-#                       [VERSION <major.minor.patch>] [ICON <png>])
+#                       [VERSION <major.minor.patch>] [ICON <png>] [MODULE_DIRS <folders...>])
+#
+# MODULE_DIRS are the game's own module folders, laid out as the engine's `modules` folder:
+# <folder>/<interface>/<backend>/CMakeLists.txt. The backends that CONFIG lists are looked for in
+# them, in order, then in the engine's (ADR 0093). This is where a game keeps the modules it
+# writes itself, such as those that call a store's SDK.
 #
 # The game's version (ADR 0048) is VERSION, or else the calling project's, as in
 # project(my_game VERSION 1.4.2). A release build sets DREAM_GAME_VERSION from its tag, which wins
@@ -36,7 +41,7 @@ set(DREAM_TEXTURE_COOKER_DIRS "${CMAKE_CURRENT_LIST_DIR}/cookers/textures" CACHE
 
 function(dream_add_game name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION;ICON"
-        "SOURCES;SHADERS;ASSETS")
+        "SOURCES;SHADERS;ASSETS;MODULE_DIRS")
     _dream_game_version(${name} "${ARG_VERSION}" version version_code)
 
     if(ANDROID)
@@ -63,7 +68,7 @@ function(dream_add_game name)
     if(WIN32)
         _dream_version_resource(${name} "${version}" "${ARG_DISPLAY_NAME}")
     endif()
-    dream_link_modules(${name} CONFIG "${ARG_CONFIG}")
+    dream_link_modules(${name} CONFIG "${ARG_CONFIG}" MODULE_DIRS ${ARG_MODULE_DIRS})
 
     # On iOS, a game that runs on SDL's platform module starts through SDL, which starts UIKit
     # (ADR 0088); one on the null platform alone, such as a scripted check, runs directly.
@@ -856,15 +861,33 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name)
         return()
     endif()
 
-    # Backends can ship Java code that has to be compiled into the APK.
+    # Backends can ship Java code that has to be compiled into the APK, Android resources, and
+    # elements for its manifest (ADR 0093).
     get_target_property(module_dirs ${name} DREAM_MODULE_DIRS)
     set(java_dirs "")
+    set(res_dirs "")
+    set(manifest_parts "")
+    set(application_parts "")
     foreach(module_dir IN LISTS module_dirs)
         if(IS_DIRECTORY "${module_dir}/android/java")
             list(APPEND java_dirs "${module_dir}/android/java")
         endif()
+        if(IS_DIRECTORY "${module_dir}/android/res")
+            list(APPEND res_dirs "${module_dir}/android/res")
+        endif()
+        if(EXISTS "${module_dir}/android/manifest.xml")
+            list(APPEND manifest_parts "${module_dir}/android/manifest.xml")
+        endif()
+        if(EXISTS "${module_dir}/android/application.xml")
+            list(APPEND application_parts "${module_dir}/android/application.xml")
+        endif()
     endforeach()
     list(JOIN java_dirs "," java_dirs)
+    list(JOIN res_dirs "," res_dirs)
+    list(JOIN manifest_parts "," manifest_parts)
+    list(JOIN application_parts "," application_parts)
+    dream_module_android_dependencies(${name} dependencies)
+    list(JOIN dependencies "," dependencies)
     list(JOIN asset_dirs "," asset_dirs)
 
     if(CMAKE_HOST_WIN32)
@@ -905,6 +928,12 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name)
         "-PdreamAssetDirs=${asset_dirs}"
         "-PdreamJavaDirs=${java_dirs}"
         "-PdreamPermissions=${permissions}"
+        "-PdreamResDirs=${res_dirs}"
+        "-PdreamManifestParts=${manifest_parts}"
+        "-PdreamApplicationParts=${application_parts}"
+        "-PdreamDependencies=${dependencies}"
+        # Store SDKs, such as Play Billing, are AndroidX libraries, which Gradle needs this for.
+        "-Pandroid.useAndroidX=true"
         "-PdreamVersionName=${version}"
         "-PdreamVersionCode=${version_code}"
         "-PdreamKeepSymbols=${keep_symbols}"

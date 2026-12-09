@@ -89,3 +89,49 @@ function(dream_read_module_config file platform prefix)
     set(${prefix}_FOUND ${found} PARENT_SCOPE)
     set(${prefix}_INTERFACES "${interfaces}" PARENT_SCOPE)
 endfunction()
+
+# Usage: dream_find_module_dir(<interface> <backend> <engine-modules-dir> "<game-dirs>" <out-var>
+#                              [<config-file>])
+#
+# Finds the folder of one backend: <dir>/<interface>/<backend>/CMakeLists.txt, in the game's module
+# folders, in their order, then in the engine's `modules` folder (ADR 0093). A game's backend may
+# not share its interface and name with an engine's, so a configuration always means one module.
+# Stops CMake, naming the configuration and listing what there is, when no folder has the backend.
+function(dream_find_module_dir interface backend engine_dir game_dirs out_var)
+    set(found "")
+    foreach(game_dir IN LISTS game_dirs)
+        if(EXISTS "${game_dir}/${interface}/${backend}/CMakeLists.txt")
+            set(found "${game_dir}/${interface}/${backend}")
+            break()
+        endif()
+    endforeach()
+
+    if(EXISTS "${engine_dir}/${interface}/${backend}/CMakeLists.txt")
+        if(found)
+            message(FATAL_ERROR "The game's module '${found}' has the name of the engine's "
+                                "'${backend}' backend for '${interface}': rename the game's.")
+        endif()
+        set(found "${engine_dir}/${interface}/${backend}")
+    endif()
+
+    if(NOT found)
+        set(available "")
+        foreach(dir IN LISTS game_dirs engine_dir)
+            file(GLOB names RELATIVE "${dir}/${interface}" "${dir}/${interface}/*/CMakeLists.txt")
+            list(TRANSFORM names REPLACE "/CMakeLists.txt$" "")
+            list(APPEND available ${names})
+        endforeach()
+        list(SORT available)
+        list(JOIN available ", " available)
+        if(available STREQUAL "")
+            set(available "none")
+        endif()
+        set(selected "There is no backend")
+        if(ARGC GREATER 5)
+            set(selected "${ARGV5} selects unknown backend")
+        endif()
+        message(FATAL_ERROR "${selected} '${backend}' for interface '${interface}'. "
+                            "Available: ${available}")
+    endif()
+    set(${out_var} "${found}" PARENT_SCOPE)
+endfunction()

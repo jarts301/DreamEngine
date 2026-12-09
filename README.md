@@ -588,6 +588,14 @@ Only the listed backends are compiled, and the first one that starts is used. To
 program with them, call `dream_link_modules(<target> CONFIG <file>)` in CMake and
 `core::ModuleProject::load` at startup. See [ADR 0006](docs/adr/0006-module-system.md).
 
+A game can write modules of its own, such as one that calls a store's SDK, in folders laid out as
+the engine's `modules` folder, `<folder>/<interface>/<backend>/CMakeLists.txt`, and name them with
+`MODULE_DIRS` in `dream_add_game`. Its `dream.toml` then lists them like the engine's; a name
+already used by an engine backend for the same interface is an error. On Android, a module can add
+libraries with `ANDROID_DEPENDENCIES` in `dream_add_module`, and Java code, resources and manifest
+elements in its `android` folder. See [ADR 0093](docs/adr/0093-game-module-folders.md), and
+[samples/hello_game/tests/modules](samples/hello_game/tests/modules) for an example.
+
 Graphics, physics, audio and the game interface each have two real backends, switched by
 editing a list. Each one below runs the arcade sample to the same result on the platforms marked,
 checked on a PC and a phone as described in [Backends](docs/reports/backends.md):
