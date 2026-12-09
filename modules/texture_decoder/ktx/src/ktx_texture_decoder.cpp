@@ -1,5 +1,5 @@
 // Reads KTX2 textures with libktx (ADR 0024): plain RGBA8 as it is, and Basis Universal, UASTC or
-// ETC1S, transcoded to the best format the device takes: BC7, then ASTC 4x4, then RGBA8.
+// ETC1S, transcoded to the best format the device takes: ASTC 4x4, then BC7, then RGBA8.
 // Compressed formats are used only for sizes that are whole 4x4 blocks. Whether colors are sRGB
 // comes from the file.
 
@@ -47,15 +47,17 @@ struct Target {
     ktx_transcode_fmt_e transcode;
 };
 
-// The best format the device takes for a texture of this size and color space.
+// The best format the device takes for a texture of this size and color space. ASTC 4x4 comes
+// first, for GPUs that read both, as Apple's do (ADR 0086): UASTC is made of ASTC 4x4 blocks, so it
+// becomes ASTC unchanged, and BC7 nearly so. PCs' GPUs read only BC7, and phones' only ASTC.
 Target choose_target(const rhi::Device& device, std::uint32_t width, std::uint32_t height,
                      bool srgb) {
     const bool whole_blocks = width % 4 == 0 && height % 4 == 0;
     const std::array<Target, 2> compressed{
-        Target{srgb ? rhi::TextureFormat::Bc7Srgb : rhi::TextureFormat::Bc7Unorm,
-               KTX_TTF_BC7_RGBA},
         Target{srgb ? rhi::TextureFormat::Astc4x4Srgb : rhi::TextureFormat::Astc4x4Unorm,
                KTX_TTF_ASTC_4x4_RGBA},
+        Target{srgb ? rhi::TextureFormat::Bc7Srgb : rhi::TextureFormat::Bc7Unorm,
+               KTX_TTF_BC7_RGBA},
     };
     if (whole_blocks) {
         for (const Target& target : compressed) {

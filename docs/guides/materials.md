@@ -202,9 +202,9 @@ This is the "OpenGL" convention of Substance, Blender and most bakers. A map mad
 "DirectX" convention, where green points down, makes bumps look like dents when the light comes
 from above; flip its green channel before exporting.
 
-**Sizes:** whole multiples of 4 on each side, so they compress (BC7 on PC, ASTC on phones), and
-powers of two, so every mip level stays a whole number of blocks. 512, 1024 and 2048 are typical;
-1024 is plenty for most props on a phone.
+**Sizes:** whole multiples of 4 on each side, so they compress (BC7 on PC, ASTC on phones and
+Apple silicon), and powers of two, so every mip level stays a whole number of blocks. 512, 1024
+and 2048 are typical; 1024 is plenty for most props on a phone.
 
 **Keep textures shared.** Parts are drawn together, as instances of one draw, when they have the
 same mesh and the same textures. Their factors and tint can differ freely. Many variants of one
