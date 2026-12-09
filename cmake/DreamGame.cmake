@@ -2,12 +2,15 @@
 #
 # Usage: dream_add_game(<name> SOURCES <files...> CONFIG <toml-file> [ASSETS <directories...>]
 #                       [SHADERS <slang-files...>] [APPLICATION_ID <id> DISPLAY_NAME <text>]
-#                       [VERSION <major.minor.patch>])
+#                       [VERSION <major.minor.patch>] [ICON <png>])
 #
 # The game's version (ADR 0048) is VERSION, or else the calling project's, as in
 # project(my_game VERSION 1.4.2). A release build sets DREAM_GAME_VERSION from its tag, which wins
 # over both. The game knows it as runtime::game_version(), its crash reports carry it, and so do its
 # program's file properties on Windows and its APK's or bundle's versionName and versionCode.
+#
+# ICON is the game's icon, a square PNG of at least 1024x1024, which a Mac's .app shows in Finder
+# and the Dock (ADR 0086). Without it the app has the system's plain one.
 #
 # The shaders of the modules the game links, such as its renderer's, are compiled with its own.
 #
@@ -32,7 +35,7 @@ set(DREAM_TEXTURE_COOKER_DIRS "${CMAKE_CURRENT_LIST_DIR}/cookers/textures" CACHE
     "Folders of texture cookers, searched in order")
 
 function(dream_add_game name)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION"
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION;ICON"
         "SOURCES;SHADERS;ASSETS")
     _dream_game_version(${name} "${ARG_VERSION}" version version_code)
 
@@ -179,8 +182,15 @@ function(dream_add_game name)
         # reads in place of the assets folder. See docs/adr/0024-texture-cooking.md. On macOS, an
         # .app with them inside (ADR 0085).
         if(TARGET dream_pack AND APPLE)
+            set(icon "")
+            if(ARG_ICON)
+                cmake_path(ABSOLUTE_PATH ARG_ICON NORMALIZE OUTPUT_VARIABLE icon)
+                if(NOT EXISTS "${icon}")
+                    message(FATAL_ERROR "${name}'s ICON, ${icon}, doesn't exist")
+                endif()
+            endif()
             _dream_add_mac_package(${name} "${staged_dir}" "${ARG_APPLICATION_ID}"
-                "${ARG_DISPLAY_NAME}")
+                "${ARG_DISPLAY_NAME}" "${icon}")
         elseif(TARGET dream_pack)
             set(package_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}_package")
             add_custom_target(${name}_package
@@ -213,7 +223,7 @@ endfunction()
 # <name>_package, the game's .app in <name>_package/<display name>.app, and <name>_release, which
 # zips it, and its symbols apart (ADR 0048, 0085). A game that draws with Vulkan carries the Vulkan
 # loader and MoltenVK from the Vulkan SDK.
-function(_dream_add_mac_package name staged_dir application_id display_name)
+function(_dream_add_mac_package name staged_dir application_id display_name icon)
     if(display_name STREQUAL "")
         set(display_name "${name}")
     endif()
@@ -257,7 +267,7 @@ function(_dream_add_mac_package name staged_dir application_id display_name)
             "-DEXECUTABLE=$<TARGET_FILE:${name}>" "-DPACK=$<TARGET_FILE:dream_pack>"
             "-DASSETS=${staged_dir}" "-DIDENTIFIER=${application_id}"
             "-DDISPLAY_NAME=${display_name}" "-DVERSION=${version}" "-DMINIMUM_MACOS=${minimum}"
-            ${vulkan_arguments} "-DSYMBOLS=${symbols_dir}"
+            ${vulkan_arguments} "-DSYMBOLS=${symbols_dir}" "-DICON=${icon}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamMacPackage.cmake"
         COMMENT "Packaging ${name} in ${app}"
         VERBATIM)

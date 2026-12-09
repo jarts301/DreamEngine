@@ -383,9 +383,10 @@ where the game fills the screen.
 ## Cooked textures and packages
 
 PNG files in a `textures` folder among a game's assets are cooked at build time into KTX2 files,
-which the game transcodes to BC7 on PCs and ASTC on phones, with their mipmaps made in advance. A
-model that names `textures/crate.png` loads the cooked `textures/crate.ktx2`. A project picks its
-texture cooker in `dream.toml`, for every platform or one, such as smaller ETC1S files on phones:
+which the game transcodes to BC7 on PCs and ASTC on phones and Apple silicon, with their mipmaps
+made in advance. A model that names `textures/crate.png` loads the cooked `textures/crate.ktx2`. A
+project picks its texture cooker in `dream.toml`, for every platform or one, such as smaller ETC1S
+files on phones:
 
 ```toml
 [cook]
@@ -406,8 +407,9 @@ Configure with `-DDREAM_COOK_TEXTURES=OFF` to ship the PNGs for every game. See
 On PC, `cmake --build <folder> --target <game>_package` puts the program and an `assets.pak`
 holding all its assets in `<game>_package/`, ready to hand out. See
 [ADR 0024](docs/adr/0024-texture-cooking.md). On macOS it makes `<game>_package/<name>.app`, which
-carries the Vulkan loader and MoltenVK from the Vulkan SDK, so players need no SDK; see
-[ADR 0085](docs/adr/0085-mac-app-packages.md).
+carries the Vulkan loader and MoltenVK from the Vulkan SDK, so players need no SDK, and the icon
+that `dream_add_game`'s `ICON` names; see [ADR 0085](docs/adr/0085-mac-app-packages.md) and
+[ADR 0086](docs/adr/0086-mac-icons-and-textures.md).
 
 ## Releases
 

@@ -129,21 +129,21 @@ TEST_CASE("The KTX decoder transcodes UASTC to the best format the device takes"
     const std::vector<std::byte> file = make_ktx2(8, 8, true, true);
     FakeDeviceState state;
 
-    SUBCASE("BC7 first") {
-        state.compressed_formats = {rhi::TextureFormat::Astc4x4Srgb, rhi::TextureFormat::Bc7Srgb};
+    SUBCASE("ASTC first, as on Apple GPUs, which read both") {
+        state.compressed_formats = {rhi::TextureFormat::Bc7Srgb, rhi::TextureFormat::Astc4x4Srgb};
         const core::Result<Decoded> texture = load_ktx2(file, FakeDevice(state));
         REQUIRE_MESSAGE(texture.has_value(), texture.error().message);
-        CHECK(texture.value().desc.format == rhi::TextureFormat::Bc7Srgb);
+        CHECK(texture.value().desc.format == rhi::TextureFormat::Astc4x4Srgb);
         CHECK(texture.value().desc.mip_levels == 4);
         CHECK_FALSE(texture.value().desc.generate_mipmaps);
         // 4 blocks, then 1, 1 and 1.
         CHECK(texture.value().pixels.size() == 7 * 16);
     }
-    SUBCASE("then ASTC") {
-        state.compressed_formats = {rhi::TextureFormat::Astc4x4Srgb};
+    SUBCASE("then BC7") {
+        state.compressed_formats = {rhi::TextureFormat::Bc7Srgb};
         const core::Result<Decoded> texture = load_ktx2(file, FakeDevice(state));
         REQUIRE_MESSAGE(texture.has_value(), texture.error().message);
-        CHECK(texture.value().desc.format == rhi::TextureFormat::Astc4x4Srgb);
+        CHECK(texture.value().desc.format == rhi::TextureFormat::Bc7Srgb);
         CHECK(texture.value().pixels.size() == 7 * 16);
     }
     SUBCASE("then RGBA8, close to the original colors") {

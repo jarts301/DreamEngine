@@ -3,7 +3,7 @@
 #   cmake -DNAME=<game> -DAPP=<folder>/<Name>.app -DEXECUTABLE=<program> -DPACK=<dream_pack>
 #         -DASSETS=<staged assets> -DIDENTIFIER=<bundle id> -DDISPLAY_NAME=<text>
 #         -DVERSION=<version> -DMINIMUM_MACOS=<version> [-DVULKAN_LOADER=<libvulkan.1.dylib>]
-#         [-DMOLTENVK=<libMoltenVK.dylib>] [-DSYMBOLS=<folder for the .dSYM>]
+#         [-DMOLTENVK=<libMoltenVK.dylib>] [-DSYMBOLS=<folder for the .dSYM>] [-DICON=<png>]
 #         -P DreamMacPackage.cmake
 #
 # The .app, made again from nothing each time:
@@ -11,6 +11,7 @@
 #   Contents/Info.plist
 #   Contents/MacOS/<game>                           The program.
 #   Contents/Resources/assets.pak                   The assets, and each bundle's <bundle>.pak.
+#   Contents/Resources/AppIcon.icns                 ICON, at every size macOS shows (ADR 0086).
 #   Contents/Frameworks/libvulkan.1.dylib           The Vulkan loader, which the vulkan module
 #   Contents/Frameworks/libMoltenVK.dylib           loads, and MoltenVK, the driver it finds
 #   Contents/Resources/vulkan/icd.d/MoltenVK_icd.json  through this file.
@@ -65,6 +66,47 @@ if(DEFINED VULKAN_LOADER AND NOT VULKAN_LOADER STREQUAL "")
 ]=])
 endif()
 
+# The icon: the PNG at each size an .iconset holds, from 16x16 to 512x512 at twice the density,
+# made into one .icns by Apple's iconutil.
+set(icon_entry "")
+if(DEFINED ICON AND NOT ICON STREQUAL "")
+    execute_process(COMMAND sips -g pixelWidth -g pixelHeight "${ICON}"
+        OUTPUT_VARIABLE dimensions RESULT_VARIABLE result)
+    if(NOT result EQUAL 0 OR NOT dimensions MATCHES "pixelWidth: ([0-9]+).*pixelHeight: ([0-9]+)")
+        message(FATAL_ERROR "Could not read the image ${ICON}")
+    endif()
+    if(NOT CMAKE_MATCH_1 EQUAL CMAKE_MATCH_2 OR CMAKE_MATCH_1 LESS 1024)
+        message(FATAL_ERROR "${NAME}'s icon ${ICON} is ${CMAKE_MATCH_1}x${CMAKE_MATCH_2}: it "
+            "must be square, and at least 1024x1024, the largest size macOS shows it at")
+    endif()
+    get_filename_component(work "${APP}" DIRECTORY)
+    set(iconset "${work}/${NAME}.iconset")
+    file(REMOVE_RECURSE "${iconset}")
+    file(MAKE_DIRECTORY "${iconset}")
+    foreach(size IN ITEMS 16 32 128 256 512)
+        math(EXPR double "${size} * 2")
+        foreach(pair IN ITEMS "${size};icon_${size}x${size}.png"
+                "${double};icon_${size}x${size}@2x.png")
+            list(GET pair 0 pixels)
+            list(GET pair 1 file)
+            execute_process(COMMAND sips -s format png -z ${pixels} ${pixels} "${ICON}"
+                --out "${iconset}/${file}" OUTPUT_QUIET RESULT_VARIABLE result)
+            if(NOT result EQUAL 0)
+                message(FATAL_ERROR "Could not make the ${pixels}x${pixels} icon from ${ICON}")
+            endif()
+        endforeach()
+    endforeach()
+    execute_process(COMMAND iconutil -c icns "${iconset}" -o "${contents}/Resources/AppIcon.icns"
+        RESULT_VARIABLE result)
+    file(REMOVE_RECURSE "${iconset}")
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Could not make ${contents}/Resources/AppIcon.icns from ${ICON}")
+    endif()
+    set(icon_entry "
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>")
+endif()
+
 # The display name and identifier, escaped for XML. Apple allows letters, digits, hyphens and
 # periods in an identifier, so underscores, which Android allows, become hyphens.
 string(REPLACE "&" "&amp;" display_name "${DISPLAY_NAME}")
@@ -80,7 +122,7 @@ file(WRITE "${contents}/Info.plist" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
     <key>CFBundleDisplayName</key>
     <string>${display_name}</string>
     <key>CFBundleExecutable</key>
-    <string>${NAME}</string>
+    <string>${NAME}</string>${icon_entry}
     <key>CFBundleIdentifier</key>
     <string>${identifier}</string>
     <key>CFBundleInfoDictionaryVersion</key>

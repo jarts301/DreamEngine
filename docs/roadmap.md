@@ -366,6 +366,7 @@ Each would be a `<game>_installer` target, from the release's package, like `<ga
 |---|---|---|
 | macOS on MoltenVK | `macos-debug` and `macos-release` presets for Apple silicon, in the engine and the game template; windows that draw into a Metal layer; the `vulkan` module on MoltenVK; a `[modules.macos]` table in every configuration, without OpenGL; the crash handler, process statistics and heap counting on Apple platforms; all tests pass, and every sample's picture matches its reference on an M1 Pro | ADR 0084 |
 | Mac `.app` packages | `<game>_package` makes a signed `.app` carrying the Vulkan loader and MoltenVK, so players need no Vulkan SDK; `<game>_release` zips it, with its `.dSYM` apart | ADR 0085 |
+| Mac icons and textures | `dream_add_game`'s `ICON` becomes the `.app`'s icon; cooked textures load as ASTC 4x4 on Apple silicon | ADR 0086 |
 
 **Done ahead of the phase**
 
@@ -387,7 +388,7 @@ The order gets games running on Apple hardware first, through MoltenVK, and writ
 
 | # | Step | What is missing |
 |---|---|---|
-| 1 | Mac packages | Universal binaries (arm64 and x86-64) from a `macos-universal` toolchain, checked on an Intel Mac; an app icon; texture cookers for the Mac, BC7 or ASTC |
+| 1 | Mac packages | Universal binaries (arm64 and x86-64) from a `macos-universal` toolchain, checked on an Intel Mac |
 | 2 | iOS on MoltenVK | An `ios-arm64` toolchain; an `.ipa` from `dream_add_game`; signing and provisioning from settings outside the repository; ASTC textures; Toppler running on an iPhone, with the Android lifecycle work checked there |
 | 3 | Native Metal | A `metal` RHI module, with shaders compiled by Slang to Metal, compute shaders and storage buffers, as on the other five graphics APIs; listed before `vulkan` on both platforms; every sample's picture compared with the others' |
 | 4 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK |
