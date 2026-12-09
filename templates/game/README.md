@@ -42,7 +42,8 @@ cmake --preset android-arm64-debug
 cmake --build --preset android-arm64-debug --target __GAME_NAME___apk
 ```
 
-A PC release ready to hand out is the `__GAME_NAME___package` target of a `windows-release` build.
+A PC release ready to hand out is the `__GAME_NAME___package` target of a `windows-release` build;
+on a Mac, of a `macos-release` build, which makes an `.app` that runs without the Vulkan SDK.
 
 ## Releasing
 

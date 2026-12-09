@@ -405,7 +405,9 @@ Configure with `-DDREAM_COOK_TEXTURES=OFF` to ship the PNGs for every game. See
 
 On PC, `cmake --build <folder> --target <game>_package` puts the program and an `assets.pak`
 holding all its assets in `<game>_package/`, ready to hand out. See
-[ADR 0024](docs/adr/0024-texture-cooking.md).
+[ADR 0024](docs/adr/0024-texture-cooking.md). On macOS it makes `<game>_package/<name>.app`, which
+carries the Vulkan loader and MoltenVK from the Vulkan SDK, so players need no SDK; see
+[ADR 0085](docs/adr/0085-mac-app-packages.md).
 
 ## Releases
 
@@ -416,7 +418,8 @@ it, and it is in the program's file properties on Windows and the APK's `version
 
 `cmake --build --preset windows-release --target <game>_release` makes the game's release in
 `<build>/<game>_release`: the package as `<game>-<version>-windows.zip`, and the program's symbols
-apart, as `<game>-<version>-windows-symbols.zip`, to read its crash reports with. On Android it makes
+apart, as `<game>-<version>-windows-symbols.zip`, to read its crash reports with. On macOS, with
+the `macos-release` preset, it zips the `.app` and its `.dSYM` the same way. On Android it makes
 the APK, the App Bundle that Google Play takes (also `<game>_aab`), and the library's symbols; the
 bundle carries them for Play too. Release builds keep their symbols, apart from what ships.
 

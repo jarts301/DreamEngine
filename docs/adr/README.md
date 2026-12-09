@@ -89,6 +89,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0082](0082-buffer-writes-on-mali-opengl-es.md) | Buffer writes on Mali GPUs with OpenGL ES: before writing the frame's vertex memory or the uniform ring after draws, the device sends the draws with `glFlush` and writes through an unsynchronized map; the physics, input and interface samples no longer fail their GPU work every frame on a Mali-G76 |
 | [0083](0083-proprietary-sdks-in-game-modules.md) | Proprietary SDKs in the games' own modules: the engine defines `achievements`, `leaderboards`, `billing`, `cloud_saves`, `presence` and `ads`, with `null` and `local` backends, and games add module folders where they implement Steam, Google Play, Apple and console backends; the engine never contains a proprietary SDK |
 | [0084](0084-macos-on-moltenvk.md) | macOS on MoltenVK: `macos` presets, a Metal layer for windows, Vulkan's portability extensions, the shadow slot's comparison sampler made immutable, floats read through fast_float, checks drawn one pixel per window unit, and the crash handler, process statistics and heap counting on Apple platforms; every sample's picture matches its reference on an M1 Pro |
+| [0085](0085-mac-app-packages.md) | Mac packages: `<game>_package` makes a signed `.app` carrying the Vulkan loader and MoltenVK, which the `vulkan` module loads first, so players need no Vulkan SDK; `.dSYM` symbols and zipped releases with `ditto` |
 
 ## Template
 
