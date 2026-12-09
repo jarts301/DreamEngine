@@ -320,6 +320,10 @@ set(DREAM_IOS_SIGNING_IDENTITY "$ENV{DREAM_IOS_SIGNING_IDENTITY}" CACHE STRING
     "The certificate for iPhone builds, as \"Apple Development: Jane Doe (AB12CD34EF)\"")
 set(DREAM_IOS_PROVISIONING_PROFILE "$ENV{DREAM_IOS_PROVISIONING_PROFILE}" CACHE FILEPATH
     "The .mobileprovision file iPhone builds carry")
+# For a test iPhone: one bundle identifier for every package, so that a profile made for one app
+# signs any game or check, each replacing the one installed before (ADR 0092).
+set(DREAM_IOS_TEST_APPLICATION_ID "$ENV{DREAM_IOS_TEST_APPLICATION_ID}" CACHE STRING
+    "A bundle identifier every iOS package takes in place of its own, for running checks")
 
 # <name>_package, the game's .app in <name>_package/<display name>.app, and <name>_release, which
 # makes the .ipa and zips its symbols apart (ADR 0048, 0088). The Simulator's app is signed ad hoc;
@@ -330,6 +334,9 @@ function(_dream_add_ios_package name staged_dir application_id display_name icon
     endif()
     if(application_id STREQUAL "")
         set(application_id "org.dreamengine.${name}")
+    endif()
+    if(NOT DREAM_IOS_TEST_APPLICATION_ID STREQUAL "")
+        set(application_id "${DREAM_IOS_TEST_APPLICATION_ID}")
     endif()
     get_target_property(version ${name} DREAM_GAME_VERSION)
     if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")

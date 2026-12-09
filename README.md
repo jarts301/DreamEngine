@@ -199,6 +199,18 @@ sample has a `_metal_check` program on Macs, compared with the same reference pi
 `MTL_DEBUG_LAYER=1` in the environment turns Metal's validation on. See
 [ADR 0090](docs/adr/0090-metal.md) and [ADR 0091](docs/adr/0091-metal-first.md).
 
+On an iPhone, the checks draw at the screen's full resolution, so each sample's Metal picture is
+compared with its MoltenVK one instead of the reference. `tools/iphone_checks.py` installs and runs
+them all over USB, from a build configured with `DREAM_IOS_TEST_APPLICATION_ID` set to the bundle
+identifier your provisioning profile names, and reads each one's start time from the log
+([ADR 0092](docs/adr/0092-iphone-checks.md)):
+
+```bash
+cmake --preset ios-arm64-release -DDREAM_IOS_TEST_APPLICATION_ID=<your profile's bundle id>
+cmake --build build/ios-arm64-release --target dream_cube_metal_check_package dream_cube_vulkan_check_package
+python3 tools/iphone_checks.py --device <iPhone UDID> --build build/ios-arm64-release --bundle-id <the same id> cube
+```
+
 The OpenGL backends are the widest fallback: `opengl` is OpenGL 4.3 on Windows, and `opengles` is
 OpenGL ES 3.1 on Android, and on Windows where the GPU driver offers ES contexts, as NVIDIA's does.
 Their shaders are compiled from the same Slang files, through SPIR-V and SPIRV-Cross. Each sample

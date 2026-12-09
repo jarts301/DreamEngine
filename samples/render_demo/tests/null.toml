@@ -1,6 +1,7 @@
 [app]
 window = "hidden"
 max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
 
 [demo]
 animation_time = 0.5

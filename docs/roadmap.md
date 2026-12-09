@@ -373,6 +373,7 @@ Each would be a `<game>_installer` target, from the release's package, like `<ga
 | iOS on a device | An `orientation` setting in `[app]`, for iOS and Android; pausing, resuming and losing the surface checked on an iPhone 11; menus dimming past the safe area | ADR 0089 |
 | Metal on the Mac | A `metal` graphics module, with shaders compiled by Slang to the Metal Shading Language, compute shaders and storage buffers; a `_metal_check` for every sample, each matching its reference picture on an M1 Pro under Metal's validation | ADR 0090 |
 | Metal first | `metal` listed before `vulkan` in every Mac and iPhone table, MoltenVK packaged only for games that list `vulkan`; shaders compiled into Metal libraries at build time, a first start three times faster; Toppler on Metal on an iPhone 11 and in the Simulator; Metal using about a quarter less CPU than MoltenVK, for the same GPU time | ADR 0091 |
+| Apple GPUs in the checks | Every sample's Metal and MoltenVK checks run on an iPhone 11 with `tools/iphone_checks.py`, at full resolution and in landscape, each sample's two pictures matching; a `_metal_check` for the render targets sample; start times logged with the first frame, Metal's 20 to 110 ms in the feature samples against MoltenVK's 20 to 210 ms | ADR 0092 |
 
 **Done ahead of the phase**
 
@@ -394,8 +395,7 @@ The order gets games running on Apple hardware first, through MoltenVK, and writ
 
 | # | Step | What is missing |
 |---|---|---|
-| 1 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK, and its start times measured |
-| 2 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
+| 1 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
 
 Store services wait for Phase 15, which makes game modules and the store interfaces, and writes
 Game Center, StoreKit and iCloud modules over them on both Apple platforms.
