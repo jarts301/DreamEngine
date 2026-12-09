@@ -7,7 +7,8 @@
 #
 # It writes into OUTPUT, emptied first:
 #
-#   <game>-<version>-<platform>.zip            PACKAGE's contents, the PC game to hand out.
+#   <game>-<version>-<platform>.zip            PACKAGE's contents, the PC game or Mac .app to
+#                                              hand out.
 #   <game>-<version>-<platform>.<ext>          Each of FILES, such as the APK and the bundle.
 #   <game>-<version>-<platform>-symbols.zip    SYMBOLS, the debug information of the release's
 #                                              program or libraries, to read its crashes with.
@@ -29,9 +30,15 @@ function(_dream_zip folder archive)
         message(FATAL_ERROR "There is nothing in ${folder} to release")
     endif()
     list(SORT entries)
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${archive}" --format=zip ${entries}
-        WORKING_DIRECTORY "${folder}"
-        RESULT_VARIABLE result)
+    if(CMAKE_HOST_APPLE)
+        # ditto keeps what an .app needs and a plain zip may lose: symbolic links, permissions and
+        # extended attributes, which code signatures use.
+        execute_process(COMMAND ditto -c -k "${folder}" "${archive}" RESULT_VARIABLE result)
+    else()
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${archive}" --format=zip ${entries}
+            WORKING_DIRECTORY "${folder}"
+            RESULT_VARIABLE result)
+    endif()
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Could not write ${archive}")
     endif()

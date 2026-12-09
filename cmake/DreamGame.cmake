@@ -16,8 +16,9 @@
 # They are compiled once for each format that the game's graphics backends load, so the module
 # lists in CONFIG decide the formats; see dream_add_module.
 #
-# On PC this creates an executable, with the assets copied next to it. On Android it creates
-# libmain.so and, if APPLICATION_ID is given and ANDROID_HOME is set, a <name>_apk target.
+# On PC this creates an executable, with the assets copied next to it, and a <name>_package target:
+# a folder with the program and assets.pak, or on macOS an .app. On Android it creates libmain.so
+# and, if APPLICATION_ID is given and ANDROID_HOME is set, a <name>_apk target.
 
 include(${CMAKE_CURRENT_LIST_DIR}/DreamCookConfig.cmake)
 
@@ -175,8 +176,12 @@ function(dream_add_game name)
         add_dependencies(${name} ${name}_assets)
 
         # The game ready to hand out: the program, and its assets packed into assets.pak, which it
-        # reads in place of the assets folder. See docs/adr/0024-texture-cooking.md.
-        if(TARGET dream_pack)
+        # reads in place of the assets folder. See docs/adr/0024-texture-cooking.md. On macOS, an
+        # .app with them inside (ADR 0085).
+        if(TARGET dream_pack AND APPLE)
+            _dream_add_mac_package(${name} "${staged_dir}" "${ARG_APPLICATION_ID}"
+                "${ARG_DISPLAY_NAME}")
+        elseif(TARGET dream_pack)
             set(package_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}_package")
             add_custom_target(${name}_package
                 COMMAND ${CMAKE_COMMAND} -E rm -rf "${package_dir}"
@@ -203,6 +208,69 @@ function(dream_add_game name)
             add_dependencies(${name}_release ${name}_package)
         endif()
     endif()
+endfunction()
+
+# <name>_package, the game's .app in <name>_package/<display name>.app, and <name>_release, which
+# zips it, and its symbols apart (ADR 0048, 0085). A game that draws with Vulkan carries the Vulkan
+# loader and MoltenVK from the Vulkan SDK.
+function(_dream_add_mac_package name staged_dir application_id display_name)
+    if(display_name STREQUAL "")
+        set(display_name "${name}")
+    endif()
+    if(application_id STREQUAL "")
+        set(application_id "org.dreamengine.${name}")
+    endif()
+    get_target_property(version ${name} DREAM_GAME_VERSION)
+
+    set(vulkan_arguments "")
+    get_target_property(module_targets ${name} DREAM_MODULE_TARGETS)
+    if("dream_module_rhi_vulkan" IN_LIST module_targets)
+        # The SDK's macOS folder when VULKAN_SDK names it, else where its installer puts it.
+        set(sdk_lib "")
+        if(DEFINED ENV{VULKAN_SDK})
+            set(sdk_lib "$ENV{VULKAN_SDK}/lib")
+        endif()
+        find_file(DREAM_VULKAN_LOADER libvulkan.1.dylib PATHS ${sdk_lib} /usr/local/lib
+            NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+        find_file(DREAM_MOLTENVK libMoltenVK.dylib PATHS ${sdk_lib} /usr/local/lib
+            NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+        # Passed even when missing, so the package, not the configure, fails and says why.
+        list(APPEND vulkan_arguments "-DVULKAN_LOADER=${DREAM_VULKAN_LOADER}"
+            "-DMOLTENVK=${DREAM_MOLTENVK}")
+    endif()
+
+    set(package_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}_package")
+    set(app "${package_dir}/${display_name}.app")
+    set(symbols_dir "")
+    set(symbols "")
+    if(DREAM_RELEASE_SYMBOLS)
+        set(symbols_dir "$<$<CONFIG:Release>:${CMAKE_CURRENT_BINARY_DIR}/${name}_symbols>")
+        set(symbols "$<$<CONFIG:Release>:${CMAKE_CURRENT_BINARY_DIR}/${name}_symbols/${name}.dSYM>")
+    endif()
+    set(minimum "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    if(minimum STREQUAL "")
+        set(minimum "13.3")
+    endif()
+    add_custom_target(${name}_package
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${package_dir}"
+        COMMAND ${CMAKE_COMMAND} "-DNAME=${name}" "-DAPP=${app}"
+            "-DEXECUTABLE=$<TARGET_FILE:${name}>" "-DPACK=$<TARGET_FILE:dream_pack>"
+            "-DASSETS=${staged_dir}" "-DIDENTIFIER=${application_id}"
+            "-DDISPLAY_NAME=${display_name}" "-DVERSION=${version}" "-DMINIMUM_MACOS=${minimum}"
+            ${vulkan_arguments} "-DSYMBOLS=${symbols_dir}"
+            -P "${DreamEngine_SOURCE_DIR}/cmake/DreamMacPackage.cmake"
+        COMMENT "Packaging ${name} in ${app}"
+        VERBATIM)
+    add_dependencies(${name}_package ${name} dream_pack)
+
+    add_custom_target(${name}_release
+        COMMAND ${CMAKE_COMMAND} "-DNAME=${name}" "-DVERSION=${version}"
+            "-DPLATFORM=${DREAM_PLATFORM}"
+            "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${name}_release"
+            "-DPACKAGE=${package_dir}" "-DSYMBOLS=${symbols}"
+            -P "${DreamEngine_SOURCE_DIR}/cmake/DreamRelease.cmake"
+        VERBATIM)
+    add_dependencies(${name}_release ${name}_package)
 endfunction()
 
 # The game's version: DREAM_GAME_VERSION, a release's, or else `given`, or else the calling

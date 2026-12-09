@@ -1,0 +1,135 @@
+# Makes a macOS game's .app (ADR 0085). Run with cmake -P by the <game>_package target:
+#
+#   cmake -DNAME=<game> -DAPP=<folder>/<Name>.app -DEXECUTABLE=<program> -DPACK=<dream_pack>
+#         -DASSETS=<staged assets> -DIDENTIFIER=<bundle id> -DDISPLAY_NAME=<text>
+#         -DVERSION=<version> -DMINIMUM_MACOS=<version> [-DVULKAN_LOADER=<libvulkan.1.dylib>]
+#         [-DMOLTENVK=<libMoltenVK.dylib>] [-DSYMBOLS=<folder for the .dSYM>]
+#         -P DreamMacPackage.cmake
+#
+# The .app, made again from nothing each time:
+#
+#   Contents/Info.plist
+#   Contents/MacOS/<game>                           The program.
+#   Contents/Resources/assets.pak                   The assets, and each bundle's <bundle>.pak.
+#   Contents/Frameworks/libvulkan.1.dylib           The Vulkan loader, which the vulkan module
+#   Contents/Frameworks/libMoltenVK.dylib           loads, and MoltenVK, the driver it finds
+#   Contents/Resources/vulkan/icd.d/MoltenVK_icd.json  through this file.
+#
+# With SYMBOLS, the program's debug information goes to SYMBOLS/<game>.dSYM, for reading crashes,
+# and the program in the .app loses its debug map, which names the build's object files.
+# Everything is signed for this Mac alone ("ad hoc"), which Apple silicon needs to run it;
+# signing to hand it out, and notarizing, come with the release step of Phase 14.
+
+foreach(required IN ITEMS NAME APP EXECUTABLE PACK ASSETS IDENTIFIER DISPLAY_NAME VERSION
+        MINIMUM_MACOS)
+    if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
+        message(FATAL_ERROR "DreamMacPackage.cmake needs ${required}")
+    endif()
+endforeach()
+
+set(contents "${APP}/Contents")
+file(REMOVE_RECURSE "${APP}")
+file(MAKE_DIRECTORY "${contents}/MacOS" "${contents}/Resources")
+
+file(COPY_FILE "${EXECUTABLE}" "${contents}/MacOS/${NAME}")
+execute_process(COMMAND "${PACK}" "${ASSETS}" "${contents}/Resources/assets.pak"
+    RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Could not pack ${ASSETS} into ${contents}/Resources/assets.pak")
+endif()
+
+# A game that draws with Vulkan carries the loader and MoltenVK.
+if(DEFINED VULKAN_LOADER AND NOT VULKAN_LOADER STREQUAL "")
+    if(NOT EXISTS "${VULKAN_LOADER}" OR NOT EXISTS "${MOLTENVK}")
+        message(FATAL_ERROR "${NAME} draws with Vulkan, so its .app carries the Vulkan loader and "
+            "MoltenVK, from the Vulkan SDK, which this build didn't find. Install it from "
+            "https://vulkan.lunarg.com/sdk/home#mac, system-wide, or set VULKAN_SDK to its macOS "
+            "folder, and configure again.")
+    endif()
+    file(MAKE_DIRECTORY "${contents}/Frameworks" "${contents}/Resources/vulkan/icd.d")
+    # The files themselves, not the symbolic links the SDK names them by.
+    file(REAL_PATH "${VULKAN_LOADER}" loader)
+    file(REAL_PATH "${MOLTENVK}" moltenvk)
+    file(COPY_FILE "${loader}" "${contents}/Frameworks/libvulkan.1.dylib")
+    file(COPY_FILE "${moltenvk}" "${contents}/Frameworks/libMoltenVK.dylib")
+    # The loader looks for drivers in the app's Resources/vulkan/icd.d, before the system's, and
+    # finds MoltenVK through this file's path, relative to the file.
+    file(WRITE "${contents}/Resources/vulkan/icd.d/MoltenVK_icd.json" [=[{
+    "file_format_version": "1.0.0",
+    "ICD": {
+        "library_path": "../../../Frameworks/libMoltenVK.dylib",
+        "api_version": "1.4.0",
+        "is_portability_driver": true
+    }
+}
+]=])
+endif()
+
+# The display name and identifier, escaped for XML. Apple allows letters, digits, hyphens and
+# periods in an identifier, so underscores, which Android allows, become hyphens.
+string(REPLACE "&" "&amp;" display_name "${DISPLAY_NAME}")
+string(REPLACE "<" "&lt;" display_name "${display_name}")
+string(REPLACE ">" "&gt;" display_name "${display_name}")
+string(REPLACE "_" "-" identifier "${IDENTIFIER}")
+file(WRITE "${contents}/Info.plist" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>${display_name}</string>
+    <key>CFBundleExecutable</key>
+    <string>${NAME}</string>
+    <key>CFBundleIdentifier</key>
+    <string>${identifier}</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>${display_name}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${VERSION}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.games</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>${MINIMUM_MACOS}</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+</dict>
+</plist>
+")
+
+if(DEFINED SYMBOLS AND NOT SYMBOLS STREQUAL "")
+    file(REMOVE_RECURSE "${SYMBOLS}/${NAME}.dSYM")
+    file(MAKE_DIRECTORY "${SYMBOLS}")
+    execute_process(COMMAND dsymutil "${EXECUTABLE}" -o "${SYMBOLS}/${NAME}.dSYM"
+        RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Could not gather ${NAME}'s symbols into ${SYMBOLS}/${NAME}.dSYM")
+    endif()
+    execute_process(COMMAND strip -S "${contents}/MacOS/${NAME}" RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Could not strip ${contents}/MacOS/${NAME}")
+    endif()
+endif()
+
+# The libraries first, then the app, whose signature covers them.
+file(GLOB frameworks "${contents}/Frameworks/*.dylib")
+foreach(signed IN LISTS frameworks ITEMS "${APP}")
+    execute_process(COMMAND codesign --force --sign - --timestamp=none "${signed}"
+        RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Could not sign ${signed}")
+    endif()
+endforeach()
+execute_process(COMMAND codesign --verify --strict "${APP}" RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "${APP}'s signature doesn't hold")
+endif()
+message(STATUS "Packaged ${APP}")

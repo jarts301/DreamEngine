@@ -9,6 +9,15 @@
 #define VOLK_IMPLEMENTATION
 #include <volk.h>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+
+#include <cstdlib>
+#include <cstring>
+#endif
+
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 #define VMA_IMPLEMENTATION
@@ -308,8 +317,10 @@ public:
     }
 
     [[nodiscard]] core::Result<void> initialize(const core::Config& config) {
-        if (const VkResult result = volkInitialize(); result != VK_SUCCESS) {
-            return vulkan_error("Loading the Vulkan driver", result);
+        if (!load_packaged_loader()) {
+            if (const VkResult result = volkInitialize(); result != VK_SUCCESS) {
+                return vulkan_error("Loading the Vulkan driver", result);
+            }
         }
         if (auto result = create_instance(config); !result.has_value()) {
             return result;
@@ -1112,6 +1123,43 @@ private:
                               m_textures.size(), m_buffers.size(), m_shaders.size(),
                               m_pipelines.size());
         }
+    }
+
+    // A Mac package carries the Vulkan loader in its .app, beside MoltenVK (ADR 0085), so players
+    // need no Vulkan SDK. Elsewhere, and in builds that aren't packaged, volk finds the system's.
+    static bool load_packaged_loader() {
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        void* const loader = dlopen("@executable_path/../Frameworks/libvulkan.1.dylib",
+                                    RTLD_NOW | RTLD_LOCAL);
+        if (loader == nullptr) {
+            return false;
+        }
+        // The loader would also load the drivers of a Vulkan SDK installed on the Mac, a second
+        // MoltenVK among them, so the app names its own, unless whoever runs it names others.
+        if (std::getenv("VK_DRIVER_FILES") == nullptr &&
+            std::getenv("VK_ICD_FILENAMES") == nullptr) {
+            std::uint32_t size = 0;
+            _NSGetExecutablePath(nullptr, &size);
+            std::string program(size, '\0');
+            if (_NSGetExecutablePath(program.data(), &size) == 0) {
+                program.resize(std::strlen(program.c_str()));
+                const std::string driver = program.substr(0, program.find_last_of('/')) +
+                                           "/../Resources/vulkan/icd.d/MoltenVK_icd.json";
+                setenv("VK_DRIVER_FILES", driver.c_str(), 0);
+            }
+        }
+        const auto get_instance_proc_address = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+            dlsym(loader, "vkGetInstanceProcAddr"));
+        if (get_instance_proc_address == nullptr) {
+            dlclose(loader);
+            return false;
+        }
+        volkInitializeCustom(get_instance_proc_address);
+        DREAM_LOG_INFO("Using the Vulkan loader in the app's Frameworks folder");
+        return true;
+#else
+        return false;
+#endif
     }
 
     core::Result<void> create_instance(const core::Config& config) {
