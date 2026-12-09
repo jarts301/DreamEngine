@@ -258,7 +258,7 @@ and the remaining platforms. Each phase below lists what is done and what is mis
 |---|---|---|
 | 12. Features | In progress | Characters, as games need them; Mali phones, next; materials and environment; effects; hand-made levels of detail |
 | 13. Tools | Main parts done | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
-| 14. Apple platforms | In progress | `.app` and `.ipa` packages, iOS on MoltenVK, a native `metal` backend, Apple GPUs in the rendering checks, notarization, CI on Apple runners, TestFlight |
+| 14. Apple platforms | Main parts done; paused | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, waiting on test CI running again |
 | 15. Store readiness, Windows, Android, macOS and iOS | Partly done ahead | Game modules, store interfaces and the first store modules in Toppler Valley on Steam, Google Play and the App Store, saves with iCloud, settings and display modes, localization, accessibility, an on-screen keyboard, consent, tracking permission and analytics, release signing, Steam depots, App Store uploads and notarization, Linux |
 | 16. Online play | Not started | Everything |
 | 17. More platforms | Not started | Everything |
@@ -373,6 +373,7 @@ Each would be a `<game>_installer` target, from the release's package, like `<ga
 | iOS on a device | An `orientation` setting in `[app]`, for iOS and Android; pausing, resuming and losing the surface checked on an iPhone 11; menus dimming past the safe area | ADR 0089 |
 | Metal on the Mac | A `metal` graphics module, with shaders compiled by Slang to the Metal Shading Language, compute shaders and storage buffers; a `_metal_check` for every sample, each matching its reference picture on an M1 Pro under Metal's validation | ADR 0090 |
 | Metal first | `metal` listed before `vulkan` in every Mac and iPhone table, MoltenVK packaged only for games that list `vulkan`; shaders compiled into Metal libraries at build time, a first start three times faster; Toppler on Metal on an iPhone 11 and in the Simulator; Metal using about a quarter less CPU than MoltenVK, for the same GPU time | ADR 0091 |
+| Apple releases | `<game>_release` on Macs and iPhones keeps symbols apart, as on Windows and Android: the `.app` zipped, or the `.ipa`, with the program stripped, and its `.dSYM` in a symbols zip beside it | ADR 0085, 0088 |
 | Apple GPUs in the checks | Every sample's Metal and MoltenVK checks run on an iPhone 11 with `tools/iphone_checks.py`, at full resolution and in landscape, each sample's two pictures matching; a `_metal_check` for the render targets sample; start times logged with the first frame, Metal's 20 to 110 ms in the feature samples against MoltenVK's 20 to 210 ms | ADR 0092 |
 
 **Done ahead of the phase**
@@ -393,9 +394,14 @@ What the rest of the phase builds on, written for Windows and Android:
 The order gets games running on Apple hardware first, through MoltenVK, and writes the native
 `metal` backend once builds, packages and devices are in hand to check it on.
 
-| # | Step | What is missing |
-|---|---|---|
-| 1 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
+What is left waits on things outside the code, so the phase is paused here and Phase 15's first
+step, which needs neither, comes before it:
+
+| # | Step | What is missing | Waits on |
+|---|---|---|---|
+| 1 | Notarization | Mac builds signed with a Developer ID certificate and notarized, which macOS needs to open a game downloaded outside the store | A paid Apple Developer Program account, which there isn't yet: the free personal team signs builds for one's own iPhone, but issues no Developer ID certificate and can't notarize |
+| 2 | TestFlight | `.ipa` files signed for distribution and uploaded to App Store Connect, for testers; the same uploads serve App Review in Phase 15's store build artifacts | The same paid account, and an app record in App Store Connect |
+| 3 | Apple builds in CI | The engine's checks built and run on GitHub's macOS runners, the iPhone checks in the Simulator, whose GPU is the Mac's; and Mac and iPhone releases in the game template's release workflow, which builds Windows and Android on a self-hosted Windows runner and would need a Mac runner | Test CI running again: it is kept off for now, started only by hand (`workflow_dispatch` in `.github/workflows/ci.yml`), and an Apple job would be no different until it runs on every push. iPhone checks on a device stay by hand, over USB, as Android's do (ADR 0092) |
 
 Store services wait for Phase 15, which makes game modules and the store interfaces, and writes
 Game Center, StoreKit and iCloud modules over them on both Apple platforms.
