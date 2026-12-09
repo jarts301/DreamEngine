@@ -730,7 +730,19 @@ function(_dream_compile_shaders target output_dir formats)
             foreach(stage IN LISTS stages)
                 string(SUBSTRING ${stage} 0 4 short_stage)
                 set(output "${output_dir}/${stem}.${short_stage}${suffix}")
-                if(slang_target STREQUAL "glsl" OR slang_target STREQUAL "essl")
+                if(slang_target STREQUAL "metal")
+                    # The Metal Shading Language, with storage buffers moved clear of the uniform
+                    # blocks and each binding checked (ADR 0090). The device compiles it on loading.
+                    set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamMetalShader.cmake")
+                    add_custom_command(
+                        OUTPUT "${output}"
+                        COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
+                        COMMAND ${CMAKE_COMMAND} -DSLANGC=${DREAM_SLANGC} -DSOURCE=${source}
+                            -DSTAGE=${stage} -DOUTPUT=${output} -P "${script}"
+                        DEPENDS ${all_sources} "${script}"
+                        COMMENT "Compiling ${stem} ${stage} shader to ${suffix}"
+                        VERBATIM)
+                elseif(slang_target STREQUAL "glsl" OR slang_target STREQUAL "essl")
                     # Through SPIR-V and SPIRV-Cross, for the OpenGL backends (ADR 0026). The
                     # profile is the GLSL version.
                     _dream_find_spirv_cross()

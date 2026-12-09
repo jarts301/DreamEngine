@@ -11,6 +11,12 @@ if(DREAM_BUILD_TESTS)
     dream_add_game(dream_platformer_vulkan_check SOURCES src/platformer.cpp
         CONFIG tests/vulkan.toml ASSETS assets ../assets tests/reference)
 
+    # The same on Metal, which only Macs and iPhones have (ADR 0090).
+    if(APPLE)
+        dream_add_game(dream_platformer_metal_check SOURCES src/platformer.cpp
+            CONFIG tests/metal.toml ASSETS assets ../assets tests/reference)
+    endif()
+
     if(WIN32)
         dream_add_game(dream_platformer_directx_check SOURCES src/platformer.cpp
             CONFIG tests/directx.toml ASSETS assets ../assets tests/reference)

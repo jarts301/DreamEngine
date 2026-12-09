@@ -21,6 +21,12 @@ if(DREAM_BUILD_TESTS)
     dream_add_game(dream_physics_demo_vulkan_check SOURCES src/physics_demo.cpp
         CONFIG tests/vulkan.toml ASSETS assets ../assets)
 
+    # The same on Metal, which only Macs and iPhones have (ADR 0090).
+    if(APPLE)
+        dream_add_game(dream_physics_demo_metal_check SOURCES src/physics_demo.cpp
+            CONFIG tests/metal.toml ASSETS assets ../assets)
+    endif()
+
     # The same run on DirectX, which only Windows can build.
     if(WIN32)
         dream_add_game(dream_physics_demo_directx_check SOURCES src/physics_demo.cpp

@@ -1,0 +1,35 @@
+[app]
+window = "hidden"
+title = "Dream Cube Check"
+width = 960
+height = 540
+
+[cube]
+spin = false
+quit_after_frames = 900
+
+[input.actions]
+toggle_spin = ["key:space"]
+quit = ["key:escape"]
+
+# Compares frame 60 with the reference image, within a tolerance. See docs/adr/0021.
+[screenshot]
+frame = 60
+save = "cube_metal_screenshot.png"
+reference = "assets:/screenshots/cube.png"
+tolerance = 24
+max_differing = 0.01
+quit = false
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["metal"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["metal"]
+
+[audio]
+muted = true
