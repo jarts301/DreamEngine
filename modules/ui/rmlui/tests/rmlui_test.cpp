@@ -113,6 +113,39 @@ TEST_CASE_FIXTURE(Fixture, "RmlUi draws a shown document with its font") {
     CHECK(ui->render().commands.empty());
 }
 
+TEST_CASE_FIXTURE(Fixture, "RmlUi spreads a document's background over the safe area's margins") {
+    const auto lowest_x = [](const DrawList& list) {
+        float lowest = 0.0f;
+        for (const Vertex& vertex : list.vertices) {
+            lowest = std::min(lowest, vertex.position.x);
+        }
+        return lowest;
+    };
+    host.files["assets:/ui/dim.rml"] = R"(<rml>
+<head><title>Dim</title></head>
+<body style="width: 100%; height: 100%; background-color: #00000080;"></body>
+</rml>)";
+    ui->show(menu);
+    const FrameInfo with_margins{.size = {800, 600},
+                                 .margins = Margins{.left = 40.0f, .right = 40.0f},
+                                 .delta_seconds = 1.0f / 60.0f};
+
+    // Without a background, nothing is drawn outside the area.
+    ui->update(with_margins);
+    CHECK(lowest_x(ui->render()) == 0.0f);
+
+    // With one, the left band reaches the surface's edge, behind the document's own drawing.
+    core::Result<DocumentHandle> dim = ui->load_document("assets:/ui/dim.rml");
+    REQUIRE(dim.has_value());
+    ui->show(dim.value());
+    ui->update(with_margins);
+    const DrawList& list = ui->render();
+    CHECK(lowest_x(list) == -40.0f);
+    REQUIRE_FALSE(list.commands.empty());
+    CHECK(list.commands.front().texture == 0);
+    CHECK(list.vertices[list.indices[list.commands.front().first_index]].color == 0x80000000U);
+}
+
 TEST_CASE_FIXTURE(Fixture, "RmlUi reports clicks and changes by element id") {
     ui->show(menu);
     frame();

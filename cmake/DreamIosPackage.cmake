@@ -4,7 +4,8 @@
 #   cmake -DNAME=<game> -DAPP=<folder>/<Name>.app -DEXECUTABLE=<program> -DASSETS=<staged assets>
 #         -DIDENTIFIER=<bundle id> -DDISPLAY_NAME=<text> -DVERSION=<version>
 #         -DMINIMUM_IOS=<version> -DSDK=<iphoneos|iphonesimulator>
-#         [-DICON=<png>] [-DSYMBOLS=<folder for the .dSYM>] [-DIPA=<file>]
+#         [-DICON=<png>] [-DORIENTATION=<any|landscape|portrait>]
+#         [-DSYMBOLS=<folder for the .dSYM>] [-DIPA=<file>]
 #         [-DSIGNING_IDENTITY=<identity>] [-DPROVISIONING_PROFILE=<.mobileprovision>]
 #         -P DreamIosPackage.cmake
 #
@@ -94,6 +95,24 @@ if(DEFINED ICON AND NOT ICON STREQUAL "")
     endif()
 endif()
 
+# The ways up the game may be shown (ADR 0089), as the runtime tells SDL. iPads always list
+# portrait upside down with portrait.
+set(landscape "        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>")
+if(ORIENTATION STREQUAL "landscape")
+    set(phone_orientations "${landscape}")
+    set(tablet_orientations "${landscape}")
+elseif(ORIENTATION STREQUAL "portrait")
+    set(phone_orientations "        <string>UIInterfaceOrientationPortrait</string>")
+    set(tablet_orientations "${phone_orientations}
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>")
+else()
+    set(phone_orientations "${landscape}
+        <string>UIInterfaceOrientationPortrait</string>")
+    set(tablet_orientations "${phone_orientations}
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>")
+endif()
+
 # The display name and identifier, escaped for XML. Apple allows letters, digits, hyphens and
 # periods in an identifier, so underscores, which Android allows, become hyphens.
 string(REPLACE "&" "&amp;" display_name "${DISPLAY_NAME}")
@@ -152,16 +171,11 @@ file(WRITE "${APP}/Info.plist" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
     <true/>
     <key>UISupportedInterfaceOrientations</key>
     <array>
-        <string>UIInterfaceOrientationLandscapeLeft</string>
-        <string>UIInterfaceOrientationLandscapeRight</string>
-        <string>UIInterfaceOrientationPortrait</string>
+${phone_orientations}
     </array>
     <key>UISupportedInterfaceOrientations~ipad</key>
     <array>
-        <string>UIInterfaceOrientationLandscapeLeft</string>
-        <string>UIInterfaceOrientationLandscapeRight</string>
-        <string>UIInterfaceOrientationPortrait</string>
-        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+${tablet_orientations}
     </array>
 </dict>
 </plist>

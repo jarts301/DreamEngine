@@ -4,6 +4,7 @@ name = "Toppler"
 title = "Toppler"
 width = 1280
 height = 720
+orientation = "landscape"
 
 [input.actions]
 throw = ["mouse:left", "touch", "gamepad:right_trigger", "gamepad:south"]

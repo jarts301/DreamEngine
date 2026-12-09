@@ -7,6 +7,8 @@ name = "__GAME_NAME__"
 title = "__GAME_TITLE__"
 width = 1280
 height = 720
+# Which ways up a phone or tablet shows the game: "any", "landscape" or "portrait".
+orientation = "landscape"
 
 [input.actions]
 toggle_spin = ["key:space", "mouse:left", "touch", "gamepad:south"]

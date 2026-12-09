@@ -82,6 +82,15 @@ The profile lands in `~/Library/Developer/Xcode/UserData/Provisioning Profiles`.
 xcrun devicectl device install app --device <iPhone UDID> build/ios-arm64-debug/samples/toppler/dream_toppler_package/Toppler.app
 ```
 
+On phones and tablets, iOS and Android alike, a game is shown the ways up its `[app]` table names,
+landscape either way in the template and Toppler; it turns with the device when the table names
+none ([ADR 0089](docs/adr/0089-orientation-and-the-ios-lifecycle.md)):
+
+```toml
+[app]
+orientation = "landscape"   # "any" (the default), "landscape" or "portrait".
+```
+
 Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
 Every feature that can be seen has a small sample of its own, such as `samples/materials`,

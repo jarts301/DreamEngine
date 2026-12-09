@@ -370,6 +370,7 @@ Each would be a `<game>_installer` target, from the release's package, like `<ga
 | Mac icons and textures | `dream_add_game`'s `ICON` becomes the `.app`'s icon; cooked textures load as ASTC 4x4 on Apple silicon | ADR 0086 |
 | Apple silicon only | Macs with Apple silicon are the ones supported: no universal binaries for Intel Macs, and packages carry arm64 code alone | ADR 0087 |
 | iOS on MoltenVK | `ios-arm64` and `ios-simulator` presets for iOS 16.3, in the engine and the game template; MoltenVK linked into the program; a `[modules.ios]` table in every configuration; `.app` and `.ipa` packages with icons, signed from settings outside the repository; Toppler plays in the Simulator, with touch and safe areas, and resumes after going to the background, and runs on an iPhone 11 | ADR 0088 |
+| iOS on a device | An `orientation` setting in `[app]`, for iOS and Android; pausing, resuming and losing the surface checked on an iPhone 11; menus dimming past the safe area | ADR 0089 |
 
 **Done ahead of the phase**
 
@@ -391,10 +392,9 @@ The order gets games running on Apple hardware first, through MoltenVK, and writ
 
 | # | Step | What is missing |
 |---|---|---|
-| 1 | iOS on a device | The Android lifecycle work checked on an iPhone, low-memory warnings and losing the surface included; an orientation setting for games |
-| 2 | Native Metal | A `metal` RHI module, with shaders compiled by Slang to Metal, compute shaders and storage buffers, as on the other five graphics APIs; listed before `vulkan` on both platforms; every sample's picture compared with the others' |
-| 3 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK |
-| 4 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
+| 1 | Native Metal | A `metal` RHI module, with shaders compiled by Slang to Metal, compute shaders and storage buffers, as on the other five graphics APIs; listed before `vulkan` on both platforms; every sample's picture compared with the others' |
+| 2 | Apple GPUs in the checks | An iPhone added to the Adreno, Mali and Xclipse phones on which rendering features are checked, with Metal and MoltenVK |
+| 3 | Release and CI | Notarization for Macs outside the store; release builds with their symbols kept apart, as on Windows and Android; builds in CI on Apple runners, once test CI runs again; TestFlight builds |
 
 Store services wait for Phase 15, which makes game modules and the store interfaces, and writes
 Game Center, StoreKit and iCloud modules over them on both Apple platforms.

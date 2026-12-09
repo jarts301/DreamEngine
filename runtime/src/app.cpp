@@ -311,6 +311,19 @@ core::Result<void> App::run(Game& game) {
                                "\"hidden\""};
         }
     }
+    platform::Orientation orientation = platform::Orientation::Any;
+    if (m_config.contains("app.orientation")) {
+        const std::optional<std::string_view> name = m_config.get_string("app.orientation");
+        if (name == "landscape") {
+            orientation = platform::Orientation::Landscape;
+        } else if (name == "portrait") {
+            orientation = platform::Orientation::Portrait;
+        } else if (name != "any") {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'app.orientation' must be \"any\", \"landscape\" or "
+                               "\"portrait\""};
+        }
+    }
     const platform::WindowSettings window{
         .title = std::string(m_config.get_string("app.title").value_or("Dream Engine")),
         .width = width.value(),
@@ -320,6 +333,7 @@ core::Result<void> App::run(Game& game) {
         // the configured one, also on Retina displays.
         .high_pixel_density = !screenshot.value().has_value() ||
                               screenshot.value()->reference.empty(),
+        .orientation = orientation,
     };
     {
         // Creating the window and the game's on_start, where most loading happens.
@@ -621,17 +635,20 @@ void App::handle_event(Game& game, const platform::Event& event) {
                 m_running = false;
             } else if constexpr (std::is_same_v<Type, platform::AppPaused>) {
                 if (!m_paused) {
+                    DREAM_LOG_INFO("Paused: the app went to the background");
                     m_paused = true;
                     m_input.release_all();
                     game.on_pause(*this);
                 }
             } else if constexpr (std::is_same_v<Type, platform::AppResumed>) {
                 if (m_paused) {
+                    DREAM_LOG_INFO("Resumed: the app is in the foreground again");
                     m_paused = false;
                     game.on_resume(*this);
                 }
             } else if constexpr (std::is_same_v<Type, platform::SurfaceLost>) {
                 if (m_has_surface) {
+                    DREAM_LOG_INFO("The window's surface is gone; drawing stops");
                     m_has_surface = false;
                     game.on_surface_lost(*this);
                     if (m_surface_attached) {
@@ -641,6 +658,7 @@ void App::handle_event(Game& game, const platform::Event& event) {
                 }
             } else if constexpr (std::is_same_v<Type, platform::SurfaceRestored>) {
                 if (!m_has_surface) {
+                    DREAM_LOG_INFO("The window's surface is back; drawing starts again");
                     m_has_surface = true;
                     m_surface_size = m_platform->surface_size();
                     game.on_surface_restored(*this);
@@ -654,6 +672,7 @@ void App::handle_event(Game& game, const platform::Event& event) {
                     game.on_surface_resized(*this, value.size);
                 }
             } else if constexpr (std::is_same_v<Type, platform::LowMemory>) {
+                DREAM_LOG_WARNING("The system is low on memory");
                 game.on_low_memory(*this);
             } else {
                 m_input.apply(value);
