@@ -97,6 +97,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0090](0090-metal.md) | A `metal` graphics module: Slang's Metal source, checked and with storage buffers renumbered at build time, compiled by the device; every sample's picture matches on a Mac |
 | [0091](0091-metal-first.md) | `metal` listed before `vulkan` on Macs and iPhones; shaders compiled into Metal libraries at build time where the Metal Toolchain is installed; Metal measured against MoltenVK |
 | [0092](0092-iphone-checks.md) | Every sample's Metal and MoltenVK checks run on an iPhone at full resolution, their pictures compared with each other; one bundle identifier for test builds; start times logged and measured |
+| [0093](0093-game-module-folders.md) | Games name module folders of their own in `dream_add_game`, found before the engine's, with an engine backend's name an error; modules declare Android libraries, resources and manifest fragments |
 
 ## Template
 

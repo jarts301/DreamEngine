@@ -9,6 +9,11 @@ if(DEFINED DREAM_TEST_INVALID_FILE)
     dream_read_module_config("${DREAM_TEST_INVALID_FILE}" windows unused)
     return()
 endif()
+if(DEFINED DREAM_TEST_FIND_BACKEND)
+    dream_find_module_dir(crash_upload "${DREAM_TEST_FIND_BACKEND}" "${DREAM_TEST_ENGINE_DIR}"
+        "${DREAM_TEST_GAME_DIRS}" unused)
+    return()
+endif()
 
 set(work_dir "${CMAKE_CURRENT_BINARY_DIR}/dream_module_config_test")
 file(MAKE_DIRECTORY "${work_dir}")
@@ -87,3 +92,32 @@ expect_rejected(not_a_list "[modules.windows]\nrhi = \"vulkan\"\n")
 expect_rejected(unquoted "[modules.windows]\nrhi = [vulkan]\n")
 expect_rejected(upper_case "[modules.windows]\nrhi = [\"Vulkan\"]\n")
 expect_rejected(other_platform "[modules.android]\nrhi = \"vulkan\"\n")
+
+# Finding a backend's folder in a game's module folders and the engine's (ADR 0093).
+set(engine_dir "${work_dir}/engine_modules")
+set(game_dir "${work_dir}/game_modules")
+set(other_game_dir "${work_dir}/other_game_modules")
+foreach(backend_dir IN ITEMS "${engine_dir}/crash_upload/null" "${game_dir}/crash_upload/store"
+                             "${other_game_dir}/crash_upload/store"
+                             "${other_game_dir}/crash_upload/null")
+    file(WRITE "${backend_dir}/CMakeLists.txt" "")
+endforeach()
+dream_find_module_dir(crash_upload null "${engine_dir}" "" found)
+expect_equal("engine backend" "${found}" "${engine_dir}/crash_upload/null")
+dream_find_module_dir(crash_upload store "${engine_dir}" "${game_dir};${other_game_dir}" found)
+expect_equal("game backend, first folder first" "${found}" "${game_dir}/crash_upload/store")
+
+function(expect_not_found description backend game_dirs expected_message)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" "-DDREAM_TEST_FIND_BACKEND=${backend}"
+            "-DDREAM_TEST_ENGINE_DIR=${engine_dir}" "-DDREAM_TEST_GAME_DIRS=${game_dirs}"
+            -P "${CMAKE_CURRENT_LIST_FILE}"
+        RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE error)
+    string(REGEX REPLACE "[ \t\r\n]+" " " error "${error}")
+    if(result EQUAL 0 OR NOT error MATCHES "${expected_message}")
+        message(FATAL_ERROR "${description}: got '${error}'")
+    endif()
+endfunction()
+expect_not_found("game backend named as the engine's" null "${other_game_dir}"
+    "has the name of the engine's 'null' backend")
+expect_not_found("unknown backend" missing "${game_dir}" "Available: null, store")

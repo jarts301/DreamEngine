@@ -46,9 +46,15 @@ endfunction()
 # A backend that needs an Android permission, such as one that uses the network, lists it in
 # ANDROID_PERMISSIONS, by its name after "android.permission.", such as INTERNET. A game's APK asks
 # for the permissions of the backends it links, and no others (ADR 0043).
+#
+# A backend that calls an Android library from its Java code lists the library's Maven coordinates
+# in ANDROID_DEPENDENCIES, such as com.android.billingclient:billing:7.1.1, and the game's APK is
+# built with them. Beside its CMakeLists.txt, a backend may also have android/java, its Java code;
+# android/res, its Android resources; android/manifest.xml, elements for the APK's <manifest>; and
+# android/application.xml, elements for its <application> (ADR 0093).
 function(dream_add_module interface backend)
     cmake_parse_arguments(PARSE_ARGV 2 ARG "" "SHADER_SUFFIX;SHADER_TARGET;SHADER_PROFILE"
-        "SOURCES;LIBRARIES;SHADERS;ANDROID_PERMISSIONS")
+        "SOURCES;LIBRARIES;SHADERS;ANDROID_PERMISSIONS;ANDROID_DEPENDENCIES")
 
     set(target dream_module_${interface}_${backend})
     add_library(${target} STATIC ${ARG_SOURCES})
@@ -75,25 +81,42 @@ function(dream_add_module interface backend)
         list(APPEND shaders "${shader}")
     endforeach()
     set_target_properties(${target} PROPERTIES DREAM_MODULE_SHADERS "${shaders}")
-    set_target_properties(${target} PROPERTIES DREAM_ANDROID_PERMISSIONS "${ARG_ANDROID_PERMISSIONS}")
+    set_target_properties(${target} PROPERTIES
+        DREAM_ANDROID_PERMISSIONS "${ARG_ANDROID_PERMISSIONS}"
+        DREAM_ANDROID_DEPENDENCIES "${ARG_ANDROID_DEPENDENCIES}")
 endfunction()
 
 # Usage: dream_module_android_permissions(<target> <out-var>)
 #
 # Lists the Android permissions that the modules linked into <target> ask for, each once.
 function(dream_module_android_permissions target out_var)
+    _dream_module_list_property(${target} DREAM_ANDROID_PERMISSIONS permissions)
+    set(${out_var} "${permissions}" PARENT_SCOPE)
+endfunction()
+
+# Usage: dream_module_android_dependencies(<target> <out-var>)
+#
+# Lists the Android libraries, as Maven coordinates, that the modules linked into <target> need,
+# each once.
+function(dream_module_android_dependencies target out_var)
+    _dream_module_list_property(${target} DREAM_ANDROID_DEPENDENCIES dependencies)
+    set(${out_var} "${dependencies}" PARENT_SCOPE)
+endfunction()
+
+# The values of a list property of every module linked into <target>, each once.
+function(_dream_module_list_property target property out_var)
     get_target_property(module_targets ${target} DREAM_MODULE_TARGETS)
-    set(permissions "")
+    set(values "")
     if(module_targets)
         foreach(module_target IN LISTS module_targets)
-            get_target_property(asked ${module_target} DREAM_ANDROID_PERMISSIONS)
+            get_target_property(asked ${module_target} ${property})
             if(asked)
-                list(APPEND permissions ${asked})
+                list(APPEND values ${asked})
             endif()
         endforeach()
-        list(REMOVE_DUPLICATES permissions)
+        list(REMOVE_DUPLICATES values)
     endif()
-    set(${out_var} "${permissions}" PARENT_SCOPE)
+    set(${out_var} "${values}" PARENT_SCOPE)
 endfunction()
 
 # Usage: dream_module_shader_formats(<target> <out-var>)
@@ -118,13 +141,23 @@ function(dream_module_shader_formats target out_var)
     set(${out_var} "${formats}" PARENT_SCOPE)
 endfunction()
 
-# Usage: dream_link_modules(<target> CONFIG <toml-file>)
+# Usage: dream_link_modules(<target> CONFIG <toml-file> [MODULE_DIRS <folders...>])
 #
 # Builds the backends listed for the current platform, links them into <target>, and generates the
 # code that registers them and embeds the configuration. Backends that aren't listed are not
-# compiled at all.
+# compiled at all. A backend is looked for in the game's MODULE_DIRS, laid out as the engine's
+# `modules` folder, then in the engine's (ADR 0093).
 function(dream_link_modules target)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CONFIG" "")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CONFIG" "MODULE_DIRS")
+    set(game_dirs "")
+    foreach(dir IN LISTS ARG_MODULE_DIRS)
+        cmake_path(ABSOLUTE_PATH dir BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
+        string(REGEX REPLACE "/$" "" dir "${dir}")
+        if(NOT IS_DIRECTORY "${dir}")
+            message(FATAL_ERROR "${target}'s module folder '${dir}' doesn't exist.")
+        endif()
+        list(APPEND game_dirs "${dir}")
+    endforeach()
     if(NOT ARG_CONFIG)
         message(FATAL_ERROR "dream_link_modules(${target}) needs a CONFIG file.")
     endif()
@@ -150,17 +183,25 @@ function(dream_link_modules target)
 
     foreach(interface IN LISTS config_INTERFACES)
         foreach(backend IN LISTS config_BACKENDS_${interface})
-            if(NOT TARGET dream_module_${interface}_${backend})
-                set(module_dir "${DreamEngine_SOURCE_DIR}/modules/${interface}/${backend}")
-                if(NOT EXISTS "${module_dir}/CMakeLists.txt")
-                    file(GLOB available RELATIVE "${DreamEngine_SOURCE_DIR}/modules/${interface}"
-                        "${DreamEngine_SOURCE_DIR}/modules/${interface}/*/CMakeLists.txt")
-                    list(TRANSFORM available REPLACE "/CMakeLists.txt$" "")
-                    message(FATAL_ERROR "${ARG_CONFIG} selects unknown backend '${backend}' for "
-                                        "interface '${interface}'. Available: ${available}")
+            set(module_target dream_module_${interface}_${backend})
+            set(engine_modules "${DreamEngine_SOURCE_DIR}/modules")
+            dream_find_module_dir(${interface} ${backend} "${engine_modules}" "${game_dirs}"
+                module_dir "${ARG_CONFIG}")
+            if(TARGET ${module_target})
+                # Built for another game in the same build, which must have meant the same one.
+                get_target_property(built_from ${module_target} SOURCE_DIR)
+                cmake_path(NORMAL_PATH built_from)
+                if(NOT built_from STREQUAL module_dir)
+                    message(FATAL_ERROR "Two games in one build have different '${backend}' "
+                                        "backends for '${interface}': ${built_from} and "
+                                        "${module_dir}. Give one another name.")
                 endif()
+            elseif(module_dir STREQUAL "${engine_modules}/${interface}/${backend}")
                 add_subdirectory("${module_dir}"
                     "${DreamEngine_BINARY_DIR}/modules/${interface}/${backend}")
+            else()
+                add_subdirectory("${module_dir}"
+                    "${CMAKE_BINARY_DIR}/game_modules/${interface}/${backend}")
             endif()
 
             set(function_name "register_${interface}_${backend}")
@@ -172,7 +213,7 @@ function(dream_link_modules target)
                 "    }\n")
             list(APPEND module_targets dream_module_${interface}_${backend})
             list(APPEND module_libraries dream::module_${interface}_${backend})
-            list(APPEND module_dirs "${DreamEngine_SOURCE_DIR}/modules/${interface}/${backend}")
+            list(APPEND module_dirs "${module_dir}")
         endforeach()
     endforeach()
     # Other build steps, such as shader compilation and APK packaging, adapt to the selection.

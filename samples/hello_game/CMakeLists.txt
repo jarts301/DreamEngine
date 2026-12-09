@@ -25,6 +25,17 @@ if(DREAM_BUILD_TESTS)
     dream_add_hello_test(dream_hello_game_sdl3 tests/sdl3.toml
         "Using module 'sdl3'.*frames=3 asset=Hello from the assets folder runs=[0-9]+")
 
+    # The game with a crash_upload module of its own, from tests/modules (ADR 0093). On Android its
+    # APK also carries the module's Java code, Android library, resources and manifest elements.
+    dream_add_game(dream_hello_game_module SOURCES src/hello_game.cpp CONFIG tests/module.toml
+        ASSETS assets MODULE_DIRS tests/modules
+        APPLICATION_ID org.dreamengine.hello.module DISPLAY_NAME "Dream Hello Module")
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME dream_hello_game_module COMMAND dream_hello_game_module)
+        set_tests_properties(dream_hello_game_module PROPERTIES
+            PASS_REGULAR_EXPRESSION "The game's own module 'hello_log' is ready.*frames=3")
+    endif()
+
     # The game with the timeline profiler. The check runs it, then reads the trace it saved for the
     # engine's zones, the game's own zone and value, the engine's frame, memory and heap values, and
     # one frame mark per frame. Profiling targets PC for now, so this is not built for Android.

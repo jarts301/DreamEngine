@@ -6,6 +6,7 @@ plugins {
 }
 
 fun dreamProperty(name: String): String = providers.gradleProperty(name).getOrElse("")
+fun dreamList(name: String): List<String> = dreamProperty(name).split(",").filter { it.isNotEmpty() }
 
 android {
     namespace = "org.dreamengine.template"
@@ -47,23 +48,30 @@ android {
 
     sourceSets.getByName("main") {
         // The permissions the game's modules ask for, such as INTERNET for one that uploads crash
-        // reports, added to a copy of the manifest. A game whose modules ask for none gets it as
-        // it is.
-        val permissions = dreamProperty("dreamPermissions").split(",").filter { it.isNotEmpty() }
-        if (permissions.isNotEmpty()) {
+        // reports, and the elements they add to <manifest> and <application>, such as a store
+        // SDK's <meta-data>, put into a copy of the manifest (ADR 0043, 0093). A game whose modules
+        // add nothing gets it as it is.
+        val permissions = dreamList("dreamPermissions")
+        val manifestParts = dreamList("dreamManifestParts").map { file(it).readText().trimEnd() }
+        val applicationParts =
+            dreamList("dreamApplicationParts").map { file(it).readText().trimEnd() }
+        if (permissions.isNotEmpty() || manifestParts.isNotEmpty() || applicationParts.isNotEmpty()) {
             val lines = permissions.joinToString("") {
                 "    <uses-permission android:name=\"android.permission.$it\" />\n"
-            }
+            } + manifestParts.joinToString("") { it + "\n" }
+            val applicationLines = applicationParts.joinToString("") { it + "\n" }
             val manifest = file("src/main/AndroidManifest.xml").readText()
                 .replaceFirst("\n    <application", "\n" + lines + "\n    <application")
+                .replaceFirst("\n    </application>", "\n" + applicationLines + "    </application>")
             val copy = file(dreamProperty("dreamBuildDir") + "/manifest/AndroidManifest.xml")
             copy.parentFile.mkdirs()
             copy.writeText(manifest)
             this.manifest.srcFile(copy)
         }
-        java.srcDirs(dreamProperty("dreamJavaDirs").split(",").filter { it.isNotEmpty() })
+        java.srcDirs(dreamList("dreamJavaDirs"))
+        res.srcDirs(dreamList("dreamResDirs"))
         jniLibs.srcDir(dreamProperty("dreamNativeDir"))
-        assets.srcDirs(dreamProperty("dreamAssetDirs").split(",").filter { it.isNotEmpty() })
+        assets.srcDirs(dreamList("dreamAssetDirs"))
     }
 
     packaging {
@@ -81,4 +89,10 @@ android {
     lint {
         checkReleaseBuilds = false
     }
+}
+
+// The Android libraries the game's modules call from their Java code, such as a store's SDK
+// (ADR 0093).
+dependencies {
+    dreamList("dreamDependencies").forEach { add("implementation", it) }
 }

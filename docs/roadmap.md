@@ -417,6 +417,9 @@ iPhone, and Toppler goes through TestFlight.
 - **Input remapping** by players, kept between runs (ADR 0074); the `ui` sample's settings screen
   is a start for a settings menu template.
 - **Android App Bundles**, built by `<game>_aab` (ADR 0048).
+- **Game module folders** (ADR 0093): `dream_add_game`'s `MODULE_DIRS`, found before the engine's
+  `modules`, and Android libraries, resources and manifest elements declared by modules, checked by
+  the engine's `dream_hello_game_module` and by a module in Toppler Valley on Windows and Android.
 
 From Phase 14, before this one starts: macOS and iOS builds, the `.app` and `.ipa` packages,
 signing and provisioning from settings outside the repository, and TestFlight builds. Safe areas
@@ -434,7 +437,7 @@ still game modules, as the other stores' are, so every store's modules live in o
 
 | # | Step | What is missing |
 |---|---|---|
-| 1 | Game modules | `dream_add_game` finding backends in a game's own module folders as well as the engine's; game modules declaring Gradle dependencies and Android manifest entries beside their Java code and permissions, and on Apple platforms the frameworks they link, Info.plist keys, entitlements and Objective-C or Swift code. Checked with a module in Toppler Valley on each platform |
+| 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone when Phase 14 resumes. Windows and Android are done (ADR 0093) |
 | 2 | Store interfaces | `achievements`, `leaderboards`, `billing`, `cloud_saves`, `presence` and `ads`, each starting requests and reporting results as events read once a frame, with `null` and `local` backends, the latter keeping their state on disk for tests and samples |
 | 3 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. They need the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
 | 4 | Saves | `save_storage`: versioned saves with migration and protection from corruption, kept locally, and in a store's cloud through `cloud_saves`: Steam Cloud, Play Games saved games, and iCloud on iOS and macOS |

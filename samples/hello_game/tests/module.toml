@@ -1,0 +1,44 @@
+# The game with a module of its own, from tests/modules (ADR 0093).
+[app]
+window = "hidden"
+max_fps = 0
+
+[platform.null]
+frame_limit = 3
+
+[input.actions]
+confirm = ["key:space"]
+quit = ["key:escape"]
+
+[modules.windows]
+platform = ["null"]
+input_device = ["null"]
+profiler = ["null"]
+crash_upload = ["hello_log"]
+
+# On phones the game runs as a person would play it, to check the module there.
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+crash_upload = ["hello_log"]
+
+[modules.linux]
+platform = ["null"]
+input_device = ["null"]
+crash_upload = ["hello_log"]
+profiler = ["null"]
+
+[modules.macos]
+platform = ["null"]
+input_device = ["null"]
+crash_upload = ["hello_log"]
+profiler = ["null"]
+
+[modules.ios]
+platform = ["null"]
+input_device = ["null"]
+crash_upload = ["hello_log"]
+profiler = ["null"]
+
+[audio]
+muted = true
