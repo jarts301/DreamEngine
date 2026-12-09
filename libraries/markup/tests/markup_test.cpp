@@ -166,6 +166,37 @@ TEST_CASE_FIXTURE(Fixture, "markup places absolute boxes, in pixels or dp") {
     CHECK(bounds.bottom == doctest::Approx(600.0f - 20.0f));
 }
 
+TEST_CASE_FIXTURE(Fixture, "markup translates boxes by lengths or their own size") {
+    // Centered whatever its height, as menus are: half its own size back from the middle.
+    DocumentId document = load(R"(<div id="a"></div>)",
+         "div { position: absolute; background-color: #fff; } "
+         "#a { left: 50%; top: 50%; width: 200px; height: 100px; "
+         "transform: translate(-50%, -50%); }");
+    Bounds bounds = drawn();
+    CHECK(bounds.left == doctest::Approx(300.0f));
+    CHECK(bounds.top == doctest::Approx(250.0f));
+    CHECK(bounds.right == doctest::Approx(500.0f));
+    CHECK(bounds.bottom == doctest::Approx(350.0f));
+
+    ui.close(document);
+    document = load(R"(<div id="a"></div>)",
+         "div { position: absolute; background-color: #fff; } "
+         "#a { left: 10px; top: 10px; width: 20px; height: 20px; "
+         "transform: translateX(5dp) translateY(-50%) translateY(-25%); }");
+    bounds = drawn();
+    CHECK(bounds.left == doctest::Approx(15.0f));
+    CHECK(bounds.top == doctest::Approx(-5.0f));
+
+    // Anything but translations is ignored, as a rule markup can't follow.
+    ui.close(document);
+    load(R"(<div id="a"></div>)",
+         "div { position: absolute; background-color: #fff; } "
+         "#a { left: 10px; top: 10px; width: 20px; height: 20px; transform: rotate(45deg); }");
+    bounds = drawn();
+    CHECK(bounds.left == doctest::Approx(10.0f));
+    CHECK(bounds.top == doctest::Approx(10.0f));
+}
+
 TEST_CASE_FIXTURE(Fixture, "markup stacks blocks with margins, borders and padding") {
     load(R"(<div id="one"></div><div id="two"></div>)",
          "div { display: block; height: 30px; margin: 10px 20px; padding: 5px; "

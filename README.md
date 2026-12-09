@@ -14,6 +14,7 @@ Architecture rules and conventions are in [docs/adr](docs/adr/README.md).
 | [vcpkg](https://github.com/microsoft/vcpkg) | Any; `VCPKG_ROOT` must point to it | All builds |
 | Visual Studio C++ tools | 2022 or newer | Windows builds |
 | Xcode command-line tools | 16 or newer | macOS builds |
+| Metal Toolchain | Installed with `xcodebuild -downloadComponent MetalToolchain` | Compiling Metal shaders at build time; without it, games compile them when they first start |
 | [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#mac) | 1.4 or newer, installed system-wide; it brings MoltenVK | Running on macOS |
 | [Android NDK](https://developer.android.com/ndk/downloads) | r30; `ANDROID_NDK_HOME` must point to it | Android builds |
 | [Android SDK](https://developer.android.com/tools/releases/cmdline-tools) | Platform 35, build-tools 35.0.0; `ANDROID_HOME` must point to it | Android APKs |
@@ -30,8 +31,9 @@ Build and run the tests on Windows:
 cmake --workflow --preset windows-debug
 ```
 
-Build and run the tests on a Mac with Apple silicon, where games draw with Vulkan through MoltenVK
-([ADR 0084](docs/adr/0084-macos-on-moltenvk.md)). Intel Macs aren't supported
+Build and run the tests on a Mac with Apple silicon, where games draw with Metal, or with Vulkan
+through MoltenVK ([ADR 0084](docs/adr/0084-macos-on-moltenvk.md),
+[ADR 0091](docs/adr/0091-metal-first.md)). Intel Macs aren't supported
 ([ADR 0087](docs/adr/0087-apple-silicon-only.md)):
 
 ```bash
@@ -189,11 +191,13 @@ the same compiled shaders and need nothing installed. Debug builds turn their de
 Windows' "Graphics Tools" feature is present, and the messages appear in the engine log. See
 [ADR 0023](docs/adr/0023-direct3d-12.md).
 
-On Macs and iPhones, `metal` draws with Metal itself, where `vulkan` goes through MoltenVK. Its
-shaders are compiled from the same Slang files to the Metal Shading Language, which the device
-compiles as it loads them, so builds need no Metal compiler. Each sample has a `_metal_check`
-program on Macs, compared with the same reference picture; `MTL_DEBUG_LAYER=1` in the environment
-turns Metal's validation on. See [ADR 0090](docs/adr/0090-metal.md).
+On Macs and iPhones, `metal` draws with Metal itself, where `vulkan` goes through MoltenVK, and
+games list it first. Its shaders are compiled from the same Slang files to the Metal Shading
+Language, then into Metal libraries by Xcode's Metal Toolchain. Without the toolchain, the device
+compiles the source as games load it, which makes a game's first start take seconds longer. Each
+sample has a `_metal_check` program on Macs, compared with the same reference picture;
+`MTL_DEBUG_LAYER=1` in the environment turns Metal's validation on. See
+[ADR 0090](docs/adr/0090-metal.md) and [ADR 0091](docs/adr/0091-metal-first.md).
 
 The OpenGL backends are the widest fallback: `opengl` is OpenGL 4.3 on Windows, and `opengles` is
 OpenGL ES 3.1 on Android, and on Windows where the GPU driver offers ES contexts, as NVIDIA's does.

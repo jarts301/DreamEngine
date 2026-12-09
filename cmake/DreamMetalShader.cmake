@@ -10,7 +10,13 @@
 # Metal takes at dispatch rather than from the shader, goes in a first line the backend reads:
 # `// dream-metal threads <x> <y> <z>`.
 #
-# Expects: SLANGC, SOURCE, STAGE (vertex, fragment or compute), OUTPUT.
+# Given METAL_SDK (macosx, iphoneos or iphonesimulator), the source is then compiled into a Metal
+# library by Xcode's Metal compiler, which follows that line; METAL_OPTIONS holds the oldest
+# platform version, such as -mios-version-min=16.3. Without it, the file is the source, which the
+# backend compiles when loading it.
+#
+# Expects: SLANGC, SOURCE, STAGE (vertex, fragment or compute), OUTPUT; optional METAL_SDK and
+# METAL_OPTIONS.
 
 foreach(variable IN ITEMS SLANGC SOURCE STAGE OUTPUT)
     if(NOT DEFINED ${variable})
@@ -150,4 +156,31 @@ if(STAGE STREQUAL "compute")
     set(header "// dream-metal threads ${x} ${y} ${z}\n")
 endif()
 
-file(WRITE "${OUTPUT}" "${header}${renumbered}")
+if(NOT METAL_SDK)
+    file(WRITE "${OUTPUT}" "${header}${renumbered}")
+    return()
+endif()
+
+# Compiled into a Metal library by Xcode's Metal compiler, so games needn't compile shaders when
+# they start. A library is made for one platform, the one METAL_SDK names, and its oldest version.
+# Fast math stays off, so that floating point matches the other backends'.
+set(metal_source "${OUTPUT}.metal")
+set(library "${OUTPUT}.metallib")
+file(WRITE "${metal_source}" "${renumbered}")
+execute_process(
+    COMMAND xcrun -sdk ${METAL_SDK} metal ${METAL_OPTIONS} -fno-fast-math -w
+        "${metal_source}" -o "${library}"
+    RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    file(REMOVE "${library}")
+    message(FATAL_ERROR "Metal's compiler could not compile ${SOURCE} (${STAGE}); its Metal "
+                        "source is ${metal_source}.")
+endif()
+file(REMOVE "${metal_source}")
+file(WRITE "${OUTPUT}.header" "${header}")
+execute_process(COMMAND cat "${OUTPUT}.header" "${library}" OUTPUT_FILE "${OUTPUT}"
+                RESULT_VARIABLE result)
+file(REMOVE "${OUTPUT}.header" "${library}")
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Could not write ${OUTPUT}.")
+endif()

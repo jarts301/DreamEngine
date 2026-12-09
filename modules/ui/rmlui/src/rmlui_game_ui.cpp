@@ -212,8 +212,17 @@ public:
         const auto base = static_cast<std::uint32_t>(m_list.vertices.size());
         for (const Rml::Vertex& vertex : geometry->vertices) {
             const Rml::ColourbPremultiplied& c = vertex.colour;
+            core::Vec2 position{vertex.position.x, vertex.position.y};
+            if (m_transform.has_value()) {
+                // Transformed here, translation first, as the draw list has no matrices.
+                const Rml::Vector4f moved =
+                    *m_transform * Rml::Vector4f(position.x + translation.x,
+                                                 position.y + translation.y, 0.0f, 1.0f);
+                const float w = moved.w != 0.0f ? moved.w : 1.0f;
+                position = core::Vec2{moved.x / w, moved.y / w};
+            }
             m_list.vertices.push_back(Vertex{
-                .position = core::Vec2{vertex.position.x, vertex.position.y},
+                .position = position,
                 .uv = core::Vec2{vertex.tex_coord.x, vertex.tex_coord.y},
                 .color = std::uint32_t{c.red} | (std::uint32_t{c.green} << 8) |
                          (std::uint32_t{c.blue} << 16) | (std::uint32_t{c.alpha} << 24),
@@ -228,8 +237,16 @@ public:
             .index_count = static_cast<std::uint32_t>(geometry->indices.size()),
             .texture = static_cast<TextureId>(texture),
             .clip = m_scissor_enabled ? std::optional<ClipRect>(m_scissor) : std::nullopt,
-            .translation = core::Vec2{translation.x, translation.y},
+            .translation = m_transform.has_value() ? core::Vec2{}
+                                                   : core::Vec2{translation.x, translation.y},
         });
+    }
+
+    // Elements' transforms, such as a menu moved back by half its size to center it. Nothing
+    // means none.
+    void SetTransform(const Rml::Matrix4f* transform) override {
+        m_transform =
+            transform != nullptr ? std::optional<Rml::Matrix4f>(*transform) : std::nullopt;
     }
 
     void ReleaseGeometry(Rml::CompiledGeometryHandle handle) override {
@@ -278,6 +295,7 @@ private:
     DrawList m_list;
     ClipRect m_scissor;
     bool m_scissor_enabled = false;
+    std::optional<Rml::Matrix4f> m_transform;
 };
 
 struct Document {

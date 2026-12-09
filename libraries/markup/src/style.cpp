@@ -97,6 +97,69 @@ template <typename Parse> bool parse_sides(std::string_view text, Parse parse) {
     return true;
 }
 
+// Reads transform's translate functions into x and y, adding up as CSS composes them. False for
+// anything else, such as a rotation.
+bool parse_translations(std::string_view text, float scale, float em, Length& x, Length& y) {
+    const auto trim = [](std::string_view part) {
+        while (!part.empty() && part.front() == ' ') {
+            part.remove_prefix(1);
+        }
+        while (!part.empty() && part.back() == ' ') {
+            part.remove_suffix(1);
+        }
+        return part;
+    };
+    // Lengths of one unit add up; mixing pixels and percentages on one axis isn't supported.
+    const auto add = [](Length& total, const Length& more) {
+        if (more.value == 0.0f) {
+            return true;
+        }
+        if (total.value != 0.0f && total.unit != more.unit) {
+            return false;
+        }
+        total = Length{more.unit, total.value + more.value};
+        return true;
+    };
+    text = trim(text);
+    if (text == "none") {
+        return true;
+    }
+    while (!text.empty()) {
+        const std::size_t open = text.find('(');
+        const std::size_t close = text.find(')');
+        if (open == std::string_view::npos || close == std::string_view::npos || close < open) {
+            return false;
+        }
+        const std::string function = lower(std::string(trim(text.substr(0, open))));
+        const std::string_view arguments = text.substr(open + 1, close - open - 1);
+        const std::size_t comma = arguments.find(',');
+        Length first;
+        Length second = Length::pixels(0.0f);
+        if (!parse_length(trim(arguments.substr(0, comma)), scale, em, first) ||
+            first.is_auto()) {
+            return false;
+        }
+        if (comma != std::string_view::npos &&
+            (!parse_length(trim(arguments.substr(comma + 1)), scale, em, second) ||
+             second.is_auto())) {
+            return false;
+        }
+        bool added = false;
+        if (function == "translate") {
+            added = add(x, first) && add(y, second);
+        } else if (function == "translatex" && comma == std::string_view::npos) {
+            added = add(x, first);
+        } else if (function == "translatey" && comma == std::string_view::npos) {
+            added = add(y, first);
+        }
+        if (!added) {
+            return false;
+        }
+        text = trim(text.substr(close + 1));
+    }
+    return true;
+}
+
 int side_index(std::string_view name) {
     if (name == "top") {
         return k_top;
@@ -230,6 +293,15 @@ void apply(Style& style, const Declaration& declaration, float scale, float pare
         float opacity = 1.0f;
         if (parse_number(value, opacity)) {
             style.opacity = std::clamp(opacity, 0.0f, 1.0f);
+        }
+    } else if (name == "transform") {
+        // Only translations: none, or translate(x, y), translateX(x) and translateY(y), in any
+        // number and order. Anything else leaves the transform as it was.
+        Length x = Length::pixels(0.0f);
+        Length y = Length::pixels(0.0f);
+        if (parse_translations(value, scale, em, x, y)) {
+            style.translate_x = x;
+            style.translate_y = y;
         }
     } else if (name == "visibility") {
         style.visible = value != "hidden" && value != "collapse";
