@@ -46,12 +46,24 @@ std::vector<Subscription> subscribe_input(EventBus& events, const core::Vec2* or
     return subscriptions;
 }
 
-// Interfaces are laid out in the safe area, and `origin` is set to its corner.
+// Interfaces are laid out in the safe area, and `origin` is set to its corner. The margins are
+// the rest of the surface around it.
 ui::FrameInfo frame_info(App& app, float delta_seconds, core::Vec2& origin) {
     const platform::SurfaceRect area = app.safe_area();
+    const platform::SurfaceSize surface = app.surface_size();
     origin = core::Vec2{static_cast<float>(area.x), static_cast<float>(area.y)};
+    const auto past = [](std::int64_t whole, std::int64_t end) {
+        return static_cast<float>(std::max<std::int64_t>(whole - end, 0));
+    };
     return ui::FrameInfo{
         .size = platform::SurfaceSize{area.width, area.height},
+        .margins =
+            ui::Margins{
+                .left = static_cast<float>(std::max(area.x, 0)),
+                .top = static_cast<float>(std::max(area.y, 0)),
+                .right = past(surface.width, std::int64_t{area.x} + area.width),
+                .bottom = past(surface.height, std::int64_t{area.y} + area.height),
+            },
         .delta_seconds = delta_seconds,
         .display_scale = app.display_scale(),
     };

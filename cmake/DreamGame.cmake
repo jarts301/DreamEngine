@@ -195,8 +195,10 @@ function(dream_add_game name)
         # reads in place of the assets folder. See docs/adr/0024-texture-cooking.md. On macOS, an
         # .app with them inside (ADR 0085), and on iOS, an .app and an .ipa (ADR 0088).
         if(IOS)
+            cmake_path(ABSOLUTE_PATH ARG_CONFIG NORMALIZE OUTPUT_VARIABLE config_path)
+            _dream_read_orientation("${config_path}" orientation)
             _dream_add_ios_package(${name} "${staged_dir}" "${ARG_APPLICATION_ID}"
-                "${ARG_DISPLAY_NAME}" "${icon}")
+                "${ARG_DISPLAY_NAME}" "${icon}" "${orientation}")
         elseif(TARGET dream_pack AND APPLE)
             _dream_add_mac_package(${name} "${staged_dir}" "${ARG_APPLICATION_ID}"
                 "${ARG_DISPLAY_NAME}" "${icon}")
@@ -292,6 +294,26 @@ function(_dream_add_mac_package name staged_dir application_id display_name icon
     add_dependencies(${name}_release ${name}_package)
 endfunction()
 
+# The orientation a configuration's [app] table names (ADR 0089): any, landscape or portrait, "any"
+# when it names none. The runtime reads the same setting; an iOS app's Info.plist needs it too.
+function(_dream_read_orientation file out_orientation)
+    set(orientation any)
+    set(table "")
+    file(STRINGS "${file}" lines)
+    foreach(line IN LISTS lines)
+        if(line MATCHES "^\\[([^]]*)\\]")
+            set(table "${CMAKE_MATCH_1}")
+        elseif(table STREQUAL "app" AND line MATCHES "^[ \t]*orientation[ \t]*=[ \t]*\"([^\"]*)\"")
+            set(orientation "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+    if(NOT orientation MATCHES "^(any|landscape|portrait)$")
+        message(FATAL_ERROR "${file}: [app] orientation must be \"any\", \"landscape\" or "
+                            "\"portrait\", not \"${orientation}\"")
+    endif()
+    set(${out_orientation} "${orientation}" PARENT_SCOPE)
+endfunction()
+
 # Signing for iPhones (ADR 0088), from outside the repository: a game's own project, an
 # environment variable or the command line sets them, never a file that is committed.
 set(DREAM_IOS_SIGNING_IDENTITY "$ENV{DREAM_IOS_SIGNING_IDENTITY}" CACHE STRING
@@ -302,7 +324,7 @@ set(DREAM_IOS_PROVISIONING_PROFILE "$ENV{DREAM_IOS_PROVISIONING_PROFILE}" CACHE 
 # <name>_package, the game's .app in <name>_package/<display name>.app, and <name>_release, which
 # makes the .ipa and zips its symbols apart (ADR 0048, 0088). The Simulator's app is signed ad hoc;
 # an iPhone's with DREAM_IOS_SIGNING_IDENTITY and DREAM_IOS_PROVISIONING_PROFILE.
-function(_dream_add_ios_package name staged_dir application_id display_name icon)
+function(_dream_add_ios_package name staged_dir application_id display_name icon orientation)
     if(display_name STREQUAL "")
         set(display_name "${name}")
     endif()
@@ -331,7 +353,8 @@ function(_dream_add_ios_package name staged_dir application_id display_name icon
             "-DEXECUTABLE=$<TARGET_FILE:${name}>" "-DASSETS=${staged_dir}"
             "-DIDENTIFIER=${application_id}" "-DDISPLAY_NAME=${display_name}"
             "-DVERSION=${version}" "-DMINIMUM_IOS=${CMAKE_OSX_DEPLOYMENT_TARGET}" "-DSDK=${sdk}"
-            "-DICON=${icon}" "-DSYMBOLS=${symbols_dir}" "-DIPA=${ipa}"
+            "-DICON=${icon}" "-DORIENTATION=${orientation}" "-DSYMBOLS=${symbols_dir}"
+            "-DIPA=${ipa}"
             "-DSIGNING_IDENTITY=${DREAM_IOS_SIGNING_IDENTITY}"
             "-DPROVISIONING_PROFILE=${DREAM_IOS_PROVISIONING_PROFILE}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamIosPackage.cmake"

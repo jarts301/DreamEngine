@@ -79,4 +79,4 @@ CoreAudio; and the `vulkan` module on MoltenVK. What iOS asks for differently:
   looks and plays as it does in the Simulator, by hand on the phone.
   Added on 2026-12-09, a day after the rest.
 - Games aren't restricted to an orientation yet: Toppler is drawn in portrait on a phone, as its
-  window is, and an orientation setting in `dream.toml` is still to come.
+  window is. [ADR 0089](0089-orientation-and-the-ios-lifecycle.md) adds the setting.

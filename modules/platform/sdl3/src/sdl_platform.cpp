@@ -150,6 +150,20 @@ public:
             flags |= SDL_WINDOW_METAL;
         }
 #endif
+        // Phones and tablets: which ways up the game may be shown. SDL reads it as the window is
+        // made, on iOS and Android alike; an iOS app's Info.plist names the same (ADR 0089).
+        switch (settings.orientation) {
+        case Orientation::Any:
+            SDL_SetHint(SDL_HINT_ORIENTATIONS,
+                        "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
+            break;
+        case Orientation::Landscape:
+            SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+            break;
+        case Orientation::Portrait:
+            SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
+            break;
+        }
         switch (settings.mode) {
         case WindowMode::Normal:
             break;

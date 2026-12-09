@@ -94,8 +94,22 @@ protected:
 };
 
 // What a backend needs to know each frame.
+// Pixels on each side of an interface's area, where the surface reaches past it.
+struct Margins {
+    float left = 0.0f;
+    float top = 0.0f;
+    float right = 0.0f;
+    float bottom = 0.0f;
+};
+
 struct FrameInfo {
+    // The area interfaces are laid out in: the safe area, which phones keep clear of camera
+    // cutouts, rounded corners and the home indicator.
     platform::SurfaceSize size;
+
+    // The rest of the surface around `size`. A document's own background reaches over it, so a
+    // screen dimming the game dims all of it, while its contents stay in the safe area (ADR 0089).
+    Margins margins;
     float delta_seconds = 0.0f;
 
     // See platform::Platform::display_scale.

@@ -27,6 +27,16 @@ enum class WindowMode : std::uint8_t {
     Hidden,
 };
 
+// Which ways up a phone or tablet shows the game (ADR 0089). Ignored on desktops.
+enum class Orientation : std::uint8_t {
+    // Turns with the device: landscape either way, and portrait.
+    Any,
+    // Landscape either way, turning between the two.
+    Landscape,
+    // Portrait, the right way up.
+    Portrait,
+};
+
 struct WindowSettings {
     std::string title;
 
@@ -39,6 +49,8 @@ struct WindowSettings {
     // units, as Retina displays do: a 960x540 window there is 1920x1080 pixels. Off draws one pixel
     // a unit, which the system scales up, as screenshots compared with a reference need.
     bool high_pixel_density = true;
+
+    Orientation orientation = Orientation::Any;
 };
 
 enum class FileRoot : std::uint8_t {

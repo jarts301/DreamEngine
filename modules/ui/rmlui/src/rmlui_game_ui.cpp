@@ -570,6 +570,7 @@ public:
         if (m_context == nullptr) {
             return;
         }
+        m_margins = frame.margins;
         m_context->SetDimensions(Rml::Vector2i(static_cast<int>(frame.size.width),
                                                static_cast<int>(frame.size.height)));
         m_context->SetDensityIndependentPixelRatio(std::clamp(frame.display_scale, 0.5f, 6.0f));
@@ -616,9 +617,66 @@ public:
         list.clear();
         list.premultiplied_alpha = true;
         if (m_context != nullptr) {
+            add_margin_backgrounds(list);
             m_context->Render();
         }
         return list;
+    }
+
+    // A visible document's own background, such as a menu dimming the game, also covers the
+    // margins around the safe area, where nothing else is laid out (ADR 0089). Drawn first, as
+    // four bands around the area, so the document's own drawing inside it isn't covered twice.
+    void add_margin_backgrounds(DrawList& list) const {
+        const Margins& m = m_margins;
+        if (m.left <= 0.0f && m.top <= 0.0f && m.right <= 0.0f && m.bottom <= 0.0f) {
+            return;
+        }
+        const Rml::Vector2f size(m_context->GetDimensions());
+        const float x0 = -m.left;
+        const float y0 = -m.top;
+        const float x1 = size.x + m.right;
+        const float y1 = size.y + m.bottom;
+        // Left, right, then top and bottom across the whole width.
+        const std::array<std::array<float, 4>, 4> bands{{
+            {x0, 0.0f, 0.0f, size.y},
+            {size.x, 0.0f, x1, size.y},
+            {x0, y0, x1, 0.0f},
+            {x0, size.y, x1, y1},
+        }};
+        for (int i = 0; i < m_context->GetNumDocuments(); ++i) {
+            Rml::ElementDocument* const document = m_context->GetDocument(i);
+            if (document == nullptr || !document->IsVisible()) {
+                continue;
+            }
+            const Rml::ComputedValues& values = document->GetComputedValues();
+            const Rml::ColourbPremultiplied c =
+                values.background_color().ToPremultiplied(values.opacity());
+            if (c.alpha == 0) {
+                continue;
+            }
+            const std::uint32_t color = std::uint32_t{c.red} | (std::uint32_t{c.green} << 8) |
+                                        (std::uint32_t{c.blue} << 16) |
+                                        (std::uint32_t{c.alpha} << 24);
+            const auto first = static_cast<std::uint32_t>(list.indices.size());
+            for (const std::array<float, 4>& band : bands) {
+                if (band[2] <= band[0] || band[3] <= band[1]) {
+                    continue;
+                }
+                const auto base = static_cast<std::uint32_t>(list.vertices.size());
+                for (const core::Vec2 corner :
+                     {core::Vec2{band[0], band[1]}, core::Vec2{band[2], band[1]},
+                      core::Vec2{band[2], band[3]}, core::Vec2{band[0], band[3]}}) {
+                    list.vertices.push_back(Vertex{.position = corner, .color = color});
+                }
+                for (const std::uint32_t index : {0U, 1U, 2U, 0U, 2U, 3U}) {
+                    list.indices.push_back(base + index);
+                }
+            }
+            const auto count = static_cast<std::uint32_t>(list.indices.size()) - first;
+            if (count > 0) {
+                list.commands.push_back(DrawCommand{.first_index = first, .index_count = count});
+            }
+        }
     }
 
 private:
@@ -744,6 +802,7 @@ private:
 
     std::unique_ptr<Bridge> m_bridge;
     Rml::Context* m_context = nullptr;
+    Margins m_margins;
     core::HandlePool<Document> m_documents;
     std::unordered_map<Rml::ElementDocument*, DocumentHandle> m_by_element;
     std::vector<UiEvent> m_pending;
