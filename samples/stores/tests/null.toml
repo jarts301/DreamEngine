@@ -26,32 +26,48 @@ kind = "permanent"
 title = "No ads"
 price = "$2.99"
 
+[leaderboards.local]
+player = "You"
+
+[leaderboards.local.boards.distance]
+others = ["Ana 500", "Bo 300", "Cy 100"]
+
 [modules.windows]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["null"]
 billing = ["null"]
+leaderboards = ["null"]
+cloud_saves = ["null"]
 
 [modules.android]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["null"]
 billing = ["null"]
+leaderboards = ["null"]
+cloud_saves = ["null"]
 
 [modules.linux]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["null"]
 billing = ["null"]
+leaderboards = ["null"]
+cloud_saves = ["null"]
 
 [modules.macos]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["null"]
 billing = ["null"]
+leaderboards = ["null"]
+cloud_saves = ["null"]
 
 [modules.ios]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["null"]
 billing = ["null"]
+leaderboards = ["null"]
+cloud_saves = ["null"]

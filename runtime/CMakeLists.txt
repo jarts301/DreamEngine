@@ -10,6 +10,7 @@ add_library(dream_runtime STATIC
     src/achievements.cpp
     src/audio.cpp
     src/billing.cpp
+    src/cloud_saves.cpp
     src/crash_reports.cpp
     src/crash_uploads.cpp
     src/debug_lines.cpp
@@ -17,6 +18,7 @@ add_library(dream_runtime STATIC
     src/event_bus.cpp
     src/hot_reload.cpp
     src/input_actions.cpp
+    src/leaderboards.cpp
     src/memory_budget.cpp
     src/memory_guard.cpp
     src/model_loader.cpp
@@ -51,6 +53,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_input_device dream::interface_animation dream::interface_particles
     dream::interface_crash_upload dream::interface_texture_decoder dream::interface_asset_source
     dream::interface_tile_map_format dream::interface_achievements dream::interface_billing
+    dream::interface_cloud_saves dream::interface_leaderboards
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 

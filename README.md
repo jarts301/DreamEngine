@@ -621,6 +621,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `tile_map_format` | `tiled`, `null` | all | all | Reads maps made in a map editor: `tiled` reads Tiled's JSON maps and tilesets. Optional; see [2D games](docs/guides/sprites.md). |
 | `achievements` | `local`, `null` | all | all | A store's achievements, as events once a frame; `local` keeps them on the device. Stores' backends are game modules. See the `stores` sample and [ADR 0094](docs/adr/0094-store-services.md). |
 | `billing` | `local`, `null` | all | all | In-app purchases, as events once a frame; `local` sells what its configuration lists, for free, to test a game's shop. Stores' backends are game modules (ADR 0094). |
+| `leaderboards` | `local`, `null` | all | all | Scores and their ranks, as events once a frame; `local` keeps the player's best on the device, among others' scores its configuration lists. Stores' backends are game modules ([ADR 0095](docs/adr/0095-leaderboards-and-cloud-saves.md)). |
+| `cloud_saves` | `local`, `null` | all | all | Named save slots shared by a player's devices, with conflicts for the game to resolve; `local` plays the cloud in the user folder, and tries conflicts with two device names. Stores' backends are game modules (ADR 0095). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start; Windows and Android. Optional; see [crash reports](docs/reports/crash-reports.md). |
 
 ```toml
