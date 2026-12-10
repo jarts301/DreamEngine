@@ -1,16 +1,19 @@
-// A game's store services (ADR 0094, 0095): it lists its achievements, sells coins and a permanent
-// product, grants and consumes what it sells, unlocks achievements for buying, puts a score on a
-// leaderboard, and saves its progress to the cloud. Nothing is drawn; what happened is logged and
+// A game's store services (ADR 0094, 0095, 0096): it lists its achievements, sells coins and a
+// permanent product, grants and consumes what it sells, unlocks achievements for buying, puts a
+// score on a leaderboard, saves its progress to the cloud, tells friends where the player is, and
+// offers coins for watching an ad. Nothing is drawn; what happened is logged and
 // printed when it stops. With the `local` backends everything is bought for free and kept in the
 // user folder; with `null` there is no store.
 
 #include "dream/core/log.h"
 #include "dream/runtime/achievements.h"
+#include "dream/runtime/ads.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/billing.h"
 #include "dream/runtime/cloud_saves.h"
 #include "dream/runtime/game.h"
 #include "dream/runtime/leaderboards.h"
+#include "dream/runtime/presence.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -43,6 +46,12 @@ public:
             !started.has_value()) {
             return started;
         }
+        if (const core::Result<void> started = m_presence.initialize(app); !started.has_value()) {
+            return started;
+        }
+        if (const core::Result<void> started = m_ads.initialize(app); !started.has_value()) {
+            return started;
+        }
         m_achievements.request_list();
         const std::vector<std::string> products{"coins_100", "no_ads"};
         m_billing.request_products(products);
@@ -55,6 +64,11 @@ public:
         // Without a cloud, a game keeps its saves in its user folder only.
         if (m_cloud_saves.available()) {
             m_cloud_saves.load("progress");
+        }
+        m_presence.set_status(presence::Status{.details = "In the shop", .state = "Buying coins"});
+        // Without ads, a game doesn't offer what they would give.
+        if (m_ads.available()) {
+            m_ads.load("extra_coins");
         }
         return {};
     }
@@ -77,6 +91,14 @@ public:
         for (const cloud_saves::Event& event : m_cloud_saves.events()) {
             on_cloud_save(event);
         }
+        m_presence.update();
+        for (const presence::Event& event : m_presence.events()) {
+            on_presence(event);
+        }
+        m_ads.update();
+        for (const ads::Event& event : m_ads.events()) {
+            on_ad(event);
+        }
         if (m_quit_after_frames > 0 && m_frames >= m_quit_after_frames) {
             app.request_quit();
         }
@@ -89,10 +111,11 @@ public:
         }
         const std::string report = std::format(
             "stores: achievements={} unlocked={} products={} coins={} consumed={} "
-            "no_ads={} scores={} rank={} cloud={} failed={}",
+            "no_ads={} scores={} rank={} cloud={} presence={} ad={} reward={} failed={}",
             m_listed, unlocked.empty() ? "none" : unlocked, m_products, m_coins, m_consumed,
             m_no_ads ? "owned" : "not owned", m_scores,
-            m_rank > 0 ? std::to_string(m_rank) : std::string("none"), m_cloud, m_failed);
+            m_rank > 0 ? std::to_string(m_rank) : std::string("none"), m_cloud, m_presence_state,
+            m_ad_state, m_reward, m_failed);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }
@@ -225,6 +248,46 @@ private:
         }
     }
 
+    void on_presence(const presence::Event& event) {
+        switch (event.kind) {
+        case presence::EventKind::Shown:
+            m_presence_state = "shown";
+            break;
+        case presence::EventKind::Cleared:
+            m_presence_state = "cleared";
+            break;
+        case presence::EventKind::Failed:
+            DREAM_LOG_WARNING("Presence failed: {}", event.message);
+            ++m_failed;
+            break;
+        }
+    }
+
+    void on_ad(const ads::Event& event) {
+        switch (event.kind) {
+        case ads::EventKind::Loaded:
+            // A game offers the reward here, and shows the ad if the player takes it.
+            m_ad_state = "loaded";
+            m_ads.show(event.placement);
+            break;
+        case ads::EventKind::Shown:
+            // A full-screen ad covers the game until Closed: a game pauses here.
+            m_ad_state = "shown";
+            break;
+        case ads::EventKind::Rewarded:
+            DREAM_LOG_INFO("Earned {} {} from '{}'", event.amount, event.reward, event.placement);
+            m_reward += event.amount;
+            break;
+        case ads::EventKind::Closed:
+            m_ad_state = "closed";
+            break;
+        case ads::EventKind::Failed:
+            DREAM_LOG_WARNING("Ad '{}' failed: {}", event.placement, event.message);
+            ++m_failed;
+            break;
+        }
+    }
+
     void save_progress() {
         m_cloud_saves.save("progress", std::format("coins={}", m_coins), "The stores sample");
     }
@@ -233,6 +296,8 @@ private:
     runtime::Billing m_billing;
     runtime::Leaderboards m_leaderboards;
     runtime::CloudSaves m_cloud_saves;
+    runtime::Presence m_presence;
+    runtime::Ads m_ads;
     std::int64_t m_quit_after_frames = 0;
     std::int64_t m_frames = 0;
     std::size_t m_listed = 0;
@@ -244,6 +309,9 @@ private:
     std::size_t m_scores = 0;
     std::int64_t m_rank = 0;
     std::string m_cloud = "none";
+    std::string m_presence_state = "none";
+    std::string m_ad_state = "none";
+    std::int64_t m_reward = 0;
     int m_failed = 0;
 };
 

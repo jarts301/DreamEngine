@@ -1,6 +1,7 @@
-# The store services' sample (ADR 0094, 0095), with the engine's `local` backends, which sell and unlock
-# for free and keep everything in the user folder. A game lists its stores' modules first, such as
-# billing = ["google_play", "local"] on Android, from its own module folders (ADR 0093).
+# The store services' sample (ADR 0094 to 0096), with the engine's `local` backends, which sell,
+# unlock and show ads for free and keep everything in the user folder. A game lists its stores'
+# modules first, such as billing = ["google_play", "local"] on Android, from its own module folders
+# (ADR 0093).
 [app]
 window = "hidden"
 organization = "DreamEngine"
@@ -34,6 +35,11 @@ player = "You"
 [leaderboards.local.boards.distance]
 others = ["Ana 500", "Bo 300", "Cy 100"]
 
+[ads.local.placements.extra_coins]
+format = "rewarded"
+reward = "coins"
+amount = 50
+
 [modules.windows]
 platform = ["sdl3"]
 input_device = ["null"]
@@ -41,6 +47,8 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]
 
 [modules.android]
 platform = ["sdl3"]
@@ -49,6 +57,8 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]
 
 [modules.linux]
 platform = ["sdl3"]
@@ -57,6 +67,8 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]
 
 [modules.macos]
 platform = ["sdl3"]
@@ -65,6 +77,8 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]
 
 [modules.ios]
 platform = ["sdl3"]
@@ -73,3 +87,5 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]

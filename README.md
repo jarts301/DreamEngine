@@ -623,6 +623,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `billing` | `local`, `null` | all | all | In-app purchases, as events once a frame; `local` sells what its configuration lists, for free, to test a game's shop. Stores' backends are game modules (ADR 0094). |
 | `leaderboards` | `local`, `null` | all | all | Scores and their ranks, as events once a frame; `local` keeps the player's best on the device, among others' scores its configuration lists. Stores' backends are game modules ([ADR 0095](docs/adr/0095-leaderboards-and-cloud-saves.md)). |
 | `cloud_saves` | `local`, `null` | all | all | Named save slots shared by a player's devices, with conflicts for the game to resolve; `local` plays the cloud in the user folder, and tries conflicts with two device names. Stores' backends are game modules (ADR 0095). |
+| `presence` | `local`, `null` | all | all | What friends see the player doing, sent at most once a frame; `local` logs it. Stores' backends are game modules ([ADR 0096](docs/adr/0096-presence-and-ads.md)). |
+| `ads` | `local`, `null` | all | all | Banners, full-screen and rewarded ads by placement, as events once a frame, not personalized until the game says so; `local` plays an ad's events without showing one. Ad networks' backends are game modules (ADR 0096). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start; Windows and Android. Optional; see [crash reports](docs/reports/crash-reports.md). |
 
 ```toml

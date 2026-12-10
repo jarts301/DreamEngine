@@ -1,8 +1,10 @@
 #include "dream/runtime/achievements.h"
+#include "dream/runtime/ads.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/billing.h"
 #include "dream/runtime/cloud_saves.h"
 #include "dream/runtime/leaderboards.h"
+#include "dream/runtime/presence.h"
 #include "fake_platform.h"
 
 #include <doctest/doctest.h>
@@ -145,4 +147,37 @@ TEST_CASE("Cloud saves without a module have no cloud: no slots, and saving fail
     CHECK(cloud_saves.events()[3].kind == cloud_saves::EventKind::Failed);
     CHECK(cloud_saves.events()[4].kind == cloud_saves::EventKind::Removed);
     CHECK(state.user_files.empty());
+}
+
+TEST_CASE("Presence without a module shows nothing, and answers nothing") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    Presence presence;
+    REQUIRE(presence.initialize(app).has_value());
+    CHECK_FALSE(presence.available());
+    presence.set_status(presence::Status{.details = "In level 1"});
+    presence.clear();
+    presence.update();
+    CHECK(presence.events().empty());
+    CHECK(state.user_files.empty());
+}
+
+TEST_CASE("Ads without a module have none: nothing loads or shows") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    Ads ads;
+    REQUIRE(ads.initialize(app).has_value());
+    CHECK_FALSE(ads.available());
+    ads.set_personalized(true);
+    ads.load("level_end");
+    ads.show("level_end");
+    ads.hide("level_end");
+    CHECK(ads.events().empty());
+    ads.update();
+    REQUIRE(ads.events().size() == 2);
+    CHECK(ads.events()[0].kind == ads::EventKind::Failed);
+    CHECK(ads.events()[0].placement == "level_end");
+    CHECK(ads.events()[1].kind == ads::EventKind::Failed);
+    ads.update();
+    CHECK(ads.events().empty());
 }
