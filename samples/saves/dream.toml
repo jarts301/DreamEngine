@@ -1,0 +1,46 @@
+# The saves sample (ADR 0097): saves kept by `local_files`, two copies of each with checksums, and
+# copied to the `local` cloud, which keeps them in the user folder too.
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamSaves"
+title = "Dream Saves"
+max_fps = 30
+orientation = "landscape"
+
+[saves_sample]
+quit_after_frames = 10
+# Writes the slot as an old game would, in version 1, before loading it.
+write_old = true
+# Damages the latest copy after saving, to load the older one.
+damage = true
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["local_files", "null"]
+cloud_saves = ["local", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["local_files", "null"]
+cloud_saves = ["local", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["local_files", "null"]
+cloud_saves = ["local", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["local_files", "null"]
+cloud_saves = ["local", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["local_files", "null"]
+cloud_saves = ["local", "null"]

@@ -1,0 +1,45 @@
+# The saves sample with saves in memory and no cloud (ADR 0097).
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamSavesNull"
+title = "Dream Saves"
+max_fps = 0
+orientation = "landscape"
+
+[saves_sample]
+quit_after_frames = 10
+# Writes the slot as an old game would, in version 1, before loading it.
+write_old = true
+# Damages the latest copy after saving, to load the older one.
+damage = false
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["null"]
+cloud_saves = ["null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["null"]
+cloud_saves = ["null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["null"]
+cloud_saves = ["null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["null"]
+cloud_saves = ["null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+save_storage = ["null"]
+cloud_saves = ["null"]
