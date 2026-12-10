@@ -1,6 +1,19 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DreamEngine VERSION 0.1.0 LANGUAGES CXX)
+project(DreamEngine VERSION 0.2.0 LANGUAGES CXX)
+
+# The engine's version is the one above (ADR 0045, 0048); vcpkg.json repeats it, and games made
+# with `dream new` get their manifest from it, so the two must agree. While the engine is 0.x,
+# raise the minor version whenever a change can break games, so an older SDK is refused by
+# find_package rather than failing later.
+file(READ "${PROJECT_SOURCE_DIR}/vcpkg.json" _dream_manifest)
+string(JSON _dream_manifest_version GET "${_dream_manifest}" version-semver)
+if(NOT _dream_manifest_version STREQUAL PROJECT_VERSION)
+    message(FATAL_ERROR "vcpkg.json says version ${_dream_manifest_version}, but "
+                        "CMakeLists.txt says ${PROJECT_VERSION}: make them the same.")
+endif()
+unset(_dream_manifest)
+unset(_dream_manifest_version)
 
 option(DREAM_BUILD_TESTS "Build the engine's tests" ${PROJECT_IS_TOP_LEVEL})
 option(DREAM_BUILD_SAMPLES "Build the sample programs" ${PROJECT_IS_TOP_LEVEL})
