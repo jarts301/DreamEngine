@@ -8,6 +8,7 @@ add_library(dream_runtime STATIC
     src/asset_manager.cpp
     src/animation.cpp
     src/achievements.cpp
+    src/ads.cpp
     src/audio.cpp
     src/billing.cpp
     src/cloud_saves.cpp
@@ -26,6 +27,7 @@ add_library(dream_runtime STATIC
     src/particles.cpp
     src/physics_2d.cpp
     src/physics_3d.cpp
+    src/presence.cpp
     src/profiling.cpp
     src/program.cpp
     src/renderer.cpp
@@ -53,7 +55,8 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_input_device dream::interface_animation dream::interface_particles
     dream::interface_crash_upload dream::interface_texture_decoder dream::interface_asset_source
     dream::interface_tile_map_format dream::interface_achievements dream::interface_billing
-    dream::interface_cloud_saves dream::interface_leaderboards
+    dream::interface_cloud_saves dream::interface_leaderboards dream::interface_presence
+    dream::interface_ads
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 

@@ -32,6 +32,11 @@ player = "You"
 [leaderboards.local.boards.distance]
 others = ["Ana 500", "Bo 300", "Cy 100"]
 
+[ads.local.placements.extra_coins]
+format = "rewarded"
+reward = "coins"
+amount = 50
+
 [modules.windows]
 platform = ["sdl3"]
 input_device = ["null"]
@@ -39,6 +44,8 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]
 
 [modules.android]
 platform = ["sdl3"]
@@ -47,6 +54,8 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]
 
 [modules.linux]
 platform = ["sdl3"]
@@ -55,6 +64,8 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]
 
 [modules.macos]
 platform = ["sdl3"]
@@ -63,6 +74,8 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]
 
 [modules.ios]
 platform = ["sdl3"]
@@ -71,3 +84,5 @@ achievements = ["local", "null"]
 billing = ["local", "null"]
 leaderboards = ["local", "null"]
 cloud_saves = ["local", "null"]
+presence = ["local", "null"]
+ads = ["local", "null"]

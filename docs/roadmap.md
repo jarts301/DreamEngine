@@ -425,6 +425,8 @@ iPhone, and Toppler goes through TestFlight.
   uses the `local` backends.
 - **Leaderboards and cloud saves** (ADR 0095): the next two, with conflicts between devices'
   saves for the game to resolve; the `stores` sample uses them too.
+- **Presence and ads** (ADR 0096): the last two store interfaces; ads stay unpersonalized until
+  the game says the player consented.
 
 From Phase 14, before this one starts: macOS and iOS builds, the `.app` and `.ipa` packages,
 signing and provisioning from settings outside the repository, and TestFlight builds. Safe areas
@@ -443,13 +445,12 @@ still game modules, as the other stores' are, so every store's modules live in o
 | # | Step | What is missing |
 |---|---|---|
 | 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone when Phase 14 resumes. Windows and Android are done (ADR 0093) |
-| 2 | Store interfaces | `presence` and `ads`, in the shape of `achievements`, `billing`, `leaderboards` and `cloud_saves` (ADR 0094, 0095): requests start, results arrive as events read once a frame, with `null` and `local` backends, the latter keeping their state on disk for tests and samples |
-| 3 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. They need the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
-| 4 | Saves | `save_storage`: versioned saves with migration and protection from corruption, kept locally, and in a store's cloud through `cloud_saves`: Steam Cloud, Play Games saved games, and iCloud on iOS and macOS |
-| 5 | Player-facing basics | A settings menu template; display modes, including the Mac's full screen and windows; localization; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
-| 6 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect |
-| 7 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads |
-| 8 | Linux | Made a tested platform, for Steam Deck |
+| 2 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. They need the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
+| 3 | Saves | `save_storage`: versioned saves with migration and protection from corruption, kept locally, and in a store's cloud through `cloud_saves`: Steam Cloud, Play Games saved games, and iCloud on iOS and macOS |
+| 4 | Player-facing basics | A settings menu template; display modes, including the Mac's full screen and windows; localization; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
+| 5 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect |
+| 6 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads |
+| 7 | Linux | Made a tested platform, for Steam Deck |
 
 **Pass condition:** Toppler Valley, with its store modules, passes Steam Deck Verified checks, the
 Google Play pre-launch report, and App Review for iOS and the Mac App Store.
