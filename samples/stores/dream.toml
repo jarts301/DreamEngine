@@ -1,4 +1,4 @@
-# The store services' sample (ADR 0094), with the engine's `local` backends, which sell and unlock
+# The store services' sample (ADR 0094, 0095), with the engine's `local` backends, which sell and unlock
 # for free and keep everything in the user folder. A game lists its stores' modules first, such as
 # billing = ["google_play", "local"] on Android, from its own module folders (ADR 0093).
 [app]
@@ -28,32 +28,48 @@ kind = "permanent"
 title = "No ads"
 price = "$2.99"
 
+[leaderboards.local]
+player = "You"
+
+[leaderboards.local.boards.distance]
+others = ["Ana 500", "Bo 300", "Cy 100"]
+
 [modules.windows]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["local", "null"]
 billing = ["local", "null"]
+leaderboards = ["local", "null"]
+cloud_saves = ["local", "null"]
 
 [modules.android]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["local", "null"]
 billing = ["local", "null"]
+leaderboards = ["local", "null"]
+cloud_saves = ["local", "null"]
 
 [modules.linux]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["local", "null"]
 billing = ["local", "null"]
+leaderboards = ["local", "null"]
+cloud_saves = ["local", "null"]
 
 [modules.macos]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["local", "null"]
 billing = ["local", "null"]
+leaderboards = ["local", "null"]
+cloud_saves = ["local", "null"]
 
 [modules.ios]
 platform = ["sdl3"]
 input_device = ["null"]
 achievements = ["local", "null"]
 billing = ["local", "null"]
+leaderboards = ["local", "null"]
+cloud_saves = ["local", "null"]

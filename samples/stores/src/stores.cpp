@@ -1,13 +1,16 @@
-// A game's store services (ADR 0094): it lists its achievements, sells coins and a permanent
-// product, grants and consumes what it sells, and unlocks achievements for buying. Nothing is
-// drawn; what happened is logged and printed when it stops. With the `local` backends everything
-// is bought for free and kept in the user folder; with `null` there is no store.
+// A game's store services (ADR 0094, 0095): it lists its achievements, sells coins and a permanent
+// product, grants and consumes what it sells, unlocks achievements for buying, puts a score on a
+// leaderboard, and saves its progress to the cloud. Nothing is drawn; what happened is logged and
+// printed when it stops. With the `local` backends everything is bought for free and kept in the
+// user folder; with `null` there is no store.
 
 #include "dream/core/log.h"
 #include "dream/runtime/achievements.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/billing.h"
+#include "dream/runtime/cloud_saves.h"
 #include "dream/runtime/game.h"
+#include "dream/runtime/leaderboards.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -32,12 +35,27 @@ public:
         if (const core::Result<void> started = m_billing.initialize(app); !started.has_value()) {
             return started;
         }
+        if (const core::Result<void> started = m_leaderboards.initialize(app);
+            !started.has_value()) {
+            return started;
+        }
+        if (const core::Result<void> started = m_cloud_saves.initialize(app);
+            !started.has_value()) {
+            return started;
+        }
         m_achievements.request_list();
         const std::vector<std::string> products{"coins_100", "no_ads"};
         m_billing.request_products(products);
         // What the player already owns, as after reinstalling: the permanent product is bought
         // only if it isn't among it.
         m_billing.restore();
+        // The same score each run, so the player's best and rank stay the same.
+        m_leaderboards.submit("distance", 250);
+        m_leaderboards.request_scores("distance", leaderboards::Range::Top, 10);
+        // Without a cloud, a game keeps its saves in its user folder only.
+        if (m_cloud_saves.available()) {
+            m_cloud_saves.load("progress");
+        }
         return {};
     }
 
@@ -51,6 +69,14 @@ public:
         for (const billing::Event& event : m_billing.events()) {
             on_billing(event);
         }
+        m_leaderboards.update();
+        for (const leaderboards::Event& event : m_leaderboards.events()) {
+            on_leaderboard(event);
+        }
+        m_cloud_saves.update();
+        for (const cloud_saves::Event& event : m_cloud_saves.events()) {
+            on_cloud_save(event);
+        }
         if (m_quit_after_frames > 0 && m_frames >= m_quit_after_frames) {
             app.request_quit();
         }
@@ -61,11 +87,12 @@ public:
         for (const std::string& id : m_unlocked) {
             unlocked += (unlocked.empty() ? "" : ",") + id;
         }
-        const std::string report =
-            std::format("stores: achievements={} unlocked={} products={} coins={} consumed={} "
-                        "no_ads={} failed={}",
-                        m_listed, unlocked.empty() ? "none" : unlocked, m_products, m_coins,
-                        m_consumed, m_no_ads ? "owned" : "not owned", m_failed);
+        const std::string report = std::format(
+            "stores: achievements={} unlocked={} products={} coins={} consumed={} "
+            "no_ads={} scores={} rank={} cloud={} failed={}",
+            m_listed, unlocked.empty() ? "none" : unlocked, m_products, m_coins, m_consumed,
+            m_no_ads ? "owned" : "not owned", m_scores,
+            m_rank > 0 ? std::to_string(m_rank) : std::string("none"), m_cloud, m_failed);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }
@@ -142,8 +169,70 @@ private:
         }
     }
 
+    void on_leaderboard(const leaderboards::Event& event) {
+        switch (event.kind) {
+        case leaderboards::EventKind::Scores:
+            m_scores = event.entries.size();
+            for (const leaderboards::Entry& entry : event.entries) {
+                DREAM_LOG_INFO("'{}' #{}: {} {}{}", event.board, entry.rank, entry.player,
+                               entry.score, entry.is_player ? " (you)" : "");
+            }
+            if (event.player.has_value()) {
+                m_rank = event.player->rank;
+            }
+            break;
+        case leaderboards::EventKind::Submitted:
+            if (event.player.has_value()) {
+                DREAM_LOG_INFO("Best on '{}': {}, #{}", event.board, event.player->score,
+                               event.player->rank);
+            }
+            break;
+        case leaderboards::EventKind::Failed:
+            DREAM_LOG_WARNING("Leaderboard '{}' failed: {}", event.board, event.message);
+            ++m_failed;
+            break;
+        }
+    }
+
+    void on_cloud_save(const cloud_saves::Event& event) {
+        switch (event.kind) {
+        case cloud_saves::EventKind::Loaded:
+            DREAM_LOG_INFO("Loaded '{}', saved as \"{}\": {}", event.slot, event.info.description,
+                           event.data);
+            save_progress();
+            break;
+        case cloud_saves::EventKind::Missing:
+            DREAM_LOG_INFO("Nothing saved in '{}' yet", event.slot);
+            save_progress();
+            break;
+        case cloud_saves::EventKind::Conflict:
+            // A game shows the player both copies; the sample keeps its own.
+            DREAM_LOG_INFO("Another device saved '{}' as \"{}\"; keeping this one", event.slot,
+                           event.info.description);
+            m_cloud_saves.resolve(event.slot, cloud_saves::Keep::Mine);
+            break;
+        case cloud_saves::EventKind::Saved:
+            DREAM_LOG_INFO("Saved '{}' ({} bytes)", event.slot, event.info.size);
+            m_cloud = "saved";
+            break;
+        case cloud_saves::EventKind::Listed:
+        case cloud_saves::EventKind::Removed:
+            break;
+        case cloud_saves::EventKind::Failed:
+            DREAM_LOG_WARNING("Cloud save '{}' failed: {}", event.slot, event.message);
+            ++m_failed;
+            break;
+        }
+    }
+
+    void save_progress() {
+        m_cloud_saves.save("progress", std::format("coins={}", m_coins), "The stores sample");
+    }
+
     runtime::Achievements m_achievements;
     runtime::Billing m_billing;
+    runtime::Leaderboards m_leaderboards;
+    runtime::CloudSaves m_cloud_saves;
     std::int64_t m_quit_after_frames = 0;
     std::int64_t m_frames = 0;
     std::size_t m_listed = 0;
@@ -152,6 +241,9 @@ private:
     int m_coins = 0;
     int m_consumed = 0;
     bool m_no_ads = false;
+    std::size_t m_scores = 0;
+    std::int64_t m_rank = 0;
+    std::string m_cloud = "none";
     int m_failed = 0;
 };
 

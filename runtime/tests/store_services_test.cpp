@@ -1,6 +1,8 @@
 #include "dream/runtime/achievements.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/billing.h"
+#include "dream/runtime/cloud_saves.h"
+#include "dream/runtime/leaderboards.h"
 #include "fake_platform.h"
 
 #include <doctest/doctest.h>
@@ -99,4 +101,48 @@ TEST_CASE("Billing without a module has no store: purchases fail, and nothing is
     CHECK(billing.events()[1].purchases.empty());
     CHECK(billing.events()[2].kind == billing::EventKind::Products);
     CHECK(billing.events()[2].products.empty());
+}
+
+TEST_CASE(
+    "Leaderboards without a module are unavailable: boards are empty, submitting does nothing") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    Leaderboards leaderboards;
+    REQUIRE(leaderboards.initialize(app).has_value());
+    CHECK_FALSE(leaderboards.available());
+    leaderboards.submit("distance", 10);
+    leaderboards.request_scores("distance", leaderboards::Range::Top, 10);
+    CHECK(leaderboards.events().empty());
+    leaderboards.update();
+    REQUIRE(leaderboards.events().size() == 1);
+    CHECK(leaderboards.events()[0].kind == leaderboards::EventKind::Scores);
+    CHECK(leaderboards.events()[0].board == "distance");
+    CHECK(leaderboards.events()[0].entries.empty());
+    CHECK_FALSE(leaderboards.events()[0].player.has_value());
+    leaderboards.update();
+    CHECK(leaderboards.events().empty());
+}
+
+TEST_CASE("Cloud saves without a module have no cloud: no slots, and saving fails") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    CloudSaves cloud_saves;
+    REQUIRE(cloud_saves.initialize(app).has_value());
+    CHECK_FALSE(cloud_saves.available());
+    cloud_saves.request_list();
+    cloud_saves.load("slot1");
+    cloud_saves.save("slot1", "data", "");
+    cloud_saves.resolve("slot1", cloud_saves::Keep::Mine);
+    cloud_saves.remove("slot1");
+    cloud_saves.update();
+    REQUIRE(cloud_saves.events().size() == 5);
+    CHECK(cloud_saves.events()[0].kind == cloud_saves::EventKind::Listed);
+    CHECK(cloud_saves.events()[0].slots.empty());
+    CHECK(cloud_saves.events()[1].kind == cloud_saves::EventKind::Missing);
+    CHECK(cloud_saves.events()[1].slot == "slot1");
+    CHECK(cloud_saves.events()[2].kind == cloud_saves::EventKind::Failed);
+    CHECK_FALSE(cloud_saves.events()[2].message.empty());
+    CHECK(cloud_saves.events()[3].kind == cloud_saves::EventKind::Failed);
+    CHECK(cloud_saves.events()[4].kind == cloud_saves::EventKind::Removed);
+    CHECK(state.user_files.empty());
 }
