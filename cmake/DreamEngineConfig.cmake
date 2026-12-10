@@ -7,7 +7,7 @@
 #
 #     cmake_minimum_required(VERSION 3.25)
 #     project(my_game LANGUAGES CXX)
-#     find_package(DreamEngine 0.1 REQUIRED)
+#     find_package(DreamEngine 0.2 REQUIRED)
 #     dream_add_game(my_game SOURCES src/my_game.cpp CONFIG dream.toml ASSETS assets)
 #
 # The game's vcpkg.json must list the engine's libraries, as the template's does.
