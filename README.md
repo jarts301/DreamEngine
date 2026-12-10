@@ -619,6 +619,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `profiler` | `timeline`, `null` | all | all | `timeline` saves a trace to open in Perfetto; see [Profiling](#profiling). |
 | `asset_source` | `bundles`, `files` | all | all | Where assets are read from: `bundles` ships a project's bundles apart and reads them while mounted. Optional; without it the platform reads them. See [Asset database and bundles](#asset-database-and-bundles). |
 | `tile_map_format` | `tiled`, `null` | all | all | Reads maps made in a map editor: `tiled` reads Tiled's JSON maps and tilesets. Optional; see [2D games](docs/guides/sprites.md). |
+| `achievements` | `local`, `null` | all | all | A store's achievements, as events once a frame; `local` keeps them on the device. Stores' backends are game modules. See the `stores` sample and [ADR 0094](docs/adr/0094-store-services.md). |
+| `billing` | `local`, `null` | all | all | In-app purchases, as events once a frame; `local` sells what its configuration lists, for free, to test a game's shop. Stores' backends are game modules (ADR 0094). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start; Windows and Android. Optional; see [crash reports](docs/reports/crash-reports.md). |
 
 ```toml

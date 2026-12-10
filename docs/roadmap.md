@@ -420,6 +420,9 @@ iPhone, and Toppler goes through TestFlight.
 - **Game module folders** (ADR 0093): `dream_add_game`'s `MODULE_DIRS`, found before the engine's
   `modules`, and Android libraries, resources and manifest elements declared by modules, checked by
   the engine's `dream_hello_game_module` and by a module in Toppler Valley on Windows and Android.
+- **Achievements and billing** (ADR 0094): the first two store interfaces, with `null` and `local`
+  backends, the runtime's `Achievements` and `Billing`, and the `stores` sample; Toppler Valley
+  uses the `local` backends.
 
 From Phase 14, before this one starts: macOS and iOS builds, the `.app` and `.ipa` packages,
 signing and provisioning from settings outside the repository, and TestFlight builds. Safe areas
@@ -438,7 +441,7 @@ still game modules, as the other stores' are, so every store's modules live in o
 | # | Step | What is missing |
 |---|---|---|
 | 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone when Phase 14 resumes. Windows and Android are done (ADR 0093) |
-| 2 | Store interfaces | `achievements`, `leaderboards`, `billing`, `cloud_saves`, `presence` and `ads`, each starting requests and reporting results as events read once a frame, with `null` and `local` backends, the latter keeping their state on disk for tests and samples |
+| 2 | Store interfaces | `leaderboards`, `cloud_saves`, `presence` and `ads`, in the shape of `achievements` and `billing` (ADR 0094): requests start, results arrive as events read once a frame, with `null` and `local` backends, the latter keeping their state on disk for tests and samples |
 | 3 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. They need the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
 | 4 | Saves | `save_storage`: versioned saves with migration and protection from corruption, kept locally, and in a store's cloud through `cloud_saves`: Steam Cloud, Play Games saved games, and iCloud on iOS and macOS |
 | 5 | Player-facing basics | A settings menu template; display modes, including the Mac's full screen and windows; localization; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |

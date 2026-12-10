@@ -1,0 +1,57 @@
+# The store services' sample with `null` backends: nothing to unlock and no store (ADR 0094).
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamStoresNull"
+title = "Dream Stores"
+max_fps = 0
+orientation = "landscape"
+
+[stores]
+quit_after_frames = 10
+
+[achievements.local]
+ids = ["first_purchase", "rich"]
+
+[billing.local]
+outcome = "purchased"
+
+[billing.local.products.coins_100]
+kind = "consumable"
+title = "100 coins"
+price = "$0.99"
+
+[billing.local.products.no_ads]
+kind = "permanent"
+title = "No ads"
+price = "$2.99"
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["null"]
+billing = ["null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["null"]
+billing = ["null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["null"]
+billing = ["null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["null"]
+billing = ["null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["null"]
+billing = ["null"]

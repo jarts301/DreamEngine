@@ -98,6 +98,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0091](0091-metal-first.md) | `metal` listed before `vulkan` on Macs and iPhones; shaders compiled into Metal libraries at build time where the Metal Toolchain is installed; Metal measured against MoltenVK |
 | [0092](0092-iphone-checks.md) | Every sample's Metal and MoltenVK checks run on an iPhone at full resolution, their pictures compared with each other; one bundle identifier for test builds; start times logged and measured |
 | [0093](0093-game-module-folders.md) | Games name module folders of their own in `dream_add_game`, found before the engine's, with an engine backend's name an error; modules declare Android libraries, resources and manifest fragments |
+| [0094](0094-store-services.md) | `achievements` and `billing` interfaces: requests start, results arrive as events at a once-a-frame poll; `null` and `local` backends, `local` keeping state in the user folder and answering a frame later; runtime `Achievements` and `Billing` |
 
 ## Template
 

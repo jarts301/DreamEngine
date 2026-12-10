@@ -1,0 +1,59 @@
+# The store services' sample (ADR 0094), with the engine's `local` backends, which sell and unlock
+# for free and keep everything in the user folder. A game lists its stores' modules first, such as
+# billing = ["google_play", "local"] on Android, from its own module folders (ADR 0093).
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamStores"
+title = "Dream Stores"
+max_fps = 30
+orientation = "landscape"
+
+[stores]
+quit_after_frames = 10
+
+[achievements.local]
+ids = ["first_purchase", "rich"]
+
+[billing.local]
+outcome = "purchased"
+
+[billing.local.products.coins_100]
+kind = "consumable"
+title = "100 coins"
+price = "$0.99"
+
+[billing.local.products.no_ads]
+kind = "permanent"
+title = "No ads"
+price = "$2.99"
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["local", "null"]
+billing = ["local", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["local", "null"]
+billing = ["local", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["local", "null"]
+billing = ["local", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["local", "null"]
+billing = ["local", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+achievements = ["local", "null"]
+billing = ["local", "null"]
