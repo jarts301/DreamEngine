@@ -7,7 +7,9 @@ add_library(dream_runtime STATIC
     src/app.cpp
     src/asset_manager.cpp
     src/animation.cpp
+    src/achievements.cpp
     src/audio.cpp
+    src/billing.cpp
     src/crash_reports.cpp
     src/crash_uploads.cpp
     src/debug_lines.cpp
@@ -48,7 +50,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_mesh_simplifier dream::interface_tangent_generator
     dream::interface_input_device dream::interface_animation dream::interface_particles
     dream::interface_crash_upload dream::interface_texture_decoder dream::interface_asset_source
-    dream::interface_tile_map_format
+    dream::interface_tile_map_format dream::interface_achievements dream::interface_billing
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -79,6 +81,7 @@ if(DREAM_BUILD_TESTS)
             tests/scene_document_test.cpp
             tests/scene_loader_test.cpp
             tests/screenshot_test.cpp
+            tests/store_services_test.cpp
             tests/texture_test.cpp
             tests/ui_test.cpp
             tests/virtual_file_system_test.cpp

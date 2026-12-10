@@ -2,6 +2,7 @@
 
 #include "dream/asset_source/asset_source.h"
 #include "dream/core/result.h"
+#include "dream/core/user_files.h"
 #include "dream/platform/platform.h"
 
 #include <cstddef>
@@ -33,6 +34,10 @@ public:
     [[nodiscard]] core::Result<void> write(std::string_view path,
                                            std::span<const std::byte> data) const;
 
+    // The "user:/" files as text, for modules that keep something between runs, such as the store
+    // modules' `local` backends (ADR 0094). It refers to this object, which must outlive it.
+    [[nodiscard]] core::UserFiles user_files() const;
+
     // A number that changes when the file does, 0 when it doesn't exist, or nothing when the
     // platform can't tell. See platform::Platform::file_version.
     [[nodiscard]] std::optional<std::int64_t> version(std::string_view path) const;
@@ -55,8 +60,8 @@ public:
     }
 
 private:
-    [[nodiscard]] std::optional<std::filesystem::path> in_asset_folders(
-        std::string_view relative) const;
+    [[nodiscard]] std::optional<std::filesystem::path>
+    in_asset_folders(std::string_view relative) const;
 
     platform::Platform& m_platform;
     std::vector<std::filesystem::path> m_asset_folders;

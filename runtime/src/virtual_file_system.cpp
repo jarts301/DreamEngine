@@ -4,6 +4,8 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <span>
+#include <string>
 #include <system_error>
 
 namespace dream::runtime {
@@ -67,8 +69,8 @@ void VirtualFileSystem::add_asset_folder(std::filesystem::path folder) {
 std::optional<std::filesystem::path>
 VirtualFileSystem::in_asset_folders(std::string_view relative) const {
     for (auto folder = m_asset_folders.rbegin(); folder != m_asset_folders.rend(); ++folder) {
-        std::filesystem::path file = *folder / std::filesystem::path(std::u8string(
-                                                   relative.begin(), relative.end()));
+        std::filesystem::path file =
+            *folder / std::filesystem::path(std::u8string(relative.begin(), relative.end()));
         std::error_code error;
         if (std::filesystem::is_regular_file(file, error)) {
             return file;
@@ -138,6 +140,21 @@ core::Result<void> VirtualFileSystem::write(std::string_view path,
         return invalid_path(path, "assets are read-only");
     }
     return m_platform.write_user_file(parsed.value().relative, data);
+}
+
+core::UserFiles VirtualFileSystem::user_files() const {
+    return core::UserFiles{
+        .read = [this](std::string_view path) -> core::Result<std::string> {
+            core::Result<std::vector<std::byte>> data = read(std::format("user:/{}", path));
+            if (!data.has_value()) {
+                return data.error();
+            }
+            return std::string(reinterpret_cast<const char*>(data.value().data()),
+                               data.value().size());
+        },
+        .write = [this](std::string_view path, std::string_view text) -> core::Result<void> {
+            return write(std::format("user:/{}", path), std::as_bytes(std::span(text)));
+        }};
 }
 
 } // namespace dream::runtime
