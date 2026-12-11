@@ -1,0 +1,258 @@
+#include "dream/runtime/localization.h"
+
+#include "dream/core/config.h"
+#include "dream/core/log.h"
+#include "dream/runtime/app.h"
+#include "dream/runtime/virtual_file_system.h"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace dream::runtime {
+namespace {
+
+// Language tags compare without case, with "_" as "-": "pt_br" is "pt-BR".
+std::string normalized(std::string_view tag) {
+    std::string result(tag);
+    for (char& c : result) {
+        if (c == '_') {
+            c = '-';
+        } else if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return result;
+}
+
+std::string base_of(std::string_view tag) {
+    const std::string tag_text = normalized(tag);
+    return tag_text.substr(0, tag_text.find('-'));
+}
+
+} // namespace
+
+std::string Localization::choose(std::span<const std::string> available,
+                                 std::span<const std::string> preferred,
+                                 std::string_view fallback) {
+    for (const std::string& wanted : preferred) {
+        for (const std::string& language : available) {
+            if (normalized(language) == normalized(wanted)) {
+                return language;
+            }
+        }
+        // The same language in another region: the general one first, as "es" for "es-MX".
+        const std::string base = base_of(wanted);
+        for (const std::string& language : available) {
+            if (normalized(language) == base) {
+                return language;
+            }
+        }
+        for (const std::string& language : available) {
+            if (base_of(language) == base) {
+                return language;
+            }
+        }
+    }
+    return std::string(fallback);
+}
+
+core::Result<void> Localization::initialize(App& app) {
+    if (!app.has_module<localization::CatalogFormat>()) {
+        DREAM_LOG_INFO("The project lists no localization module, so keys show as themselves");
+        return {};
+    }
+    core::Result<std::unique_ptr<localization::CatalogFormat>> format =
+        app.create_module<localization::CatalogFormat>();
+    if (!format.has_value()) {
+        return format.error();
+    }
+    return initialize(app, std::move(format).value());
+}
+
+core::Result<void> Localization::initialize(App& app,
+                                            std::unique_ptr<localization::CatalogFormat> format) {
+    if (format == nullptr) {
+        return core::Error{core::ErrorCode::InvalidArgument, "Localization needs a format"};
+    }
+    const core::Config& config = app.config();
+    m_folder =
+        std::string(config.get_string("localization.folder").value_or("assets:/localization"));
+    m_languages.clear();
+    if (config.contains("localization.languages")) {
+        const auto listed = config.get_string_list("localization.languages");
+        if (!listed.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'localization.languages' must be a list of language tags"};
+        }
+        for (const std::string_view language : *listed) {
+            m_languages.emplace_back(language);
+        }
+    }
+    m_default = std::string(config.get_string("localization.default")
+                                .value_or(m_languages.empty() ? "" : m_languages.front()));
+    if (!m_languages.empty() && std::ranges::find(m_languages, m_default) == m_languages.end()) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           std::format("The default language '{}' isn't among "
+                                       "'localization.languages'",
+                                       m_default)};
+    }
+    m_fonts.clear();
+    for (const std::string_view language : config.keys_in("localization.fonts")) {
+        const std::optional<std::string_view> path =
+            config.get_string(std::format("localization.fonts.{}", language));
+        if (!path.has_value()) {
+            return core::Error{
+                core::ErrorCode::InvalidArgument,
+                std::format("Setting 'localization.fonts.{}' must be a path", language)};
+        }
+        m_fonts.emplace_back(language, *path);
+    }
+
+    m_format = std::move(format);
+    m_files = &app.files();
+    m_default_catalog.reset();
+    m_catalog.reset();
+    m_language.clear();
+    if (m_languages.empty()) {
+        return {};
+    }
+    core::Result<localization::Catalog> fallback = load(m_default);
+    if (!fallback.has_value()) {
+        return fallback.error();
+    }
+    m_default_catalog = std::move(fallback).value();
+    const std::vector<std::string> preferred = app.platform().preferred_languages();
+    const std::string chosen = choose(m_languages, preferred, m_default);
+    DREAM_LOG_INFO("Showing text in '{}' (the system prefers {})", chosen,
+                   preferred.empty() ? std::string("nothing it says") : preferred.front());
+    return set_language(chosen);
+}
+
+core::Result<localization::Catalog> Localization::load(std::string_view language) const {
+    if (m_format->file_extension().empty()) {
+        return m_format->parse({});
+    }
+    const std::string path =
+        std::format("{}/{}.{}", m_folder, language, m_format->file_extension());
+    const core::Result<std::vector<std::byte>> bytes = m_files->read(path);
+    if (!bytes.has_value()) {
+        return core::Error{bytes.error().code,
+                           std::format("Could not read '{}': {}", path, bytes.error().message)};
+    }
+    core::Result<localization::Catalog> catalog = m_format->parse(std::string_view(
+        reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()));
+    if (!catalog.has_value()) {
+        return core::Error{catalog.error().code,
+                           std::format("'{}': {}", path, catalog.error().message)};
+    }
+    return catalog;
+}
+
+core::Result<void> Localization::set_language(std::string_view language) {
+    if (m_format == nullptr || std::ranges::find(m_languages, language) == m_languages.end()) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           std::format("The project has no language '{}'", language)};
+    }
+    if (language == m_default) {
+        m_catalog.reset();
+    } else {
+        core::Result<localization::Catalog> catalog = load(language);
+        if (!catalog.has_value()) {
+            return catalog.error();
+        }
+        m_catalog = std::move(catalog).value();
+    }
+    m_language = std::string(language);
+    m_missing.clear();
+    return {};
+}
+
+const std::vector<std::string>* Localization::find(std::string_view key,
+                                                   const localization::Catalog** from) const {
+    for (const std::optional<localization::Catalog>* catalog : {&m_catalog, &m_default_catalog}) {
+        if (!catalog->has_value()) {
+            continue;
+        }
+        const auto found = (*catalog)->messages.find(key);
+        if (found != (*catalog)->messages.end()) {
+            *from = &**catalog;
+            return &found->second;
+        }
+    }
+    // With `null`, keys showing as themselves is what the game asked for.
+    const bool reads_files = m_format != nullptr && !m_format->file_extension().empty();
+    if (reads_files && !m_languages.empty() && m_missing.emplace(key).second) {
+        DREAM_LOG_WARNING("No text for '{}' in '{}' or '{}'", key, m_language, m_default);
+    }
+    return nullptr;
+}
+
+std::string Localization::fill(std::string_view message, std::initializer_list<TextArg> args,
+                               const std::string* count) const {
+    std::string result;
+    result.reserve(message.size());
+    for (std::size_t index = 0; index < message.size(); ++index) {
+        const char c = message[index];
+        if ((c == '{' || c == '}') && index + 1 < message.size() && message[index + 1] == c) {
+            result += c;
+            ++index;
+            continue;
+        }
+        if (c == '{') {
+            const std::size_t close = message.find('}', index);
+            if (close != std::string_view::npos) {
+                const std::string_view name = message.substr(index + 1, close - index - 1);
+                const std::string* value = nullptr;
+                if (count != nullptr && name == "n") {
+                    value = count;
+                }
+                for (const TextArg& arg : args) {
+                    if (arg.name == name) {
+                        value = &arg.value;
+                    }
+                }
+                if (value != nullptr) {
+                    result += *value;
+                    index = close;
+                    continue;
+                }
+            }
+        }
+        result += c;
+    }
+    return result;
+}
+
+std::string Localization::text(std::string_view key, std::initializer_list<TextArg> args) const {
+    const localization::Catalog* from = nullptr;
+    const std::vector<std::string>* forms = find(key, &from);
+    if (forms == nullptr || forms->empty()) {
+        return std::string(key);
+    }
+    return fill(forms->front(), args, nullptr);
+}
+
+std::string Localization::plural(std::string_view key, std::uint64_t count,
+                                 std::initializer_list<TextArg> args) const {
+    const std::string count_text = std::to_string(count);
+    const localization::Catalog* from = nullptr;
+    const std::vector<std::string>* forms = find(key, &from);
+    if (forms == nullptr || forms->empty()) {
+        return fill(std::format("{} {{n}}", key), args, &count_text);
+    }
+    std::size_t form = from->plural_form ? from->plural_form(count) : (count != 1 ? 1 : 0);
+    form = std::min(form, forms->size() - 1);
+    return fill((*forms)[form], args, &count_text);
+}
+
+std::optional<std::string> Localization::font() const {
+    for (const auto& [language, path] : m_fonts) {
+        if (language == m_language) {
+            return path;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace dream::runtime

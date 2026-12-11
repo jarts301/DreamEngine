@@ -132,6 +132,13 @@ public:
         return std::nullopt;
     }
 
+    // An optional capability: the languages the player chose in the system's settings, most
+    // preferred first, as language tags such as "es" or "pt-BR". Empty when the platform can't
+    // tell, which is the default.
+    [[nodiscard]] virtual std::vector<std::string> preferred_languages() const {
+        return {};
+    }
+
     // An optional capability: whether the device runs on its battery now, unplugged. Nothing when
     // the platform can't tell, which is the default. It may take a moment, so ask now and then.
     [[nodiscard]] virtual std::optional<bool> on_battery() {

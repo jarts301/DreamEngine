@@ -1,0 +1,19 @@
+# The localization sample's Polish text, whose plurals have three forms (ADR 0098).
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && "
+"(n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgid "menu.start"
+msgstr "Zacznij"
+
+msgid "coins"
+msgid_plural "coins"
+msgstr[0] "{n} moneta"
+msgstr[1] "{n} monety"
+msgstr[2] "{n} monet"
+
+msgid "greeting"
+msgstr "Cześć, {name}!"
