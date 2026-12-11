@@ -625,6 +625,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `cloud_saves` | `local`, `null` | all | all | Named save slots shared by a player's devices, with conflicts for the game to resolve; `local` plays the cloud in the user folder, and tries conflicts with two device names. Stores' backends are game modules (ADR 0095). |
 | `presence` | `local`, `null` | all | all | What friends see the player doing, sent at most once a frame; `local` logs it. Stores' backends are game modules ([ADR 0096](docs/adr/0096-presence-and-ads.md)). |
 | `ads` | `local`, `null` | all | all | Banners, full-screen and rewarded ads by placement, as events once a frame, not personalized until the game says so; `local` plays an ad's events without showing one. Ad networks' backends are game modules (ADR 0096). |
+| `save_storage` | `local_files`, `null` | all | all | Where saves are kept: `local_files` keeps two copies of each slot with checksums, so a write cut short never loses the last good one. The runtime's `Saves` upgrades old save formats and copies saves to `cloud_saves`. See the `saves` sample and [ADR 0097](docs/adr/0097-saves.md). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start; Windows and Android. Optional; see [crash reports](docs/reports/crash-reports.md). |
 
 ```toml
