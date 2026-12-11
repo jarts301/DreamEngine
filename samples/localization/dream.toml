@@ -1,0 +1,41 @@
+# The localization sample (ADR 0098): its text in English, Spanish and Polish, in gettext's .po
+# files under assets/localization, shown in the system's language if it is one of them.
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamLocalization"
+title = "Dream Localization"
+max_fps = 30
+orientation = "landscape"
+
+[localization_sample]
+quit_after_frames = 3
+
+[localization]
+languages = ["en", "es", "pl"]
+default = "en"
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["po", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["po", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["po", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["po", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["po", "null"]

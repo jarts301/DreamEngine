@@ -322,6 +322,29 @@ public:
         return contents;
     }
 
+    std::vector<std::string> preferred_languages() const override {
+        std::vector<std::string> languages;
+        int count = 0;
+        SDL_Locale** const locales = SDL_GetPreferredLocales(&count);
+        if (locales == nullptr) {
+            return languages;
+        }
+        for (int index = 0; index < count; ++index) {
+            const SDL_Locale* const locale = locales[index];
+            if (locale == nullptr || locale->language == nullptr) {
+                continue;
+            }
+            std::string tag = locale->language;
+            if (locale->country != nullptr && locale->country[0] != '\0') {
+                tag += '-';
+                tag += locale->country;
+            }
+            languages.push_back(std::move(tag));
+        }
+        SDL_free(static_cast<void*>(locales));
+        return languages;
+    }
+
     std::optional<bool> on_battery() override {
         int percent = 0;
         switch (SDL_GetPowerInfo(nullptr, &percent)) {

@@ -1,0 +1,21 @@
+# The localization sample's Spanish text (ADR 0098).
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "menu.start"
+msgstr "Empezar"
+
+msgid "coins"
+msgid_plural "coins"
+msgstr[0] "{n} moneda"
+msgstr[1] "{n} monedas"
+
+msgid "greeting"
+msgstr "¡Hola, {name}!"
+
+#, fuzzy
+msgid "credits"
+msgstr "Hecho con DreamEngine"

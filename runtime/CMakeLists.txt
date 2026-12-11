@@ -20,6 +20,7 @@ add_library(dream_runtime STATIC
     src/hot_reload.cpp
     src/input_actions.cpp
     src/leaderboards.cpp
+    src/localization.cpp
     src/memory_budget.cpp
     src/memory_guard.cpp
     src/model_loader.cpp
@@ -57,7 +58,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_crash_upload dream::interface_texture_decoder dream::interface_asset_source
     dream::interface_tile_map_format dream::interface_achievements dream::interface_billing
     dream::interface_cloud_saves dream::interface_leaderboards dream::interface_presence
-    dream::interface_ads dream::interface_save_storage
+    dream::interface_ads dream::interface_save_storage dream::interface_localization
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -88,6 +89,7 @@ if(DREAM_BUILD_TESTS)
             tests/scene_document_test.cpp
             tests/scene_loader_test.cpp
             tests/screenshot_test.cpp
+            tests/localization_test.cpp
             tests/saves_test.cpp
             tests/store_services_test.cpp
             tests/texture_test.cpp

@@ -102,6 +102,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0095](0095-leaderboards-and-cloud-saves.md) | `leaderboards` (the player's best, ranked; top or around the player) and `cloud_saves` (named slots of bytes; saving over another device's version is a conflict the game resolves) in the shape of ADR 0094, with `null` and `local` backends; runtime `Leaderboards` and `CloudSaves` |
 | [0096](0096-presence-and-ads.md) | `presence` (a status sent at most once a poll, the last set) and `ads` (placements whose format and reward are set outside the game; load, show, hide; one full-screen ad at a time; not personalized until `set_personalized(true)`), with `null` and `local` backends; runtime `Presence` and `Ads` |
 | [0097](0097-saves.md) | `save_storage` answers at once: `local_files` keeps two copies per slot, written in turn, each with a CRC-32, and reads the newest good one; runtime `Saves` stores the save format's version with each save, upgrades old ones by per-version migrations, and copies saves to `cloud_saves` with the version in front |
+| [0098](0098-localization.md) | `localization` modules only read a language's file into a catalog (`po`: gettext, with its plural-rule expressions; `null`); runtime `Localization` chooses the language from the system's preferences (new optional `Platform::preferred_languages`), falls back to the default language and then the key, fills in `{name}` placeholders and plural forms |
 
 ## Template
 

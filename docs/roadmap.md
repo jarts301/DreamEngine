@@ -171,7 +171,7 @@ Not yet possible without writing engine code first:
 | Need | Why it matters | As a module |
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
-| Localization | Stores expect several languages; Play and the App Store list them | `localization`: `fluent` or `gettext`-style files, `null` |
+| Localization | Stores expect several languages; Play and the App Store list them | `localization`: `po` (gettext's files), `null` (ADR 0098) |
 | Accessibility | Platform reviews and players ask for it: text size, colour-blind modes, subtitles (remapping exists, ADR 0074) | Settings over existing modules |
 | Settings menu and display modes | Resolution, fullscreen and borderless, frame cap, quality presets | A `settings` service in the runtime spine, with values from each module |
 | Save system | Versioned saves, migration, corruption safety, cloud sync hook | `save_storage`: `local_files`, `null`; the stores' clouds through `cloud_saves` (ADR 0097) |
@@ -430,6 +430,10 @@ iPhone, and Toppler goes through TestFlight.
 - **Saves** (ADR 0097): `save_storage` with `local_files`, two copies of each slot with checksums,
   and `null`; the runtime's `Saves`, which upgrades old save formats step by step and copies saves
   to `cloud_saves`; and the `saves` sample.
+- **Localization** (ADR 0098): `localization` with `po`, gettext's files, and `null`; the
+  runtime's `Localization`, which starts in the system's language, falls back to the default
+  language's text, fills in placeholders and chooses plural forms; and the `localization` sample
+  in English, Spanish and Polish.
 
 From Phase 14, before this one starts: macOS and iOS builds, the `.app` and `.ipa` packages,
 signing and provisioning from settings outside the repository, and TestFlight builds. Safe areas
@@ -449,7 +453,7 @@ still game modules, as the other stores' are, so every store's modules live in o
 |---|---|---|
 | 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone when Phase 14 resumes. Windows and Android are done (ADR 0093) |
 | 2 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS. They need the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
-| 3 | Player-facing basics | A settings menu template; display modes, including the Mac's full screen and windows; localization; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
+| 3 | Player-facing basics | A settings menu template; display modes, including the Mac's full screen and windows; translating UI documents' text through `Localization`, and text running right to left; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
 | 4 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect |
 | 5 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads |
 | 6 | Linux | Made a tested platform, for Steam Deck |

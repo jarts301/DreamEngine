@@ -1,0 +1,36 @@
+# The localization sample with `null`, which reads no files: every key shows as itself.
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamLocalizationNull"
+title = "Dream Localization"
+max_fps = 0
+orientation = "landscape"
+
+[localization_sample]
+quit_after_frames = 3
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+localization = ["null"]

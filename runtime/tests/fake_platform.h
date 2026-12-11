@@ -36,6 +36,8 @@ struct FakeState {
     std::map<std::string, std::int64_t, std::less<>> asset_versions;
     // What program_folder reports, nothing unless a test sets it.
     std::optional<std::string> program_folder;
+    // What preferred_languages reports, empty unless a test sets it.
+    std::vector<std::string> preferred_languages;
     // What on_battery reports, and the refresh rates asked of the display, in order.
     std::optional<bool> on_battery;
     std::vector<float> frame_rate_hints;
@@ -104,6 +106,10 @@ public:
             return core::Error{core::ErrorCode::NotFound, std::format("Not found: {}", path)};
         }
         return file->second;
+    }
+
+    std::vector<std::string> preferred_languages() const override {
+        return m_state.preferred_languages;
     }
 
     std::optional<bool> on_battery() override {

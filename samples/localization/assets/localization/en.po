@@ -1,0 +1,22 @@
+# The localization sample's English text, which is also the default language's (ADR 0098).
+msgid ""
+msgstr ""
+"Language: en\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#. The title screen's first button.
+msgid "menu.start"
+msgstr "Start"
+
+msgid "coins"
+msgid_plural "coins"
+msgstr[0] "{n} coin"
+msgstr[1] "{n} coins"
+
+msgid "greeting"
+msgstr "Hello, {name}!"
+
+#. Only English has it, so the other languages show this.
+msgid "credits"
+msgstr "Made with DreamEngine"
