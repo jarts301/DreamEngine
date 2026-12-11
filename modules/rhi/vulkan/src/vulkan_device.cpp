@@ -960,6 +960,15 @@ public:
     core::Result<void> end_frame() override {
         DREAM_VERIFY(m_recording != VK_NULL_HANDLE, "end_frame called without begin_frame");
 
+        // The window's image is made ready to show by the render pass that draws into it. A frame
+        // without one, as from a game that draws nothing, clears it to black instead, so a
+        // defined picture is shown rather than an image in no layout at all.
+        if (!m_render_pass_ended) {
+            DREAM_VERIFY(!m_in_pass, "end_frame called inside a render pass");
+            begin_render_pass(ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
+            end_render_pass();
+        }
+
         FrameResources& frame = m_frames[m_frame_index];
         if (m_timestamps != VK_NULL_HANDLE) {
             vkCmdWriteTimestamp(frame.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_timestamps,
