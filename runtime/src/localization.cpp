@@ -3,6 +3,7 @@
 #include "dream/core/config.h"
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
+#include "dream/runtime/event_bus.h"
 #include "dream/runtime/virtual_file_system.h"
 
 #include <algorithm>
@@ -110,6 +111,7 @@ core::Result<void> Localization::initialize(App& app,
     }
 
     m_format = std::move(format);
+    m_app = &app;
     m_files = &app.files();
     m_default_catalog.reset();
     m_catalog.reset();
@@ -163,8 +165,12 @@ core::Result<void> Localization::set_language(std::string_view language) {
         }
         m_catalog = std::move(catalog).value();
     }
+    const bool changed = m_language != language;
     m_language = std::string(language);
     m_missing.clear();
+    if (changed && m_app != nullptr) {
+        m_app->events().publish(LanguageChanged{m_language});
+    }
     return {};
 }
 

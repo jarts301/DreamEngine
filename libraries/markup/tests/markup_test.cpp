@@ -11,6 +11,7 @@
 #include <ostream> // Needed for doctest to print std::string.
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace markup;
@@ -352,6 +353,30 @@ TEST_CASE_FIXTURE(Fixture, "markup replaces text and reads missing elements as m
     ui.close(document);
     CHECK_FALSE(ui.is_visible(document));
     CHECK_FALSE(ui.set_text(document, "score", "1"));
+}
+
+TEST_CASE_FIXTURE(Fixture, "markup gives data-text elements their key's text") {
+    const DocumentId document = load(
+        R"(<p data-text="menu.start">x</p><p id="kept">abc</p><div><b data-text="coins">y</b></div>)",
+        "p { display: block; }");
+    const float before = drawn().right;
+    std::vector<std::string> keys;
+    CHECK(ui.translate(document, [&](std::string_view key) {
+        keys.emplace_back(key);
+        return std::string("a much longer translation");
+    }));
+    CHECK(keys == std::vector<std::string>{"menu.start", "coins"});
+    frame();
+    // The longer text is drawn wider than "abc", which isn't translated.
+    CHECK(drawn().right > before + 50.0f);
+    // Translating again replaces the text rather than adding to it, and keeps ids working.
+    CHECK(ui.translate(document, [](std::string_view) { return std::string("z"); }));
+    frame();
+    CHECK(drawn().right < before + 5.0f);
+    CHECK(ui.set_text(document, "kept", "ok"));
+
+    ui.close(document);
+    CHECK_FALSE(ui.translate(document, [](std::string_view) { return std::string(); }));
 }
 
 TEST_CASE_FIXTURE(Fixture, "markup refuses missing files and documents without a body") {

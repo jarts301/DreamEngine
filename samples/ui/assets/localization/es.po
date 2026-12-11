@@ -1,0 +1,94 @@
+# The ui sample's Spanish text (ADR 0098 and 0100): the documents' data-text keys, and the
+# labels the game sets itself.
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "title.heading"
+msgstr "Interfaz de ensueño"
+
+msgid "title.subtitle"
+msgstr "Menús y un HUD en RML y RCSS"
+
+msgid "menu.play"
+msgstr "Jugar"
+
+msgid "menu.resume"
+msgstr "Continuar"
+
+msgid "menu.settings"
+msgstr "Ajustes"
+
+msgid "menu.language"
+msgstr "Idioma: Español"
+
+msgid "menu.quit"
+msgstr "Salir"
+
+msgid "menu.back"
+msgstr "Volver"
+
+msgid "settings.heading"
+msgstr "Ajustes"
+
+msgid "settings.music"
+msgstr "Música"
+
+msgid "settings.effects"
+msgstr "Efectos"
+
+msgid "settings.show_timer"
+msgstr "Mostrar el tiempo"
+
+msgid "settings.vibration"
+msgstr "Vibración"
+
+msgid "settings.controls"
+msgstr "Controles"
+
+msgid "controls.heading"
+msgstr "Controles"
+
+msgid "controls.keyboard"
+msgstr "Teclado"
+
+msgid "controls.gamepad"
+msgstr "Mando"
+
+msgid "controls.reset"
+msgstr "Restablecer"
+
+msgid "controls.none"
+msgstr "Ninguno"
+
+msgid "controls.press_key"
+msgstr "Pulsa una tecla"
+
+msgid "controls.press_button"
+msgstr "Pulsa un botón"
+
+msgid "action.pause"
+msgstr "Pausa"
+
+msgid "action.spin"
+msgstr "Girar"
+
+msgid "action.accept"
+msgstr "Aceptar"
+
+msgid "action.back"
+msgstr "Atrás"
+
+msgid "hud.health"
+msgstr "Salud"
+
+msgid "hud.score"
+msgstr "Puntos"
+
+msgid "hud.time"
+msgstr "Tiempo"
+
+msgid "hud.pause"
+msgstr "Pausa"

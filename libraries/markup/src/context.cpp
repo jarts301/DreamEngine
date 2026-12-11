@@ -13,6 +13,8 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -587,6 +589,33 @@ bool Context::set_text(DocumentId id, std::string_view element_id, std::string_v
     auto node = std::make_unique<Element>();
     node->text = std::string(text);
     element->add_child(std::move(node));
+    return true;
+}
+
+bool Context::translate(DocumentId id,
+                        const std::function<std::string(std::string_view key)>& translate) {
+    Document* const document = m_impl->find(id);
+    if (document == nullptr) {
+        m_impl->error = "No such document";
+        return false;
+    }
+    const auto visit = [&](auto& self, Element& element) -> void {
+        const auto key = element.attributes.find("data-text");
+        if (!element.internal && key != element.attributes.end()) {
+            for (const auto& child : element.children) {
+                m_impl->forget(*child);
+            }
+            element.children.clear();
+            auto node = std::make_unique<Element>();
+            node->text = translate(key->second);
+            element.add_child(std::move(node));
+            return;
+        }
+        for (const auto& child : element.children) {
+            self(self, *child);
+        }
+    };
+    visit(visit, *document->body);
     return true;
 }
 

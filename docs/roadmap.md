@@ -438,6 +438,9 @@ iPhone, and Toppler goes through TestFlight.
   resolutions, as optional platform capabilities `sdl3` has on desktops; `set_vsync` on Vulkan,
   Direct3D 11 and 12, and OpenGL; the runtime's `Display`, which applies the player's choice at
   once and keeps it in `user:/settings/display.toml`; and the `display` sample.
+- **Translated UI documents** (ADR 0100): elements marked `data-text="key"` show their key's
+  text, translated again in place when the language changes, with the language's font loaded;
+  the `ui` sample in English and Spanish.
 
 From Phase 14, before this one starts: macOS and iOS builds, the `.app` and `.ipa` packages,
 signing and provisioning from settings outside the repository, and TestFlight builds. Safe areas
@@ -457,7 +460,7 @@ still game modules, as the other stores' are, so every store's modules live in o
 |---|---|---|
 | 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone when Phase 14 resumes. Windows and Android are done (ADR 0093) |
 | 2 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS. They need the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
-| 3 | Player-facing basics | A settings menu template; the Mac's own full screen and vsync on Metal; translating UI documents' text through `Localization`, and text running right to left; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
+| 3 | Player-facing basics | A settings menu template; the Mac's own full screen and vsync on Metal; text running right to left; accessibility options; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
 | 4 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect |
 | 5 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads |
 | 6 | Linux | Made a tested platform, for Steam Deck |

@@ -11,10 +11,12 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -352,11 +354,39 @@ public:
         return {};
     }
 
+    // RmlUi gives a character the fonts of the family the style sheet names lack from its
+    // fallback faces, so a language's font needs no style sheet of its own (ADR 0100).
+    core::Result<void> load_fallback_font(std::string_view path) override {
+        if (!Rml::LoadFontFace(std::string(path), true)) {
+            return core::Error{core::ErrorCode::NotFound,
+                               std::string("Could not load the font ") + std::string(path)};
+        }
+        m_has_font = true;
+        return {};
+    }
+
+    void set_translator(std::function<std::string(std::string_view key)> translate) override {
+        m_translate = std::move(translate);
+    }
+
+    void translate_documents() override {
+        if (!m_translate) {
+            return;
+        }
+        for (const auto& [element, handle] : m_by_element) {
+            translate(*element);
+        }
+        m_search_focus = true;
+    }
+
     core::Result<DocumentHandle> load_document(std::string_view path) override {
         Rml::ElementDocument* const element = m_context->LoadDocument(std::string(path));
         if (element == nullptr) {
             return core::Error{core::ErrorCode::NotFound,
                                std::string("Could not load the document ") + std::string(path)};
+        }
+        if (m_translate) {
+            translate(*element);
         }
         prepare_navigation(*element);
         const auto handle = m_documents.create(Document{element});
@@ -808,6 +838,21 @@ private:
         return m_documents.get(handle_cast<Document>(document));
     }
 
+    // Gives each data-text element below `element` its key's text (ADR 0100).
+    void translate(Rml::Element& element) {
+        const Rml::Variant* const key = element.GetAttribute("data-text");
+        if (key != nullptr) {
+            const std::string text = m_translate(key->Get<Rml::String>());
+            element.SetInnerRML(Rml::StringUtilities::EncodeRml(text));
+            return;
+        }
+        for (int index = 0; index < element.GetNumChildren(); ++index) {
+            if (Rml::Element* const child = element.GetChild(index)) {
+                translate(*child);
+            }
+        }
+    }
+
     Rml::Element* find_element(DocumentHandle document, std::string_view id) const {
         const Document* const found = m_documents.get(handle_cast<Document>(document));
         return found == nullptr ? nullptr : found->element->GetElementById(std::string(id));
@@ -823,6 +868,7 @@ private:
     Margins m_margins;
     core::HandlePool<Document> m_documents;
     std::unordered_map<Rml::ElementDocument*, DocumentHandle> m_by_element;
+    std::function<std::string(std::string_view key)> m_translate;
     std::vector<UiEvent> m_pending;
     std::vector<UiEvent> m_events;
     // Controls set_value changed, whose Change events are the game's own.

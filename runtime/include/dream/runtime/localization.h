@@ -18,6 +18,12 @@ namespace dream::runtime {
 class App;
 class VirtualFileSystem;
 
+// Published on the App's event bus when Localization::set_language changes the language, so text
+// shown can follow, as UserInterface's documents do (ADR 0100).
+struct LanguageChanged {
+    std::string language;
+};
+
 // A value for a message's placeholder: "{name}" in the message becomes `value`.
 struct TextArg {
     std::string_view name;
@@ -58,7 +64,8 @@ public:
     initialize(App& app, std::unique_ptr<localization::CatalogFormat> format);
 
     // Switches to one of the project's languages, as from a settings menu; the game keeps the
-    // player's choice and passes it here on the next run.
+    // player's choice and passes it here on the next run. Publishes LanguageChanged when the
+    // language is another.
     [[nodiscard]] core::Result<void> set_language(std::string_view language);
 
     // The language in use, such as "es"; empty without languages.
@@ -96,6 +103,7 @@ private:
                                    const std::string* count) const;
 
     std::unique_ptr<localization::CatalogFormat> m_format;
+    App* m_app = nullptr;
     const VirtualFileSystem* m_files = nullptr;
     std::string m_folder;
     std::vector<std::string> m_languages;
