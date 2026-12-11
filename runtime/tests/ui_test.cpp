@@ -1,9 +1,12 @@
 #include "dream/runtime/ui.h"
 
 #include "dream/runtime/app.h"
+#include "dream/runtime/audio.h"
+#include "dream/runtime/display.h"
 #include "dream/runtime/input_actions.h"
 #include "dream/runtime/localization.h"
 #include "dream/runtime/renderer.h"
+#include "dream/runtime/settings_menu.h"
 #include "fake_device.h"
 #include "fake_platform.h"
 #include "fake_renderer.h"
@@ -11,12 +14,18 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string.
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -134,29 +143,48 @@ public:
         host = &given;
         return {};
     }
-    core::Result<void> load_font(std::string_view) override {
+    core::Result<void> load_font(std::string_view path) override {
+        fonts.emplace_back(path);
         return {};
     }
-    core::Result<ui::DocumentHandle> load_document(std::string_view) override {
-        return ui::DocumentHandle{.index = 0, .generation = 1};
+    core::Result<ui::DocumentHandle> load_document(std::string_view path) override {
+        documents.emplace_back(path);
+        return ui::DocumentHandle{.index = static_cast<std::uint32_t>(documents.size() - 1),
+                                  .generation = 1};
     }
-    void show(ui::DocumentHandle) override {}
-    void hide(ui::DocumentHandle) override {}
+    void show(ui::DocumentHandle document) override {
+        hidden.erase(document.index);
+    }
+    void hide(ui::DocumentHandle document) override {
+        hidden.insert(document.index);
+    }
     void close(ui::DocumentHandle) override {}
-    bool is_visible(ui::DocumentHandle) const override {
-        return true;
+    bool is_visible(ui::DocumentHandle document) const override {
+        return !hidden.contains(document.index);
     }
-    core::Result<void> set_text(ui::DocumentHandle, std::string_view, std::string_view) override {
+    core::Result<void> set_text(ui::DocumentHandle, std::string_view element_id,
+                                std::string_view text) override {
+        texts[std::string(element_id)] = text;
         return {};
     }
-    core::Result<void> set_class(ui::DocumentHandle, std::string_view, std::string_view,
-                                 bool) override {
+    core::Result<void> set_class(ui::DocumentHandle, std::string_view element_id,
+                                 std::string_view name, bool enabled) override {
+        const std::string entry = std::format("{}.{}", element_id, name);
+        if (enabled) {
+            classes.insert(entry);
+        } else {
+            classes.erase(entry);
+        }
         return {};
     }
-    std::optional<std::string> value(ui::DocumentHandle, std::string_view) const override {
-        return std::nullopt;
+    std::optional<std::string> value(ui::DocumentHandle,
+                                     std::string_view element_id) const override {
+        const auto found = values.find(std::string(element_id));
+        return found == values.end() ? std::nullopt : std::optional(found->second);
     }
-    core::Result<void> set_value(ui::DocumentHandle, std::string_view, std::string_view) override {
+    core::Result<void> set_value(ui::DocumentHandle, std::string_view element_id,
+                                 std::string_view value) override {
+        values[std::string(element_id)] = value;
         return {};
     }
     bool handle_event(const platform::Event& event) override {
@@ -204,6 +232,12 @@ public:
 
     std::function<std::string(std::string_view)> translator;
     std::string shown;
+    std::vector<std::string> fonts;
+    std::vector<std::string> documents;
+    std::set<std::uint32_t> hidden;
+    std::map<std::string, std::string> texts;
+    std::set<std::string> classes;
+    std::map<std::string, std::string> values;
     std::vector<std::string> fallback_fonts;
     ui::Host* host = nullptr;
     ui::FrameInfo frame;
@@ -595,4 +629,236 @@ TEST_CASE_FIXTURE(UiFixture, "UserInterface aims with the cursor, not steps, and
     interface.update(app, 0.016f);
     CHECK(game_ui.steps == std::vector{ui::Navigation::Up});
     CHECK(cursor_layer().commands.empty());
+}
+
+namespace {
+
+// Keeps the bus volumes it is given.
+class VolumesAudio final : public audio::AudioDevice {
+public:
+    core::Result<audio::SoundHandle> create_sound(std::span<const std::byte>, bool) override {
+        return core::Error{core::ErrorCode::InvalidArgument, "no sounds"};
+    }
+    void destroy_sound(audio::SoundHandle) override {}
+    std::optional<float> sound_length(audio::SoundHandle) const override {
+        return std::nullopt;
+    }
+    core::Result<audio::VoiceHandle> play(audio::SoundHandle, const audio::PlayDesc&) override {
+        return core::Error{core::ErrorCode::InvalidArgument, "no sounds"};
+    }
+    void stop(audio::VoiceHandle) override {}
+    bool is_playing(audio::VoiceHandle) const override {
+        return false;
+    }
+    void set_volume(audio::VoiceHandle, float) override {}
+    void set_pitch(audio::VoiceHandle, float) override {}
+    void set_position(audio::VoiceHandle, core::Vec3) override {}
+    void set_listener(core::Vec3, core::Vec3, core::Vec3) override {}
+    void set_bus_volume(audio::Bus bus, float volume) override {
+        volumes[static_cast<std::size_t>(bus)] = volume;
+    }
+    float bus_volume(audio::Bus bus) const override {
+        return volumes[static_cast<std::size_t>(bus)];
+    }
+    void suspend() override {}
+    void resume() override {}
+    void update() override {}
+    std::size_t voice_count() const override {
+        return 0;
+    }
+
+    std::array<float, static_cast<std::size_t>(audio::Bus::Count)> volumes{1.0f, 1.0f, 1.0f};
+};
+
+const core::Config k_menu_config =
+    core::Config::parse("[app]\nmax_fps = 0\n[localization]\nlanguages = [\"en\", \"es\"]").value();
+
+struct SettingsMenuFixture : UiFixture {
+    SettingsMenuFixture() : UiFixture(k_menu_config) {
+        put("localization/en.txt", "title=Title");
+        put("localization/es.txt", "title=Título");
+        // The engine's text, under the game's.
+        put("dream/localization/en.txt", "dream.settings.back=Back\ntitle=Engine title");
+        put("dream/localization/es.txt", "dream.settings.back=Volver");
+    }
+
+    void put(const std::string& path, std::string_view contents) {
+        const auto bytes = std::as_bytes(std::span(contents));
+        platform.assets[path] = std::vector<std::byte>(bytes.begin(), bytes.end());
+    }
+
+    std::string saved() const {
+        const auto found = platform.user_files.find("settings/preferences.toml");
+        if (found == platform.user_files.end()) {
+            return {};
+        }
+        return {reinterpret_cast<const char*>(found->second.data()), found->second.size()};
+    }
+
+    // Starts the parts and the menu over a fake interface, as a game's on_start does.
+    void start(bool with_display = false) {
+        if (with_display) {
+            REQUIRE(display.initialize(app).has_value());
+        }
+        REQUIRE(audio.initialize(app, std::make_unique<VolumesAudio>()).has_value());
+        REQUIRE(text.initialize(app, std::make_unique<LinesFormat>()).has_value());
+        auto backend = std::make_unique<FakeGameUi>();
+        game_ui = backend.get();
+        REQUIRE(interface.initialize(app, renderer, std::move(backend)).has_value());
+        REQUIRE(menu.initialize(app, interface,
+                                {.audio = &audio,
+                                 .display = with_display ? &display : nullptr,
+                                 .text = &text,
+                                 .controls = with_display})
+                    .has_value());
+    }
+
+    void send(ui::UiEvent::Kind kind, std::string_view id, std::string_view value = {}) {
+        app.events().publish(UiEventPublished{ui::UiEvent{.kind = kind,
+                                                          .document = menu.document(),
+                                                          .element_id = std::string(id),
+                                                          .value = std::string(value)}});
+    }
+
+    Display display;
+    Audio audio;
+    Localization text;
+    UserInterface interface;
+    SettingsMenu menu;
+    FakeGameUi* game_ui = nullptr;
+};
+
+} // namespace
+
+TEST_CASE("SettingsMenu reads and writes the player's preferences") {
+    SettingsMenu::Preferences preferences;
+    preferences.volumes[static_cast<std::size_t>(audio::Bus::Music)] = 0.25f;
+    preferences.language = "es";
+    const auto read = SettingsMenu::parse(SettingsMenu::format(preferences));
+    REQUIRE(read.has_value());
+    CHECK(read.value().volumes[static_cast<std::size_t>(audio::Bus::Music)] ==
+          doctest::Approx(0.25f));
+    CHECK_FALSE(read.value().volumes[static_cast<std::size_t>(audio::Bus::Effects)].has_value());
+    CHECK(read.value().language == "es");
+
+    CHECK_FALSE(SettingsMenu::parse("[audio]\nmusic = 2.0").has_value());
+    CHECK_FALSE(SettingsMenu::parse("[localization]\nlanguage = 3").has_value());
+    CHECK(SettingsMenu::parse("").has_value());
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu changes and keeps volumes and the language") {
+    start();
+    CHECK(game_ui->fonts.size() == 2);
+    CHECK(game_ui->documents == std::vector<std::string>{std::string(SettingsMenu::k_document)});
+    CHECK_FALSE(menu.is_open());
+    // Without a Display, its rows are hidden; with two languages, the language row shows.
+    CHECK(game_ui->classes.contains("dream_display_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_vsync_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_controls.dream_hidden"));
+    CHECK_FALSE(game_ui->classes.contains("dream_language_row.dream_hidden"));
+    CHECK_FALSE(game_ui->classes.contains("dream_music_row.dream_hidden"));
+    CHECK(game_ui->texts["dream_music_amount"] == "100%");
+    CHECK(game_ui->texts["dream_language"] == "English");
+
+    menu.open();
+    CHECK(menu.is_open());
+    send(ui::UiEvent::Kind::Change, "dream_music", "0.35");
+    CHECK(audio.bus_volume(audio::Bus::Music) == doctest::Approx(0.35f));
+    CHECK(game_ui->texts["dream_music_amount"] == "35%");
+    CHECK(saved().find("music = 0.35") != std::string::npos);
+
+    send(ui::UiEvent::Kind::Click, "dream_language");
+    CHECK(text.language() == "es");
+    CHECK(game_ui->texts["dream_language"] == "Español");
+    CHECK(saved().find("language = \"es\"") != std::string::npos);
+    // The engine's text is read under the game's, which wins.
+    CHECK(text.text("dream.settings.back") == "Volver");
+    CHECK(text.text("title") == "Título");
+    REQUIRE(text.set_language("en").has_value());
+    CHECK(text.text("title") == "Title");
+    CHECK(text.has("dream.settings.back"));
+    CHECK_FALSE(text.has("dream.settings.nothing"));
+
+    // An event of another document isn't the menu's.
+    app.events().publish(UiEventPublished{ui::UiEvent{.kind = ui::UiEvent::Kind::Click,
+                                                      .document = {.index = 7, .generation = 1},
+                                                      .element_id = "dream_back"}});
+    CHECK(menu.is_open());
+    int closed = 0;
+    const Subscription listening =
+        app.events().subscribe<SettingsMenuClosed>([&](const SettingsMenuClosed&) { ++closed; });
+    send(ui::UiEvent::Kind::Click, "dream_back");
+    CHECK_FALSE(menu.is_open());
+    CHECK(closed == 1);
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu applies the choices kept by an earlier run") {
+    const std::string kept =
+        "[audio]\nmusic = 0.2\neffects = 0.5\n[localization]\nlanguage = \"es\"\n";
+    const auto bytes = std::as_bytes(std::span(kept));
+    platform.user_files["settings/preferences.toml"] =
+        std::vector<std::byte>(bytes.begin(), bytes.end());
+    start();
+    CHECK(audio.bus_volume(audio::Bus::Music) == doctest::Approx(0.2f));
+    CHECK(audio.bus_volume(audio::Bus::Effects) == doctest::Approx(0.5f));
+    CHECK(audio.bus_volume(audio::Bus::Interface) == doctest::Approx(1.0f));
+    CHECK(text.language() == "es");
+    CHECK(game_ui->values["dream_effects"] == "0.50");
+    CHECK(menu.language_name("pl") == "Polski");
+    CHECK(menu.language_name("xx") == "xx");
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu ignores kept choices it can't read") {
+    const std::string kept = "[audio]\nmusic = \"loud\"\n";
+    const auto bytes = std::as_bytes(std::span(kept));
+    platform.user_files["settings/preferences.toml"] =
+        std::vector<std::byte>(bytes.begin(), bytes.end());
+    start();
+    CHECK(audio.bus_volume(audio::Bus::Music) == doctest::Approx(1.0f));
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu steps through display modes and resolutions") {
+    platform.display_modes = true;
+    platform.resolutions = {{.width = 2560, .height = 1440, .refresh_rate = 70.0f},
+                            {.width = 2560, .height = 1440, .refresh_rate = 60.0f},
+                            {.width = 1920, .height = 1080, .refresh_rate = 60.0f}};
+    start(true);
+    CHECK_FALSE(game_ui->classes.contains("dream_display_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_resolution_row.dream_hidden"));
+    CHECK_FALSE(game_ui->classes.contains("dream_vsync_row.dream_hidden"));
+    CHECK_FALSE(game_ui->classes.contains("dream_controls.dream_hidden"));
+    CHECK(game_ui->values["dream_vsync"] == "1");
+    // In the language in use, from the engine's text if the game has none.
+    CHECK(game_ui->texts["dream_display_mode"] == "Windowed");
+
+    send(ui::UiEvent::Kind::Click, "dream_display_mode");
+    CHECK(display.settings().mode == platform::DisplayMode::Borderless);
+    CHECK(game_ui->texts["dream_display_mode"] == "Borderless");
+    send(ui::UiEvent::Kind::Click, "dream_display_mode");
+    CHECK(display.settings().mode == platform::DisplayMode::Fullscreen);
+    CHECK_FALSE(game_ui->classes.contains("dream_resolution_row.dream_hidden"));
+    // The largest, for an unset size; then each size once, wrapping round.
+    CHECK(game_ui->texts["dream_resolution"] == "2560 × 1440");
+    send(ui::UiEvent::Kind::Click, "dream_resolution");
+    CHECK(display.settings().width == 1920);
+    CHECK(game_ui->texts["dream_resolution"] == "1920 × 1080");
+    send(ui::UiEvent::Kind::Click, "dream_resolution");
+    CHECK(display.settings().width == 2560);
+    send(ui::UiEvent::Kind::Click, "dream_display_mode");
+    CHECK(display.settings().mode == platform::DisplayMode::Windowed);
+    CHECK(game_ui->classes.contains("dream_resolution_row.dream_hidden"));
+
+    send(ui::UiEvent::Kind::Change, "dream_vsync", "");
+    CHECK_FALSE(display.settings().vsync);
+    send(ui::UiEvent::Kind::Change, "dream_vsync", "on");
+    CHECK(display.settings().vsync);
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu on phones shows vsync but no display modes") {
+    start(true);
+    CHECK(game_ui->classes.contains("dream_display_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_resolution_row.dream_hidden"));
+    CHECK_FALSE(game_ui->classes.contains("dream_vsync_row.dream_hidden"));
+    send(ui::UiEvent::Kind::Click, "dream_display_mode");
+    CHECK(display.settings().mode == platform::DisplayMode::Windowed);
 }

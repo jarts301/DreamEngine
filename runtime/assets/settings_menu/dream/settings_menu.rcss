@@ -1,0 +1,146 @@
+/* The engine's settings menu (ADR 0101), over a darkened game. Sizes use dp, which the engine
+   scales with the screen's density; the panel fits a phone held upright. */
+
+body {
+    width: 100%;
+    height: 100%;
+    font-family: LatoLatin;
+    font-size: 18dp;
+    color: #ffffff;
+    background-color: #00000080;
+}
+
+div, h1 {
+    display: block;
+}
+
+h1 {
+    font-size: 28dp;
+    font-weight: bold;
+    margin-bottom: 10dp;
+    text-align: center;
+}
+
+#dream_panel {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 340dp;
+    /* Centred whichever rows show. */
+    transform: translate(-50%, -50%);
+    padding: 20dp;
+    background-color: #1b2333ee;
+    border-radius: 12dp;
+}
+
+/* Rows of what the game can't change here, such as the display mode on a phone. */
+.dream_hidden {
+    display: none;
+}
+
+.dream_row {
+    margin: 8dp 0dp;
+    height: 32dp;
+}
+
+.dream_row label {
+    display: inline-block;
+    width: 100dp;
+}
+
+.dream_row label.dream_wide {
+    width: auto;
+}
+
+button {
+    display: block;
+    padding: 9dp 18dp;
+    margin: 6dp 0dp;
+    background-color: #2d4f7ccc;
+    border-radius: 8dp;
+    text-align: center;
+    font-weight: bold;
+}
+
+button:hover {
+    background-color: #4874b0e6;
+}
+
+button:active {
+    background-color: #6a9be0;
+}
+
+/* The element a gamepad or the arrow keys moved the focus to (ADR 0073). */
+button:focus-visible {
+    background-color: #ffd75e;
+    color: #1b2333;
+}
+
+/* A setting with a few values, the next one each click. */
+button.dream_choice {
+    display: inline-block;
+    width: 204dp;
+    margin: 0dp;
+    padding: 6dp 8dp;
+    font-weight: normal;
+}
+
+.dream_amount {
+    display: inline-block;
+    width: 50dp;
+    text-align: right;
+    color: #ffd75e;
+}
+
+input.range {
+    display: inline-block;
+    width: 170dp;
+    height: 24dp;
+}
+
+input.range slidertrack {
+    margin-top: 10dp;
+    height: 4dp;
+    background-color: #ffffff55;
+}
+
+input.range sliderbar {
+    width: 18dp;
+    height: 24dp;
+    background-color: #ffd75e;
+    border-radius: 9dp;
+}
+
+input.range:focus-visible slidertrack {
+    background-color: #ffffffcc;
+}
+
+input.range:focus-visible sliderbar {
+    background-color: #ffffff;
+}
+
+input.range sliderarrowdec, input.range sliderarrowinc {
+    width: 0dp;
+    height: 0dp;
+}
+
+input.checkbox {
+    display: inline-block;
+    width: 22dp;
+    height: 22dp;
+    margin-right: 10dp;
+    background-color: #ffffff33;
+    border-radius: 4dp;
+}
+
+input.checkbox:checked {
+    background-color: #ffd75e;
+}
+
+input.checkbox:focus-visible {
+    background-color: #ffffff99;
+}
+
+input.checkbox:checked:focus-visible {
+    background-color: #ffffff;
+}

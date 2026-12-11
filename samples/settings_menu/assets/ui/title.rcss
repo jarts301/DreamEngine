@@ -1,0 +1,51 @@
+/* The sample's own title screen, in the font the engine's settings menu brings. */
+
+body {
+    width: 100%;
+    height: 100%;
+    font-family: LatoLatin;
+    font-size: 18dp;
+    color: #ffffff;
+}
+
+div, h1 {
+    display: block;
+}
+
+h1 {
+    font-size: 30dp;
+    font-weight: bold;
+    margin-bottom: 14dp;
+    text-align: center;
+}
+
+#panel {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 300dp;
+    margin-left: -170dp;
+    margin-top: -100dp;
+    padding: 20dp;
+    background-color: #1b2333ee;
+    border-radius: 12dp;
+}
+
+button {
+    display: block;
+    padding: 10dp 18dp;
+    margin: 6dp 0dp;
+    background-color: #2d4f7ccc;
+    border-radius: 8dp;
+    text-align: center;
+    font-weight: bold;
+}
+
+button:hover {
+    background-color: #4874b0e6;
+}
+
+button:focus-visible {
+    background-color: #ffd75e;
+    color: #1b2333;
+}

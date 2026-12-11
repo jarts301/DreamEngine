@@ -456,6 +456,12 @@ public:
         if (element == nullptr) {
             return std::nullopt;
         }
+        // A checkbox's value counts only while it is ticked, as its Change events give it.
+        if (is_checkbox(*element)) {
+            return element->HasAttribute("checked")
+                       ? element->GetAttribute<Rml::String>("value", "on")
+                       : Rml::String();
+        }
         if (auto* const control = rmlui_dynamic_cast<Rml::ElementFormControl*>(element)) {
             return control->GetValue();
         }
@@ -470,7 +476,14 @@ public:
         }
         // RmlUi announces the change, now or in the next update, as if the player made it.
         m_quiet_changes.push_back(element);
-        if (auto* const control = rmlui_dynamic_cast<Rml::ElementFormControl*>(element)) {
+        if (is_checkbox(*element)) {
+            // Any value ticks it, and none clears it.
+            if (value.empty()) {
+                element->RemoveAttribute("checked");
+            } else {
+                element->SetAttribute("checked", "");
+            }
+        } else if (auto* const control = rmlui_dynamic_cast<Rml::ElementFormControl*>(element)) {
             control->SetValue(std::string(value));
         } else {
             element->SetAttribute("value", std::string(value));
@@ -856,6 +869,11 @@ private:
     Rml::Element* find_element(DocumentHandle document, std::string_view id) const {
         const Document* const found = m_documents.get(handle_cast<Document>(document));
         return found == nullptr ? nullptr : found->element->GetElementById(std::string(id));
+    }
+
+    static bool is_checkbox(const Rml::Element& element) {
+        return element.GetTagName() == "input" &&
+               element.GetAttribute<Rml::String>("type", "") == "checkbox";
     }
 
     static core::Error missing(std::string_view id) {

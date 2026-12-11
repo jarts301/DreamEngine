@@ -1,0 +1,38 @@
+<rml>
+<!-- The engine's settings menu (ADR 0101). runtime::SettingsMenu finds its parts by id, shows
+     the settings in use, and hides the rows of what the game can't change. Text marked data-text
+     is translated (ADR 0100); the rest the menu sets itself. A game may change this document, or
+     pass its own copy to SettingsMenu::initialize, keeping the ids. -->
+<head>
+    <title>Settings</title>
+    <link type="text/rcss" href="settings_menu.rcss"/>
+</head>
+<body>
+    <div id="dream_panel">
+        <h1 data-text="dream.settings.heading">Settings</h1>
+        <div class="dream_row" id="dream_display_row">
+            <label data-text="dream.settings.display">Display</label><button class="dream_choice" id="dream_display_mode">Windowed</button>
+        </div>
+        <div class="dream_row" id="dream_resolution_row">
+            <label data-text="dream.settings.resolution">Resolution</label><button class="dream_choice" id="dream_resolution">1920 × 1080</button>
+        </div>
+        <div class="dream_row" id="dream_vsync_row">
+            <input id="dream_vsync" type="checkbox" checked=""/><label class="dream_wide" data-text="dream.settings.vsync">Wait for the screen (vsync)</label>
+        </div>
+        <div class="dream_row" id="dream_music_row">
+            <label data-text="dream.settings.music">Music</label><input id="dream_music" type="range" min="0" max="1" step="0.05" value="1"/><span class="dream_amount" id="dream_music_amount">100%</span>
+        </div>
+        <div class="dream_row" id="dream_effects_row">
+            <label data-text="dream.settings.effects">Effects</label><input id="dream_effects" type="range" min="0" max="1" step="0.05" value="1"/><span class="dream_amount" id="dream_effects_amount">100%</span>
+        </div>
+        <div class="dream_row" id="dream_interface_row">
+            <label data-text="dream.settings.interface">Interface</label><input id="dream_interface" type="range" min="0" max="1" step="0.05" value="1"/><span class="dream_amount" id="dream_interface_amount">100%</span>
+        </div>
+        <div class="dream_row" id="dream_language_row">
+            <label data-text="dream.settings.language">Language</label><button class="dream_choice" id="dream_language">English</button>
+        </div>
+        <button id="dream_controls" data-text="dream.settings.controls">Controls</button>
+        <button id="dream_back" data-text="dream.settings.back">Back</button>
+    </div>
+</body>
+</rml>

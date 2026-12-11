@@ -1,0 +1,79 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample. They
+# show the settings menu open, in English, without the display rows a phone lacks, so the
+# picture is the same on every machine; the player's saved choices aren't read.
+[app]
+window = "hidden"
+title = "Dream Settings Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+open = true
+display = false
+
+[settings_menu]
+keep = false
+
+[input.actions]
+back = ["key:escape"]
+
+[audio]
+muted = true
+music_volume = 0.6
+effects_volume = 0.8
+interface_volume = 1.0
+
+[localization]
+languages = ["en"]
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+audio = ["null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+audio = ["null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+audio = ["null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+audio = ["null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+audio = ["null"]

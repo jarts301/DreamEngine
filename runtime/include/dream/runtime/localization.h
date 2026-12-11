@@ -52,8 +52,15 @@ struct TextArg {
 // A key missing from the language falls back to the default language's message, and then to the
 // key itself, so a missing translation shows something rather than nothing. Without a module, or
 // with `null`, every key shows as itself.
+//
+// The engine's own text, such as its settings menu's (ADR 0101), is in
+// assets:/dream/localization, read under the game's: a game's file can give any of its keys
+// another message, and give text in languages the engine lacks.
 class Localization {
 public:
+    // Where the engine's own text is, one file per language as the game's.
+    static constexpr std::string_view k_engine_folder = "assets:/dream/localization";
+
     Localization() = default;
 
     Localization(const Localization&) = delete;
@@ -80,6 +87,9 @@ public:
     // The message of `key`, with its placeholders filled in. "{{" and "}}" stand for braces.
     [[nodiscard]] std::string text(std::string_view key,
                                    std::initializer_list<TextArg> args = {}) const;
+
+    // Whether the language in use, or the default language, has a message for `key`.
+    [[nodiscard]] bool has(std::string_view key) const;
 
     // The message of `key` in the plural form `count` takes in the language, with "{n}" filled in
     // as `count`, and the other placeholders from `args`.

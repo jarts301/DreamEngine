@@ -104,6 +104,19 @@ mode = "windowed"           # "windowed" (the default), "borderless" or "fullscr
 vsync = true
 ```
 
+The engine also ships a settings menu with display, volume and language options, ready for a game
+to open from its own menus. The player's choices are kept between runs. See the `settings_menu`
+sample and [ADR 0101](docs/adr/0101-settings-menu.md):
+
+```cmake
+dream_add_game(my_game ... ASSETS assets "${DREAM_SETTINGS_MENU_ASSETS}")
+```
+
+```cpp
+m_settings.initialize(app, m_interface, {.audio = &m_audio, .display = &m_display, .text = &m_text});
+m_settings.open();
+```
+
 Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
 Every feature that can be seen has a small sample of its own, such as `samples/materials`,
