@@ -53,6 +53,28 @@ struct WindowSettings {
     Orientation orientation = Orientation::Any;
 };
 
+// How a desktop game's window takes the screen (ADR 0099).
+enum class DisplayMode : std::uint8_t {
+    // A window with a frame, which the player can move and resize.
+    Windowed,
+    // A window without a frame covering the whole screen at the desktop's resolution, which other
+    // windows can come in front of at once, as most players prefer.
+    Borderless,
+    // The screen given to the game alone, at a resolution of the screen's own list, which can
+    // differ from the desktop's.
+    Fullscreen,
+};
+
+// A resolution the screen offers for Fullscreen, in pixels.
+struct Resolution {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    // Times a second the screen refreshes at; 0 when the platform doesn't say.
+    float refresh_rate = 0.0f;
+
+    friend bool operator==(const Resolution&, const Resolution&) = default;
+};
+
 enum class FileRoot : std::uint8_t {
     Assets, // Read-only files shipped with the game. Inside the APK on Android.
     User,   // Writable storage that survives between runs.
@@ -130,6 +152,29 @@ public:
     // from, which is the default, as on Android, whose assets are inside the APK.
     [[nodiscard]] virtual std::optional<std::string> program_folder() const {
         return std::nullopt;
+    }
+
+    // An optional capability: whether set_display_mode can change how the window takes the
+    // screen. False where it can't, which is the default, as on phones, where the game always
+    // fills the screen.
+    [[nodiscard]] virtual bool supports_display_modes() const {
+        return false;
+    }
+
+    // An optional capability: the resolutions the window's screen offers for Fullscreen, largest
+    // first. Empty where there are none to choose, which is the default.
+    [[nodiscard]] virtual std::vector<Resolution> fullscreen_resolutions() const {
+        return {};
+    }
+
+    // An optional capability: puts the window in `mode`. `size` is the window's size in window
+    // units for Windowed, and the screen's resolution for Fullscreen, one of
+    // fullscreen_resolutions; Borderless ignores it, and a size of 0 keeps the current one. The
+    // surface's new size arrives as a SurfaceResized event. Fails where supports_display_modes is
+    // false, which is the default.
+    [[nodiscard]] virtual core::Result<void> set_display_mode(DisplayMode /*mode*/,
+                                                              Resolution /*size*/) {
+        return core::Error{core::ErrorCode::Unknown, "This platform can't change display modes"};
     }
 
     // An optional capability: the languages the player chose in the system's settings, most

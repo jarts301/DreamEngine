@@ -2,6 +2,7 @@
 
 #include "dream/platform/platform.h"
 
+#include <algorithm>
 #include <deque>
 #include <format>
 #include <map>
@@ -36,6 +37,11 @@ struct FakeState {
     std::map<std::string, std::int64_t, std::less<>> asset_versions;
     // What program_folder reports, nothing unless a test sets it.
     std::optional<std::string> program_folder;
+    // Display modes: whether the platform has them, the screen's resolutions, and each mode set,
+    // in order. Setting a Fullscreen size not listed fails, as on a real screen.
+    bool display_modes = false;
+    std::vector<platform::Resolution> resolutions;
+    std::vector<std::pair<platform::DisplayMode, platform::Resolution>> display_mode_calls;
     // What preferred_languages reports, empty unless a test sets it.
     std::vector<std::string> preferred_languages;
     // What on_battery reports, and the refresh rates asked of the display, in order.
@@ -106,6 +112,32 @@ public:
             return core::Error{core::ErrorCode::NotFound, std::format("Not found: {}", path)};
         }
         return file->second;
+    }
+
+    bool supports_display_modes() const override {
+        return m_state.display_modes;
+    }
+
+    std::vector<platform::Resolution> fullscreen_resolutions() const override {
+        if (!m_state.display_modes) {
+            return {};
+        }
+        return m_state.resolutions;
+    }
+
+    core::Result<void> set_display_mode(platform::DisplayMode mode,
+                                        platform::Resolution size) override {
+        if (!m_state.display_modes) {
+            return Platform::set_display_mode(mode, size);
+        }
+        if (mode == platform::DisplayMode::Fullscreen && size.width != 0 &&
+            std::ranges::none_of(m_state.resolutions, [&](const platform::Resolution& listed) {
+                return listed.width == size.width && listed.height == size.height;
+            })) {
+            return core::Error{core::ErrorCode::InvalidArgument, "No such resolution"};
+        }
+        m_state.display_mode_calls.emplace_back(mode, size);
+        return {};
     }
 
     std::vector<std::string> preferred_languages() const override {

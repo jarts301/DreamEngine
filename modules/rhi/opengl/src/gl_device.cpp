@@ -383,11 +383,23 @@ public:
         }
         m_window = hwnd;
         m_window_dc = dc;
-        // Paced to the display, like the other backends.
+        // Paced to the display, like the other backends, unless vsync was turned off.
         if (m_swap_interval != nullptr) {
-            m_swap_interval(1);
+            m_swap_interval(m_vsync ? 1 : 0);
         }
         return {};
+    }
+
+    // Whether buffer swaps wait for the refresh (ADR 0099); false if the driver can't stop them.
+    bool set_vsync(bool enabled) {
+        m_vsync = enabled;
+        if (m_swap_interval == nullptr) {
+            return enabled;
+        }
+        if (m_window != nullptr) {
+            m_swap_interval(enabled ? 1 : 0);
+        }
+        return true;
     }
 
     void detach() {
@@ -483,6 +495,7 @@ private:
     PFNWGLCHOOSEPIXELFORMATARBPROC m_choose_pixel_format = nullptr;
     PFNWGLCREATECONTEXTATTRIBSARBPROC m_create_context = nullptr;
     PFNWGLSWAPINTERVALEXTPROC m_swap_interval = nullptr;
+    bool m_vsync = true;
     bool m_has_es_contexts = false;
     HMODULE m_opengl32 = nullptr;
     HWND m_helper = nullptr;
@@ -614,8 +627,23 @@ public:
             m_window_surface = EGL_NO_SURFACE;
             return error;
         }
-        eglSwapInterval(m_display, 1);
+        eglSwapInterval(m_display, m_vsync ? 1 : 0);
         return {};
+    }
+
+    // Whether buffer swaps wait for the refresh (ADR 0099). EGL clamps the interval to what the
+    // surface allows, so off may still wait, as on some phones; it reports what it got.
+    bool set_vsync(bool enabled) {
+        m_vsync = enabled;
+        if (m_window_surface == EGL_NO_SURFACE) {
+            return true;
+        }
+        if (eglSwapInterval(m_display, enabled ? 1 : 0) == EGL_FALSE) {
+            return enabled;
+        }
+        EGLint minimum = 1;
+        eglGetConfigAttrib(m_display, m_config, EGL_MIN_SWAP_INTERVAL, &minimum);
+        return enabled || minimum == 0;
     }
 
     void detach() {
@@ -669,6 +697,7 @@ private:
     EGLContext m_context = EGL_NO_CONTEXT;
     EGLSurface m_pbuffer = EGL_NO_SURFACE;
     EGLSurface m_window_surface = EGL_NO_SURFACE;
+    bool m_vsync = true;
     bool m_has_srgb_surfaces = false;
 };
 
@@ -912,6 +941,10 @@ public:
 
     void resize_surface(platform::SurfaceSize size) override {
         m_requested_size = size;
+    }
+
+    bool set_vsync(bool enabled) override {
+        return m_context.set_vsync(enabled);
     }
 
     std::string_view shader_file_suffix() const override {

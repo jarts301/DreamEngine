@@ -322,6 +322,87 @@ public:
         return contents;
     }
 
+    // Desktops only: on phones and tablets the game always fills the screen, and SDL's dummy and
+    // offscreen drivers, which tests use, have no screen to take.
+    bool supports_display_modes() const override {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+        return false;
+#else
+        const char* const driver = SDL_GetCurrentVideoDriver();
+        return m_window != nullptr && driver != nullptr && std::string_view(driver) != "dummy" &&
+               std::string_view(driver) != "offscreen";
+#endif
+    }
+
+    std::vector<Resolution> fullscreen_resolutions() const override {
+        std::vector<Resolution> resolutions;
+        if (!supports_display_modes()) {
+            return resolutions;
+        }
+        for (const SDL_DisplayMode& mode : display_modes()) {
+            const Resolution resolution = to_resolution(mode);
+            // A screen lists a size once for each pixel format it has; one is enough here.
+            if (std::ranges::find(resolutions, resolution) == resolutions.end()) {
+                resolutions.push_back(resolution);
+            }
+        }
+        return resolutions;
+    }
+
+    core::Result<void> set_display_mode(DisplayMode mode, Resolution size) override {
+        if (!supports_display_modes()) {
+            return Platform::set_display_mode(mode, size);
+        }
+        switch (mode) {
+        case DisplayMode::Windowed:
+            if (!SDL_SetWindowFullscreen(m_window, false)) {
+                return sdl_error(core::ErrorCode::Unknown, "Could not leave full screen");
+            }
+            if (size.width != 0 && size.height != 0) {
+                SDL_SetWindowSize(m_window, static_cast<int>(size.width),
+                                  static_cast<int>(size.height));
+                SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+            }
+            break;
+        case DisplayMode::Borderless:
+            // No mode: the window covers the screen at the desktop's resolution.
+            if (!SDL_SetWindowFullscreenMode(m_window, nullptr) ||
+                !SDL_SetWindowFullscreen(m_window, true)) {
+                return sdl_error(core::ErrorCode::Unknown, "Could not cover the screen");
+            }
+            break;
+        case DisplayMode::Fullscreen: {
+            const std::vector<SDL_DisplayMode> modes = display_modes();
+            const SDL_DisplayMode* chosen = modes.empty() ? nullptr : &modes.front();
+            if (size.width != 0 && size.height != 0) {
+                const auto found = std::ranges::find_if(modes, [&](const SDL_DisplayMode& other) {
+                    const Resolution resolution = to_resolution(other);
+                    return resolution.width == size.width && resolution.height == size.height &&
+                           (size.refresh_rate == 0.0f ||
+                            std::abs(resolution.refresh_rate - size.refresh_rate) < 0.5f);
+                });
+                if (found == modes.end()) {
+                    return core::Error{
+                        core::ErrorCode::InvalidArgument,
+                        std::format("The screen has no {}x{} mode", size.width, size.height)};
+                }
+                chosen = &*found;
+            }
+            if (chosen == nullptr) {
+                return core::Error{core::ErrorCode::Unknown, "The screen lists no modes"};
+            }
+            if (!SDL_SetWindowFullscreenMode(m_window, chosen) ||
+                !SDL_SetWindowFullscreen(m_window, true)) {
+                return sdl_error(core::ErrorCode::Unknown, "Could not take the screen");
+            }
+            break;
+        }
+        }
+        // Waits for the window system to finish, so the new size is known when this returns.
+        SDL_SyncWindow(m_window);
+        return {};
+    }
+
     std::vector<std::string> preferred_languages() const override {
         std::vector<std::string> languages;
         int count = 0;
@@ -537,6 +618,34 @@ private:
         Event event = std::move(m_pending.front());
         m_pending.pop_front();
         return event;
+    }
+
+    // The window's screen's full screen modes, largest first, copied out of SDL's list.
+    std::vector<SDL_DisplayMode> display_modes() const {
+        std::vector<SDL_DisplayMode> modes;
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(m_window);
+        int count = 0;
+        SDL_DisplayMode** const listed =
+            display != 0 ? SDL_GetFullscreenDisplayModes(display, &count) : nullptr;
+        if (listed == nullptr) {
+            return modes;
+        }
+        for (int index = 0; index < count; ++index) {
+            if (listed[index] != nullptr) {
+                modes.push_back(*listed[index]);
+            }
+        }
+        SDL_free(static_cast<void*>(listed));
+        return modes;
+    }
+
+    // SDL gives sizes in window units, which a high-density screen draws at more pixels.
+    static Resolution to_resolution(const SDL_DisplayMode& mode) {
+        const float density = mode.pixel_density > 0.0f ? mode.pixel_density : 1.0f;
+        return Resolution{
+            .width = static_cast<std::uint32_t>(std::lround(static_cast<float>(mode.w) * density)),
+            .height = static_cast<std::uint32_t>(std::lround(static_cast<float>(mode.h) * density)),
+            .refresh_rate = mode.refresh_rate};
     }
 
     void translate_into_pending(const SDL_Event& event) {

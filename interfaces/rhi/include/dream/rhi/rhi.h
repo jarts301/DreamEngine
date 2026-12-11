@@ -592,6 +592,15 @@ public:
 
     [[nodiscard]] virtual core::Result<void> end_frame() = 0;
 
+    // An optional capability (ADR 0099): whether frames wait for the screen's refresh before
+    // they are shown, which is on by default and keeps pictures from tearing. Off shows each frame
+    // as soon as it is ready, for lower latency where the screen allows it. Returns whether the
+    // device does what was asked; backends that can't turn it off, which is the default, return
+    // false for off. It takes effect from the next frame.
+    virtual bool set_vsync(bool enabled) {
+        return enabled;
+    }
+
     // An optional capability, for profiling: nothing when the backend can't tell, which is the
     // default. It may ask the driver, so call it a few times a second at most, outside a frame.
     [[nodiscard]] virtual std::optional<MemoryUsage> memory_usage() {

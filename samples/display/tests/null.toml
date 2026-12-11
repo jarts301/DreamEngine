@@ -1,0 +1,43 @@
+# The display sample without graphics, in a hidden window, as the tests run it.
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamDisplayNull"
+title = "Dream Display"
+width = 1280
+height = 720
+orientation = "landscape"
+
+[display_sample]
+frames_per_step = 6
+
+[display]
+mode = "windowed"
+width = 1280
+height = 720
+vsync = true
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["vulkan", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["metal", "vulkan", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["metal", "vulkan", "null"]
