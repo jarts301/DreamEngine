@@ -93,6 +93,17 @@ none ([ADR 0089](docs/adr/0089-orientation-and-the-ios-lifecycle.md)):
 orientation = "landscape"   # "any" (the default), "landscape" or "portrait".
 ```
 
+On desktops, the runtime's `Display` puts the game in a window, a borderless window covering the
+screen, or exclusive full screen, and turns vsync on or off while it runs. A first run uses the
+project's `[display]` table, and later runs use the player's last choice
+([ADR 0099](docs/adr/0099-display-modes.md)):
+
+```toml
+[display]
+mode = "windowed"           # "windowed" (the default), "borderless" or "fullscreen".
+vsync = true
+```
+
 Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
 Every feature that can be seen has a small sample of its own, such as `samples/materials`,

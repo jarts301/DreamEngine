@@ -20,6 +20,7 @@ add_library(dream_runtime STATIC
     src/hot_reload.cpp
     src/input_actions.cpp
     src/leaderboards.cpp
+    src/display.cpp
     src/localization.cpp
     src/memory_budget.cpp
     src/memory_guard.cpp
@@ -89,6 +90,7 @@ if(DREAM_BUILD_TESTS)
             tests/scene_document_test.cpp
             tests/scene_loader_test.cpp
             tests/screenshot_test.cpp
+            tests/display_test.cpp
             tests/localization_test.cpp
             tests/saves_test.cpp
             tests/store_services_test.cpp

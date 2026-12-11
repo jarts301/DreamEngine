@@ -39,6 +39,9 @@ struct FakeDeviceState {
     std::vector<rhi::TextureDesc> textures;
     // Formats the device draws into, besides the Rgba8 ones every device does.
     std::vector<rhi::TextureFormat> render_target_formats;
+    // Whether set_vsync can turn vsync off, and what it was last asked.
+    bool vsync_can_stop = true;
+    std::optional<bool> vsync;
 };
 
 class FakeDevice final : public rhi::Device, private rhi::CommandList {
@@ -59,6 +62,11 @@ public:
 
     void detach_surface() override {
         m_state.calls.emplace_back("detach");
+    }
+
+    bool set_vsync(bool enabled) override {
+        m_state.vsync = enabled;
+        return enabled || m_state.vsync_can_stop;
     }
 
     void resize_surface(platform::SurfaceSize size) override {

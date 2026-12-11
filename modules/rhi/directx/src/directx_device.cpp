@@ -9,6 +9,7 @@
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
 #include <dxgi1_4.h>
+#include <dxgi1_5.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -275,9 +276,12 @@ public:
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         desc.BufferCount = k_back_buffer_count;
         desc.Scaling = DXGI_SCALING_NONE;
-        // Paced to the display by Present, like Vulkan's FIFO mode.
+        // Paced to the display by Present, like Vulkan's FIFO mode, while vsync is on.
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        // Lets frames with vsync off show at once, tearing, where Windows allows it (ADR 0099).
+        m_tearing = supports_tearing();
+        desc.Flags = m_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
 
         const HRESULT result = m_factory->CreateSwapChainForHwnd(m_device.Get(), hwnd, &desc,
                                                                  nullptr, nullptr, &m_swapchain);
@@ -313,6 +317,24 @@ public:
             m_requested_size = size;
             m_needs_resize = true;
         }
+    }
+
+    // Without tearing, frames with vsync off still don't wait: the newest one is shown at the next
+    // refresh, as Vulkan's mailbox mode does.
+    // Whether Windows can show frames mid-refresh, which windows need for vsync off to take
+    // effect at once: Windows 10 1607 and later, with a driver that allows it.
+    bool supports_tearing() const {
+        ComPtr<IDXGIFactory5> factory5;
+        BOOL allowed = FALSE;
+        return SUCCEEDED(m_factory.As(&factory5)) &&
+               SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allowed,
+                                                       sizeof(allowed))) &&
+               allowed != FALSE;
+    }
+
+    bool set_vsync(bool enabled) override {
+        m_vsync = enabled;
+        return true;
     }
 
     std::string_view shader_file_suffix() const override {
@@ -632,7 +654,8 @@ public:
             m_capture_requested = false;
             capture_back_buffer();
         }
-        const HRESULT result = m_swapchain->Present(1, 0);
+        const HRESULT result = m_swapchain->Present(
+            m_vsync ? 1 : 0, !m_vsync && m_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         log_debug_messages();
         if (m_frame_error.has_value()) {
             return *m_frame_error;
@@ -1235,7 +1258,8 @@ private:
             return {};
         }
         const HRESULT result = m_swapchain->ResizeBuffers(
-            0, m_requested_size.width, m_requested_size.height, DXGI_FORMAT_UNKNOWN, 0);
+            0, m_requested_size.width, m_requested_size.height, DXGI_FORMAT_UNKNOWN,
+            m_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
         if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET) {
             return directx_error("Resizing the window's buffers: the graphics device was lost",
                                  m_device->GetDeviceRemovedReason());
@@ -1773,6 +1797,10 @@ private:
     ComPtr<ID3D11DeviceContext> m_context;
     ComPtr<ID3D11InfoQueue> m_info_queue;
     ComPtr<IDXGIFactory2> m_factory;
+    // Whether frames wait for the display's refresh, and whether the swapchain may tear when they
+    // don't (ADR 0099).
+    bool m_vsync = true;
+    bool m_tearing = false;
     std::array<ComPtr<ID3D11SamplerState>, k_texture_slots> m_samplers;
     ComPtr<ID3D11Buffer> m_uniform_buffer;
     ComPtr<ID3D11Buffer> m_draw_uniform_buffer;

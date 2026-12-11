@@ -1,0 +1,42 @@
+# The display sample on Direct3D 12, run by hand: it takes the screen.
+[app]
+organization = "DreamEngine"
+name = "DreamDisplay"
+title = "Dream Display"
+width = 1280
+height = 720
+orientation = "landscape"
+
+[display_sample]
+frames_per_step = 90
+
+[display]
+mode = "windowed"
+width = 1280
+height = 720
+vsync = true
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["directx12"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["vulkan", "opengles", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["vulkan", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["metal", "vulkan", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["metal", "vulkan", "null"]

@@ -421,6 +421,14 @@ public:
         m_surface = VK_NULL_HANDLE;
     }
 
+    bool set_vsync(bool enabled) override {
+        if (enabled != m_vsync) {
+            m_vsync = enabled;
+            m_needs_new_swapchain = true;
+        }
+        return enabled || unsynced_present_mode() != VK_PRESENT_MODE_FIFO_KHR;
+    }
+
     void resize_surface(platform::SurfaceSize size) override {
         if (size != m_requested_size) {
             m_requested_size = size;
@@ -2412,8 +2420,8 @@ private:
             .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
             .preTransform = transform,
             .compositeAlpha = composite_alpha,
-            // Always available, and paces the game to the display.
-            .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+            // FIFO is always available, and paces the game to the display (ADR 0099).
+            .presentMode = m_vsync ? VK_PRESENT_MODE_FIFO_KHR : unsynced_present_mode(),
             .clipped = VK_TRUE,
             .oldSwapchain = previous,
         };
@@ -2434,6 +2442,27 @@ private:
         m_extent = extent;
         m_needs_new_swapchain = false;
         return create_swapchain_targets();
+    }
+
+    // The mode for frames that don't wait for the refresh: mailbox, which replaces a waiting frame
+    // and doesn't tear, else immediate, which tears; FIFO where the surface has neither, as many
+    // phones do. FIFO without a surface, whose modes can't be asked.
+    VkPresentModeKHR unsynced_present_mode() const {
+        if (m_surface == VK_NULL_HANDLE) {
+            return VK_PRESENT_MODE_FIFO_KHR;
+        }
+        std::uint32_t count = 0;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(m_physical_device, m_surface, &count, nullptr);
+        std::vector<VkPresentModeKHR> modes(count);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(m_physical_device, m_surface, &count,
+                                                  modes.data());
+        for (const VkPresentModeKHR wanted :
+             {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR}) {
+            if (std::ranges::find(modes, wanted) != modes.end()) {
+                return wanted;
+            }
+        }
+        return VK_PRESENT_MODE_FIFO_KHR;
     }
 
     core::Result<void> create_swapchain_targets() {
@@ -3104,6 +3133,8 @@ private:
     bool m_render_pass_ended = false;
     platform::SurfaceSize m_requested_size;
     bool m_needs_new_swapchain = false;
+    // Whether frames wait for the display's refresh (ADR 0099).
+    bool m_vsync = true;
     bool m_surface_lost = false;
 
     std::vector<VkImage> m_images;
