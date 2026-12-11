@@ -1,0 +1,94 @@
+# The ui sample's English text (ADR 0098 and 0100): the documents' data-text keys, and the
+# labels the game sets itself.
+msgid ""
+msgstr ""
+"Language: en\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "title.heading"
+msgstr "Dream Interface"
+
+msgid "title.subtitle"
+msgstr "Menus and a HUD in RML and RCSS"
+
+msgid "menu.play"
+msgstr "Play"
+
+msgid "menu.resume"
+msgstr "Resume"
+
+msgid "menu.settings"
+msgstr "Settings"
+
+msgid "menu.language"
+msgstr "Language: English"
+
+msgid "menu.quit"
+msgstr "Quit"
+
+msgid "menu.back"
+msgstr "Back"
+
+msgid "settings.heading"
+msgstr "Settings"
+
+msgid "settings.music"
+msgstr "Music"
+
+msgid "settings.effects"
+msgstr "Effects"
+
+msgid "settings.show_timer"
+msgstr "Show the timer"
+
+msgid "settings.vibration"
+msgstr "Vibration"
+
+msgid "settings.controls"
+msgstr "Controls"
+
+msgid "controls.heading"
+msgstr "Controls"
+
+msgid "controls.keyboard"
+msgstr "Keyboard"
+
+msgid "controls.gamepad"
+msgstr "Gamepad"
+
+msgid "controls.reset"
+msgstr "Reset to defaults"
+
+msgid "controls.none"
+msgstr "None"
+
+msgid "controls.press_key"
+msgstr "Press a key"
+
+msgid "controls.press_button"
+msgstr "Press a button"
+
+msgid "action.pause"
+msgstr "Pause"
+
+msgid "action.spin"
+msgstr "Spin"
+
+msgid "action.accept"
+msgstr "Accept"
+
+msgid "action.back"
+msgstr "Back"
+
+msgid "hud.health"
+msgstr "Health"
+
+msgid "hud.score"
+msgstr "Score"
+
+msgid "hud.time"
+msgstr "Time"
+
+msgid "hud.pause"
+msgstr "Pause"

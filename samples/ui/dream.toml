@@ -9,12 +9,17 @@ height = 720
 pause = ["key:escape", "key:back", "gamepad:start"]
 spin = ["key:space", "gamepad:west"]
 
+# The interface's text (ADR 0100), in English and Spanish, starting in the system's language.
+[localization]
+languages = ["en", "es"]
+
 [modules.windows]
 platform = ["sdl3"]
 input_device = ["sdl3_gamepad", "null"]
 rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
 renderer = ["forward_plus", "forward", "null"]
 ui = ["rmlui", "markup"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [modules.android]
@@ -23,6 +28,7 @@ input_device = ["sdl3_gamepad", "null"]
 rhi = ["vulkan", "opengles", "null"]
 renderer = ["forward_plus", "forward", "null"]
 ui = ["rmlui", "markup"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [modules.linux]
@@ -31,6 +37,7 @@ input_device = ["sdl3_gamepad", "null"]
 rhi = ["vulkan", "null"]
 renderer = ["forward_plus", "forward", "null"]
 ui = ["rmlui", "markup"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [modules.macos]
@@ -39,6 +46,7 @@ input_device = ["sdl3_gamepad", "null"]
 rhi = ["metal", "vulkan", "null"]
 renderer = ["forward_plus", "forward", "null"]
 ui = ["rmlui", "markup"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [modules.ios]
@@ -47,6 +55,7 @@ input_device = ["sdl3_gamepad", "null"]
 rhi = ["metal", "vulkan", "null"]
 renderer = ["forward_plus", "forward", "null"]
 ui = ["rmlui", "markup"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 # What the editor opens (ADR 0046): dream_editor samples/ui

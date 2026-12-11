@@ -16,6 +16,7 @@ namespace dream::runtime {
 
 class App;
 class InputActions;
+class Localization;
 class Renderer;
 
 // Developer tools over the game, from the debug_ui module listed in the project configuration:
@@ -139,6 +140,14 @@ public:
         return *m_backend;
     }
 
+    // Translates the documents' text through `text` (ADR 0100): each element with a data-text
+    // attribute, such as <button id="start" data-text="menu.start">Start</button>, shows its
+    // key's text, in documents loaded already and from now on, and again whenever the language
+    // changes. The language's font, if the project names one, is loaded for the characters the
+    // others lack. `text` must outlive this object. Does nothing when the project lists no
+    // languages, so documents keep their own text, or with a ui module that can't translate.
+    [[nodiscard]] core::Result<void> use_localization(App& app, const Localization& text);
+
     // Lays out the documents, publishes what the player did, and hands the result to the renderer.
     void update(App& app, float delta_seconds);
 
@@ -158,6 +167,10 @@ private:
     std::unique_ptr<ui::GameUi> m_backend;
     Renderer* m_renderer = nullptr;
     std::vector<Subscription> m_subscriptions;
+    std::optional<Subscription> m_language_changed;
+    const Localization* m_text = nullptr;
+    // Language fonts already loaded, each loaded once.
+    std::vector<std::string> m_fonts;
     core::Vec2 m_origin;
     bool m_text_input = false;
     // The backend's events of the last update, copied before they are published.

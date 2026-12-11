@@ -2,6 +2,7 @@
 
 #include "dream/runtime/app.h"
 #include "dream/runtime/input_actions.h"
+#include "dream/runtime/localization.h"
 #include "dream/runtime/renderer.h"
 #include "fake_device.h"
 #include "fake_platform.h"
@@ -11,10 +12,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace dream;
@@ -33,8 +37,8 @@ struct UiFixture {
     App app;
     Renderer renderer;
 
-    UiFixture()
-        : app(std::make_unique<FakePlatform>(platform), k_config,
+    explicit UiFixture(const core::Config& config = k_config)
+        : app(std::make_unique<FakePlatform>(platform), config,
               std::make_unique<FakeDevice>(device)) {
         platform.assets["shaders/fake_renderer.txt"] = std::vector<std::byte>(4);
         REQUIRE(renderer.initialize(app, std::make_unique<FakeRenderer>(drawn)).has_value());
@@ -186,7 +190,21 @@ public:
     const ui::DrawList& render() override {
         return list;
     }
+    core::Result<void> load_fallback_font(std::string_view path) override {
+        fallback_fonts.emplace_back(path);
+        return {};
+    }
+    void set_translator(std::function<std::string(std::string_view)> translate) override {
+        translator = std::move(translate);
+    }
+    // Translates the one key each document has.
+    void translate_documents() override {
+        shown = translator ? translator("menu.start") : std::string();
+    }
 
+    std::function<std::string(std::string_view)> translator;
+    std::string shown;
+    std::vector<std::string> fallback_fonts;
     ui::Host* host = nullptr;
     ui::FrameInfo frame;
     platform::PointerMoved pointer;
@@ -333,6 +351,78 @@ TEST_CASE_FIXTURE(UiFixture, "UserInterface publishes events and turns text inpu
 
     frame();
     CHECK(renderer.last_ui_command_count() == 1);
+}
+
+// Lines "key=text".
+class LinesFormat final : public localization::CatalogFormat {
+public:
+    std::string_view file_extension() const override {
+        return "txt";
+    }
+    core::Result<localization::Catalog> parse(std::string_view text) const override {
+        localization::Catalog catalog;
+        catalog.plural_form = [](std::uint64_t count) -> std::size_t { return count != 1 ? 1 : 0; };
+        while (!text.empty()) {
+            const std::size_t end = std::min(text.find('\n'), text.size());
+            const std::string_view line = text.substr(0, end);
+            text.remove_prefix(std::min(end + 1, text.size()));
+            const std::size_t equals = line.find('=');
+            catalog.messages[std::string(line.substr(0, equals))] = {
+                std::string(line.substr(equals + 1))};
+        }
+        return catalog;
+    }
+};
+
+const core::Config k_localized_config =
+    core::Config::parse("[app]\nmax_fps = 0\n[localization]\nlanguages = [\"en\", \"ja\"]\n"
+                        "[localization.fonts]\nja = \"assets:/fonts/japanese.ttf\"")
+        .value();
+
+struct LocalizedUiFixture : UiFixture {
+    LocalizedUiFixture() : UiFixture(k_localized_config) {
+        const auto bytes = [](std::string_view text) {
+            const auto* const data = reinterpret_cast<const std::byte*>(text.data());
+            return std::vector<std::byte>(data, data + text.size());
+        };
+        platform.assets["localization/en.txt"] = bytes("menu.start=Start");
+        platform.assets["localization/ja.txt"] = bytes("menu.start=スタート");
+    }
+};
+
+TEST_CASE_FIXTURE(LocalizedUiFixture,
+                  "UserInterface translates its documents as the language changes") {
+    Localization text;
+    REQUIRE(text.initialize(app, std::make_unique<LinesFormat>()).has_value());
+    auto backend = std::make_unique<FakeGameUi>();
+    FakeGameUi& game_ui = *backend;
+    UserInterface interface;
+    REQUIRE(interface.initialize(app, renderer, std::move(backend)).has_value());
+
+    REQUIRE(interface.use_localization(app, text).has_value());
+    CHECK(game_ui.shown == "Start");
+    CHECK(game_ui.fallback_fonts.empty());
+
+    // A language with a font of its own loads it once, before translating.
+    REQUIRE(text.set_language("ja").has_value());
+    CHECK(game_ui.shown == "スタート");
+    CHECK(game_ui.fallback_fonts == std::vector<std::string>{"assets:/fonts/japanese.ttf"});
+    REQUIRE(text.set_language("en").has_value());
+    REQUIRE(text.set_language("ja").has_value());
+    CHECK(game_ui.fallback_fonts.size() == 1);
+    CHECK(game_ui.translator("missing.key") == "missing.key");
+}
+
+TEST_CASE_FIXTURE(UiFixture, "UserInterface keeps documents' own text without languages") {
+    Localization text;
+    REQUIRE(text.initialize(app).has_value());
+    auto backend = std::make_unique<FakeGameUi>();
+    FakeGameUi& game_ui = *backend;
+    UserInterface interface;
+    REQUIRE(interface.initialize(app, renderer, std::move(backend)).has_value());
+    REQUIRE(interface.use_localization(app, text).has_value());
+    CHECK_FALSE(game_ui.translator);
+    CHECK(game_ui.shown.empty());
 }
 
 TEST_CASE_FIXTURE(UiFixture, "UserInterface leaves the focus alone without a gamepad") {

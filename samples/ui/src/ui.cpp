@@ -7,14 +7,19 @@
 // through the menus with its d-pad or left stick, and its south button clicks; its east button goes
 // back a screen (ADR 0073). The Controls screen rebinds actions, kept for the next run (ADR 0074);
 // holding Spin, space or a gamepad's west button, spins the crates faster.
+//
+// Its text is in English and Spanish (ADR 0100): the documents mark theirs with data-text keys,
+// which the interface translates, and the game sets the rest through Localization. It starts in
+// the system's language, and the title's Language button switches between the two.
 
+#include "dream/runtime/ui.h"
 #include "dream/core/log.h"
 #include "dream/core/math/quaternion.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/game.h"
 #include "dream/runtime/input_actions.h"
+#include "dream/runtime/localization.h"
 #include "dream/runtime/renderer.h"
-#include "dream/runtime/ui.h"
 #include "dream/runtime/world.h"
 
 #include <algorithm>
@@ -23,8 +28,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -58,6 +65,16 @@ public:
         if (auto ready = m_interface.initialize(app, m_renderer); !ready.has_value()) {
             return ready;
         }
+        // Before the documents load, so they are translated as they do.
+        if (auto ready = m_text.initialize(app); !ready.has_value()) {
+            return ready;
+        }
+        if (auto ready = m_interface.use_localization(app, m_text); !ready.has_value()) {
+            return ready;
+        }
+        // What the game sets itself follows the language too.
+        m_language_events = app.events().subscribe<runtime::LanguageChanged>(
+            [this, &app](const runtime::LanguageChanged&) { refresh_labels(app); });
         ui::GameUi& ui = m_interface.ui();
         for (const char* font :
              {"assets:/fonts/LatoLatin-Regular.ttf", "assets:/fonts/LatoLatin-Bold.ttf"}) {
@@ -76,6 +93,7 @@ public:
             *document = loaded.value();
             ++m_documents;
         }
+        refresh_labels(app);
 
         auto world = app.scenes().load("assets:/scenes/backdrop.toml");
         if (!world.has_value()) {
@@ -181,7 +199,8 @@ public:
 
     void on_stop(runtime::App& /*app*/) override {
         const std::string report =
-            std::format("frames={} screen={} documents={}", m_frames, m_screen, m_documents);
+            std::format("frames={} screen={} documents={} language={}", m_frames, m_screen,
+                        m_documents, m_text.language().empty() ? "none" : m_text.language());
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }
@@ -207,6 +226,8 @@ private:
             } else if (event.element_id.starts_with("key_") ||
                        event.element_id.starts_with("pad_")) {
                 start_capture(event.element_id);
+            } else if (event.element_id == "language") {
+                next_language();
             } else if (event.element_id == "quit") {
                 app.request_quit();
             } else if (event.element_id == "pause") {
@@ -230,10 +251,33 @@ private:
         ui::GameUi& ui = m_interface.ui();
         ui.hide(m_title);
         ui.show(m_hud);
-        // Once a game is under way, the title menu resumes it.
-        (void)ui.set_text(m_title, "play", "Resume");
         m_screen = "game";
         m_playing = true;
+        // Once a game is under way, the title menu resumes it.
+        (void)ui.set_text(m_title, "play", m_text.text("menu.resume"));
+    }
+
+    // The labels the game sets itself, in the language in use: the documents' data-text
+    // elements the interface translates itself.
+    void refresh_labels(runtime::App& app) {
+        (void)m_interface.ui().set_text(m_title, "play",
+                                        m_text.text(m_playing ? "menu.resume" : "menu.play"));
+        show_bindings(app);
+    }
+
+    // The next of the project's languages, after the one in use. The interface's documents and
+    // refresh_labels follow through LanguageChanged.
+    void next_language() {
+        const std::span<const std::string> languages = m_text.languages();
+        const auto current = std::ranges::find(languages, m_text.language());
+        if (languages.empty() || current == languages.end()) {
+            return;
+        }
+        const std::string& next =
+            std::next(current) == languages.end() ? languages.front() : *std::next(current);
+        if (const core::Result<void> switched = m_text.set_language(next); !switched.has_value()) {
+            DREAM_LOG_WARNING("{}", switched.error().message);
+        }
     }
 
     void open_settings() {
@@ -279,9 +323,10 @@ private:
                 }
                 const auto found = std::ranges::find_if(
                     bindings, [&](const std::string& binding) { return binding.starts_with(prefix); });
-                (void)m_interface.ui().set_text(
-                    m_controls, cell_id(prefix, row.action),
-                    found == bindings.end() ? "None" : runtime::binding_label(*found, kind));
+                (void)m_interface.ui().set_text(m_controls, cell_id(prefix, row.action),
+                                                found == bindings.end()
+                                                    ? m_text.text("controls.none")
+                                                    : runtime::binding_label(*found, kind));
             }
         }
     }
@@ -300,8 +345,9 @@ private:
             .cell = std::string(cell),
         };
         m_interface.set_input_enabled(false);
-        (void)m_interface.ui().set_text(m_controls, m_capture->cell,
-                                        key ? "Press a key" : "Press a button");
+        (void)m_interface.ui().set_text(
+            m_controls, m_capture->cell,
+            m_text.text(key ? "controls.press_key" : "controls.press_button"));
     }
 
     void update_capture(runtime::App& app, float seconds) {
@@ -389,6 +435,8 @@ private:
         }
     }
 
+    // Before the interface, which translates through it.
+    runtime::Localization m_text;
     runtime::Renderer m_renderer;
     runtime::UserInterface m_interface;
     ui::DocumentHandle m_title;
@@ -405,6 +453,7 @@ private:
     };
     std::optional<Capture> m_capture;
     runtime::Subscription m_events;
+    runtime::Subscription m_language_events;
     std::unique_ptr<runtime::World> m_world;
     std::vector<runtime::Entity> m_crates;
     std::string m_screen;

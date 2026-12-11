@@ -5,10 +5,12 @@
 #include <markup/markup.h>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -121,7 +123,26 @@ public:
         if (!document.has_value()) {
             return core::Error{core::ErrorCode::NotFound, m_context->last_error()};
         }
+        m_documents.push_back(*document);
+        if (m_translate) {
+            (void)m_context->translate(*document, m_translate);
+        }
         return from_markup(*document);
+    }
+
+    // markup chooses fonts by family alone, so a language's font is one a style sheet names
+    // (ADR 0100).
+    void set_translator(std::function<std::string(std::string_view key)> translate) override {
+        m_translate = std::move(translate);
+    }
+
+    void translate_documents() override {
+        if (!m_translate) {
+            return;
+        }
+        for (const markup::DocumentId document : m_documents) {
+            (void)m_context->translate(document, m_translate);
+        }
     }
 
     void show(DocumentHandle document) override {
@@ -134,6 +155,7 @@ public:
 
     void close(DocumentHandle document) override {
         m_context->close(to_markup(document));
+        std::erase(m_documents, to_markup(document));
     }
 
     bool is_visible(DocumentHandle document) const override {
@@ -263,6 +285,8 @@ private:
     // The context goes before the bridge it uses.
     std::unique_ptr<Bridge> m_bridge;
     std::unique_ptr<markup::Context> m_context;
+    std::vector<markup::DocumentId> m_documents;
+    std::function<std::string(std::string_view key)> m_translate;
     std::vector<UiEvent> m_events;
     DrawList m_list;
 };

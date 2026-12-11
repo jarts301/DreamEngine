@@ -6,6 +6,7 @@
 #include "dream/ui/draw_list.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -53,6 +54,23 @@ public:
     // A TrueType or OpenType font, by virtual path. The first one loaded also stands in for
     // characters the others lack.
     [[nodiscard]] virtual core::Result<void> load_font(std::string_view path) = 0;
+
+    // An optional capability (ADR 0100): a font for characters the others lack, such as a
+    // language's script, used whatever font family a style sheet names. By default it loads it as
+    // load_font does, for backends that choose fonts only by family.
+    [[nodiscard]] virtual core::Result<void> load_fallback_font(std::string_view path) {
+        return load_font(path);
+    }
+
+    // An optional capability (ADR 0100): gives every element with a data-text attribute, such as
+    // <button id="start" data-text="menu.start">Start</button>, the text `translate` returns for
+    // the attribute's key, in documents loaded from now on and, through translate_documents, in
+    // those loaded already. An empty function stops translating. Ignored by default.
+    virtual void set_translator(std::function<std::string(std::string_view key)> /*translate*/) {}
+
+    // Translates the data-text elements of every loaded document again, as after the language
+    // changed. Does nothing without a translator, which is the default.
+    virtual void translate_documents() {}
 
     // Loads a document, hidden until shown. Paths inside it, such as style sheets and images, are
     // relative to it.

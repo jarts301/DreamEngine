@@ -23,12 +23,17 @@ spin = ["key:space"]
 
 @SCREENSHOT@
 
+# Only English, so the picture is the same whatever language the machine prefers.
+[localization]
+languages = ["en"]
+
 [modules.windows]
 platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_plus"]
 ui = ["rmlui"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [modules.android]
@@ -37,6 +42,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_plus"]
 ui = ["rmlui"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [modules.linux]
@@ -45,6 +51,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_plus"]
 ui = ["rmlui"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [modules.macos]
@@ -53,6 +60,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_plus"]
 ui = ["rmlui"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [modules.ios]
@@ -61,6 +69,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_plus"]
 ui = ["rmlui"]
+localization = ["po"]
 texture_decoder = ["ktx", "null"]
 
 [audio]

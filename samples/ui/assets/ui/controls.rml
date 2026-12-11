@@ -5,26 +5,26 @@
 </head>
 <body class="cover">
     <!-- Each cell is a button: clicking it waits for the key or gamepad input to bind (ADR 0074).
-         The game fills in their labels. -->
+         The game fills in their labels. Text with a data-text attribute is translated (ADR 0100). -->
     <div class="panel controls">
-        <h1>Controls</h1>
+        <h1 data-text="controls.heading">Controls</h1>
         <div class="binding_row heading">
-            <span class="action"></span><span class="column">Keyboard</span><span class="column">Gamepad</span>
+            <span class="action"></span><span class="column" data-text="controls.keyboard">Keyboard</span><span class="column" data-text="controls.gamepad">Gamepad</span>
         </div>
         <div class="binding_row">
-            <span class="action">Pause</span><button class="bind" id="key_pause"></button><button class="bind" id="pad_pause"></button>
+            <span class="action" data-text="action.pause">Pause</span><button class="bind" id="key_pause"></button><button class="bind" id="pad_pause"></button>
         </div>
         <div class="binding_row">
-            <span class="action">Spin</span><button class="bind" id="key_spin"></button><button class="bind" id="pad_spin"></button>
+            <span class="action" data-text="action.spin">Spin</span><button class="bind" id="key_spin"></button><button class="bind" id="pad_spin"></button>
         </div>
         <div class="binding_row">
-            <span class="action">Accept</span><span class="column fixed">Enter</span><button class="bind" id="pad_ui_accept"></button>
+            <span class="action" data-text="action.accept">Accept</span><span class="column fixed">Enter</span><button class="bind" id="pad_ui_accept"></button>
         </div>
         <div class="binding_row">
-            <span class="action">Back</span><button class="bind" id="key_ui_back"></button><button class="bind" id="pad_ui_back"></button>
+            <span class="action" data-text="action.back">Back</span><button class="bind" id="key_ui_back"></button><button class="bind" id="pad_ui_back"></button>
         </div>
-        <button id="reset">Reset to defaults</button>
-        <button id="controls_back">Back</button>
+        <button id="reset" data-text="controls.reset">Reset to defaults</button>
+        <button id="controls_back" data-text="menu.back">Back</button>
     </div>
 </body>
 </rml>

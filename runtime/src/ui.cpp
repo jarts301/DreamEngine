@@ -1,14 +1,18 @@
 #include "dream/runtime/ui.h"
 
+#include "dream/core/log.h"
 #include "dream/core/profile.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/input_actions.h"
+#include "dream/runtime/localization.h"
 #include "dream/runtime/renderer.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <variant>
 
@@ -226,6 +230,7 @@ void append_reticle(ui::DrawList& list, core::Vec2 centre, float scale) {
 // --- UserInterface ------------------------------------------------------------------------------
 
 UserInterface::~UserInterface() {
+    m_language_changed.reset();
     m_subscriptions.clear();
     if (m_renderer != nullptr) {
         m_renderer->clear_ui_layer(UiLayer::Game);
@@ -259,6 +264,40 @@ core::Result<void> UserInterface::initialize(App& app, Renderer& renderer,
         }
     });
     return {};
+}
+
+core::Result<void> UserInterface::use_localization(App& app, const Localization& text) {
+    if (m_backend == nullptr) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "UserInterface must be initialized before it translates"};
+    }
+    // Without languages, as without a localization module, documents keep their own text rather
+    // than show their keys.
+    if (text.languages().empty()) {
+        return {};
+    }
+    m_text = &text;
+    m_backend->set_translator([&text](std::string_view key) { return text.text(key); });
+    const auto follow = [this]() -> core::Result<void> {
+        // The language's font first, so the translated text has its characters.
+        if (const std::optional<std::string> font = m_text->font();
+            font.has_value() && std::ranges::find(m_fonts, *font) == m_fonts.end()) {
+            if (core::Result<void> loaded = m_backend->load_fallback_font(*font);
+                !loaded.has_value()) {
+                return loaded;
+            }
+            m_fonts.push_back(*font);
+        }
+        m_backend->translate_documents();
+        return {};
+    };
+    m_language_changed = app.events().subscribe<LanguageChanged>([follow](const LanguageChanged&) {
+        if (const core::Result<void> followed = follow(); !followed.has_value()) {
+            DREAM_LOG_WARNING("The interface's text can't follow the language: {}",
+                              followed.error().message);
+        }
+    });
+    return follow();
 }
 
 void UserInterface::update(App& app, float delta_seconds) {

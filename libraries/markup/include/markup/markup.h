@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -158,6 +159,12 @@ public:
 
     [[nodiscard]] bool set_class(DocumentId document, std::string_view element_id,
                                  std::string_view name, bool enabled);
+
+    // Replaces the contents of every element with a data-text attribute with the plain text
+    // `translate` gives for the attribute's value, as for a game's language. False if there is
+    // no such document.
+    [[nodiscard]] bool translate(DocumentId document,
+                                 const std::function<std::string(std::string_view key)>& translate);
 
     // A form control's value, or another element's value attribute.
     [[nodiscard]] std::optional<std::string> value(DocumentId document,
