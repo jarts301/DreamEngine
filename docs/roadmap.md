@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-08. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-12. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -136,14 +136,15 @@ saved progress, music and settings, built this way and played on PC and phones.
 
 | Area | Available now |
 |---|---|
-| Platforms | Windows, Android phones (arm64, Android 10 and up), and Macs with Apple silicon, drawing with Vulkan through MoltenVK. Linux builds but is untested. |
-| Graphics | Five graphics APIs; the same picture on each. glTF models, static or skinned and animated (with root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, and opaque, cut-out, blended and double-sided surfaces; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; lighting from an HDR environment, which shiny surfaces reflect; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
+| Platforms | Windows, Android phones (arm64, Android 10 and up), Macs with Apple silicon, and iPhones (iOS 16.3 and up), tried on an iPhone 11. Linux builds but is untested. |
+| Graphics | Six graphics APIs: Vulkan, Direct3D 11 and 12, OpenGL, OpenGL ES and Metal; the same picture on each. glTF models, static or skinned and animated (with root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, and opaque, cut-out, blended and double-sided surfaces; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; lighting from an HDR environment, which shiny surfaces reflect; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
 | Textures | PNG cooked at build time by a cooker chosen per platform: KTX2 with UASTC, or the smaller ETC1S, sent to the GPU as BC7 on PC and ASTC on phones; or PNG kept as it is, as for pixel art. |
 | Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts. 2D (Box2D or Chipmunk). |
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
 | Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi; Dear ImGui for debug tools. |
 | Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept. |
-| Data | Scenes as TOML; levels from the Tiled map editor; saves and settings written to the user folder. |
+| Players' settings | Text in several languages; a settings menu with display modes, volumes and language; text size and subtitles. |
+| Data | Scenes as TOML; levels from the Tiled map editor; saves with checksums, upgraded from old formats, and settings, in the user folder. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
 | Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the debug key until release signing comes (Phase 15). |
@@ -171,27 +172,13 @@ Not yet possible without writing engine code first:
 | Need | Why it matters | As a module |
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
-| Localization | Stores expect several languages; Play and the App Store list them | `localization`: `po` (gettext's files), `null` (ADR 0098) |
-| Accessibility | Platform reviews and players ask for it: text size, colour-blind modes, subtitles (remapping exists, ADR 0074) | Settings over existing modules |
-| Settings menu and display modes | Resolution, fullscreen and borderless, frame cap, quality presets | A `settings` service in the runtime spine, with values from each module |
-| Save system | Versioned saves, migration, corruption safety, cloud sync hook | `save_storage`: `local_files`, `null`; the stores' clouds through `cloud_saves` (ADR 0097) |
+| Accessibility | Platform reviews and players ask for it: color-blind modes (text size and subtitles, ADR 0102, and remapping, ADR 0074, exist) | Settings over existing modules |
+| Settings | A frame cap and quality presets in the settings menu (display modes, vsync, volumes and language exist, ADR 0101) | Rows with values from each module |
+| Languages written right to left | Stores expect several languages (`po` files and translated documents exist, ADR 0098, 0100) | The `localization` and `ui` modules |
+| Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
-Already done in Phase 12, and no longer missing: PBR materials with normal, occlusion and emissive
-maps, tangents from `tangent_generator` (ADR 0033); transparent, cut-out and double-sided materials
-(ADR 0034); frustum culling (ADR 0031); instancing and levels of detail from `mesh_simplifier`
-(ADR 0032); gamepads through `input_device` (ADR 0035); skeletal animation through `animation`:
-`ozz`, `null`, with GPU skinning (ADR 0036); point and spot lights in `forward` and
-`forward_plus` (ADR 0037); particles through `particles`: `cpu`, `gpu`, `null` (ADR 0038, 0066, 0067);
-2D sprites, sprite-sheet animation and tile maps with collisions, drawn by `forward` (ADR 0039),
-with parallax, 9-slice sprites, sorting by height and animated tiles (ADR 0049), and maps from
-Tiled through `tile_map_format`: `tiled`, `null` (ADR 0050); environment lighting from HDR images
-and bloom (ADR 0040); blending between shadow cascades, a frame limit on battery and almost no
-heap allocations per frame (ADR 0041); levels of detail made at build time (ADR 0042); atlases
-packed at build time (ADR 0052); shadows from point and spot lights (ADR 0059 to 0063); compute
-shaders on every graphics API (ADR 0064); root motion, animation events, crowds and clips built at
-build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions rebound by players
-(ADR 0074); and a cursor aimed with a stick (ADR 0075).
+What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
 
 ### 3.2 Tools
 
@@ -219,7 +206,8 @@ build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions reb
   - running on Linux natively or under Proton.
 
   That makes Linux testing part of the Steam work.
-- Display options (fullscreen, borderless, resolution, V-sync) and a settings menu.
+- Display options (fullscreen, borderless, resolution, V-sync) and a settings menu, which exist
+  (ADR 0099, 0101).
 - Release builds with symbols kept for crash analysis.
 
 **Google Play**
@@ -248,107 +236,161 @@ build time (ADR 0068 to 0072); menus driven by a gamepad (ADR 0073); actions reb
 
 ## 4. The plan
 
-The original roadmap ended with Phase 12 (feature backlog) and Phase 13 (new platforms). This plan
-keeps Phase 12, and splits what follows into tools, Apple platforms, store readiness, online play,
-and the remaining platforms. Each phase below lists what is done and what is missing, apart.
+The original roadmap had Phases 0 to 13. This plan keeps them up to Phase 12, and splits what
+follows into tools, Apple platforms, store readiness, online play, and the remaining platforms.
+
+### How each phase is written
+
+Every phase has the same parts, in the same order:
+
+- **State:** *Done*, *In progress*, *Paused* or *Not started*, with what comes next or what it
+  waits on.
+- **Goal:** what the phase is for.
+- **Done:** one row for each area, with what works now, the decisions behind it
+  ([ADRs](adr/README.md)) and its guide, and the samples that show it.
+- **Missing:** one row for each step, in the order planned, with what it builds or waits on.
+- **Notes:** only where a phase needs them.
+- **Pass condition:** what has to be true to call the phase done.
+
+The **Samples** column names the samples in [samples/](../samples/README.md) that show a feature
+or run it in their checks, the best one to start from first. "All" means every sample does, and
+"—" that no sample shows it, as with most tools. [Samples by phase](#samples-by-phase) lists them
+the other way round, from each sample to its features. A change that adds a feature adds its row
+here, and a new sample goes in both places.
 
 ### At a glance
 
-| Phase | State | Missing |
-|---|---|---|
-| 12. Features | In progress | Characters, as games need them; Mali phones, next; materials and environment; effects; hand-made levels of detail |
-| 13. Tools | Main parts done | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
-| 14. Apple platforms | Main parts done; paused | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, waiting on test CI running again |
-| 15. Store readiness, Windows, Android, macOS and iOS | Partly done ahead | Game modules, store interfaces and the first store modules in Toppler Valley on Steam, Google Play and the App Store, saves with iCloud, settings and display modes, localization, accessibility, an on-screen keyboard, consent, tracking permission and analytics, release signing, Steam depots, App Store uploads and notarization, Linux |
-| 16. Online play | Not started | Everything |
-| 17. More platforms | Not started | Everything |
+| Phase | State | Done | Missing |
+|---|---|---|---|
+| [0 to 11. Foundations](#phases-0-to-11-foundations) | Done | Layers, modules, renderer, physics, audio, interface, the first game, second backends, profiling and tests | Nothing |
+| [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
+| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database and the release pipeline | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
+| [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, waiting on test CI running again |
+| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, the store interfaces, saves, localization, display modes, a settings menu, text size and subtitles | Store modules, the rest of the player-facing basics, consent and analytics, signed store builds, Linux |
+| [16. Online play](#phase-16-online-play) | Not started | Nothing | Everything |
+| [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
-### Phase 12: features (in progress)
+### Phases 0 to 11: foundations
 
-Phase 12 adds the features games most often need, each as a module or a renderer setting, checked
-on the five PC graphics backends and on phones. Each one that can be seen has a sample of its own,
-whose picture is compared on every backend ([samples/README.md](../samples/README.md)). Before a
-rendering feature is called done, its pictures are also checked on an Adreno, a Mali and an Xclipse
-phone, with Vulkan and OpenGL ES. Every sample was last checked that way on 2026-12-07, on the
-Galaxy A52s's Adreno 642L, the Redmi Note 10S's Mali-G76 and the Galaxy A57's Xclipse 550; they
-draw the same, after filtered shadows on every Vulkan GPU (ADR 0081) and buffer writes that Mali
-GPUs with OpenGL ES no longer fail (ADR 0082).
+**State:** Done.
+
+**Goal:** a small engine whose parts can all be swapped, proven with a complete game on Windows and
+Android.
 
 **Done**
 
-| Area | What works now | Design | Guide | Sample |
-|---|---|---|---|---|
-| Rendering base | The OpenGL backends; render targets; HDR with PBR Neutral tone mapping; the renderer as a module | ADR 0026, 0027, 0028, 0030 | | `render_targets`, `render_demo` |
-| Shadows | Cascaded shadows from the sun, which give way from one cascade to the next by a fine dither, with fewer samples on phones | ADR 0029, 0041, 0077 | | `shadows` |
-| Performance | Frustum culling; instancing; levels of detail, made at build time; almost no heap allocations per frame; a frame limit on battery | ADR 0031, 0032, 0041, 0042 | | `forest` |
-| Materials | Metallic-roughness PBR with normal, occlusion and emissive maps; transparent, cut-out and double-sided surfaces | ADR 0033, 0034 | [Materials](guides/materials.md) | `materials` |
-| Lights | Point and spot lights: 16 with `forward`, 256 with `forward_plus`; shadows from spot and point lights, kept while nothing they see changes, read with fewer samples on phones; lit shaders without lights' shadows for frames with none in view | ADR 0037, 0059, 0060, 0061, 0062, 0063 | [Lighting](guides/lighting.md) | `lights` |
-| Environment | Lighting and reflections from HDR images, drawn as the sky; bloom | ADR 0040 | [Environment](guides/environment.md) | `environment` |
-| Effects | Particles on the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities; soft particles that fade before surfaces. A `gpu` module, listed first by default, moving tens of thousands and their trails with compute shaders, falling back to `cpu` where the device can't | ADR 0038, 0054, 0055, 0056, 0057, 0058, 0066, 0067 | [Particles](guides/particles.md) | `particles`, `gpu_particles` |
-| 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites, sorting by height for top-down games, animated tiles; levels from the Tiled map editor; atlases packed at build time; a renderer for 2D alone | ADR 0039, 0049, 0050, 0052, 0053 | [2D games](guides/sprites.md) | `platformer`, `top_down` |
-| Compute | Compute shaders and storage buffers on all six graphics APIs, the barriers placed by the engine | ADR 0064 | [Compute](guides/compute.md) | `compute` |
-| Characters | Skeletal animation with fades between clips, skinned on the GPU; root motion carrying characters on with their feet planted; animation events, such as footsteps, from a file beside the model; joints sent once a frame, with characters sharing a mesh drawn together, for crowds; clips built at build time | ADR 0036, 0068, 0069, 0071, 0072 | [Animation](guides/animation.md) | `animation`, `characters` |
-| Input | Gamepads, with analog sticks and triggers bound to actions; menus stepped through with a gamepad's d-pad and buttons; actions rebound by players while the game runs, and kept; an on-screen cursor that a stick aims, for games aimed with the pointer; tried with an Xbox 360 controller on the PC and a PS4 controller on a phone | ADR 0035, 0073, 0074, 0075 | [Input](guides/input.md) | `input`, `ui`, `toppler` |
+| Area | What works now | Design and guides | Samples |
+|---|---|---|---|
+| 0. Repository | Layers and the direction they may depend in, the C++20 subset, naming and layout, the first targets, and which licenses are allowed | ADR [0001](adr/0001-layered-architecture.md), [0002](adr/0002-cpp-subset.md), [0003](adr/0003-naming-and-layout.md), [0004](adr/0004-initial-targets.md), [0022](adr/0022-licenses-and-frozen-libraries.md) | — |
+| 1. Core | Logging, assertions, `Result`, math, memory, jobs, the clock and configuration | ADR [0005](adr/0005-core-design-choices.md) | All |
+| 2. Modules | Interfaces and backends chosen in `dream.toml`, registered by the build, with fallback lists and a check of the layers | ADR [0006](adr/0006-module-system.md) | All |
+| 3. Platform and loop | Windows and Android through SDL3, the `App` loop and its lifecycle, files, input actions, and APKs | ADR [0007](adr/0007-platform-and-game-loop.md) | `hello_game` |
+| 4. Graphics interface | The `rhi` interface with Vulkan on PC and phones, and Slang shaders | ADR [0008](adr/0008-rhi-and-shaders.md) | `cube` |
+| 5. World | Entities with EnTT, events, assets, and scenes in TOML | ADR [0009](adr/0009-world-assets-scenes.md) | `scene_demo` |
+| 6. Renderer | A forward renderer with glTF models and textures | ADR [0010](adr/0010-renderer-v1.md) | `render_demo` |
+| 7. Physics | 3D with Jolt and 2D with Box2D: bodies, joints, sensors and ray casts at a fixed timestep, with debug drawing | ADR [0011](adr/0011-physics.md) | `physics`, `physics_demo`, `platformer` |
+| 8. Audio and interface | Sounds and streamed music with miniaudio; menus and HUDs with RmlUi; debug tools with Dear ImGui | ADR [0012](adr/0012-audio-and-ui.md) | `ui`, `arcade_demo` |
+| 9. First game | Toppler, a complete physics puzzle with levels, menus, music and saved progress | ADR [0020](adr/0020-first-game.md) | `toppler` |
+| 10. Second backends | Direct3D 11 and 12; the engine's own `impulse` physics and Chipmunk; PortAudio; the engine's own `markup` interface | ADR [0013](adr/0013-directx-and-shader-formats.md), [0014](adr/0014-more-backends-and-libraries.md), [0023](adr/0023-direct3d-12.md) | `arcade_demo`, `toppler`, `physics_demo` |
+| 11. Profiling | CPU, memory, engine counters and GPU frame time, in trace files that Perfetto opens | ADR [0015](adr/0015-profiling.md), [0016](adr/0016-profiling-resources.md), [0017](adr/0017-gpu-frame-time.md) | `arcade_demo`, `hello_game` |
+| 11. Robustness | Memory budgets; crash reports and minidumps, with a crash to try them | ADR [0018](adr/0018-memory-budgets.md), [0019](adr/0019-crash-reports.md) | `arcade_demo`, `hello_game` |
+| 11. Screenshot tests | Frames compared with reference pictures on every graphics backend | ADR [0021](adr/0021-screenshot-tests.md) | `cube`, and every other sample with a picture |
+| 11. Assets | Textures cooked to KTX2, PC packages with one archive, and hot reload of shaders, models and textures | ADR [0024](adr/0024-texture-cooking.md), [0025](adr/0025-hot-reload.md) | `materials`, `render_demo` |
+
+**Missing:** nothing.
+
+**Pass condition:** Toppler plays from start to end on Windows and Android, and second backends run
+the same games. Met.
+
+### Phase 12: features
+
+**State:** In progress. Mali phones come next; more for characters waits for a game that needs it.
+
+**Goal:** the features games most often need, each as a module or a renderer setting.
+
+**Done**
+
+| Area | What works now | Design and guides | Samples |
+|---|---|---|---|
+| Rendering base | The OpenGL backends; render targets; HDR with PBR Neutral tone mapping; the renderer as a module | ADR [0026](adr/0026-opengl.md), [0027](adr/0027-render-targets.md), [0028](adr/0028-hdr-and-tone-mapping.md), [0030](adr/0030-renderer-module.md) | `render_targets`, `render_demo` |
+| Shadows | Cascaded shadows from the sun, which give way from one cascade to the next by a fine dither, with fewer samples on phones | ADR [0029](adr/0029-directional-shadows.md), [0041](adr/0041-cascade-blending-battery-limit-and-allocations.md), [0077](adr/0077-lighter-sun-shadows-on-mali.md) | `shadows` |
+| Performance | Frustum culling; instancing; levels of detail, made at build time; almost no heap allocations per frame; a frame limit on battery | ADR [0031](adr/0031-frustum-culling.md), [0032](adr/0032-instancing-and-lods.md), [0041](adr/0041-cascade-blending-battery-limit-and-allocations.md), [0042](adr/0042-cooked-levels-of-detail.md) | `forest` |
+| Materials | Metallic-roughness PBR with normal, occlusion and emissive maps; transparent, cut-out and double-sided surfaces | ADR [0033](adr/0033-pbr-materials-and-normal-maps.md), [0034](adr/0034-transparency.md), [Materials](guides/materials.md) | `materials` |
+| Lights | Point and spot lights: 16 with `forward`, 256 with `forward_plus`; shadows from spot and point lights, kept while nothing they see changes, read with fewer samples on phones; lit shaders without lights' shadows for frames with none in view | ADR [0037](adr/0037-point-and-spot-lights.md), [0059](adr/0059-spot-light-shadows.md), [0060](adr/0060-point-light-shadows.md), [0061](adr/0061-keeping-light-shadows.md), [0062](adr/0062-fewer-light-shadow-samples.md), [0063](adr/0063-light-shadow-shader-variants.md), [Lighting](guides/lighting.md) | `lights` |
+| Environment | Lighting and reflections from HDR images, drawn as the sky; bloom | ADR [0040](adr/0040-environment-lighting-and-bloom.md), [Environment](guides/environment.md) | `environment` |
+| Particles | On the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities; soft particles that fade before surfaces | ADR [0038](adr/0038-particles.md), [0054](adr/0054-particle-curves.md), [0055](adr/0055-particle-flipbooks.md), [0056](adr/0056-particle-effect-files.md), [0057](adr/0057-trails.md), [0058](adr/0058-soft-particles.md), [Particles](guides/particles.md) | `particles` |
+| Particles on the GPU | A `gpu` module, listed first by default, moving tens of thousands and their trails with compute shaders, each burst from its own place, falling back to `cpu` where the device can't | ADR [0066](adr/0066-gpu-particles.md), [0067](adr/0067-gpu-trails.md), [0070](adr/0070-gpu-bursts-in-place.md), [Particles](guides/particles.md) | `gpu_particles`, `characters` |
+| 2D | Sprites, sprite-sheet animation, tile maps with collisions, pixel art kept crisp; parallax backgrounds that repeat, 9-slice sprites and animated tiles; atlases packed at build time | ADR [0039](adr/0039-sprites-and-tile-maps.md), [0049](adr/0049-parallax-9-slice-y-sorting-and-animated-tiles.md), [0052](adr/0052-sprite-atlases.md), [2D games](guides/sprites.md) | `platformer` |
+| Top-down 2D | Sorting by height; levels from the Tiled map editor; a renderer for 2D alone | ADR [0049](adr/0049-parallax-9-slice-y-sorting-and-animated-tiles.md), [0050](adr/0050-tiled-maps.md), [0053](adr/0053-sprites-renderer.md), [2D games](guides/sprites.md) | `top_down` |
+| Compute | Compute shaders and storage buffers on all six graphics APIs, the barriers placed by the engine | ADR [0064](adr/0064-compute-shaders.md), [Compute](guides/compute.md) | `compute` |
+| Skeletal animation | Clips with fades between them, skinned on the GPU; clips built at build time | ADR [0036](adr/0036-skeletal-animation.md), [0072](adr/0072-clips-built-at-build-time.md), [Animation](guides/animation.md) | `animation` |
+| Characters | Root motion carrying characters on with their feet planted; animation events, such as footsteps, from a file beside the model; joints sent once a frame, with characters sharing a mesh drawn together, for crowds | ADR [0068](adr/0068-root-motion.md), [0069](adr/0069-animation-events.md), [0071](adr/0071-joints-once-per-frame.md), [Animation](guides/animation.md) | `characters` |
+| Gamepads | Analog sticks and triggers bound to actions, tried with an Xbox 360 controller on the PC and a PS4 controller on a phone | ADR [0035](adr/0035-gamepads.md), [Input](guides/input.md) | `input` |
+| Menus and rebinding | Menus stepped through with a gamepad's d-pad and buttons; actions rebound by players while the game runs, and kept | ADR [0073](adr/0073-menu-focus-navigation.md), [0074](adr/0074-rebinding-actions.md), [Input](guides/input.md) | `ui` |
+| Aiming cursor | An on-screen cursor that a stick aims, for games aimed with the pointer | ADR [0075](adr/0075-aiming-cursor.md), [Input](guides/input.md) | `toppler` |
+| Phones | Lighter shadows, lighting and particles on Mali GPUs; filtered shadows on every Vulkan GPU; buffer writes that Mali GPUs with OpenGL ES no longer fail | ADR [0076](adr/0076-lighter-light-shadow-lookups-on-mali.md), [0077](adr/0077-lighter-sun-shadows-on-mali.md), [0078](adr/0078-half-precision-lighting-on-mali.md), [0079](adr/0079-lighter-gpu-particles-on-mali.md), [0080](adr/0080-gpu-particles-as-instances.md), [0081](adr/0081-filtered-shadows-on-every-vulkan-gpu.md), [0082](adr/0082-buffer-writes-on-mali-opengl-es.md) | `lights`, `shadows`, `gpu_particles`, `physics` |
+| Feature samples | A sample for each feature that can be seen, most built with their checks from one template | ADR [0051](adr/0051-feature-samples.md) | `materials` is a short one to copy |
 
 **Missing, in the order planned**
 
-The order puts first what stops a game from being made or shipped. Characters that move, and
-gamepads for menus and aiming, are done; next come frame rates on Mali phones, whose GPU was the
-slow part in every measurement of this phase. The rest of character work waits for a game that
-needs it.
-
-| # | Area | What is missing | Builds on |
+| # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | Characters | Inverse kinematics, blend trees and morph targets, as games need them | ADR 0036, 0068, 0069, 0071, 0072 |
-| 2 | Mali phones | `gpu` particles on Mali GPUs with OpenGL ES, whose trails still read their points in the vertex shader; the particles are read as instances (ADR 0066, 0079, 0080). Timings with OpenGL ES on Mali GPUs from before ADR 0082, which made the lights sample about five times faster there, are to be measured again. Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245 lights, and the slower phone's GPU is its slow part (ADR 0065) | ADR 0037, 0059, 0060, 0061, 0062, 0063, 0065, 0066, 0076, 0077, 0078, 0079, 0080, 0082 |
-| 3 | Materials and environment | Reflection probes for interiors, reading `.gltf` files so Blender's images are cooked, environments prepared at build time, order-independent transparency, antialiased cut-outs | ADR 0033, 0034, 0040 |
-| 4 | Effects | Sorted blended particles in the `gpu` module, and soft particles cheap enough for Mali phones | ADR 0038, 0058, 0066, 0067 |
-| 5 | Levels of detail | Hand-made versions, such as glTF's `MSFT_lod`, taking priority over made ones | ADR 0032, 0042 |
+| 1 | Characters | Inverse kinematics, blend trees and morph targets, as games need them | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0069](adr/0069-animation-events.md), [0071](adr/0071-joints-once-per-frame.md), [0072](adr/0072-clips-built-at-build-time.md) |
+| 2 | Mali phones | `gpu` particles on Mali GPUs with OpenGL ES, whose trails still read their points in the vertex shader; the particles are read as instances. Timings with OpenGL ES on Mali GPUs from before ADR 0082, which made the lights sample about five times faster there, are to be measured again | ADR [0066](adr/0066-gpu-particles.md), [0079](adr/0079-lighter-gpu-particles-on-mali.md), [0080](adr/0080-gpu-particles-as-instances.md), [0082](adr/0082-buffer-writes-on-mali-opengl-es.md) |
+| 3 | Materials and environment | Reflection probes for interiors, reading `.gltf` files so Blender's images are cooked, environments prepared at build time, order-independent transparency, antialiased cut-outs | ADR [0033](adr/0033-pbr-materials-and-normal-maps.md), [0034](adr/0034-transparency.md), [0040](adr/0040-environment-lighting-and-bloom.md) |
+| 4 | Effects | Sorted blended particles in the `gpu` module, and soft particles cheap enough for Mali phones | ADR [0038](adr/0038-particles.md), [0058](adr/0058-soft-particles.md), [0066](adr/0066-gpu-particles.md), [0067](adr/0067-gpu-trails.md) |
+| 5 | Levels of detail | Hand-made versions, such as glTF's `MSFT_lod`, taking priority over made ones | ADR [0032](adr/0032-instancing-and-lods.md), [0042](adr/0042-cooked-levels-of-detail.md) |
 
-Not yet given a place in any phase, though sections 2 and 3 name them: ragdolls, lit sprites, visual
-effects beyond particles, and very large worlds, with spatial structures and streaming.
+**Notes**
+
+- The order puts first what stops a game from being made or shipped. Characters that move, and
+  gamepads for menus and aiming, are done; next come frame rates on Mali phones, whose GPU was the
+  slow part in every measurement of this phase.
+- Sorting lights on the GPU is set aside: on the CPU it costs a phone 0.3 to 1.2 ms with 245
+  lights, and the slower phone's GPU is its slow part (ADR [0065](adr/0065-light-sorting-stays-on-the-cpu.md)).
+- Every sample there was on 2026-12-07 was checked that day on the Galaxy A52s's Adreno 642L, the
+  Redmi Note 10S's Mali-G76 and the Galaxy A57's Xclipse 550; they draw the same.
+- Not yet given a place in any phase, though sections 2 and 3 name them: ragdolls, lit sprites,
+  visual effects beyond particles, and very large worlds, with spatial structures and streaming.
+
+**Pass condition:** every feature that can be seen has a sample whose picture matches on the five
+PC graphics backends, and, for rendering features, on an Adreno, a Mali and an Xclipse phone with
+Vulkan and OpenGL ES.
 
 ### Phase 13: tools for making games
 
+**State:** In progress. The main parts are done; the rest comes as games need it.
+
+**Goal:** everything around the engine that making and releasing a game takes.
+
 **Done**
 
-- **Installable SDK** (ADR 0045): the SDK is the engine's sources, installed with
-  `cmake --install`; `find_package(DreamEngine)`; `dream new <name>` with a project template; and
-  games in their own repositories.
-- **Editor v1** (ADR 0046): `dream_editor`, a program built on the engine with its interface in
-  Dear ImGui. It has:
-  - a scene view, from a camera of its own, where a click selects;
-  - an entity tree and an inspector, with components describing their fields through a reflection
-    registry, and a game's own components edited by their values' types;
-  - saving scenes to TOML, keeping their order, with undo;
-  - Play, which builds and starts the game, and sends it each save through hot reload.
+| Area | What works now | Design and guides | Samples |
+|---|---|---|---|
+| Installable SDK | The engine's sources, installed with `cmake --install`; `find_package(DreamEngine)`; `dream new <name>` with a project template; games in their own repositories | ADR [0045](adr/0045-installable-sdk.md) | `template` |
+| Editor: scenes | `dream_editor`, a program built on the engine with its interface in Dear ImGui: a scene view from a camera of its own, where a click selects; an entity tree; an inspector, with components describing their fields through a reflection registry, and a game's own components edited by their values' types; saving to TOML, keeping its order, with undo | ADR [0046](adr/0046-editor-v1.md) | — |
+| Editor: play and panels | Play, which builds and starts the game and sends it each save through hot reload; panels as `editor_panel` modules over `debug_ui`, so a project can add its own | ADR [0046](adr/0046-editor-v1.md) | — |
+| Asset database | The build records every asset, what it needs, its bundle, and the platform and cooker it was built for, and fails for a file that names a missing one | ADR [0047](adr/0047-asset-database-and-bundles.md) | All with assets |
+| Asset bundles | Assets shipped apart, on PC in archives of their own, read through the `asset_source` interface's `bundles` module while mounted | ADR [0047](adr/0047-asset-database-and-bundles.md) | `scene_demo` |
+| Texture cookers | A cooker for each format, chosen per platform: KTX2 with UASTC or ETC1S, or none; reading them is the `texture_decoder` module | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0044](adr/0044-code-health-review.md) | `materials`, `render_demo` |
+| Versions | From tags: the engine's from `engine-v<version>`, checked against `CMakeLists.txt`; each game's from `v<version>`, in the game, its log, its crash reports, its Windows file properties and its Android `versionName` and `versionCode` | ADR [0048](adr/0048-release-pipeline.md) | — |
+| Release builds | `<game>_release`, the package or APK and bundle, with its symbols in an archive apart, uploaded to Sentry when a game sets it up and in the Android bundle for Google Play; `<game>_aab` | ADR [0048](adr/0048-release-pipeline.md) | — |
+| Release workflows | The engine's, which publishes the SDK, and one in each game from `dream new`, on a self-hosted runner | ADR [0048](adr/0048-release-pipeline.md) | — |
 
-  Panels are `editor_panel` modules over `debug_ui`, so a project can add its own.
-- **Asset database** (ADR 0047): the build records every asset, what it needs, its bundle, and the
-  platform and cooker it was built for, and fails for a file that names a missing one; bundles
-  ship apart, on PC in archives of their own, read through the `asset_source` interface's `bundles`
-  module while mounted.
-- **Release pipeline** (ADR 0048):
-  - versions from tags: the engine's from `engine-v<version>`, checked against `CMakeLists.txt`;
-    each game's from `v<version>`, in the game, its log, its crash reports, its Windows file
-    properties and its Android `versionName` and `versionCode`;
-  - release builds that keep their symbols apart from what ships, archived with each release,
-    uploaded to Sentry when a game sets it up, and in the Android bundle for Google Play;
-  - `<game>_release`, the package or APK and bundle with a symbols archive, and `<game>_aab`;
-  - the engine's release workflow, which publishes the SDK, and a release workflow in each game
-    from `dream new`, on a self-hosted runner.
+**Missing, in the order planned**
 
-**Missing**
+| # | Area | What is missing | Builds or waits on |
+|---|---|---|---|
+| 1 | SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
+| 2 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
+| 3 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
 
-| Area | What is missing |
-|---|---|
-| SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK |
-| Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components |
-| Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand |
+**Notes**
 
 Optional, for the future, when a store or a direct download needs one: **installers.** None are
-made now, since Steam installs from depots, GOG makes its own, and a zip suits itch.io. The
-options, with their licenses:
+made now, since Steam installs from depots, GOG makes its own, and a zip suits itch.io. Each would
+be a `<game>_installer` target, from the release's package, like `<game>_release`. The options,
+with their licenses:
 
 | Tool | License | Fits |
 |---|---|---|
@@ -357,51 +399,41 @@ options, with their licenses:
 | WiX Toolset | Source under MS-RL; using its releases to make money needs its Open Source Maintenance Fee above US$10,000 a year in revenue | MSI packages, which some stores and companies want |
 | MSIX | Microsoft's format | The Microsoft Store; needs a code-signing certificate |
 
-Each would be a `<game>_installer` target, from the release's package, like `<game>_release`.
+**Pass condition:** none was set; each row is finished on its own.
 
 ### Phase 14: Apple platforms, macOS and iOS
 
+**State:** Paused. Games run on both; what is left waits on things outside the code, so Phase 15
+goes on first.
+
+**Goal:** games on Macs with Apple silicon and on iPhones, through MoltenVK first and then a native
+`metal` backend.
+
 **Done**
 
-| Area | What works now | Design |
-|---|---|---|
-| macOS on MoltenVK | `macos-debug` and `macos-release` presets for Apple silicon, in the engine and the game template; windows that draw into a Metal layer; the `vulkan` module on MoltenVK; a `[modules.macos]` table in every configuration, without OpenGL; the crash handler, process statistics and heap counting on Apple platforms; all tests pass, and every sample's picture matches its reference on an M1 Pro | ADR 0084 |
-| Mac `.app` packages | `<game>_package` makes a signed `.app` carrying the Vulkan loader and MoltenVK, so players need no Vulkan SDK; `<game>_release` zips it, with its `.dSYM` apart | ADR 0085 |
-| Mac icons and textures | `dream_add_game`'s `ICON` becomes the `.app`'s icon; cooked textures load as ASTC 4x4 on Apple silicon | ADR 0086 |
-| Apple silicon only | Macs with Apple silicon are the ones supported: no universal binaries for Intel Macs, and packages carry arm64 code alone | ADR 0087 |
-| iOS on MoltenVK | `ios-arm64` and `ios-simulator` presets for iOS 16.3, in the engine and the game template; MoltenVK linked into the program; a `[modules.ios]` table in every configuration; `.app` and `.ipa` packages with icons, signed from settings outside the repository; Toppler plays in the Simulator, with touch and safe areas, and resumes after going to the background, and runs on an iPhone 11 | ADR 0088 |
-| iOS on a device | An `orientation` setting in `[app]`, for iOS and Android; pausing, resuming and losing the surface checked on an iPhone 11; menus dimming past the safe area | ADR 0089 |
-| Metal on the Mac | A `metal` graphics module, with shaders compiled by Slang to the Metal Shading Language, compute shaders and storage buffers; a `_metal_check` for every sample, each matching its reference picture on an M1 Pro under Metal's validation | ADR 0090 |
-| Metal first | `metal` listed before `vulkan` in every Mac and iPhone table, MoltenVK packaged only for games that list `vulkan`; shaders compiled into Metal libraries at build time, a first start three times faster; Toppler on Metal on an iPhone 11 and in the Simulator; Metal using about a quarter less CPU than MoltenVK, for the same GPU time | ADR 0091 |
-| Apple releases | `<game>_release` on Macs and iPhones keeps symbols apart, as on Windows and Android: the `.app` zipped, or the `.ipa`, with the program stripped, and its `.dSYM` in a symbols zip beside it | ADR 0085, 0088 |
-| Apple GPUs in the checks | Every sample's Metal and MoltenVK checks run on an iPhone 11 with `tools/iphone_checks.py`, at full resolution and in landscape, each sample's two pictures matching; a `_metal_check` for the render targets sample; start times logged with the first frame, Metal's 20 to 110 ms in the feature samples against MoltenVK's 20 to 210 ms | ADR 0092 |
-
-**Done ahead of the phase**
-
-What the rest of the phase builds on, written for Windows and Android:
-
-| Area | What works now | Design |
-|---|---|---|
-| Platform | `sdl3` supports macOS and iOS: windows, input, touch and gamepads | ADR 0035 |
-| Audio | `miniaudio` speaks CoreAudio on both | |
-| Phone lifecycle | Pausing, resuming, losing and getting back the surface, and low-memory warnings, written for Android | |
-| Safe areas | Reported to games, as iPhones' notches and rounded corners need | |
-| Shaders | Slang, which compiles to Metal as well as SPIR-V, and the `vulkan` module, which MoltenVK can run | |
-| Testing | Screenshot checks against reference images, and scripted runs on the `null` backends | |
+| Area | What works now | Design and guides | Samples |
+|---|---|---|---|
+| Ahead of the phase | `sdl3` on macOS and iOS, with windows, input, touch and gamepads; `miniaudio` on CoreAudio; pausing, resuming, losing the surface and low memory, written for Android; safe areas reported to games; Slang, which compiles to Metal as well | ADR [0007](adr/0007-platform-and-game-loop.md), [0008](adr/0008-rhi-and-shaders.md), [0012](adr/0012-audio-and-ui.md), [0035](adr/0035-gamepads.md) | `hello_game`, `input` |
+| macOS on MoltenVK | `macos-debug` and `macos-release` presets for Apple silicon, in the engine and the game template; windows that draw into a Metal layer; the `vulkan` module on MoltenVK; a `[modules.macos]` table in every configuration, without OpenGL; the crash handler, process statistics and heap counting on Apple platforms; all tests pass, and every sample's picture matches its reference on an M1 Pro | ADR [0084](adr/0084-macos-on-moltenvk.md) | All |
+| Mac `.app` packages | `<game>_package` makes a signed `.app` carrying the Vulkan loader and MoltenVK, so players need no Vulkan SDK; `<game>_release` zips it, with its `.dSYM` apart | ADR [0085](adr/0085-mac-app-packages.md) | — |
+| Mac icons and textures | `dream_add_game`'s `ICON` becomes the `.app`'s icon; cooked textures load as ASTC 4x4 on Apple silicon | ADR [0086](adr/0086-mac-icons-and-textures.md) | `materials`, for the textures |
+| Apple silicon only | No universal binaries for Intel Macs, and packages carry arm64 code alone | ADR [0087](adr/0087-apple-silicon-only.md) | — |
+| iOS on MoltenVK | `ios-arm64` and `ios-simulator` presets for iOS 16.3, in the engine and the game template; MoltenVK linked into the program; a `[modules.ios]` table in every configuration; `.app` and `.ipa` packages with icons, signed from settings outside the repository; played in the Simulator, with touch and safe areas, and on an iPhone 11 | ADR [0088](adr/0088-ios-on-moltenvk.md) | `toppler` |
+| iOS on a device | An `orientation` setting in `[app]`, for iOS and Android; pausing, resuming and losing the surface checked on an iPhone 11; menus dimming past the safe area | ADR [0089](adr/0089-orientation-and-the-ios-lifecycle.md) | `toppler` |
+| Metal on the Mac | A `metal` graphics module, with shaders compiled by Slang to the Metal Shading Language, compute shaders and storage buffers; a `_metal_check` for every sample with a picture, each matching its reference on an M1 Pro under Metal's validation | ADR [0090](adr/0090-metal.md) | All with a picture; `compute` for storage buffers |
+| Metal first | `metal` listed before `vulkan` in every Mac and iPhone table, MoltenVK packaged only for games that list `vulkan`; shaders compiled into Metal libraries at build time, a first start three times faster; played on an iPhone 11 and in the Simulator; Metal using about a quarter less CPU than MoltenVK, for the same GPU time | ADR [0091](adr/0091-metal-first.md) | `toppler` |
+| Apple releases | `<game>_release` on Macs and iPhones keeps symbols apart, as on Windows and Android: the `.app` zipped, or the `.ipa`, with the program stripped, and its `.dSYM` in a symbols zip beside it | ADR [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md) | — |
+| Checks on an iPhone | Every sample's Metal and MoltenVK checks run on an iPhone 11 with `tools/iphone_checks.py`, at full resolution and in landscape, each sample's two pictures matching; start times logged with the first frame, Metal's 20 to 110 ms in the feature samples against MoltenVK's 20 to 210 ms | ADR [0092](adr/0092-iphone-checks.md) | All with a picture |
 
 **Missing, in the order planned**
 
-The order gets games running on Apple hardware first, through MoltenVK, and writes the native
-`metal` backend once builds, packages and devices are in hand to check it on.
-
-What is left waits on things outside the code, so the phase is paused here and Phase 15's first
-step, which needs neither, comes before it:
-
-| # | Step | What is missing | Waits on |
+| # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 1 | Notarization | Mac builds signed with a Developer ID certificate and notarized, which macOS needs to open a game downloaded outside the store | A paid Apple Developer Program account, which there isn't yet: the free personal team signs builds for one's own iPhone, but issues no Developer ID certificate and can't notarize |
 | 2 | TestFlight | `.ipa` files signed for distribution and uploaded to App Store Connect, for testers; the same uploads serve App Review in Phase 15's store build artifacts | The same paid account, and an app record in App Store Connect |
-| 3 | Apple builds in CI | The engine's checks built and run on GitHub's macOS runners, the iPhone checks in the Simulator, whose GPU is the Mac's; and Mac and iPhone releases in the game template's release workflow, which builds Windows and Android on a self-hosted Windows runner and would need a Mac runner | Test CI running again: it is kept off for now, started only by hand (`workflow_dispatch` in `.github/workflows/ci.yml`), and an Apple job would be no different until it runs on every push. iPhone checks on a device stay by hand, over USB, as Android's do (ADR 0092) |
+| 3 | Apple builds in CI | The engine's checks built and run on GitHub's macOS runners, the iPhone checks in the Simulator, whose GPU is the Mac's; and Mac and iPhone releases in the game template's release workflow, which builds Windows and Android on a self-hosted Windows runner and would need a Mac runner | Test CI running again: it is kept off for now, started only by hand (`workflow_dispatch` in `.github/workflows/ci.yml`), and an Apple job would be no different until it runs on every push. iPhone checks on a device stay by hand, over USB, as Android's do (ADR [0092](adr/0092-iphone-checks.md)) |
+
+**Notes**
 
 Store services wait for Phase 15, which makes game modules and the store interfaces, and writes
 Game Center, StoreKit and iCloud modules over them on both Apple platforms.
@@ -409,77 +441,77 @@ Game Center, StoreKit and iCloud modules over them on both Apple platforms.
 **Pass condition:** Toppler and the render demo match their screenshot references on a Mac and an
 iPhone, and Toppler goes through TestFlight.
 
-### Phase 15: store readiness, Windows, Android, macOS and iOS
+### Phase 15: store readiness
 
-**Done ahead of the phase**
+**State:** In progress. Color-blind modes come next.
 
-- **Crash uploads:** `crash_upload` with `sentry`, `backtrace` and `null` (ADR 0043).
-- **Input remapping** by players, kept between runs (ADR 0074); the `ui` sample's settings screen
-  is a start for a settings menu template.
-- **Android App Bundles**, built by `<game>_aab` (ADR 0048).
-- **Game module folders** (ADR 0093): `dream_add_game`'s `MODULE_DIRS`, found before the engine's
-  `modules`, and Android libraries, resources and manifest elements declared by modules, checked by
-  the engine's `dream_hello_game_module` and by a module in Toppler Valley on Windows and Android.
-- **Achievements and billing** (ADR 0094): the first two store interfaces, with `null` and `local`
-  backends, the runtime's `Achievements` and `Billing`, and the `stores` sample; Toppler Valley
-  uses the `local` backends.
-- **Leaderboards and cloud saves** (ADR 0095): the next two, with conflicts between devices'
-  saves for the game to resolve; the `stores` sample uses them too.
-- **Presence and ads** (ADR 0096): the last two store interfaces; ads stay unpersonalized until
-  the game says the player consented.
-- **Saves** (ADR 0097): `save_storage` with `local_files`, two copies of each slot with checksums,
-  and `null`; the runtime's `Saves`, which upgrades old save formats step by step and copies saves
-  to `cloud_saves`; and the `saves` sample.
-- **Localization** (ADR 0098): `localization` with `po`, gettext's files, and `null`; the
-  runtime's `Localization`, which starts in the system's language, falls back to the default
-  language's text, fills in placeholders and chooses plural forms; and the `localization` sample
-  in English, Spanish and Polish.
-- **Display modes** (ADR 0099): windowed, borderless and exclusive full screen with the screen's
-  resolutions, as optional platform capabilities `sdl3` has on desktops; `set_vsync` on Vulkan,
-  Direct3D 11 and 12, and OpenGL; the runtime's `Display`, which applies the player's choice at
-  once and keeps it in `user:/settings/display.toml`; and the `display` sample.
-- **Translated UI documents** (ADR 0100): elements marked `data-text="key"` show their key's
-  text, translated again in place when the language changes, with the language's font loaded;
-  the `ui` sample in English and Spanish.
-- **A settings menu template** (ADR 0101): the runtime's `SettingsMenu` over a document the engine
-  ships, with display mode, resolution, vsync, volumes and language, kept between runs; the
-  `settings_menu` sample.
-- **Text size and subtitles** (ADR 0102): `UserInterface::set_text_scale`, which grows text sized
-  in em; documents that scroll what doesn't fit, by wheel, finger or focus; the runtime's
-  `Subtitles`; their rows in the settings menu; and the `accessibility` sample.
+**Goal:** games ready for Steam, Google Play, the App Store and the Mac App Store, on Windows,
+Android, macOS and iOS.
 
-From Phase 14, before this one starts: macOS and iOS builds, the `.app` and `.ipa` packages,
-signing and provisioning from settings outside the repository, and TestFlight builds. Safe areas
-are already reported to games.
+**Done**
+
+| Area | What works now | Design and guides | Samples |
+|---|---|---|---|
+| Crash uploads | `crash_upload` with `sentry`, `backtrace` and `null`, ahead of the phase | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md) | — |
+| Android App Bundles | Built by `<game>_aab`, ahead of the phase | ADR [0048](adr/0048-release-pipeline.md) | — |
+| Game modules | Proprietary SDKs live in games alone. `dream_add_game`'s `MODULE_DIRS`, found before the engine's `modules`; Android libraries, resources and manifest elements declared by modules; checked also by a module in Toppler Valley on Windows and Android | ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md), [0093](adr/0093-game-module-folders.md) | `hello_game` |
+| Achievements and billing | The first two store interfaces, with `null` and `local` backends, and the runtime's `Achievements` and `Billing`; Toppler Valley uses the `local` ones | ADR [0094](adr/0094-store-services.md) | `stores` |
+| Leaderboards and cloud saves | The next two, with conflicts between devices' saves for the game to resolve | ADR [0095](adr/0095-leaderboards-and-cloud-saves.md) | `stores`, `saves` |
+| Presence and ads | The last two; ads stay unpersonalized until the game says the player consented | ADR [0096](adr/0096-presence-and-ads.md) | `stores` |
+| Saves | `save_storage` with `local_files`, two copies of each slot with checksums, and `null`; the runtime's `Saves`, which upgrades old save formats step by step and copies saves to `cloud_saves` | ADR [0097](adr/0097-saves.md) | `saves` |
+| Localization | `localization` with `po`, gettext's files, and `null`; the runtime's `Localization`, which starts in the system's language, falls back to the default language's text, fills in placeholders and chooses plural forms | ADR [0098](adr/0098-localization.md) | `localization` |
+| Display modes | Windowed, borderless and exclusive full screen with the screen's resolutions, as optional platform capabilities `sdl3` has on desktops; `set_vsync` on Vulkan, Direct3D 11 and 12, and OpenGL; the runtime's `Display`, which applies the player's choice at once and keeps it in `user:/settings/display.toml` | ADR [0099](adr/0099-display-modes.md) | `display`, `settings_menu` |
+| Translated UI documents | Elements marked `data-text="key"` show their key's text, translated again in place when the language changes, with the language's font loaded | ADR [0100](adr/0100-translating-ui-documents.md) | `ui`, `settings_menu` |
+| Settings menu | The runtime's `SettingsMenu` over a document the engine ships, with display mode, resolution, vsync, volumes and language, kept between runs | ADR [0101](adr/0101-settings-menu.md) | `settings_menu` |
+| Text size and subtitles | `UserInterface::set_text_scale`, which grows text sized in em; documents that scroll what doesn't fit, by wheel, finger or focus; the runtime's `Subtitles`; their rows in the settings menu | ADR [0102](adr/0102-text-size-and-subtitles.md) | `accessibility` |
 
 **Missing, in the order planned**
 
-Store SDKs are proprietary, so they live in games, never in the engine
-([ADR 0083](adr/0083-proprietary-sdks-in-game-modules.md)): the engine gives the interfaces, their
-`null` and `local` backends, and the means for a game to add modules of its own. Toppler Valley, a
-game in a private repository of its own, made with `dream new`, is where the store modules are
-written and checked, on Steam, Google Play, the App Store and the Mac App Store. Apple's store
-services are system frameworks, so only Apple's terms limit them, not the license policy; they are
-still game modules, as the other stores' are, so every store's modules live in one place.
+| # | Area | What is missing | Builds or waits on |
+|---|---|---|---|
+| 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone. Windows and Android are done | ADR [0093](adr/0093-game-module-folders.md); Phase 14 resuming |
+| 2 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS | ADR [0094](adr/0094-store-services.md), [0095](adr/0095-leaderboards-and-cloud-saves.md), [0096](adr/0096-presence-and-ads.md); the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
+| 3 | Player-facing basics | Color-blind modes; an on-screen keyboard for text fields, the system's on phones and tablets; text running right to left; a frame cap and quality presets in the settings menu; the Mac's own full screen and vsync on Metal; and frame pacing on ProMotion displays | ADR [0098](adr/0098-localization.md), [0099](adr/0099-display-modes.md), [0101](adr/0101-settings-menu.md), [0102](adr/0102-text-size-and-subtitles.md); a Mac and an iPhone, for the last two |
+| 4 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0096](adr/0096-presence-and-ads.md) |
+| 5 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
+| 6 | Linux | Made a tested platform, for Steam Deck | It builds, untested |
 
-| # | Step | What is missing |
-|---|---|---|
-| 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone when Phase 14 resumes. Windows and Android are done (ADR 0093) |
-| 2 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS. They need the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
-| 3 | Player-facing basics | The Mac's own full screen and vsync on Metal; text running right to left; color-blind modes; an on-screen keyboard for text fields, the system's on phones and tablets; and frame pacing on ProMotion displays |
-| 4 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect |
-| 5 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads |
-| 6 | Linux | Made a tested platform, for Steam Deck |
+**Notes**
+
+Store SDKs are proprietary, so they live in games, never in the engine (ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md)): the engine gives
+the interfaces, their `null` and `local` backends, and the means for a game to add modules of its
+own. Toppler Valley, a game in a private repository of its own, made with `dream new`, is where the
+store modules are written and checked, on Steam, Google Play, the App Store and the Mac App Store.
+Apple's store services are system frameworks, so only Apple's terms limit them, not the license
+policy; they are still game modules, as the other stores' are, so every store's modules live in one
+place.
 
 **Pass condition:** Toppler Valley, with its store modules, passes Steam Deck Verified checks, the
 Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
-Not started: everything below is missing.
+**State:** Not started.
 
-Online play splits into four interfaces, so a game takes only what it needs and each part can be
-replaced.
+**Goal:** players in the same match over a network, through interfaces a game takes only as it
+needs them.
+
+**Done:** nothing yet.
+
+**Missing, in the order planned**
+
+| # | Area | What is missing | Builds or waits on |
+|---|---|---|---|
+| 1 | Moving packets | `net_transport` with `enet` and `loopback`; a two-player version of the arcade sample, over a LAN | The `arcade_demo` sample |
+| 2 | Keeping worlds in sync | `net_replication: snapshot`: entities and components marked for replication, prediction and reconciliation, and lag and loss simulation in the transport for testing | Step 1 |
+| 3 | Dedicated servers | A server preset, a Linux server container, and documentation for hosting | The `null` platform, graphics and audio modules, which already make a headless build possible |
+| 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind NAT | Step 1 |
+| 5 | Rollback and Steam | `net_replication: rollback` for games that need it, and `steam_networking` as a game module | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
+| 6 | Security | Encrypted transport, with libsodium (ISC) where the transport has none; server authority, so the client is never trusted; rate limits and basic cheat detection | Steps 1 to 4 |
+
+**Notes**
+
+Online play splits into four interfaces, so each part can be replaced:
 
 | Interface | Job | Backends |
 |---|---|---|
@@ -488,35 +520,65 @@ replaced.
 | `online_services` | Accounts, friends, presence, lobbies, matchmaking, leaderboards | `nakama` (Apache 2.0, self-hostable), `local` for tests, `null`; as game modules: `steam`, `epic`, `google_play`, `game_center` |
 | `voice_chat` (later) | Voice between players | `opus` (BSD), `null` |
 
-**Steps:**
-1. `net_transport` with `enet` and `loopback`. A two-player version of the arcade sample, over a LAN.
-2. `net_replication: snapshot`: entities and components marked for replication, prediction and
-   reconciliation, and lag and loss simulation in the transport for testing.
-3. **Dedicated servers:** a headless build is already possible with the `null` platform, graphics
-   and audio modules. Add a server preset, a Linux server container, and documentation for
-   hosting.
-4. `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind
-   NAT.
-5. `net_replication: rollback` for games that need it, and `steam_networking` as a game module
-   (ADR 0083).
-6. **Security:**
-   - encrypted transport, with libsodium (ISC) where the transport has none;
-   - server authority, so the client is never trusted;
-   - rate limits and basic cheat detection.
-
 **Pass condition:** two phones and a PC play the same match through a dedicated server, at 150 ms
 of simulated latency and 5% packet loss, and the match stays in sync.
 
 ### Phase 17: more platforms
 
-Not started: everything below is missing.
+**State:** Not started.
 
-- **Consoles** (Xbox, PlayStation, Switch): game modules (ADR 0083), in private folders under each
-  vendor's developer agreement: platform, graphics API, store services. The interfaces built
-  earlier are the points they plug into.
-- **Web:** Emscripten, with `rhi: webgpu` and `net_transport: websocket`, as an option for demos.
-- **Android TV, Chromebooks and foldables,** once resizable windows are in; gamepads and menus
-  driven by them are (ADR 0035, 0073).
+**Goal:** the same games on the platforms left.
+
+**Done:** nothing yet.
+
+**Missing, in the order planned**
+
+| # | Area | What is missing | Builds or waits on |
+|---|---|---|---|
+| 1 | Consoles | Xbox, PlayStation and Switch as game modules, in private folders under each vendor's developer agreement: platform, graphics API, store services. The interfaces built earlier are the points they plug into | ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md); the vendors' agreements |
+| 2 | Web | Emscripten, with `rhi: webgpu` and `net_transport: websocket`, as an option for demos | Phase 16, for `net_transport` |
+| 3 | Android TV, Chromebooks and foldables | Support for each, once resizable windows are in | Gamepads and menus driven by them, which are done (ADR [0035](adr/0035-gamepads.md), [0073](adr/0073-menu-focus-navigation.md)) |
+
+**Pass condition:** none yet; the phase gets one when it starts.
+
+### Samples by phase
+
+Every sample, under the phase whose features it was made to show or, for those made later, the
+phase it was made in, with what else it shows and that feature's phase in brackets.
+[samples/README.md](../samples/README.md) describes what each one draws.
+
+| Phase | Sample | Features it shows | Also shows |
+|---|---|---|---|
+| 3 | [hello_game](../samples/hello_game) | Window, lifecycle, files and input actions | Profiling and crash reports (11); a game's own module (15) |
+| 4 | [cube](../samples/cube) | The graphics interface and Slang shaders alone | Screenshot tests (11) |
+| 5 | [scene_demo](../samples/scene_demo) | Scenes, components, shared assets and events | Asset bundles (13) |
+| 6 | [render_demo](../samples/render_demo) | The renderer, models and textures | Rendering features together, in one yard (12) |
+| 7 | [physics_demo](../samples/physics_demo) | 3D and 2D physics, sensors, joints and debug shapes | `impulse` and Chipmunk (10) |
+| 8 | [arcade_demo](../samples/arcade_demo) | Audio, a HUD and menu, and debug tools, in a small game | Second backends (10); profiling, a memory budget and a crash (11) |
+| 9 | [toppler](../samples/toppler) | A complete game | Second backends (10); the aiming cursor (12); iPhones and Metal (14) |
+| 12 | [render_targets](../samples/render_targets) | Render targets | |
+| 12 | [shadows](../samples/shadows) | Cascaded shadows from the sun | |
+| 12 | [forest](../samples/forest) | Culling, instancing and levels of detail | |
+| 12 | [materials](../samples/materials) | PBR materials, normal maps and transparency | Cooked textures (11, 13) |
+| 12 | [lights](../samples/lights) | Point and spot lights and their shadows | |
+| 12 | [environment](../samples/environment) | HDR environments and bloom | |
+| 12 | [particles](../samples/particles) | Particles, curves, flipbooks, effect files, trails and soft particles | |
+| 12 | [gpu_particles](../samples/gpu_particles) | Particles and trails moved by compute shaders | |
+| 12 | [platformer](../samples/platformer) | Sprites, tile maps, parallax, 9-slice sprites and atlases | 2D physics (7) |
+| 12 | [top_down](../samples/top_down) | Tiled maps, sorting by height and the renderer for 2D alone | |
+| 12 | [compute](../samples/compute) | Compute shaders and storage buffers | |
+| 12 | [animation](../samples/animation) | Skeletal animation and fades between clips | |
+| 12 | [characters](../samples/characters) | Root motion, animation events and crowds | |
+| 12 | [input](../samples/input) | Gamepads, analog values and actions | |
+| 12 | [physics](../samples/physics) | 3D physics (7), as a feature sample | |
+| 12 | [ui](../samples/ui) | Menus and a HUD (8), stepped through with a gamepad, and rebinding | Translated documents (15) |
+| 13 | [template](../samples/template) | The project `dream new` makes | |
+| 15 | [stores](../samples/stores) | Achievements, billing, leaderboards, cloud saves, presence and ads | |
+| 15 | [saves](../samples/saves) | Saves with checksums, upgraded from old formats and copied to the cloud | |
+| 15 | [localization](../samples/localization) | Text in English, Spanish and Polish, with plural forms | |
+| 15 | [display](../samples/display) | Display modes and vsync | |
+| 15 | [settings_menu](../samples/settings_menu) | The engine's settings menu | |
+| 15 | [accessibility](../samples/accessibility) | Text size and subtitles | |
 
 ## 5. Decisions to make before these phases
 
@@ -539,16 +601,17 @@ Not started: everything below is missing.
 
 ## 6. Summary
 
-The engine can already ship small, polished 3D and 2D games on Windows and Android phones, built
-from modules that swap through configuration, and with the testing, profiling and crash tooling,
-crash uploads included, that professional work needs. Before a commercial release on Steam,
-Google Play or the App Store, it most needs:
-- macOS and iOS themselves (Phase 14);
-- reflection probes (Phase 12), and an on-screen keyboard for text fields (Phase 15);
-- a settings menu, localization and store services, Apple's included (Phase 15);
+The engine can already ship small, polished 3D and 2D games on Windows and Android phones, and runs
+them on Macs and iPhones, built from modules that swap through configuration, and with the testing,
+profiling and crash tooling, crash uploads included, that professional work needs. Before a
+commercial release on Steam, Google Play or the App Store, it most needs:
+- the first store modules, in a game, over the interfaces that exist (Phase 15);
 - release signing on Android, depots on Steam and App Store uploads; the App Bundle exists
   (Phase 15);
+- notarization and TestFlight, which wait on a paid Apple developer account (Phase 14);
+- color-blind modes and an on-screen keyboard for text fields (Phase 15);
+- reflection probes (Phase 12);
 - an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
 
-Each of those is planned as a module, as is everything for online play, macOS and iOS, so a
-project only carries what it uses.
+What a game would want to swap in each of those is planned as a module, as is everything for online
+play, so a project only carries what it uses.
