@@ -30,12 +30,16 @@
 
 include(${CMAKE_CURRENT_LIST_DIR}/DreamCookConfig.cmake)
 
+# The engine's settings menu (ADR 0101), for a game's ASSETS: its document, font and text, as
+# assets:/dream/... files, which runtime::SettingsMenu reads. In the cache, as a game whose build
+# adds the engine as a subdirectory, as find_package(DreamEngine) does, sees no plain variable.
+get_filename_component(_dream_settings_menu_assets
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/assets/settings_menu" ABSOLUTE)
+set(DREAM_SETTINGS_MENU_ASSETS "${_dream_settings_menu_assets}" CACHE INTERNAL
+    "The engine's settings menu, for a game's ASSETS")
+
 # The version of every game in this build, from a release's tag, such as 1.4.2 for v1.4.2. Empty
 # for each game's own.
-# The engine's settings menu (ADR 0101), for a game's ASSETS: its document, font and text, as
-# assets:/dream/... files, which runtime::SettingsMenu reads.
-set(DREAM_SETTINGS_MENU_ASSETS "${CMAKE_CURRENT_LIST_DIR}/../runtime/assets/settings_menu")
-
 set(DREAM_GAME_VERSION "" CACHE STRING "Every game's version, as a release sets it from its tag")
 
 # Folders of texture cookers (ADR 0043), searched in order: the engine's own, then any a project
@@ -46,6 +50,13 @@ set(DREAM_TEXTURE_COOKER_DIRS "${CMAKE_CURRENT_LIST_DIR}/cookers/textures" CACHE
 function(dream_add_game name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION;ICON"
         "SOURCES;SHADERS;ASSETS;MODULE_DIRS")
+    # An empty folder would mean the project's own, with its build folder.
+    foreach(asset_dir IN LISTS ARG_ASSETS)
+        if(asset_dir STREQUAL "")
+            message(FATAL_ERROR "${name} has an empty folder in its ASSETS, which usually means a "
+                                "variable there is misspelled or not set")
+        endif()
+    endforeach()
     _dream_game_version(${name} "${ARG_VERSION}" version version_code)
 
     if(ANDROID)
