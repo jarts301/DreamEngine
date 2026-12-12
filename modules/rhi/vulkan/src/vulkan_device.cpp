@@ -881,6 +881,9 @@ public:
         if (m_surface == VK_NULL_HANDLE || m_surface_lost) {
             return no_frame;
         }
+        if (swapchain_is_outgrown()) {
+            m_needs_new_swapchain = true;
+        }
         if (m_needs_new_swapchain || m_swapchain == VK_NULL_HANDLE) {
             if (auto result = recreate_swapchain(); !result.has_value()) {
                 return result.error();
@@ -2358,6 +2361,37 @@ private:
         return {};
     }
 
+    // The size of the surface's images: its own, or the window's where the swapchain decides it.
+    [[nodiscard]] VkExtent2D surface_extent(const VkSurfaceCapabilitiesKHR& capabilities) const {
+        VkExtent2D extent = capabilities.currentExtent;
+        if (extent.width == std::numeric_limits<std::uint32_t>::max()) {
+            extent.width = std::clamp(m_requested_size.width, capabilities.minImageExtent.width,
+                                      capabilities.maxImageExtent.width);
+            extent.height = std::clamp(m_requested_size.height, capabilities.minImageExtent.height,
+                                       capabilities.maxImageExtent.height);
+        }
+        return extent;
+    }
+
+    // Whether the surface has another size than the swapchain made for it. Android may tell the
+    // window's new size before its surface has it, as when the phone is turned, and presenting
+    // with the old size isn't an error there: the picture is stretched, and clips land elsewhere.
+    // The surface is asked only while the swapchain isn't the size the window has.
+    [[nodiscard]] bool swapchain_is_outgrown() const {
+        if (m_swapchain == VK_NULL_HANDLE || (m_extent.width == m_requested_size.width &&
+                                              m_extent.height == m_requested_size.height)) {
+            return false;
+        }
+        VkSurfaceCapabilitiesKHR capabilities{};
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physical_device, m_surface,
+                                                      &capabilities) != VK_SUCCESS) {
+            return false;
+        }
+        const VkExtent2D extent = surface_extent(capabilities);
+        return extent.width != 0 && extent.height != 0 &&
+               (extent.width != m_extent.width || extent.height != m_extent.height);
+    }
+
     core::Result<void> create_swapchain() {
         if (auto result = choose_formats(); !result.has_value()) {
             return result;
@@ -2374,13 +2408,7 @@ private:
             return vulkan_error("Reading the window's capabilities", result);
         }
 
-        VkExtent2D extent = capabilities.currentExtent;
-        if (extent.width == std::numeric_limits<std::uint32_t>::max()) {
-            extent.width = std::clamp(m_requested_size.width, capabilities.minImageExtent.width,
-                                      capabilities.maxImageExtent.width);
-            extent.height = std::clamp(m_requested_size.height, capabilities.minImageExtent.height,
-                                       capabilities.maxImageExtent.height);
-        }
+        const VkExtent2D extent = surface_extent(capabilities);
         // A minimized window has no size. The swapchain is created when it gets one again.
         if (extent.width == 0 || extent.height == 0) {
             m_needs_new_swapchain = true;
