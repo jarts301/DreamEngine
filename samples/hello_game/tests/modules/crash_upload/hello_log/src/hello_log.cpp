@@ -1,11 +1,16 @@
 // A game's own crash_upload module, which only says it was made, for the engine's check that games
-// can add modules (ADR 0093).
+// can add modules (ADR 0093), and on Macs and iPhones what its Objective-C++ and Swift say
+// (ADR 0106).
 
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
 #include "dream/crash_upload/crash_upload.h"
 
 #include <memory>
+
+#if defined(__APPLE__)
+#include "hello_log_apple.h"
+#endif
 
 namespace dream::modules {
 namespace {
@@ -25,6 +30,9 @@ public:
 
 core::Result<std::unique_ptr<CrashUploader>> create(const core::Config& /*config*/) {
     DREAM_LOG_INFO("The game's own module 'hello_log' is ready");
+#if defined(__APPLE__)
+    DREAM_LOG_INFO("{}", hello_log_apple_report());
+#endif
     return std::unique_ptr<CrashUploader>{std::make_unique<HelloLogUploader>()};
 }
 

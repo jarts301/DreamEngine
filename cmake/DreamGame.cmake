@@ -251,6 +251,27 @@ function(dream_add_game name)
     endif()
 endfunction()
 
+# The Info.plist and entitlements fragments of the modules linked into <name>, from each one's
+# <system>/info.plist and <system>/entitlements.plist, where <system> is ios or macos (ADR 0106).
+# Joined with "|", as a list's ";" would split a custom command's argument.
+function(_dream_apple_module_fragments name system info_var entitlements_var)
+    get_target_property(module_dirs ${name} DREAM_MODULE_DIRS)
+    set(info "")
+    set(entitlements "")
+    foreach(module_dir IN LISTS module_dirs)
+        if(EXISTS "${module_dir}/${system}/info.plist")
+            list(APPEND info "${module_dir}/${system}/info.plist")
+        endif()
+        if(EXISTS "${module_dir}/${system}/entitlements.plist")
+            list(APPEND entitlements "${module_dir}/${system}/entitlements.plist")
+        endif()
+    endforeach()
+    list(JOIN info "|" info)
+    list(JOIN entitlements "|" entitlements)
+    set(${info_var} "${info}" PARENT_SCOPE)
+    set(${entitlements_var} "${entitlements}" PARENT_SCOPE)
+endfunction()
+
 # <name>_package, the game's .app in <name>_package/<display name>.app, and <name>_release, which
 # zips it, and its symbols apart (ADR 0048, 0085). A game that draws with Vulkan carries the Vulkan
 # loader and MoltenVK from the Vulkan SDK.
@@ -292,12 +313,14 @@ function(_dream_add_mac_package name staged_dir application_id display_name icon
     if(minimum STREQUAL "")
         set(minimum "13.3")
     endif()
+    _dream_apple_module_fragments(${name} macos info_fragments entitlement_fragments)
     add_custom_target(${name}_package
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${package_dir}"
         COMMAND ${CMAKE_COMMAND} "-DNAME=${name}" "-DAPP=${app}"
             "-DEXECUTABLE=$<TARGET_FILE:${name}>" "-DPACK=$<TARGET_FILE:dream_pack>"
             "-DASSETS=${staged_dir}" "-DIDENTIFIER=${application_id}"
             "-DDISPLAY_NAME=${display_name}" "-DVERSION=${version}" "-DMINIMUM_MACOS=${minimum}"
+            "-DINFO_PLISTS=${info_fragments}" "-DENTITLEMENTS=${entitlement_fragments}"
             ${vulkan_arguments} "-DSYMBOLS=${symbols_dir}" "-DICON=${icon}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamMacPackage.cmake"
         COMMENT "Packaging ${name} in ${app}"
@@ -374,10 +397,12 @@ function(_dream_add_ios_package name staged_dir application_id display_name icon
         set(symbols_dir "$<$<CONFIG:Release>:${CMAKE_CURRENT_BINARY_DIR}/${name}_symbols>")
         set(symbols "$<$<CONFIG:Release>:${CMAKE_CURRENT_BINARY_DIR}/${name}_symbols/${name}.dSYM>")
     endif()
+    _dream_apple_module_fragments(${name} ios info_fragments entitlement_fragments)
     add_custom_target(${name}_package
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${package_dir}"
         COMMAND ${CMAKE_COMMAND} "-DNAME=${name}" "-DAPP=${app}"
             "-DEXECUTABLE=$<TARGET_FILE:${name}>" "-DASSETS=${staged_dir}"
+            "-DINFO_PLISTS=${info_fragments}" "-DENTITLEMENTS=${entitlement_fragments}"
             "-DIDENTIFIER=${application_id}" "-DDISPLAY_NAME=${display_name}"
             "-DVERSION=${version}" "-DMINIMUM_IOS=${CMAKE_OSX_DEPLOYMENT_TARGET}" "-DSDK=${sdk}"
             "-DICON=${icon}" "-DORIENTATION=${orientation}" "-DSYMBOLS=${symbols_dir}"

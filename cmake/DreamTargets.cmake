@@ -33,15 +33,16 @@ function(dream_configure_target target)
         endif()
     else()
         # Engine structs give every field a default, so designated initializers name only the
-        # fields that differ, which Clang would otherwise warn about.
-        target_compile_options(${target} PRIVATE
-            -Wall -Wextra -Wpedantic -Wconversion -Wshadow -fno-exceptions -fno-rtti
+        # fields that differ, which Clang would otherwise warn about. The options are for C and
+        # C++ alone: Swift, which modules on Apple platforms may use, takes none of them (ADR 0106).
+        set(options -Wall -Wextra -Wpedantic -Wconversion -Wshadow -fno-exceptions -fno-rtti
             -Wno-missing-designated-field-initializers)
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:${options}>")
         if(DREAM_WARNINGS_AS_ERRORS)
-            target_compile_options(${target} PRIVATE -Werror)
+            target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>")
         endif()
         # Release builds keep debug information too (ADR 0048): the release's symbols are kept from
-        # the library before packaging strips it.
+        # the library before packaging strips it. Swift's -g means the same.
         if(DREAM_RELEASE_SYMBOLS)
             target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:-g>)
         endif()

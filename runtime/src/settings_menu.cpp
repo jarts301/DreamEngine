@@ -2,6 +2,7 @@
 
 #include "dream/core/config.h"
 #include "dream/core/log.h"
+#include "dream/core/numbers.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
 #include "dream/runtime/display.h"
@@ -68,7 +69,8 @@ std::string percent(float volume) {
 // A slider's value, from 0 to 1.
 std::optional<float> slider_value(std::string_view text) {
     float value = 0.0f;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    // core's parse_number, as Apple's library reads floats only from macOS 26 (ADR 0084).
+    const auto [end, error] = core::parse_number(text.data(), text.data() + text.size(), value);
     if (error != std::errc{}) {
         return std::nullopt;
     }

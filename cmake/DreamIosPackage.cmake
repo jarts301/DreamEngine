@@ -7,6 +7,7 @@
 #         [-DICON=<png>] [-DORIENTATION=<any|landscape|portrait>]
 #         [-DSYMBOLS=<folder for the .dSYM>] [-DIPA=<file>]
 #         [-DSIGNING_IDENTITY=<identity>] [-DPROVISIONING_PROFILE=<.mobileprovision>]
+#         [-DINFO_PLISTS=<fragment>|<fragment>...] [-DENTITLEMENTS=<fragment>|<fragment>...]
 #         -P DreamIosPackage.cmake
 #
 # The .app, made again from nothing each time, flat as iOS wants it:
@@ -23,6 +24,15 @@
 # names the devices it runs on and the entitlements it is signed with. Both come from settings
 # outside the repository: DREAM_IOS_SIGNING_IDENTITY and DREAM_IOS_PROVISIONING_PROFILE. Without
 # them an iPhone build is signed ad hoc, which no iPhone installs.
+#
+# INFO_PLISTS and ENTITLEMENTS are game modules' fragments, from their ios folders (ADR 0106): keys
+# added to Info.plist, and entitlements. An iPhone's signature carries its profile's entitlements,
+# with the modules' in place of the profile's for the same keys; each must be one the profile
+# allows, which is what Apple's developer site grants the app's identifier. Fragments may use
+# $(AppIdentifierPrefix) and $(TeamIdentifierPrefix), the team's identifier and a period, and
+# $(PRODUCT_BUNDLE_IDENTIFIER). The Simulator enforces no entitlements, so its apps carry none.
+
+include("${CMAKE_CURRENT_LIST_DIR}/DreamApplePlist.cmake")
 
 foreach(required IN ITEMS NAME APP EXECUTABLE ASSETS IDENTIFIER DISPLAY_NAME VERSION
         MINIMUM_IOS SDK)
@@ -188,6 +198,9 @@ if(icon_plist)
         message(FATAL_ERROR "Could not add the icon's entries to ${APP}/Info.plist")
     endif()
 endif()
+string(REPLACE "|" ";" info_plists "${INFO_PLISTS}")
+dream_apple_merge_plist("${APP}/Info.plist" add info_keys FRAGMENTS ${info_plists})
+string(REPLACE "|" ";" entitlement_fragments "${ENTITLEMENTS}")
 
 if(DEFINED SYMBOLS AND NOT SYMBOLS STREQUAL "")
     file(REMOVE_RECURSE "${SYMBOLS}/${NAME}.dSYM")
@@ -224,6 +237,29 @@ if(SDK STREQUAL "iphoneos" AND DEFINED SIGNING_IDENTITY AND NOT SIGNING_IDENTITY
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "The provisioning profile ${PROVISIONING_PROFILE} has no entitlements")
     endif()
+    if(entitlement_fragments)
+        execute_process(COMMAND /usr/libexec/PlistBuddy -c "Print :com.apple.developer.team-identifier"
+            "${work}/${NAME}.entitlements" OUTPUT_VARIABLE team OUTPUT_STRIP_TRAILING_WHITESPACE)
+        # What the profile allows, before the modules' entitlements take the place of its own.
+        file(COPY_FILE "${work}/${NAME}.entitlements" "${work}/${NAME}_allowed.entitlements")
+        dream_apple_merge_plist("${work}/${NAME}.entitlements" replace entitlement_keys
+            FRAGMENTS ${entitlement_fragments}
+            SUBSTITUTE "AppIdentifierPrefix=${team}." "TeamIdentifierPrefix=${team}."
+                       "PRODUCT_BUNDLE_IDENTIFIER=${identifier}")
+        foreach(key IN LISTS entitlement_keys)
+            execute_process(COMMAND /usr/libexec/PlistBuddy -c "Print :${key}"
+                "${work}/${NAME}_allowed.entitlements" OUTPUT_QUIET ERROR_QUIET
+                RESULT_VARIABLE allowed)
+            if(NOT allowed EQUAL 0)
+                file(REMOVE "${work}/${NAME}_allowed.entitlements" "${work}/${NAME}.entitlements")
+                message(FATAL_ERROR "A module of ${NAME} needs the entitlement ${key}, which the "
+                    "provisioning profile ${PROVISIONING_PROFILE} doesn't allow: turn its "
+                    "capability on for ${identifier} on Apple's developer site, and make the "
+                    "profile again")
+            endif()
+        endforeach()
+        file(REMOVE "${work}/${NAME}_allowed.entitlements")
+    endif()
     list(APPEND sign_arguments --sign "${SIGNING_IDENTITY}"
         --entitlements "${work}/${NAME}.entitlements")
 else()
@@ -232,6 +268,10 @@ else()
             "DREAM_IOS_SIGNING_IDENTITY and DREAM_IOS_PROVISIONING_PROFILE (ADR 0088)")
     endif()
     list(APPEND sign_arguments --sign -)
+    if(entitlement_fragments AND SDK STREQUAL "iphonesimulator")
+        message(STATUS "${NAME}'s modules' entitlements aren't signed into the Simulator's app, "
+                       "which enforces none")
+    endif()
 endif()
 execute_process(COMMAND codesign ${sign_arguments} "${APP}" RESULT_VARIABLE result)
 file(REMOVE "${work}/${NAME}.entitlements")

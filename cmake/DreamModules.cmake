@@ -52,9 +52,17 @@ endfunction()
 # built with them. Beside its CMakeLists.txt, a backend may also have android/java, its Java code;
 # android/res, its Android resources; android/manifest.xml, elements for the APK's <manifest>; and
 # android/application.xml, elements for its <application> (ADR 0093).
+#
+# On Macs and iPhones (ADR 0106), a backend lists the system frameworks it calls in
+# APPLE_FRAMEWORKS, such as GameKit, linked only there, so its other platforms need no condition.
+# Its .mm sources are Objective-C++, with automatic reference counting. Its .swift sources need
+# enable_language(Swift) in its CMakeLists.txt, before dream_add_module; Swift is set to build for
+# the game's platform and minimum version, and C++ calls it through functions marked @_cdecl.
+# Beside its CMakeLists.txt, a backend may also have ios/info.plist and macos/info.plist, keys for
+# the app's Info.plist, and ios/entitlements.plist and macos/entitlements.plist, its entitlements.
 function(dream_add_module interface backend)
     cmake_parse_arguments(PARSE_ARGV 2 ARG "" "SHADER_SUFFIX;SHADER_TARGET;SHADER_PROFILE"
-        "SOURCES;LIBRARIES;SHADERS;ANDROID_PERMISSIONS;ANDROID_DEPENDENCIES")
+        "SOURCES;LIBRARIES;SHADERS;ANDROID_PERMISSIONS;ANDROID_DEPENDENCIES;APPLE_FRAMEWORKS")
 
     set(target dream_module_${interface}_${backend})
     add_library(${target} STATIC ${ARG_SOURCES})
@@ -63,6 +71,30 @@ function(dream_add_module interface backend)
         PUBLIC dream::core dream::interface_${interface}
         PRIVATE ${ARG_LIBRARIES})
     dream_configure_target(${target})
+
+    # Objective-C++ and Swift, for the system frameworks of Macs and iPhones (ADR 0106).
+    foreach(source IN LISTS ARG_SOURCES)
+        if(source MATCHES "\\.mm$")
+            if(NOT APPLE)
+                message(FATAL_ERROR "dream_add_module(${interface} ${backend}): ${source} is "
+                                    "Objective-C++, which only Macs and iPhones build. List it "
+                                    "only if(APPLE).")
+            endif()
+            set_source_files_properties(${source} PROPERTIES LANGUAGE CXX
+                COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+        elseif(source MATCHES "\\.swift$")
+            get_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+            if(NOT "Swift" IN_LIST languages)
+                message(FATAL_ERROR "dream_add_module(${interface} ${backend}): ${source} is Swift: "
+                                    "call enable_language(Swift) in its CMakeLists.txt first.")
+            endif()
+        endif()
+    endforeach()
+    if(APPLE)
+        foreach(framework IN LISTS ARG_APPLE_FRAMEWORKS)
+            target_link_libraries(${target} PRIVATE "-framework ${framework}")
+        endforeach()
+    endif()
 
     if(ARG_SHADER_SUFFIX OR ARG_SHADER_TARGET OR ARG_SHADER_PROFILE)
         if(NOT (ARG_SHADER_SUFFIX AND ARG_SHADER_TARGET AND ARG_SHADER_PROFILE))
@@ -84,6 +116,20 @@ function(dream_add_module interface backend)
     set_target_properties(${target} PROPERTIES
         DREAM_ANDROID_PERMISSIONS "${ARG_ANDROID_PERMISSIONS}"
         DREAM_ANDROID_DEPENDENCIES "${ARG_ANDROID_DEPENDENCIES}")
+endfunction()
+
+# The target triple Swift builds for, such as arm64-apple-ios16.3-simulator.
+function(_dream_swift_target out_var)
+    if(IOS)
+        set(system ios)
+    else()
+        set(system macos)
+    endif()
+    set(triple "arm64-apple-${system}${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        string(APPEND triple "-simulator")
+    endif()
+    set(${out_var} "${triple}" PARENT_SCOPE)
 endfunction()
 
 # Usage: dream_module_android_permissions(<target> <out-var>)
@@ -173,6 +219,12 @@ function(dream_link_modules target)
     file(SIZE "${ARG_CONFIG}" config_size)
     if(config_size GREATER 16000)
         message(FATAL_ERROR "${ARG_CONFIG} is larger than the 16000 byte limit.")
+    endif()
+
+    # A module that enables Swift builds it for the game's platform and minimum version, as C++ is
+    # (ADR 0106): swiftc otherwise targets the Mac it runs on.
+    if(APPLE AND NOT CMAKE_Swift_COMPILER_TARGET)
+        _dream_swift_target(CMAKE_Swift_COMPILER_TARGET)
     endif()
 
     set(DREAM_MODULE_DECLARATIONS "")
