@@ -1,0 +1,46 @@
+# The engine's own Spanish text (ADR 0101), read under the game's: a game's
+# localization/es.po can give any of these keys another message.
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "dream.settings.heading"
+msgstr "Ajustes"
+
+msgid "dream.settings.display"
+msgstr "Pantalla"
+
+msgid "dream.settings.windowed"
+msgstr "Ventana"
+
+msgid "dream.settings.borderless"
+msgstr "Sin bordes"
+
+msgid "dream.settings.fullscreen"
+msgstr "Completa"
+
+msgid "dream.settings.resolution"
+msgstr "Resolución"
+
+msgid "dream.settings.vsync"
+msgstr "Esperar a la pantalla (vsync)"
+
+msgid "dream.settings.music"
+msgstr "Música"
+
+msgid "dream.settings.effects"
+msgstr "Efectos"
+
+msgid "dream.settings.interface"
+msgstr "Interfaz"
+
+msgid "dream.settings.language"
+msgstr "Idioma"
+
+msgid "dream.settings.controls"
+msgstr "Controles"
+
+msgid "dream.settings.back"
+msgstr "Volver"

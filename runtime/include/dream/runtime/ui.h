@@ -135,6 +135,11 @@ public:
     [[nodiscard]] core::Result<void> initialize(App& app, Renderer& renderer,
                                                 std::unique_ptr<ui::GameUi> backend);
 
+    // Whether initialize gave it a ui module, so ui() is valid.
+    [[nodiscard]] bool is_initialized() const noexcept {
+        return m_backend != nullptr;
+    }
+
     // Valid after initialize.
     [[nodiscard]] ui::GameUi& ui() noexcept {
         return *m_backend;

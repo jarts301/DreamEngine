@@ -1,0 +1,440 @@
+#include "dream/runtime/settings_menu.h"
+
+#include "dream/core/config.h"
+#include "dream/core/log.h"
+#include "dream/runtime/app.h"
+#include "dream/runtime/audio.h"
+#include "dream/runtime/display.h"
+#include "dream/runtime/localization.h"
+#include "dream/runtime/ui.h"
+#include "dream/runtime/virtual_file_system.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <format>
+#include <iterator>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace dream::runtime {
+namespace {
+
+struct BusRow {
+    audio::Bus bus;
+    std::string_view id;    // The slider's id; its amount is "<id>_amount".
+    std::string_view saved; // The key in [audio] of the preferences.
+};
+
+constexpr std::array<BusRow, 3> k_buses{{
+    {audio::Bus::Music, "dream_music", "music"},
+    {audio::Bus::Effects, "dream_effects", "effects"},
+    {audio::Bus::Interface, "dream_interface", "interface"},
+}};
+
+// Languages' names in themselves, for the language row.
+constexpr std::array<std::pair<std::string_view, std::string_view>, 16> k_language_names{{
+    {"de", "Deutsch"},
+    {"en", "English"},
+    {"es", "Español"},
+    {"fr", "Français"},
+    {"id", "Bahasa Indonesia"},
+    {"it", "Italiano"},
+    {"ja", "日本語"},
+    {"ko", "한국어"},
+    {"nl", "Nederlands"},
+    {"pl", "Polski"},
+    {"pt", "Português"},
+    {"pt-BR", "Português (Brasil)"},
+    {"ru", "Русский"},
+    {"tr", "Türkçe"},
+    {"uk", "Українська"},
+    {"zh", "中文"},
+}};
+
+constexpr std::array<std::string_view, 2> k_fonts{
+    "assets:/dream/fonts/LatoLatin-Regular.ttf",
+    "assets:/dream/fonts/LatoLatin-Bold.ttf",
+};
+
+std::string percent(float volume) {
+    return std::format("{}%", static_cast<int>(std::lround(volume * 100.0f)));
+}
+
+} // namespace
+
+SettingsMenu::~SettingsMenu() {
+    // First, so no event reaches a menu partly gone.
+    m_ui_events.reset();
+    m_language_changed.reset();
+}
+
+core::Result<SettingsMenu::Preferences> SettingsMenu::parse(std::string_view text) {
+    const core::Result<core::Config> config = core::Config::parse(text);
+    if (!config.has_value()) {
+        return config.error();
+    }
+    Preferences preferences;
+    for (const BusRow& row : k_buses) {
+        const std::string key = std::format("audio.{}", row.saved);
+        if (!config.value().contains(key)) {
+            continue;
+        }
+        const std::optional<double> volume = config.value().get_float(key);
+        if (!volume.has_value() || *volume < 0.0 || *volume > 1.0) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               std::format("'{}' must be a volume from 0 to 1", key)};
+        }
+        preferences.volumes[static_cast<std::size_t>(row.bus)] = static_cast<float>(*volume);
+    }
+    if (config.value().contains("localization.language")) {
+        const std::optional<std::string_view> language =
+            config.value().get_string("localization.language");
+        if (!language.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "'localization.language' must be a language tag"};
+        }
+        preferences.language = std::string(*language);
+    }
+    return preferences;
+}
+
+std::string SettingsMenu::format(const Preferences& preferences) {
+    std::string text = "# The player's choices in the settings menu (ADR 0101).\n";
+    std::string volumes;
+    for (const BusRow& row : k_buses) {
+        if (const auto& volume = preferences.volumes[static_cast<std::size_t>(row.bus)]) {
+            volumes += std::format("{} = {:.2f}\n", row.saved, *volume);
+        }
+    }
+    if (!volumes.empty()) {
+        text += "\n[audio]\n" + volumes;
+    }
+    if (preferences.language.has_value()) {
+        text += std::format("\n[localization]\nlanguage = \"{}\"\n", *preferences.language);
+    }
+    return text;
+}
+
+core::Result<void> SettingsMenu::initialize(App& app, UserInterface& interface,
+                                            const SettingsMenuParts& parts,
+                                            std::string_view document) {
+    if (!interface.is_initialized()) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "The settings menu needs an interface with a ui module"};
+    }
+    // The menu's own font: RmlUi shows no text in a family it hasn't loaded.
+    for (const std::string_view font : k_fonts) {
+        if (const core::Result<void> font_loaded = interface.ui().load_font(font);
+            !font_loaded.has_value()) {
+            return font_loaded.error();
+        }
+    }
+    const core::Result<ui::DocumentHandle> loaded = interface.ui().load_document(document);
+    if (!loaded.has_value()) {
+        return loaded.error();
+    }
+    m_app = &app;
+    m_interface = &interface;
+    m_parts = parts;
+    m_document = loaded.value();
+    m_keep = app.config().get_bool("settings_menu.keep").value_or(true);
+    interface.ui().hide(m_document);
+
+    if (m_keep) {
+        const core::Result<std::vector<std::byte>> saved = app.files().read(k_preferences_path);
+        if (saved.has_value()) {
+            const core::Result<Preferences> preferences = parse(std::string_view(
+                reinterpret_cast<const char*>(saved.value().data()), saved.value().size()));
+            if (!preferences.has_value()) {
+                DREAM_LOG_WARNING("Ignoring '{}': {}", k_preferences_path,
+                                  preferences.error().message);
+            } else {
+                if (m_parts.audio != nullptr) {
+                    for (const BusRow& row : k_buses) {
+                        if (const auto& volume =
+                                preferences.value().volumes[static_cast<std::size_t>(row.bus)]) {
+                            m_parts.audio->set_bus_volume(row.bus, *volume);
+                        }
+                    }
+                }
+                // A language the game no longer has keeps the one the system chose.
+                if (m_parts.text != nullptr && preferences.value().language.has_value() &&
+                    std::ranges::find(m_parts.text->languages(), *preferences.value().language) !=
+                        m_parts.text->languages().end()) {
+                    if (const core::Result<void> set =
+                            m_parts.text->set_language(*preferences.value().language);
+                        !set.has_value()) {
+                        DREAM_LOG_WARNING("{}", set.error().message);
+                    }
+                }
+            }
+        }
+    }
+
+    m_ui_events = app.events().subscribe<UiEventPublished>(
+        [this](const UiEventPublished& published) { on_event(published.event); });
+    m_language_changed =
+        app.events().subscribe<LanguageChanged>([this](const LanguageChanged&) { refresh(); });
+    refresh();
+    return {};
+}
+
+void SettingsMenu::open() {
+    if (m_interface == nullptr) {
+        return;
+    }
+    refresh();
+    m_interface->ui().show(m_document);
+}
+
+void SettingsMenu::close() {
+    if (m_interface != nullptr) {
+        m_interface->ui().hide(m_document);
+    }
+}
+
+bool SettingsMenu::is_open() const {
+    return m_interface != nullptr && m_interface->ui().is_visible(m_document);
+}
+
+std::string SettingsMenu::language_name(std::string_view tag) const {
+    const std::string key = std::format("dream.language.{}", tag);
+    if (m_parts.text != nullptr && m_parts.text->has(key)) {
+        return m_parts.text->text(key);
+    }
+    for (const auto& [known, name] : k_language_names) {
+        if (known == tag) {
+            return std::string(name);
+        }
+    }
+    return std::string(tag);
+}
+
+void SettingsMenu::on_event(const ui::UiEvent& event) {
+    if (event.document != m_document) {
+        return;
+    }
+    if (event.kind == ui::UiEvent::Kind::Click) {
+        if (event.element_id == "dream_display_mode") {
+            next_display_mode();
+        } else if (event.element_id == "dream_resolution") {
+            next_resolution();
+        } else if (event.element_id == "dream_language") {
+            next_language();
+        } else if (event.element_id == "dream_back") {
+            close();
+            m_app->events().publish(SettingsMenuClosed{});
+        }
+    } else if (event.kind == ui::UiEvent::Kind::Change) {
+        if (event.element_id == "dream_vsync" && m_parts.display != nullptr) {
+            DisplaySettings settings = m_parts.display->settings();
+            settings.vsync = !event.value.empty();
+            if (const core::Result<void> applied = m_parts.display->apply(settings);
+                !applied.has_value()) {
+                DREAM_LOG_WARNING("{}", applied.error().message);
+            }
+        }
+        for (const BusRow& row : k_buses) {
+            if (event.element_id == row.id) {
+                set_volume(row.bus, event.value);
+            }
+        }
+    }
+}
+
+void SettingsMenu::refresh() {
+    if (m_interface == nullptr) {
+        return;
+    }
+    const bool modes = m_parts.display != nullptr && m_parts.display->supports_modes();
+    show_row("dream_display_row", modes);
+    show_row("dream_resolution_row",
+             modes && m_parts.display->settings().mode == platform::DisplayMode::Fullscreen);
+    show_row("dream_vsync_row", m_parts.display != nullptr);
+    if (m_parts.display != nullptr) {
+        const DisplaySettings& settings = m_parts.display->settings();
+        switch (settings.mode) {
+        case platform::DisplayMode::Windowed:
+            set_text("dream_display_mode", label("dream.settings.windowed", "Windowed"));
+            break;
+        case platform::DisplayMode::Borderless:
+            set_text("dream_display_mode", label("dream.settings.borderless", "Borderless"));
+            break;
+        case platform::DisplayMode::Fullscreen:
+            set_text("dream_display_mode", label("dream.settings.fullscreen", "Full screen"));
+            break;
+        }
+        if (modes && settings.mode == platform::DisplayMode::Fullscreen) {
+            std::uint32_t width = settings.width;
+            std::uint32_t height = settings.height;
+            if (width == 0 || height == 0) {
+                const std::vector<platform::Resolution> resolutions =
+                    m_parts.display->resolutions();
+                if (!resolutions.empty()) {
+                    width = resolutions.front().width;
+                    height = resolutions.front().height;
+                }
+            }
+            set_text("dream_resolution", std::format("{} × {}", width, height));
+        }
+        (void)m_interface->ui().set_value(m_document, "dream_vsync", settings.vsync ? "1" : "");
+    }
+
+    for (const BusRow& row : k_buses) {
+        show_row(std::format("{}_row", row.id), m_parts.audio != nullptr);
+        if (m_parts.audio != nullptr) {
+            const float volume = m_parts.audio->bus_volume(row.bus);
+            (void)m_interface->ui().set_value(m_document, row.id, std::format("{:.2f}", volume));
+            set_text(std::format("{}_amount", row.id), percent(volume));
+        }
+    }
+
+    const bool languages = m_parts.text != nullptr && m_parts.text->languages().size() > 1;
+    show_row("dream_language_row", languages);
+    if (languages) {
+        set_text("dream_language", language_name(m_parts.text->language()));
+    }
+    show_row("dream_controls", m_parts.controls);
+}
+
+void SettingsMenu::next_display_mode() {
+    if (m_parts.display == nullptr || !m_parts.display->supports_modes()) {
+        return;
+    }
+    DisplaySettings settings = m_parts.display->settings();
+    switch (settings.mode) {
+    case platform::DisplayMode::Windowed:
+        settings.mode = platform::DisplayMode::Borderless;
+        break;
+    case platform::DisplayMode::Borderless:
+        settings.mode = platform::DisplayMode::Fullscreen;
+        // The screen's largest resolution, rather than the window's size.
+        settings.width = 0;
+        settings.height = 0;
+        settings.refresh_rate = 0.0f;
+        break;
+    case platform::DisplayMode::Fullscreen:
+        settings.mode = platform::DisplayMode::Windowed;
+        settings.width = 0;
+        settings.height = 0;
+        break;
+    }
+    if (const core::Result<void> applied = m_parts.display->apply(settings); !applied.has_value()) {
+        DREAM_LOG_WARNING("{}", applied.error().message);
+    }
+    refresh();
+}
+
+void SettingsMenu::next_resolution() {
+    if (m_parts.display == nullptr) {
+        return;
+    }
+    const std::vector<platform::Resolution> resolutions = m_parts.display->resolutions();
+    if (resolutions.empty()) {
+        return;
+    }
+    DisplaySettings settings = m_parts.display->settings();
+    // The screen lists a resolution once per refresh rate; each size is one step.
+    std::vector<platform::Resolution> sizes;
+    for (const platform::Resolution& resolution : resolutions) {
+        if (std::ranges::none_of(sizes, [&](const platform::Resolution& seen) {
+                return seen.width == resolution.width && seen.height == resolution.height;
+            })) {
+            sizes.push_back(resolution);
+        }
+    }
+    // Largest first, so the next is smaller, wrapping round to the largest. An unset size is
+    // the largest.
+    const auto current = std::ranges::find_if(sizes, [&](const platform::Resolution& size) {
+        return size.width == settings.width && size.height == settings.height;
+    });
+    const std::size_t index =
+        current == sizes.end() ? 0 : static_cast<std::size_t>(current - sizes.begin());
+    const platform::Resolution& chosen = sizes[(index + 1) % sizes.size()];
+    settings.width = chosen.width;
+    settings.height = chosen.height;
+    settings.refresh_rate = 0.0f;
+    if (const core::Result<void> applied = m_parts.display->apply(settings); !applied.has_value()) {
+        DREAM_LOG_WARNING("{}", applied.error().message);
+    }
+    refresh();
+}
+
+void SettingsMenu::next_language() {
+    if (m_parts.text == nullptr) {
+        return;
+    }
+    const std::span<const std::string> languages = m_parts.text->languages();
+    const auto current = std::ranges::find(languages, m_parts.text->language());
+    if (languages.size() < 2 || current == languages.end()) {
+        return;
+    }
+    const std::string& next =
+        std::next(current) == languages.end() ? languages.front() : *std::next(current);
+    // Through LanguageChanged, the documents and this menu follow.
+    if (const core::Result<void> set = m_parts.text->set_language(next); !set.has_value()) {
+        DREAM_LOG_WARNING("{}", set.error().message);
+        return;
+    }
+    save();
+}
+
+void SettingsMenu::set_volume(audio::Bus bus, std::string_view value) {
+    if (m_parts.audio == nullptr) {
+        return;
+    }
+    float volume = 0.0f;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), volume);
+    if (error != std::errc{}) {
+        return;
+    }
+    volume = std::clamp(volume, 0.0f, 1.0f);
+    m_parts.audio->set_bus_volume(bus, volume);
+    for (const BusRow& row : k_buses) {
+        if (row.bus == bus) {
+            set_text(std::format("{}_amount", row.id), percent(volume));
+        }
+    }
+    save();
+}
+
+void SettingsMenu::save() {
+    if (!m_keep) {
+        return;
+    }
+    Preferences preferences;
+    if (m_parts.audio != nullptr) {
+        for (const BusRow& row : k_buses) {
+            preferences.volumes[static_cast<std::size_t>(row.bus)] =
+                m_parts.audio->bus_volume(row.bus);
+        }
+    }
+    if (m_parts.text != nullptr && !m_parts.text->language().empty()) {
+        preferences.language = m_parts.text->language();
+    }
+    const std::string text = format(preferences);
+    if (const core::Result<void> written =
+            m_app->files().write(k_preferences_path, std::as_bytes(std::span(text)));
+        !written.has_value()) {
+        DREAM_LOG_WARNING("Could not keep the settings: {}", written.error().message);
+    }
+}
+
+std::string SettingsMenu::label(std::string_view key, std::string_view english) const {
+    if (m_parts.text != nullptr && m_parts.text->has(key)) {
+        return m_parts.text->text(key);
+    }
+    return std::string(english);
+}
+
+void SettingsMenu::set_text(std::string_view id, std::string_view text) {
+    (void)m_interface->ui().set_text(m_document, id, text);
+}
+
+void SettingsMenu::show_row(std::string_view id, bool shown) {
+    (void)m_interface->ui().set_class(m_document, id, "dream_hidden", !shown);
+}
+
+} // namespace dream::runtime

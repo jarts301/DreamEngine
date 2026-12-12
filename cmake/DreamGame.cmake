@@ -32,6 +32,10 @@ include(${CMAKE_CURRENT_LIST_DIR}/DreamCookConfig.cmake)
 
 # The version of every game in this build, from a release's tag, such as 1.4.2 for v1.4.2. Empty
 # for each game's own.
+# The engine's settings menu (ADR 0101), for a game's ASSETS: its document, font and text, as
+# assets:/dream/... files, which runtime::SettingsMenu reads.
+set(DREAM_SETTINGS_MENU_ASSETS "${CMAKE_CURRENT_LIST_DIR}/../runtime/assets/settings_menu")
+
 set(DREAM_GAME_VERSION "" CACHE STRING "Every game's version, as a release sets it from its tag")
 
 # Folders of texture cookers (ADR 0043), searched in order: the engine's own, then any a project

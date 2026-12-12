@@ -1,0 +1,15 @@
+# The settings_menu sample's Spanish text. The menu's own is the engine's (ADR 0101).
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "title.heading"
+msgstr "Ajustes de ensueño"
+
+msgid "title.settings"
+msgstr "Ajustes"
+
+msgid "title.quit"
+msgstr "Salir"

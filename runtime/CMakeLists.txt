@@ -21,6 +21,7 @@ add_library(dream_runtime STATIC
     src/input_actions.cpp
     src/leaderboards.cpp
     src/display.cpp
+    src/settings_menu.cpp
     src/localization.cpp
     src/memory_budget.cpp
     src/memory_guard.cpp

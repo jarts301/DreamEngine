@@ -148,7 +148,30 @@ core::Result<localization::Catalog> Localization::load(std::string_view language
         return core::Error{catalog.error().code,
                            std::format("'{}': {}", path, catalog.error().message)};
     }
+    // The engine's text, if the game ships it, under the game's own.
+    const std::string engine_path =
+        std::format("{}/{}.{}", k_engine_folder, language, m_format->file_extension());
+    if (const core::Result<std::vector<std::byte>> engine_bytes = m_files->read(engine_path);
+        engine_bytes.has_value()) {
+        core::Result<localization::Catalog> engine = m_format->parse(
+            std::string_view(reinterpret_cast<const char*>(engine_bytes.value().data()),
+                             engine_bytes.value().size()));
+        if (!engine.has_value()) {
+            return core::Error{engine.error().code,
+                               std::format("'{}': {}", engine_path, engine.error().message)};
+        }
+        catalog.value().messages.merge(engine.value().messages);
+    }
     return catalog;
+}
+
+bool Localization::has(std::string_view key) const {
+    for (const std::optional<localization::Catalog>* catalog : {&m_catalog, &m_default_catalog}) {
+        if (catalog->has_value() && (*catalog)->messages.contains(key)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 core::Result<void> Localization::set_language(std::string_view language) {

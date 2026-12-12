@@ -1,0 +1,70 @@
+# The settings menu sample (ADR 0101): a title screen opening the engine's settings menu.
+[app]
+organization = "DreamEngine"
+name = "DreamSettings"
+title = "Dream Settings"
+width = 1280
+height = 720
+
+[input.actions]
+back = ["key:escape", "key:back"]
+
+# A first run's volumes; the player's choices are kept in user:/settings/preferences.toml.
+[audio]
+music_volume = 0.6
+effects_volume = 0.8
+interface_volume = 1.0
+
+[display]
+mode = "windowed"
+width = 1280
+height = 720
+vsync = true
+
+[localization]
+languages = ["en", "es"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+audio = ["miniaudio", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+audio = ["miniaudio", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengl", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+audio = ["miniaudio", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+audio = ["miniaudio", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+audio = ["miniaudio", "null"]
