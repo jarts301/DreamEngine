@@ -2,7 +2,7 @@
 
 #include "dream/core/handle.h"
 #include "dream/core/result.h"
-#include "dream/platform/event.h"
+#include "dream/platform/platform.h"
 #include "dream/ui/draw_list.h"
 
 #include <cstdint>
@@ -40,6 +40,14 @@ struct UiEvent {
     DocumentHandle document;
     std::string element_id;
     std::string value;
+};
+
+// The text field with the focus.
+struct TextField {
+    DocumentHandle document;
+    std::string element_id;
+    // Its area is in the interface's own pixels, without FrameInfo's margins.
+    platform::TextInput input;
 };
 
 class GameUi {
@@ -131,6 +139,23 @@ public:
 
     // Whether a text field has focus, so typing belongs to the interface.
     [[nodiscard]] virtual bool wants_text() const = 0;
+
+    // An optional capability (ADR 0104): the text field with the focus, where the last update laid
+    // it out, for an on-screen keyboard. An inputmode attribute of "email" or "numeric", as in
+    // HTML, says what it holds. Nothing by default, when a keyboard can't follow the field.
+    [[nodiscard]] virtual std::optional<TextField> text_field() const {
+        return std::nullopt;
+    }
+
+    // An optional capability (ADR 0104): gives an element the focus, marked as focused from a
+    // gamepad. Returns false if there is none or it doesn't take it, which is the default.
+    virtual bool focus(DocumentHandle /*document*/, std::string_view /*element_id*/) {
+        return false;
+    }
+
+    // An optional capability (ADR 0104): takes the focus from whatever has it, as once a text
+    // field is finished with. Does nothing by default.
+    virtual void clear_focus() {}
 
     // The triangles for the current state. Valid until the next call to any other function.
     [[nodiscard]] virtual const DrawList& render() = 0;

@@ -1,0 +1,20 @@
+<rml>
+<head>
+    <title>Player's card</title>
+    <link type="text/rcss" href="card.rcss"/>
+</head>
+<body>
+    <div id="card">
+        <h1 data-text="card.heading">Player's card</h1>
+        <div class="row"><label data-text="card.name">Name</label><input id="name" type="text" maxlength="16"/></div>
+        <div class="row"><label data-text="card.email">E-mail</label><input id="email" type="text" inputmode="email"/></div>
+        <div class="row"><label data-text="card.age">Age</label><input id="age" type="text" inputmode="numeric" maxlength="3"/></div>
+        <div class="row"><label data-text="card.password">Password</label><input id="password" type="password"/></div>
+        <button id="engine" data-text="card.engine">The engine's keyboard</button>
+        <button id="quit" data-text="card.quit">Quit</button>
+    </div>
+    <div id="sign"><div id="shown_name"></div><div id="shown_motto"></div></div>
+    <!-- At the bottom, where a keyboard would cover it. -->
+    <div id="bottom"><label data-text="card.motto">Motto</label><input id="motto" type="text"/></div>
+</body>
+</rml>

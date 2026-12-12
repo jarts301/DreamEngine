@@ -1,0 +1,118 @@
+/* The text fields sample's card, and a field at the very bottom of the screen. */
+
+body {
+    width: 100%;
+    height: 100%;
+    font-family: LatoLatin;
+    font-size: 18dp;
+    color: #ffffff;
+}
+
+div, h1 {
+    display: block;
+}
+
+h1 {
+    font-size: 24dp;
+    font-weight: bold;
+    margin-bottom: 8dp;
+}
+
+#card {
+    position: absolute;
+    left: 16dp;
+    top: 16dp;
+    width: 320dp;
+    padding: 14dp 16dp;
+    background-color: #1b2333ee;
+    border-radius: 12dp;
+}
+
+.row {
+    margin: 8dp 0dp;
+    height: 34dp;
+}
+
+label {
+    display: inline-block;
+    width: 100dp;
+    line-height: 34dp;
+    vertical-align: top;
+}
+
+input {
+    display: inline-block;
+    width: 198dp;
+    vertical-align: top;
+    height: 24dp;
+    padding: 5dp 8dp;
+    line-height: 24dp;
+    color: #1b2333;
+    background-color: #dfe6f2;
+    border-radius: 6dp;
+}
+
+input:focus {
+    background-color: #ffffff;
+}
+
+input:focus-visible {
+    background-color: #ffeeb8;
+}
+
+button {
+    display: block;
+    padding: 8dp 10dp;
+    margin: 8dp 0dp 0dp 0dp;
+    background-color: #2d4f7c;
+    border-radius: 8dp;
+    text-align: center;
+    font-weight: bold;
+}
+
+button:hover {
+    background-color: #4874b0;
+}
+
+/* While the engine's keyboard serves every field. */
+button.on {
+    background-color: #ffd75e;
+    color: #1b2333;
+}
+
+button:focus-visible {
+    background-color: #ffffff;
+    color: #1b2333;
+}
+
+/* What the fields hold. */
+#sign {
+    position: absolute;
+    right: 16dp;
+    bottom: 76dp;
+    width: 320dp;
+    text-align: right;
+    pointer-events: none;
+}
+
+#shown_name {
+    font-size: 30dp;
+    font-weight: bold;
+}
+
+#bottom {
+    position: absolute;
+    left: 16dp;
+    right: 16dp;
+    bottom: 12dp;
+    padding: 8dp 16dp;
+    background-color: #1b2333ee;
+    border-radius: 12dp;
+}
+
+/* Beside the card where the screen is too low for one under the other. */
+@media (orientation: landscape) {
+    #bottom {
+        left: 380dp;
+    }
+}

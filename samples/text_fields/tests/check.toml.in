@@ -1,0 +1,72 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample. They
+# type a name, with the engine's keyboard open for it, in English.
+[app]
+window = "hidden"
+title = "Dream Text Fields Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+field = "name"
+text = "Ana"
+
+[on_screen_keyboard]
+use = "always"
+
+[input.actions]
+back = ["key:escape"]
+
+[localization]
+languages = ["en"]
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]

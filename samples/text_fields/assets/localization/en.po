@@ -1,0 +1,30 @@
+# The text fields sample's English text. The keyboard's own is the engine's (ADR 0104).
+msgid ""
+msgstr ""
+"Language: en\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "card.heading"
+msgstr "Player's card"
+
+msgid "card.name"
+msgstr "Name"
+
+msgid "card.email"
+msgstr "E-mail"
+
+msgid "card.age"
+msgstr "Age"
+
+msgid "card.password"
+msgstr "Password"
+
+msgid "card.motto"
+msgstr "Motto"
+
+msgid "card.engine"
+msgstr "The engine's keyboard"
+
+msgid "card.quit"
+msgstr "Quit"

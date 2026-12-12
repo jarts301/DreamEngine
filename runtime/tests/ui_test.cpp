@@ -193,7 +193,25 @@ public:
         if (const auto* moved = std::get_if<platform::PointerMoved>(&event)) {
             pointer = *moved;
         }
+        if (const auto* text = std::get_if<platform::TextEntered>(&event)) {
+            typed += focused + ":" + text->text + " ";
+        }
+        if (const auto* key = std::get_if<platform::KeyChanged>(&event);
+            key != nullptr && key->pressed) {
+            typed += focused + (key->key == platform::Key::Enter ? ":enter " : ":key ");
+        }
         return false;
+    }
+    std::optional<ui::TextField> text_field() const override {
+        const auto found = fields.find(focused);
+        return found == fields.end() ? std::nullopt : std::optional(found->second);
+    }
+    bool focus(ui::DocumentHandle, std::string_view element_id) override {
+        focused = element_id;
+        return true;
+    }
+    void clear_focus() override {
+        focused.clear();
     }
     bool navigate(ui::Navigation step) override {
         steps.push_back(step);
@@ -252,6 +270,10 @@ public:
     int focus_searches = 0;
     std::vector<ui::Navigation> steps;
     bool typing = false;
+    // The text fields there are, by id, the element with the focus, and what was typed in each.
+    std::map<std::string, ui::TextField> fields;
+    std::string focused;
+    std::string typed;
     std::vector<ui::UiEvent> pending;
     ui::DrawList list = quads({ui::DrawCommand{}}, true);
 };
@@ -390,6 +412,202 @@ TEST_CASE_FIXTURE(UiFixture, "UserInterface publishes events and turns text inpu
 
     frame();
     CHECK(renderer.last_ui_command_count() == 1);
+}
+
+namespace {
+
+// An interface with two fields, and the engine's keyboard, as document 1, with three keys.
+struct KeyboardFixture : UiFixture {
+    FakeGameUi* game_ui = nullptr;
+    UserInterface interface;
+
+    explicit KeyboardFixture(const core::Config& config = k_config) : UiFixture(config) {
+        auto backend = std::make_unique<FakeGameUi>();
+        game_ui = backend.get();
+        REQUIRE(interface.initialize(app, renderer, std::move(backend)).has_value());
+        game_ui->documents.emplace_back("game");
+        std::uint64_t id = 1;
+        for (const auto& [name, y] : {std::pair{"name", 20}, std::pair{"motto", 400}}) {
+            ui::TextField field{.document = {.index = 0, .generation = 1}, .element_id = name};
+            field.input.area = platform::SurfaceRect{10, y, 200, 30};
+            field.input.field = id++;
+            game_ui->fields[name] = field;
+        }
+        game_ui->values = {{"dream_key_1", "a A"}, {"dream_key_2", "1 !"}, {"dream_key_3", "@"}};
+    }
+
+    void press(const std::string& key) {
+        game_ui->pending = {ui::UiEvent{.document = {.index = 1, .generation = 1},
+                                        .element_id = key}};
+        interface.update(app, 0.016f);
+        game_ui->pending.clear();
+    }
+};
+
+const core::Config k_always =
+    core::Config::parse("[app]\nmax_fps = 0\n[on_screen_keyboard]\nuse = \"always\"").value();
+
+struct AlwaysKeyboardFixture : KeyboardFixture {
+    AlwaysKeyboardFixture() : KeyboardFixture(k_always) {}
+};
+
+} // namespace
+
+TEST_CASE_FIXTURE(KeyboardFixture, "A phone's keyboard is told which field is typed in") {
+    platform.screen_keyboard = true;
+    platform.safe_area = platform::SurfaceRect{5, 40, 600, 400};
+    interface.update(app, 0.016f);
+    CHECK_FALSE(platform.text_input);
+    CHECK_FALSE(interface.is_typing());
+
+    game_ui->focused = "name";
+    game_ui->fields["name"].input.kind = platform::TextInput::Kind::Email;
+    interface.update(app, 0.016f);
+    CHECK(platform.text_input);
+    CHECK(interface.is_typing());
+    CHECK(platform.text_field.kind == platform::TextInput::Kind::Email);
+    // On the surface, rather than in the safe area.
+    CHECK(platform.text_field.area.x == 15);
+    CHECK(platform.text_field.area.y == 60);
+
+    // Typing moves on to another field.
+    game_ui->focused = "motto";
+    interface.update(app, 0.016f);
+    CHECK(platform.text_input);
+    CHECK(platform.text_field.field == 2);
+
+    // Enter finishes it, once the field has had it.
+    app.events().publish(platform::KeyChanged{platform::Key::Enter, true});
+    CHECK(game_ui->typed == "motto:enter ");
+    CHECK(game_ui->focused.empty());
+    interface.update(app, 0.016f);
+    CHECK_FALSE(platform.text_input);
+    // Still this frame, so the key isn't the game's as well.
+    CHECK(interface.is_typing());
+    interface.update(app, 0.016f);
+    CHECK_FALSE(interface.is_typing());
+    // The engine's keyboard was never needed.
+    CHECK(game_ui->documents.size() == 1);
+}
+
+TEST_CASE_FIXTURE(KeyboardFixture, "Putting a phone's keyboard away takes the focus from the field") {
+    platform.screen_keyboard = true;
+    game_ui->focused = "name";
+    interface.update(app, 0.016f);
+    REQUIRE(platform.text_input);
+
+    app.events().publish(platform::TextInputClosed{});
+    CHECK(game_ui->focused.empty());
+    // So touching it again asks for the keyboard again.
+    interface.update(app, 0.016f);
+    game_ui->focused = "name";
+    interface.update(app, 0.016f);
+    CHECK(platform.text_input);
+
+    // Leaving the app does the same, as not every phone brings the keyboard back.
+    app.events().publish(platform::AppPaused{});
+    CHECK_FALSE(platform.text_input);
+    CHECK(game_ui->focused.empty());
+    game_ui->focused = "name";
+    interface.update(app, 0.016f);
+    CHECK(platform.text_input);
+
+    // Enter starts a new line in a field of several.
+    game_ui->fields["name"].input.multiline = true;
+    interface.update(app, 0.016f);
+    app.events().publish(platform::KeyChanged{platform::Key::Enter, true});
+    CHECK(game_ui->focused == "name");
+    app.events().publish(platform::KeyChanged{platform::Key::Escape, true});
+    CHECK(game_ui->focused.empty());
+}
+
+TEST_CASE_FIXTURE(KeyboardFixture, "On a desktop Enter keeps the field and Escape leaves it") {
+    game_ui->focused = "name";
+    interface.update(app, 0.016f);
+    CHECK(platform.text_input);
+    app.events().publish(platform::KeyChanged{platform::Key::Enter, true});
+    CHECK(game_ui->focused == "name");
+    app.events().publish(platform::KeyChanged{platform::Key::Escape, true});
+    CHECK(game_ui->focused.empty());
+    // The engine's keyboard is for gamepads unless the project says otherwise.
+    CHECK(game_ui->documents.size() == 1);
+}
+
+TEST_CASE_FIXTURE(AlwaysKeyboardFixture, "The engine's keyboard types into the field") {
+    platform.screen_keyboard = true;
+    std::vector<std::string> heard;
+    const Subscription subscription = app.events().subscribe<UiEventPublished>(
+        [&](const UiEventPublished& published) { heard.push_back(published.event.element_id); });
+
+    game_ui->focused = "name";
+    interface.update(app, 0.016f);
+    REQUIRE(game_ui->documents.size() == 2);
+    CHECK(game_ui->documents[1] == OnScreenKeyboard::k_document);
+    CHECK(game_ui->texts["dream_key_1"] == "a");
+    CHECK(game_ui->texts["dream_key_3"] == "@");
+    CHECK_FALSE(game_ui->classes.contains("dream_keyboard.dream_top"));
+    // Instead of the system's.
+    CHECK_FALSE(platform.text_input);
+    CHECK(interface.is_typing());
+
+    press("dream_key_1");
+    press("dream_shift");
+    CHECK(game_ui->texts["dream_key_1"] == "A");
+    press("dream_key_1");
+    // Shift was for one character.
+    press("dream_key_1");
+    press("dream_space");
+    press("dream_backspace");
+    CHECK(game_ui->typed == "name:a name:A name:a name:  name:key ");
+    CHECK(game_ui->focused == "name");
+
+    press("dream_page_symbols");
+    CHECK(game_ui->classes.contains("dream_letters.dream_hidden"));
+    CHECK_FALSE(game_ui->classes.contains("dream_symbols.dream_hidden"));
+    press("dream_page_symbols");
+    CHECK_FALSE(game_ui->classes.contains("dream_letters.dream_hidden"));
+    // Its keys aren't the game's events.
+    CHECK(heard.empty());
+
+    game_ui->typed.clear();
+    press("dream_done");
+    CHECK(game_ui->typed == "name:enter ");
+    CHECK(game_ui->hidden.contains(1));
+    CHECK(game_ui->focused.empty());
+    CHECK(interface.is_typing());
+    interface.update(app, 0.016f);
+    CHECK_FALSE(interface.is_typing());
+
+    // A field of the lower half gets it at the top.
+    game_ui->focused = "motto";
+    interface.update(app, 0.016f);
+    CHECK_FALSE(game_ui->hidden.contains(1));
+    CHECK(game_ui->classes.contains("dream_keyboard.dream_top"));
+    // Android's Back puts it away.
+    app.events().publish(platform::KeyChanged{platform::Key::Back, true});
+    CHECK(game_ui->hidden.contains(1));
+    interface.update(app, 0.016f);
+    game_ui->focused = "motto";
+    interface.update(app, 0.016f);
+    CHECK_FALSE(game_ui->hidden.contains(1));
+    // It goes with the field's document.
+    game_ui->hidden.insert(0);
+    interface.update(app, 0.016f);
+    CHECK(game_ui->hidden.contains(1));
+}
+
+TEST_CASE("on_screen_keyboard.use is checked") {
+    for (const OnScreenKeyboardUse use : {OnScreenKeyboardUse::Auto, OnScreenKeyboardUse::Always,
+                                          OnScreenKeyboardUse::Never}) {
+        CHECK(parse_on_screen_keyboard_use(to_string(use)) == use);
+    }
+    const core::Config config =
+        core::Config::parse("[app]\nmax_fps = 0\n[on_screen_keyboard]\nuse = \"maybe\"").value();
+    UiFixture fixture(config);
+    UserInterface interface;
+    CHECK_FALSE(interface
+                    .initialize(fixture.app, fixture.renderer, std::make_unique<FakeGameUi>())
+                    .has_value());
 }
 
 // Lines "key=text".

@@ -99,6 +99,26 @@ struct HttpResponse {
     std::string body;
 };
 
+// The text field being typed in, for the system's keyboard to suit it and not hide it (ADR 0104).
+struct TextInput {
+    // What the field holds, which a touch screen's keyboard offers the keys for.
+    enum class Kind : std::uint8_t { Text, Email, Number, Password };
+
+    Kind kind = Kind::Text;
+    // Whether Enter starts a new line, rather than finishing the field.
+    bool multiline = false;
+    // Where the field is on the surface, in pixels. Empty when not known.
+    SurfaceRect area;
+    // Tells fields apart: typing moves to another field when this changes.
+    std::uint64_t field = 0;
+
+    friend bool operator==(const TextInput& a, const TextInput& b) {
+        return a.kind == b.kind && a.multiline == b.multiline && a.field == b.field &&
+               a.area.x == b.area.x && a.area.y == b.area.y && a.area.width == b.area.width &&
+               a.area.height == b.area.height;
+    }
+};
+
 class Platform {
 public:
     static constexpr std::string_view k_module_interface = "platform";
@@ -117,8 +137,16 @@ public:
     // phones. Interfaces multiply their sizes by this, so they stay readable on dense screens.
     [[nodiscard]] virtual float display_scale() const = 0;
 
-    // While on, typing arrives as TextEntered events, and touch screens show their keyboard.
-    virtual void set_text_input(bool enabled) = 0;
+    // While given a field, typing arrives as TextEntered events, and touch screens show their
+    // keyboard, sliding the picture up where it would cover the field. Call it again as the field
+    // moves or typing goes to another. If the player puts the keyboard away, TextInputClosed
+    // arrives and typing is off. Without a field, typing is off.
+    virtual void set_text_input(const std::optional<TextInput>& input) = 0;
+
+    // Whether set_text_input shows a keyboard on the screen, as phones and tablets do.
+    [[nodiscard]] virtual bool has_screen_keyboard() const {
+        return false;
+    }
 
     // The part of the surface that nothing covers, such as a phone's status bar, camera cutout or
     // rounded corners. Interfaces keep their contents inside it. The whole surface where nothing

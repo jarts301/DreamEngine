@@ -113,6 +113,19 @@ struct Event {
     std::string value;
 };
 
+// The text field with the focus, where the last update laid it out, in pixels.
+struct FocusedField {
+    DocumentId document;
+    std::string element_id;
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+    bool password = false;
+    // Its inputmode attribute, such as "numeric", or empty.
+    std::string input_mode;
+};
+
 enum class Key : std::uint8_t {
     Other,
     Left,
@@ -201,6 +214,12 @@ public:
 
     // Whether a text field has focus.
     [[nodiscard]] bool wants_text() const;
+
+    [[nodiscard]] std::optional<FocusedField> focused_field() const;
+
+    // Gives a text field the focus. False if there is no such field.
+    bool focus(DocumentId document, std::string_view element_id);
+    void clear_focus();
 
     // The triangles for the layout of the last update. Valid until the next call.
     [[nodiscard]] const DrawList& render();

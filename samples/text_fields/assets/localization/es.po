@@ -1,0 +1,30 @@
+# The text fields sample's Spanish text. The keyboard's own is the engine's (ADR 0104).
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "card.heading"
+msgstr "Ficha del jugador"
+
+msgid "card.name"
+msgstr "Nombre"
+
+msgid "card.email"
+msgstr "Correo"
+
+msgid "card.age"
+msgstr "Edad"
+
+msgid "card.password"
+msgstr "Clave"
+
+msgid "card.motto"
+msgstr "Lema"
+
+msgid "card.engine"
+msgstr "El teclado del motor"
+
+msgid "card.quit"
+msgstr "Salir"

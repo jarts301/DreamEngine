@@ -23,6 +23,7 @@ add_library(dream_runtime STATIC
     src/display.cpp
     src/settings_menu.cpp
     src/subtitles.cpp
+    src/on_screen_keyboard.cpp
     src/color_filter.cpp
     src/localization.cpp
     src/memory_budget.cpp

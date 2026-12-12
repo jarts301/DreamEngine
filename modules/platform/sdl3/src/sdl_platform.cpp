@@ -11,6 +11,7 @@
 #if defined(SDL_PLATFORM_ANDROID)
 #include <android/native_window.h>
 #include <dlfcn.h>
+#include <jni.h>
 #endif
 
 #include <algorithm>
@@ -254,15 +255,53 @@ public:
                            static_cast<std::uint32_t>(bottom - top)};
     }
 
-    void set_text_input(bool enabled) override {
-        if (m_window == nullptr) {
+    void set_text_input(const std::optional<TextInput>& input) override {
+        if (m_window == nullptr || input == m_text_input) {
             return;
         }
-        if (enabled) {
-            SDL_StartTextInput(m_window);
-        } else {
+        const std::optional<TextInput> before = std::exchange(m_text_input, input);
+        if (!input.has_value()) {
+            if (has_screen_keyboard() && SDL_ScreenKeyboardShown(m_window)) {
+                m_keyboard_hiding = true;
+            }
             SDL_StopTextInput(m_window);
+            return;
         }
+        // SDL takes the area in window units. UIKit keeps it clear of the keyboard by itself.
+        const float density = std::max(SDL_GetWindowPixelDensity(m_window), 0.01f);
+        const auto units = [density](auto pixels) {
+            return static_cast<int>(std::lround(static_cast<float>(pixels) / density));
+        };
+        const SDL_Rect area{units(input->area.x), units(input->area.y), units(input->area.width),
+                            units(input->area.height)};
+        SDL_SetTextInputArea(m_window, &area, 0);
+        if (!before.has_value()) {
+            // SDL shows nothing until the last keyboard has gone.
+            if (!m_keyboard_hiding) {
+                start_text_input();
+            }
+            return;
+        }
+        const bool same_field = before->field == input->field && before->kind == input->kind &&
+                                before->multiline == input->multiline;
+#if defined(SDL_PLATFORM_ANDROID)
+        if (SDL_ScreenKeyboardShown(m_window)) {
+            move_text_input(area, !same_field);
+            return;
+        }
+#endif
+        if (!same_field && !m_keyboard_hiding) {
+            start_text_input();
+        }
+    }
+
+    // On desktops SDL may still show the system's own, as Windows does on a tablet without keys.
+    bool has_screen_keyboard() const override {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+        return SDL_HasScreenKeyboardSupport();
+#else
+        return false;
+#endif
     }
 
     std::optional<Event> poll_event() override {
@@ -605,6 +644,110 @@ private:
         return true;
     }
 
+    // Starts typing in m_text_input's field, with the keyboard that suits it.
+    void start_text_input() {
+        const SDL_PropertiesID properties = SDL_CreateProperties();
+        SDL_TextInputType type = SDL_TEXTINPUT_TYPE_TEXT;
+        switch (m_text_input->kind) {
+        case TextInput::Kind::Text:
+            break;
+        case TextInput::Kind::Email:
+            type = SDL_TEXTINPUT_TYPE_TEXT_EMAIL;
+            break;
+        case TextInput::Kind::Number:
+            type = SDL_TEXTINPUT_TYPE_NUMBER;
+            break;
+        case TextInput::Kind::Password:
+            type = SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN;
+            break;
+        }
+        const bool prose = m_text_input->kind == TextInput::Kind::Text;
+        SDL_SetNumberProperty(properties, SDL_PROP_TEXTINPUT_TYPE_NUMBER, type);
+        SDL_SetNumberProperty(properties, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER,
+                              prose ? SDL_CAPITALIZE_SENTENCES : SDL_CAPITALIZE_NONE);
+        SDL_SetBooleanProperty(properties, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, prose);
+        SDL_SetBooleanProperty(properties, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN,
+                               m_text_input->multiline);
+#if defined(SDL_PLATFORM_ANDROID)
+        SDL_SetNumberProperty(properties, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER,
+                              android_input_type(*m_text_input));
+#endif
+        SDL_StartTextInputWithProperties(m_window, properties);
+        SDL_DestroyProperties(properties);
+        m_text_started = SDL_GetTicks();
+    }
+
+#if defined(SDL_PLATFORM_ANDROID)
+    // As android.text.InputType has them.
+    static int android_input_type(const TextInput& input) {
+        constexpr int k_text = 0x1;
+        constexpr int k_number = 0x2;
+        constexpr int k_sentences = 0x4000;
+        constexpr int k_autocorrect = 0x8000;
+        constexpr int k_multiline = 0x20000;
+        constexpr int k_email = 0x20;
+        constexpr int k_password = 0x80;
+        const int lines = input.multiline ? k_multiline : 0;
+        switch (input.kind) {
+        case TextInput::Kind::Email:
+            return k_text | k_email | lines;
+        case TextInput::Kind::Number:
+            return k_number;
+        case TextInput::Kind::Password:
+            return k_text | k_password;
+        case TextInput::Kind::Text:
+            break;
+        }
+        return k_text | k_sentences | k_autocorrect | lines;
+    }
+
+    // Tells the keyboard showing that the field moved, or that typing goes to another, which SDL
+    // does only by hiding it and showing it again.
+    void move_text_input(const SDL_Rect& area, bool another_field) {
+        auto* const env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+        auto* const activity = static_cast<jobject>(SDL_GetAndroidActivity());
+        if (env == nullptr || activity == nullptr) {
+            return;
+        }
+        jclass const type = env->GetObjectClass(activity);
+        jmethodID const move = env->GetStaticMethodID(type, "moveTextInput", "(IIIIIZ)V");
+        if (move != nullptr) {
+            env->CallStaticVoidMethod(type, move, android_input_type(*m_text_input), area.x,
+                                      area.y, area.w, area.h,
+                                      static_cast<jboolean>(another_field));
+        }
+        // A game's own activity may lack it.
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(type);
+        env->DeleteLocalRef(activity);
+    }
+#endif
+
+    // The system's keyboard left the screen: because it was told to, or because the player put it
+    // away.
+    std::optional<Event> keyboard_hidden() {
+        if (!has_screen_keyboard()) {
+            return std::nullopt;
+        }
+        if (std::exchange(m_keyboard_hiding, false)) {
+            // A field may have been waiting for the last one's keyboard to go.
+            if (m_text_input.has_value()) {
+                start_text_input();
+            }
+            return std::nullopt;
+        }
+        // Android may tell of the last one leaving again, just after the next one was asked for.
+        constexpr Uint64 k_settling_ms = 400;
+        if (!m_text_input.has_value() || SDL_GetTicks() - m_text_started < k_settling_ms) {
+            return std::nullopt;
+        }
+        m_text_input.reset();
+        SDL_StopTextInput(m_window);
+        return TextInputClosed{};
+    }
+
     void push_pending(Event event) {
         const std::lock_guard lock(m_pending_mutex);
         m_pending.push_back(std::move(event));
@@ -702,6 +845,9 @@ private:
         case SDL_EVENT_TEXT_INPUT:
             return TextEntered{std::string(event.text.text != nullptr ? event.text.text : "")};
 
+        case SDL_EVENT_SCREEN_KEYBOARD_HIDDEN:
+            return keyboard_hidden();
+
         case SDL_EVENT_FINGER_DOWN:
             ++m_fingers_down;
             if (m_fingers_down != 1) {
@@ -749,6 +895,10 @@ private:
     std::mutex m_pending_mutex;
     std::deque<Event> m_pending;
     int m_fingers_down = 0;
+    // The field typed in, whether the last keyboard is still leaving, and when typing started.
+    std::optional<TextInput> m_text_input;
+    bool m_keyboard_hiding = false;
+    Uint64 m_text_started = 0;
 };
 
 core::Result<std::unique_ptr<Platform>> create(const core::Config& config) {

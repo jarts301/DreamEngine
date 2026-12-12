@@ -6,6 +6,8 @@
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 
 #include <algorithm>
 #include <array>
@@ -15,7 +17,9 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -361,6 +365,24 @@ struct Document {
     Rml::ElementDocument* element = nullptr;
 };
 
+// The pixels a field covers, as platforms take them.
+platform::SurfaceRect field_area(float x, float y, float width, float height) {
+    return platform::SurfaceRect{static_cast<std::int32_t>(x), static_cast<std::int32_t>(y),
+                                 static_cast<std::uint32_t>(std::max(width, 0.0f)),
+                                 static_cast<std::uint32_t>(std::max(height, 0.0f))};
+}
+
+platform::TextInput::Kind field_kind(bool password, std::string_view input_mode) {
+    if (password) {
+        return platform::TextInput::Kind::Password;
+    }
+    if (input_mode == "email") {
+        return platform::TextInput::Kind::Email;
+    }
+    return input_mode == "numeric" ? platform::TextInput::Kind::Number
+                                   : platform::TextInput::Kind::Text;
+}
+
 // RmlUi's state is global, so one GameUi may exist at a time.
 bool g_in_use = false;
 
@@ -474,6 +496,7 @@ public:
         if (Document* const found = find(document)) {
             m_scroller = nullptr;
             m_by_element.erase(found->element);
+            m_entered.clear();
             found->element->RemoveEventListener(Rml::EventId::Click, this);
             found->element->RemoveEventListener(Rml::EventId::Change, this);
             found->element->RemoveEventListener(Rml::EventId::Submit, this);
@@ -545,6 +568,7 @@ public:
             }
         } else if (auto* const control = rmlui_dynamic_cast<Rml::ElementFormControl*>(element)) {
             control->SetValue(std::string(value));
+            std::erase(m_entered, element);
         } else {
             element->SetAttribute("value", std::string(value));
         }
@@ -657,6 +681,7 @@ public:
         Rml::Element* const now = m_context->GetFocusElement();
         if (now != nullptr && now != focus) {
             now->ScrollIntoView(Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest));
+            enter_field(*now);
         }
         return !propagated || now != focus;
     }
@@ -692,6 +717,7 @@ public:
                 }
             }
             if (first->Focus(true)) {
+                enter_field(*first);
                 m_search_focus = true;
                 return true;
             }
@@ -744,15 +770,55 @@ public:
         if (focus == nullptr) {
             return false;
         }
-        const Rml::String& tag = focus->GetTagName();
-        if (tag == "textarea") {
-            return true;
+        return is_text_field(*focus);
+    }
+
+    std::optional<TextField> text_field() const override {
+        if (!wants_text()) {
+            return std::nullopt;
         }
-        if (tag != "input") {
+        Rml::Element* const focus = m_context->GetFocusElement();
+        const auto document = m_by_element.find(focus->GetOwnerDocument());
+        if (document == m_by_element.end() || !focus->IsVisible(true)) {
+            return std::nullopt;
+        }
+        TextField result{.document = document->second, .element_id = focus->GetId()};
+        result.input.kind = field_kind(focus->GetAttribute<Rml::String>("type", "") == "password",
+                                       focus->GetAttribute<Rml::String>("inputmode", ""));
+        result.input.multiline = focus->GetTagName() == "textarea";
+        const Rml::Vector2f corner = focus->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const Rml::Vector2f size = focus->GetBox().GetSize(Rml::BoxArea::Border);
+        result.input.area = field_area(corner.x, corner.y, size.x, size.y);
+        result.input.field = reinterpret_cast<std::uintptr_t>(focus);
+        return result;
+    }
+
+    bool focus(DocumentHandle document, std::string_view element_id) override {
+        Rml::Element* const element = find_element(document, element_id);
+        if (element == nullptr || !element->IsVisible(true)) {
             return false;
         }
-        const Rml::String type = focus->GetAttribute<Rml::String>("type", "text");
-        return type == "text" || type == "password";
+        if (m_context->GetFocusElement() == element) {
+            // The caret is where a press put it.
+            if (std::ranges::find(m_entered, element) == m_entered.end()) {
+                m_entered.push_back(element);
+            }
+            return true;
+        }
+        if (!element->Focus(true)) {
+            return false;
+        }
+        enter_field(*element);
+        return true;
+    }
+
+    void clear_focus() override {
+        if (m_context == nullptr) {
+            return;
+        }
+        if (Rml::Element* const focus = m_context->GetFocusElement()) {
+            focus->Blur();
+        }
     }
 
     const DrawList& render() override {
@@ -849,6 +915,17 @@ private:
             if (std::ranges::find(m_quiet_changes, event.GetTargetElement()) !=
                 m_quiet_changes.end()) {
                 return;
+            }
+            // Enter in a field of one line sends its form, or the field without one.
+            if (event.GetParameter<bool>("linebreak", false)) {
+                result.kind = UiEvent::Kind::Submit;
+                for (Rml::Element* form = element; form != nullptr; form = form->GetParentNode()) {
+                    if (form->GetTagName() == "form") {
+                        result.element_id = form->GetId();
+                        break;
+                    }
+                }
+                break;
             }
             result.kind = UiEvent::Kind::Change;
             result.value = event.GetParameter<Rml::String>("value", "");
@@ -968,6 +1045,22 @@ private:
         return type == "text" || type == "password";
     }
 
+    // Puts the caret after a field's text the first time the focus gets there without a press, as
+    // from a gamepad, for typing to go on from it. RmlUi starts it before the text, and moves it
+    // only in the field with the focus.
+    void enter_field(Rml::Element& field) {
+        if (!is_text_field(field) || std::ranges::find(m_entered, &field) != m_entered.end()) {
+            return;
+        }
+        m_entered.push_back(&field);
+        constexpr int k_end = std::numeric_limits<int>::max();
+        if (auto* const area = rmlui_dynamic_cast<Rml::ElementFormControlTextArea*>(&field)) {
+            area->SetSelectionRange(k_end, k_end);
+        } else if (auto* const input = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(&field)) {
+            input->SetSelectionRange(k_end, k_end);
+        }
+    }
+
     void update_modifiers(const platform::KeyChanged& event) {
         using platform::Key;
         const auto set = [&](Key left, Key right, int flag) {
@@ -1024,6 +1117,8 @@ private:
     std::vector<UiEvent> m_events;
     // Controls set_value changed, whose Change events are the game's own.
     std::vector<Rml::Element*> m_quiet_changes;
+    // Text fields whose caret has been placed, by enter_field or a press.
+    std::vector<Rml::Element*> m_entered;
     int m_modifiers = 0;
     float m_text_scale = 1.0f;
     float m_display_scale = 1.0f;

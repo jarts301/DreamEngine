@@ -39,7 +39,7 @@ public:
         return 1.0f;
     }
 
-    void set_text_input(bool /*enabled*/) override {}
+    void set_text_input(const std::optional<TextInput>& /*input*/) override {}
 
     SurfaceRect safe_area() const override {
         const SurfaceSize size = surface_size();

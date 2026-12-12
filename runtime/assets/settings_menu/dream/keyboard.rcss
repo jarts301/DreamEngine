@@ -1,0 +1,84 @@
+/* The engine's on-screen keyboard (ADR 0104), along the bottom of the safe area, or its top while
+   typing in a field of the lower half. Its text is in dp, so it doesn't grow with the player's
+   text size and the keys always fit a phone held upright. */
+
+body {
+    width: 100%;
+    height: 100%;
+    font-family: LatoLatin;
+    font-size: 18dp;
+    color: #ffffff;
+    /* Stays in front as the field's document gets the focus, which would bring that one forward. */
+    z-index: 1000;
+    /* What is beside it, such as the field, is still clicked. */
+    pointer-events: none;
+}
+
+div {
+    display: block;
+}
+
+#dream_keyboard {
+    position: absolute;
+    left: 0dp;
+    bottom: 0dp;
+    width: 100%;
+    background-color: #1b2333;
+    text-align: center;
+    pointer-events: auto;
+}
+
+#dream_keyboard.dream_top {
+    top: 0dp;
+    bottom: auto;
+}
+
+.dream_keys {
+    max-width: 720dp;
+    margin: 0dp auto;
+}
+
+button {
+    display: inline-block;
+    width: 8.8%;
+    height: 38dp;
+    margin: 3dp 0.5%;
+    line-height: 38dp;
+    font-size: 18dp;
+    background-color: #2d4f7c;
+    border-radius: 6dp;
+    text-align: center;
+}
+
+button.dream_wide {
+    width: 23.4%;
+    font-size: 16dp;
+    background-color: #22304a;
+}
+
+#dream_space.dream_wide {
+    width: 48%;
+}
+
+button:hover, button.dream_wide:hover {
+    background-color: #4874b0;
+}
+
+button:active, button.dream_wide:active {
+    background-color: #6a9be0;
+}
+
+/* Shift, or the page shown instead of the letters. */
+button.dream_on {
+    color: #ffd75e;
+}
+
+/* The key a gamepad is on (ADR 0073). */
+button:focus-visible, button.dream_wide:focus-visible {
+    background-color: #ffd75e;
+    color: #1b2333;
+}
+
+.dream_hidden {
+    display: none;
+}

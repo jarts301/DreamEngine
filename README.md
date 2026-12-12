@@ -136,6 +136,15 @@ m_settings.initialize(app, m_interface, {.renderer = &m_renderer});
 m_renderer.set_color_filter({.vision = runtime::ColorVision::Deuteranopia, .simulate = true});
 ```
 
+Text fields bring up the keyboard of a phone or tablet, with the keys each needs, and the picture
+slides to keep the field in sight. Where the system has none, a gamepad opens the engine's own
+([ADR 0104](docs/adr/0104-on-screen-keyboards.md)). Neither needs code. See the `text_fields` sample:
+
+```html
+<input id="name" type="text" maxlength="16"/>
+<input id="email" type="text" inputmode="email"/>
+```
+
 Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
 Every feature that can be seen has a small sample of its own, such as `samples/materials`,
