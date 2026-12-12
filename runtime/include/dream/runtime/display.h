@@ -2,8 +2,10 @@
 
 #include "dream/core/result.h"
 #include "dream/platform/platform.h"
+#include "dream/runtime/event_bus.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,7 +44,8 @@ struct DisplaySettings {
 //     m_display.apply(settings);                    // Takes effect at once, and is saved.
 //
 // The player's choice is kept in user:/settings/display.toml. On phones and tablets the game
-// always fills the screen, so only vsync applies there.
+// always fills the screen, so only vsync applies there. A mode the player chooses with the
+// system's own controls, such as a Mac's green button, is taken as their choice too (ADR 0107).
 class Display {
 public:
     static constexpr std::string_view k_settings_path = "user:/settings/display.toml";
@@ -84,9 +87,13 @@ public:
 private:
     [[nodiscard]] core::Result<void> show(const DisplaySettings& settings);
 
+    // The system's own controls changed the mode.
+    void changed(platform::DisplayMode mode);
+
     App* m_app = nullptr;
     DisplaySettings m_settings;
     bool m_vsync_off_works = false;
+    std::optional<Subscription> m_mode_changed;
 };
 
 } // namespace dream::runtime

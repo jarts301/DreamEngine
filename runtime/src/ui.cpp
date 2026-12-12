@@ -301,6 +301,7 @@ core::Result<void> UserInterface::use_localization(App& app, const Localization&
             }
             m_fonts.push_back(*font);
         }
+        m_backend->set_right_to_left(m_text->is_right_to_left());
         m_backend->translate_documents();
         return {};
     };

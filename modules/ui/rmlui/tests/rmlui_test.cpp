@@ -506,3 +506,42 @@ button { display: block; position: absolute; top: 250px; width: 100px; height: 1
     REQUIRE(ui->events().size() == 1);
     CHECK(ui->events()[0].element_id == "key_1");
 }
+
+TEST_CASE_FIXTURE(Fixture, "RmlUi runs lines right to left when the language does") {
+    host.files["assets:/ui/line.rml"] = R"(<rml>
+<head><style>body { font-family: LatoLatin; font-size: 20px; color: #ffffff; width: 100%; }
+#line { display: block; text-align: left; } .dream_rtl #line { text-align: right; }</style></head>
+<body><div id="line">W!</div></body>
+</rml>)";
+    ui->close(menu);
+    const DocumentHandle document = ui->load_document("assets:/ui/line.rml").value();
+    ui->show(document);
+    // The left edges of the line's characters, as drawn, and how far apart the two are.
+    const auto edges = [&] {
+        frame();
+        const DrawList& list = ui->render();
+        REQUIRE(list.vertices.size() == 8);
+        REQUIRE(list.commands.size() == 1);
+        const auto left = [&](std::size_t first) {
+            float x = list.vertices[first].position.x;
+            for (std::size_t index = first; index < first + 4; ++index) {
+                x = std::min(x, list.vertices[index].position.x);
+            }
+            return x + list.commands[0].translation.x;
+        };
+        return std::pair{left(0), left(4)};
+    };
+    const auto [first, second] = edges();
+    CHECK(first < 5.0f);
+    // The W, then the narrow mark.
+    CHECK(second - first > 12.0f);
+
+    // Aligned right through the class, with the mark to the W's left.
+    ui->set_right_to_left(true);
+    const auto [mark, letter] = edges();
+    CHECK(mark > 700.0f);
+    CHECK(letter - mark < 12.0f);
+
+    ui->set_right_to_left(false);
+    CHECK(edges() == std::pair{first, second});
+}

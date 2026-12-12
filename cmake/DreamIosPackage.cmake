@@ -130,11 +130,14 @@ string(REPLACE "<" "&lt;" display_name "${display_name}")
 string(REPLACE ">" "&gt;" display_name "${display_name}")
 string(REPLACE "_" "-" identifier "${IDENTIFIER}")
 # UILaunchScreen, even empty, tells iOS the game draws at every screen's own size; without it, iOS
-# shows it at an old iPhone's size, with black bars.
+# shows it at an old iPhone's size, with black bars. CADisableMinimumFrameDurationOnPhone lets games
+# draw at 120 Hz on iPhones with ProMotion, which iOS holds to 60 otherwise (ADR 0107).
 file(WRITE "${APP}/Info.plist" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>

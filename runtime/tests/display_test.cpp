@@ -155,3 +155,24 @@ TEST_CASE("Display on phones only changes vsync") {
     CHECK(run.device.vsync == false);
     CHECK_FALSE(display.vsync_off_works());
 }
+
+TEST_CASE("Display follows and saves a mode chosen with the system's controls") {
+    Run run("[display]\nwidth = 1280\nheight = 720\n");
+    Display display;
+    REQUIRE(display.initialize(*run.app).has_value());
+    const std::size_t calls = run.state.display_mode_calls.size();
+
+    // A Mac's green button.
+    run.state.display_mode = DisplayMode::Borderless;
+    run.app->events().publish(platform::DisplayModeChanged{DisplayMode::Borderless});
+    CHECK(display.settings().mode == DisplayMode::Borderless);
+    CHECK(display.settings().width == 1280);
+    CHECK(run.state.display_mode_calls.size() == calls);
+    const std::string saved = text_of(run.state.user_files.at("settings/display.toml"));
+    CHECK(Display::parse(saved).value().mode == DisplayMode::Borderless);
+
+    // An event left from a change of the game's own, which has already gone on to another mode.
+    REQUIRE(display.apply(DisplaySettings{.mode = DisplayMode::Fullscreen}).has_value());
+    run.app->events().publish(platform::DisplayModeChanged{DisplayMode::Windowed});
+    CHECK(display.settings().mode == DisplayMode::Fullscreen);
+}

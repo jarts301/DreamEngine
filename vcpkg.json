@@ -50,6 +50,7 @@
     },
     "rmlui",
     "sdl3",
+    "sheenbidi",
     {
       "name": "shader-slang",
       "host": true

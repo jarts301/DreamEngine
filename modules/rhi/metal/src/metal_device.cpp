@@ -12,6 +12,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#include <TargetConditionals.h>
 
 #include <algorithm>
 #include <array>
@@ -277,12 +278,29 @@ public:
             layer.pixelFormat = k_window_format;
             layer.framebufferOnly = YES;
             layer.maximumDrawableCount = 3;
+#if TARGET_OS_OSX
+            layer.displaySyncEnabled = m_vsync ? YES : NO;
+#endif
             m_layer = layer;
             m_was_attached = true;
             m_requested_size = size;
             m_needs_resize = true;
             return {};
         }
+    }
+
+    // Macs show a frame at once with displaySyncEnabled off, where the screen allows it. iPhones
+    // always wait for the screen's refresh: Core Animation has no such setting there (ADR 0107).
+    bool set_vsync(bool enabled) override {
+#if TARGET_OS_OSX
+        m_vsync = enabled;
+        if (m_layer != nil) {
+            m_layer.displaySyncEnabled = enabled ? YES : NO;
+        }
+        return true;
+#else
+        return enabled;
+#endif
     }
 
     void detach_surface() override {
@@ -1365,6 +1383,10 @@ private:
     TextureResource m_far_depth_texture;
 
     CAMetalLayer* m_layer = nil;
+#if TARGET_OS_OSX
+    // Kept for a layer attached later, such as after the app comes back.
+    bool m_vsync = true;
+#endif
     id<MTLTexture> m_depth_target;
     platform::SurfaceSize m_extent;
     platform::SurfaceSize m_requested_size;

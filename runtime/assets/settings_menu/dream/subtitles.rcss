@@ -52,3 +52,14 @@ div {
 .dream_hidden, #dream_subtitles.dream_hidden, .dream_speaker.dream_hidden {
     display: none;
 }
+
+/* Languages written right to left (ADR 0107): who speaks comes first, on the right. */
+.dream_rtl .dream_said {
+    display: inline-flex;
+    flex-direction: row-reverse;
+}
+
+.dream_rtl .dream_speaker {
+    margin-right: 0dp;
+    margin-left: 8dp;
+}

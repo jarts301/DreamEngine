@@ -37,11 +37,14 @@ constexpr std::array<BusRow, 3> k_buses{{
 }};
 
 // Languages' names in themselves, for the language row.
-constexpr std::array<std::pair<std::string_view, std::string_view>, 16> k_language_names{{
+constexpr std::array<std::pair<std::string_view, std::string_view>, 20> k_language_names{{
+    {"ar", "العربية"},
     {"de", "Deutsch"},
     {"en", "English"},
     {"es", "Español"},
+    {"fa", "فارسی"},
     {"fr", "Français"},
+    {"he", "עברית"},
     {"id", "Bahasa Indonesia"},
     {"it", "Italiano"},
     {"ja", "日本語"},
@@ -52,6 +55,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 16> k_langua
     {"pt-BR", "Português (Brasil)"},
     {"ru", "Русский"},
     {"tr", "Türkçe"},
+    {"ur", "اردو"},
     {"uk", "Українська"},
     {"zh", "中文"},
 }};
@@ -84,6 +88,7 @@ SettingsMenu::~SettingsMenu() {
     m_ui_events.reset();
     m_language_changed.reset();
     m_quality_changed.reset();
+    m_mode_changed.reset();
 }
 
 core::Result<SettingsMenu::Preferences> SettingsMenu::parse(std::string_view text) {
@@ -249,6 +254,10 @@ core::Result<void> SettingsMenu::initialize(App& app, UserInterface& interface,
     // The first run's measurement may end while the menu is open.
     m_quality_changed =
         app.events().subscribe<QualityChanged>([this](const QualityChanged&) { refresh(); });
+    // The system's own controls can change it while the menu is open (ADR 0107). Display listens
+    // since before the menu was made, so it already has the new mode.
+    m_mode_changed = app.events().subscribe<platform::DisplayModeChanged>(
+        [this](const platform::DisplayModeChanged&) { refresh(); });
     refresh();
     return {};
 }

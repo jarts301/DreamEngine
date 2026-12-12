@@ -206,6 +206,7 @@ public:
     void apply(const platform::PointerWheel& /*event*/) noexcept {}
     void apply(const platform::TextEntered& /*event*/) noexcept {}
     void apply(const platform::TextInputClosed& /*event*/) noexcept {}
+    void apply(const platform::DisplayModeChanged& /*event*/) noexcept {}
     void release_all() noexcept;
 
 private:

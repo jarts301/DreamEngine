@@ -100,8 +100,28 @@ struct TextEntered {
 // The player put the system's on-screen keyboard away, so text input is off again (ADR 0104).
 struct TextInputClosed {};
 
-using Event = std::variant<QuitRequested, AppPaused, AppResumed, SurfaceLost, SurfaceRestored,
-                           SurfaceResized, LowMemory, KeyChanged, PointerButtonChanged,
-                           PointerMoved, PointerWheel, TextEntered, TextInputClosed>;
+// How a desktop game's window takes the screen (ADR 0099).
+enum class DisplayMode : std::uint8_t {
+    // A window with a frame, which the player can move and resize.
+    Windowed,
+    // A window without a frame covering the whole screen at the desktop's resolution, which other
+    // windows can come in front of at once, as most players prefer.
+    Borderless,
+    // The screen given to the game alone, at a resolution of the screen's own list, which can
+    // differ from the desktop's.
+    Fullscreen,
+};
+
+// The window entered or left full screen, also through the system's own controls, such as a
+// Mac's green button or its Escape key, which the game didn't ask for (ADR 0107). A
+// set_display_mode that changes the mode sends it too.
+struct DisplayModeChanged {
+    DisplayMode mode = DisplayMode::Windowed;
+};
+
+using Event =
+    std::variant<QuitRequested, AppPaused, AppResumed, SurfaceLost, SurfaceRestored, SurfaceResized,
+                 LowMemory, KeyChanged, PointerButtonChanged, PointerMoved, PointerWheel,
+                 TextEntered, TextInputClosed, DisplayModeChanged>;
 
 } // namespace dream::platform

@@ -171,3 +171,14 @@ TEST_CASE("Localization without a module shows keys as themselves") {
     CHECK(text.plural("coins", 2) == "coins 2");
     CHECK_FALSE(text.set_language("fr").has_value());
 }
+
+TEST_CASE("Localization knows the languages written right to left") {
+    for (const std::string_view language : {"ar", "ar-EG", "he", "iw", "fa_IR", "UR", "az-Arab"}) {
+        CAPTURE(language);
+        CHECK(Localization::is_right_to_left(language));
+    }
+    for (const std::string_view language : {"", "en", "es-419", "ur-Latn-PK", "zh-Hant", "ja"}) {
+        CAPTURE(language);
+        CHECK_FALSE(Localization::is_right_to_left(language));
+    }
+}

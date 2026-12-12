@@ -33,7 +33,8 @@ localization ([ADR 0098](0098-localization.md)).
   - **OpenGL** sets the swap interval through WGL or EGL. EGL reports off as working only where
     the configuration's minimum interval is 0.
   - **Metal and null** keep the default, which leaves vsync on. Metal's `displaySyncEnabled` is
-    left until it can be checked on a Mac.
+    left until it can be checked on a Mac. *Since added (ADR
+    [0107](0107-right-to-left-text-and-mac-displays.md)).*
 - **The runtime's `Display`** reads `[display]` from `dream.toml` (`mode`, `width`, `height`,
   `refresh_rate`, `vsync`) as a first run's settings. It reads the player's choice from
   `user:/settings/display.toml`, which `apply` writes after each change it could show.

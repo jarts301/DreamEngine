@@ -53,18 +53,6 @@ struct WindowSettings {
     Orientation orientation = Orientation::Any;
 };
 
-// How a desktop game's window takes the screen (ADR 0099).
-enum class DisplayMode : std::uint8_t {
-    // A window with a frame, which the player can move and resize.
-    Windowed,
-    // A window without a frame covering the whole screen at the desktop's resolution, which other
-    // windows can come in front of at once, as most players prefer.
-    Borderless,
-    // The screen given to the game alone, at a resolution of the screen's own list, which can
-    // differ from the desktop's.
-    Fullscreen,
-};
-
 // A resolution the screen offers for Fullscreen, in pixels.
 struct Resolution {
     std::uint32_t width = 0;
@@ -203,6 +191,12 @@ public:
     [[nodiscard]] virtual core::Result<void> set_display_mode(DisplayMode /*mode*/,
                                                               Resolution /*size*/) {
         return core::Error{core::ErrorCode::Unknown, "This platform can't change display modes"};
+    }
+
+    // An optional capability: the window's mode now, however it got there, such as through a
+    // Mac's green button (ADR 0107). Nothing where supports_display_modes is false, the default.
+    [[nodiscard]] virtual std::optional<DisplayMode> display_mode() const {
+        return std::nullopt;
     }
 
     // An optional capability: the languages the player chose in the system's settings, most

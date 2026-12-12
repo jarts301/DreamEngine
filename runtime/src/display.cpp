@@ -113,6 +113,9 @@ core::Result<void> Display::initialize(App& app) {
         }
     }
 
+    m_mode_changed = app.events().subscribe<platform::DisplayModeChanged>(
+        [this](const platform::DisplayModeChanged& event) { changed(event.mode); });
+
     for (const DisplaySettings& candidate :
          {chosen, project.value(), DisplaySettings{.vsync = project.value().vsync}}) {
         const core::Result<void> shown = show(candidate);
@@ -130,6 +133,26 @@ core::Result<void> Display::initialize(App& app) {
                           shown.error().message);
     }
     return {};
+}
+
+void Display::changed(platform::DisplayMode event_mode) {
+    if (m_app == nullptr) {
+        return;
+    }
+    // The window's mode now: a change of the game's own sends events on its way, such as leaving
+    // full screen before taking it again at another resolution, which are over by now.
+    const platform::DisplayMode mode = m_app->platform().display_mode().value_or(event_mode);
+    if (mode == m_settings.mode) {
+        return;
+    }
+    DREAM_LOG_INFO("Display: {}, chosen with the system's controls", mode_name(mode));
+    m_settings.mode = mode;
+    const std::string text = format(m_settings);
+    if (const core::Result<void> written =
+            m_app->files().write(k_settings_path, std::as_bytes(std::span(text)));
+        !written.has_value()) {
+        DREAM_LOG_WARNING("Could not save the display settings: {}", written.error().message);
+    }
 }
 
 core::Result<void> Display::apply(const DisplaySettings& settings) {

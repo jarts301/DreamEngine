@@ -45,6 +45,8 @@ struct FakeState {
     bool display_modes = false;
     std::vector<platform::Resolution> resolutions;
     std::vector<std::pair<platform::DisplayMode, platform::Resolution>> display_mode_calls;
+    // The window's, as set or as the system's own controls would change it.
+    platform::DisplayMode display_mode = platform::DisplayMode::Windowed;
     // What preferred_languages reports, empty unless a test sets it.
     std::vector<std::string> preferred_languages;
     // What on_battery reports, and the refresh rates asked of the display, in order.
@@ -145,7 +147,12 @@ public:
             return core::Error{core::ErrorCode::InvalidArgument, "No such resolution"};
         }
         m_state.display_mode_calls.emplace_back(mode, size);
+        m_state.display_mode = mode;
         return {};
+    }
+
+    std::optional<platform::DisplayMode> display_mode() const override {
+        return m_state.display_modes ? std::optional(m_state.display_mode) : std::nullopt;
     }
 
     std::vector<std::string> preferred_languages() const override {
