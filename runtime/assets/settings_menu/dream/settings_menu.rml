@@ -31,8 +31,18 @@
         <div class="dream_row" id="dream_language_row">
             <label data-text="dream.settings.language">Language</label><button class="dream_choice" id="dream_language">English</button>
         </div>
+        <div class="dream_row" id="dream_text_size_row">
+            <label data-text="dream.settings.text_size">Text size</label><button class="dream_choice" id="dream_text_size">100%</button>
+        </div>
+        <div class="dream_row" id="dream_subtitles_row">
+            <input id="dream_show_subtitles" type="checkbox" checked=""/><label class="dream_wide" data-text="dream.settings.subtitles">Subtitles</label>
+        </div>
+        <div class="dream_row" id="dream_subtitle_size_row">
+            <label data-text="dream.settings.subtitle_size">Their size</label><button class="dream_choice" id="dream_subtitle_size">Medium</button>
+        </div>
         <button id="dream_controls" data-text="dream.settings.controls">Controls</button>
         <button id="dream_back" data-text="dream.settings.back">Back</button>
+        <div id="dream_end"></div>
     </div>
 </body>
 </rml>

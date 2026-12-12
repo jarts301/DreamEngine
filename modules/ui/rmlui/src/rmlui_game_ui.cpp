@@ -9,9 +9,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -217,11 +219,7 @@ public:
             core::Vec2 position{vertex.position.x, vertex.position.y};
             if (m_transform.has_value()) {
                 // Transformed here, translation first, as the draw list has no matrices.
-                const Rml::Vector4f moved =
-                    *m_transform * Rml::Vector4f(position.x + translation.x,
-                                                 position.y + translation.y, 0.0f, 1.0f);
-                const float w = moved.w != 0.0f ? moved.w : 1.0f;
-                position = core::Vec2{moved.x / w, moved.y / w};
+                position = transformed(position, translation);
             }
             m_list.vertices.push_back(Vertex{
                 .position = position,
@@ -238,9 +236,9 @@ public:
             .first_index = first,
             .index_count = static_cast<std::uint32_t>(geometry->indices.size()),
             .texture = static_cast<TextureId>(texture),
-            .clip = m_scissor_enabled ? std::optional<ClipRect>(m_scissor) : std::nullopt,
-            .translation = m_transform.has_value() ? core::Vec2{}
-                                                   : core::Vec2{translation.x, translation.y},
+            .clip = clip(),
+            .translation =
+                m_transform.has_value() ? core::Vec2{} : core::Vec2{translation.x, translation.y},
         });
     }
 
@@ -287,16 +285,75 @@ public:
         m_scissor = ClipRect{region.Left(), region.Top(), region.Width(), region.Height()};
     }
 
+    // RmlUi clips what a transformed element scrolls with a mask rather than a scissor. Here the
+    // mask is the rectangle around its shape, exact for the translations menus center with.
+    void EnableClipMask(bool enable) override {
+        m_mask_enabled = enable;
+    }
+
+    void RenderToClipMask(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle handle,
+                          Rml::Vector2f translation) override {
+        const auto* const geometry = reinterpret_cast<const Geometry*>(handle);
+        // What is outside a shape isn't a rectangle; only box shadows ask for it.
+        if (operation == Rml::ClipMaskOperation::SetInverse || geometry->vertices.empty()) {
+            m_mask.reset();
+            return;
+        }
+        core::Vec2 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+        core::Vec2 high{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+        for (const Rml::Vertex& vertex : geometry->vertices) {
+            const core::Vec2 position =
+                transformed(core::Vec2{vertex.position.x, vertex.position.y}, translation);
+            low = core::Vec2{std::min(low.x, position.x), std::min(low.y, position.y)};
+            high = core::Vec2{std::max(high.x, position.x), std::max(high.y, position.y)};
+        }
+        const auto left = static_cast<std::int32_t>(std::round(low.x));
+        const auto top = static_cast<std::int32_t>(std::round(low.y));
+        const ClipRect shape{left, top, static_cast<std::int32_t>(std::round(high.x)) - left,
+                             static_cast<std::int32_t>(std::round(high.y)) - top};
+        m_mask = operation == Rml::ClipMaskOperation::Intersect && m_mask.has_value()
+                     ? intersection(*m_mask, shape)
+                     : shape;
+    }
+
     DrawList& list() noexcept {
         return m_list;
     }
 
 private:
+    [[nodiscard]] core::Vec2 transformed(core::Vec2 position, Rml::Vector2f translation) const {
+        position = core::Vec2{position.x + translation.x, position.y + translation.y};
+        if (!m_transform.has_value()) {
+            return position;
+        }
+        const Rml::Vector4f moved =
+            *m_transform * Rml::Vector4f(position.x, position.y, 0.0f, 1.0f);
+        const float w = moved.w != 0.0f ? moved.w : 1.0f;
+        return core::Vec2{moved.x / w, moved.y / w};
+    }
+
+    [[nodiscard]] static ClipRect intersection(const ClipRect& a, const ClipRect& b) {
+        const std::int32_t left = std::max(a.x, b.x);
+        const std::int32_t top = std::max(a.y, b.y);
+        return ClipRect{left, top, std::max(std::min(a.x + a.width, b.x + b.width) - left, 0),
+                        std::max(std::min(a.y + a.height, b.y + b.height) - top, 0)};
+    }
+
+    [[nodiscard]] std::optional<ClipRect> clip() const {
+        const std::optional<ClipRect> mask = m_mask_enabled ? m_mask : std::nullopt;
+        if (!m_scissor_enabled) {
+            return mask;
+        }
+        return mask.has_value() ? intersection(m_scissor, *mask) : m_scissor;
+    }
+
     Host& m_host;
     core::Stopwatch m_clock;
     DrawList m_list;
     ClipRect m_scissor;
     bool m_scissor_enabled = false;
+    std::optional<ClipRect> m_mask;
+    bool m_mask_enabled = false;
     std::optional<Rml::Matrix4f> m_transform;
 };
 
@@ -389,6 +446,7 @@ public:
             translate(*element);
         }
         prepare_navigation(*element);
+        scale_text(*element);
         const auto handle = m_documents.create(Document{element});
         element->AddEventListener(Rml::EventId::Click, this);
         element->AddEventListener(Rml::EventId::Change, this);
@@ -406,6 +464,7 @@ public:
 
     void hide(DocumentHandle document) override {
         if (Document* const found = find(document)) {
+            m_scroller = nullptr;
             found->element->Hide();
             m_search_focus = true;
         }
@@ -413,6 +472,7 @@ public:
 
     void close(DocumentHandle document) override {
         if (Document* const found = find(document)) {
+            m_scroller = nullptr;
             m_by_element.erase(found->element);
             found->element->RemoveEventListener(Rml::EventId::Click, this);
             found->element->RemoveEventListener(Rml::EventId::Change, this);
@@ -499,6 +559,9 @@ public:
             [&](const auto& value) -> bool {
                 using Type = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<Type, platform::PointerMoved>) {
+                    if (drag_scroll(value.y)) {
+                        return true;
+                    }
                     m_context->ProcessMouseMove(static_cast<int>(value.x),
                                                 static_cast<int>(value.y), m_modifiers);
                     return wants_pointer();
@@ -506,12 +569,19 @@ public:
                     const int button = value.button == platform::PointerButton::Right    ? 1
                                        : value.button == platform::PointerButton::Middle ? 2
                                                                                          : 0;
+                    const bool was_scrolling = m_scrolling;
+                    if (button == 0) {
+                        m_scroller =
+                            value.pressed ? scroller_at(m_context->GetHoverElement()) : nullptr;
+                        m_drag_start = m_pointer_y;
+                        m_scrolling = false;
+                    }
                     if (value.pressed) {
                         m_context->ProcessMouseButtonDown(button, m_modifiers);
                     } else {
                         m_context->ProcessMouseButtonUp(button, m_modifiers);
                     }
-                    return wants_pointer();
+                    return was_scrolling || wants_pointer();
                 } else if constexpr (std::is_same_v<Type, platform::PointerWheel>) {
                     // RmlUi scrolls down for positive values.
                     m_context->ProcessMouseWheel(Rml::Vector2f(value.x, -value.y), m_modifiers);
@@ -584,7 +654,11 @@ public:
         }
         const bool propagated = target->DispatchEvent(Rml::EventId::Keydown, parameters);
         target->DispatchEvent(Rml::EventId::Keyup, parameters);
-        return !propagated || m_context->GetFocusElement() != focus;
+        Rml::Element* const now = m_context->GetFocusElement();
+        if (now != nullptr && now != focus) {
+            now->ScrollIntoView(Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest));
+        }
+        return !propagated || now != focus;
     }
 
     bool focus_first() override {
@@ -625,6 +699,13 @@ public:
         return false;
     }
 
+    void set_text_scale(float scale) override {
+        m_text_scale = scale;
+        for (const auto& [element, handle] : m_by_element) {
+            scale_text(*element);
+        }
+    }
+
     void update(const FrameInfo& frame) override {
         m_events.swap(m_pending);
         m_pending.clear();
@@ -634,7 +715,8 @@ public:
         m_margins = frame.margins;
         m_context->SetDimensions(Rml::Vector2i(static_cast<int>(frame.size.width),
                                                static_cast<int>(frame.size.height)));
-        m_context->SetDensityIndependentPixelRatio(std::clamp(frame.display_scale, 0.5f, 6.0f));
+        m_display_scale = std::clamp(frame.display_scale, 0.5f, 6.0f);
+        m_context->SetDensityIndependentPixelRatio(m_display_scale);
         m_context->Update();
         m_quiet_changes.clear();
     }
@@ -780,6 +862,57 @@ private:
         m_pending.push_back(std::move(result));
     }
 
+    // Sets the document's own font size, from its style sheet's, for set_text_scale.
+    void scale_text(Rml::ElementDocument& document) const {
+        document.RemoveProperty(Rml::PropertyId::FontSize);
+        const Rml::Property* const size = document.GetProperty(Rml::PropertyId::FontSize);
+        if (m_text_scale != 1.0f && size != nullptr) {
+            document.SetProperty(Rml::PropertyId::FontSize,
+                                 Rml::Property(size->Get<float>() * m_text_scale, size->unit));
+        }
+    }
+
+    // The element whose contents a drag from `element` scrolls: the nearest around it with more
+    // than it shows. Null from sliders and scroll bars, whose drags are their own.
+    static Rml::Element* scroller_at(Rml::Element* element) {
+        for (; element != nullptr; element = element->GetParentNode()) {
+            if (element->GetTagName() == "scrollbarvertical" ||
+                (element->GetTagName() == "input" &&
+                 element->GetAttribute<Rml::String>("type", "") == "range")) {
+                return nullptr;
+            }
+            const Rml::Style::Overflow overflow = element->GetComputedValues().overflow_y();
+            if ((overflow == Rml::Style::Overflow::Auto ||
+                 overflow == Rml::Style::Overflow::Scroll) &&
+                element->GetScrollHeight() > element->GetClientHeight() + 1.0f) {
+                return element;
+            }
+        }
+        return nullptr;
+    }
+
+    // Follows the pointer, and while it drags a scrolling element's contents, as a finger does,
+    // moves them. True while it does, when nothing else may see the pointer move.
+    bool drag_scroll(float y) {
+        const float moved = y - m_pointer_y;
+        m_pointer_y = y;
+        if (m_scroller == nullptr) {
+            return false;
+        }
+        float distance = moved;
+        if (!m_scrolling) {
+            distance = y - m_drag_start;
+            if (std::abs(distance) <= 8.0f * m_display_scale) {
+                return false;
+            }
+            m_scrolling = true;
+            // The press was the start of a drag, so letting go clicks nothing.
+            m_context->ProcessMouseLeave();
+        }
+        m_scroller->SetScrollTop(m_scroller->GetScrollTop() - distance);
+        return true;
+    }
+
     // Buttons take the focus, as form controls do, and every element that takes it steps to the
     // nearest one in the direction asked, unless the document's style sheet says otherwise with
     // tab-index or nav (ADR 0073).
@@ -892,6 +1025,13 @@ private:
     // Controls set_value changed, whose Change events are the game's own.
     std::vector<Rml::Element*> m_quiet_changes;
     int m_modifiers = 0;
+    float m_text_scale = 1.0f;
+    float m_display_scale = 1.0f;
+    // Where the pointer is and where it was pressed, and what a drag from there scrolls.
+    float m_pointer_y = 0.0f;
+    float m_drag_start = 0.0f;
+    Rml::Element* m_scroller = nullptr;
+    bool m_scrolling = false;
     // Whether documents changed since focus_first last found nothing to focus.
     bool m_search_focus = true;
     // Whether the last arrow key pressed focused a menu's first element, so its release is ours.

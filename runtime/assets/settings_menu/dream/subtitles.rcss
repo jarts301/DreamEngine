@@ -1,0 +1,54 @@
+/* The engine's subtitles (ADR 0102), at the bottom of the safe area over a dark box, which keeps
+   them readable whatever is behind. Sized in em of the player's text size. */
+
+body {
+    width: 100%;
+    height: 100%;
+    font-family: LatoLatin;
+    font-size: 18dp;
+    color: #ffffff;
+    /* What is under them, such as a game's buttons, is still clicked. */
+    pointer-events: none;
+}
+
+div {
+    display: block;
+}
+
+#dream_subtitles {
+    position: absolute;
+    left: 8%;
+    bottom: 5%;
+    width: 84%;
+    font-size: 1.222em;
+    text-align: center;
+}
+
+#dream_subtitles.dream_small {
+    font-size: 1em;
+}
+
+#dream_subtitles.dream_large {
+    font-size: 1.667em;
+}
+
+.dream_line {
+    margin-top: 4dp;
+}
+
+.dream_said {
+    display: inline-block;
+    padding: 4dp 12dp;
+    background-color: #000000e6;
+    border-radius: 6dp;
+}
+
+.dream_speaker {
+    margin-right: 8dp;
+    font-weight: bold;
+    color: #ffd75e;
+}
+
+.dream_hidden, #dream_subtitles.dream_hidden, .dream_speaker.dream_hidden {
+    display: none;
+}

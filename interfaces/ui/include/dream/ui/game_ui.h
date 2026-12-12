@@ -72,6 +72,11 @@ public:
     // changed. Does nothing without a translator, which is the default.
     virtual void translate_documents() {}
 
+    // An optional capability (ADR 0102): multiplies the documents' own font size, their body's,
+    // in documents loaded already and from now on. Text that inherits it or is sized in em grows,
+    // with boxes sized in em, while sizes in dp stay. 1 is as the style sheets have it.
+    virtual void set_text_scale(float /*scale*/) {}
+
     // Loads a document, hidden until shown. Paths inside it, such as style sheets and images, are
     // relative to it.
     [[nodiscard]] virtual core::Result<DocumentHandle> load_document(std::string_view path) = 0;

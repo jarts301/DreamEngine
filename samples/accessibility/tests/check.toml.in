@@ -1,0 +1,68 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample. They
+# show the title screen with its text at 150% and three subtitles that stay, in English; the
+# player's saved choices aren't read.
+[app]
+window = "hidden"
+title = "Dream Accessibility Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+talk = true
+text_scale = 1.5
+
+[settings_menu]
+keep = false
+
+[input.actions]
+back = ["key:escape"]
+
+[localization]
+languages = ["en"]
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]

@@ -1,0 +1,65 @@
+/* The sample's title screen, made for text the player sizes (ADR 0102): the body sets the size in
+   dp, everything else is in em of it, boxes grow with their text, and what doesn't fit scrolls. */
+
+body {
+    width: 100%;
+    height: 100%;
+    font-family: LatoLatin;
+    font-size: 18dp;
+    color: #ffffff;
+}
+
+div, h1 {
+    display: block;
+}
+
+h1 {
+    font-size: 1.5em;
+    font-weight: bold;
+    margin-bottom: 10dp;
+    text-align: center;
+}
+
+#panel {
+    position: absolute;
+    left: 50%;
+    top: 6%;
+    width: 300dp;
+    margin-left: -170dp;
+    padding: 16dp 20dp;
+    max-height: 60%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background-color: #1b2333ee;
+    border-radius: 12dp;
+}
+
+scrollbarvertical {
+    width: 6dp;
+}
+
+scrollbarvertical sliderbar {
+    width: 4dp;
+    min-height: 24dp;
+    background-color: #ffffff66;
+    border-radius: 2dp;
+}
+
+button {
+    display: block;
+    padding: 8dp 18dp;
+    margin: 6dp 0dp;
+    background-color: #2d4f7ccc;
+    border-radius: 8dp;
+    text-align: center;
+    font-weight: bold;
+}
+
+button:hover {
+    background-color: #4874b0e6;
+}
+
+button:focus-visible {
+    background-color: #ffd75e;
+    color: #1b2333;
+}

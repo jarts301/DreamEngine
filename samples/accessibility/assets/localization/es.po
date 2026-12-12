@@ -1,0 +1,30 @@
+# The accessibility sample's Spanish text. The menu's own is the engine's (ADR 0101, ADR 0102).
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "title.heading"
+msgstr "Accesibilidad"
+
+msgid "title.talk"
+msgstr "Escucharlos"
+
+msgid "title.settings"
+msgstr "Ajustes"
+
+msgid "title.quit"
+msgstr "Salir"
+
+msgid "talk.1"
+msgstr "El faro lleva tres noches apagado."
+
+msgid "talk.2"
+msgstr "Entonces navegaremos por las estrellas, como siempre."
+
+msgid "talk.3"
+msgstr "(Suena una campana a lo lejos.)"
+
+msgid "talk.4"
+msgstr "Esa campana no es de un barco. Todavía hay alguien en la torre."

@@ -171,6 +171,20 @@ void Painter::text(const Element& owner, const TextRun& run, std::uint32_t color
     }
 }
 
+ClipRect Painter::clipped(const Rect& rect) const {
+    auto left = static_cast<std::int32_t>(std::floor(rect.x));
+    auto top = static_cast<std::int32_t>(std::floor(rect.y));
+    auto right = static_cast<std::int32_t>(std::ceil(rect.x + rect.width));
+    auto bottom = static_cast<std::int32_t>(std::ceil(rect.y + rect.height));
+    if (m_clip.has_value()) {
+        left = std::max(left, m_clip->x);
+        top = std::max(top, m_clip->y);
+        right = std::min(right, m_clip->x + m_clip->width);
+        bottom = std::min(bottom, m_clip->y + m_clip->height);
+    }
+    return ClipRect{left, top, std::max(right - left, 0), std::max(bottom - top, 0)};
+}
+
 void Painter::element(const Element& element, float opacity) {
     const Style& style = element.style;
     if (style.display == Display::None) {
@@ -217,10 +231,8 @@ void Painter::element(const Element& element, float opacity) {
                                element.box.height - style.border[k_top] - style.border[k_bottom] -
                                    element.paddings[k_top] - element.paddings[k_bottom]};
             const std::optional<ClipRect> saved = m_clip;
-            m_clip = ClipRect{static_cast<std::int32_t>(std::floor(content.x)),
-                              static_cast<std::int32_t>(std::floor(content.y)),
-                              static_cast<std::int32_t>(std::ceil(content.width)) + 1,
-                              static_cast<std::int32_t>(std::ceil(content.height)) + 1};
+            m_clip =
+                clipped(Rect{content.x, content.y, content.width + 1.0f, content.height + 1.0f});
             const std::uint32_t color = pack(style.color, opacity);
             for (const TextRun& run : element.runs) {
                 text(element, run, color);
@@ -249,9 +261,24 @@ void Painter::element(const Element& element, float opacity) {
         }
     }
 
+    const bool scrolls = element.scroll_range > 0.0f;
+    const std::optional<ClipRect> outer = m_clip;
+    if (scrolls) {
+        m_clip = clipped(element.box);
+    }
     for (const auto& child : element.children) {
         this->element(*child, opacity);
     }
+    if (scrolls && style.visible) {
+        // A bar down the side, in the text's color, says there is more and where this is.
+        const float height = element.box.height;
+        const float bar = height * height / (height + element.scroll_range);
+        const float bar_width = 4.0f * scale;
+        const float y = element.box.y + (height - bar) * element.scroll / element.scroll_range;
+        rounded(Rect{element.box.x + element.box.width - 1.5f * bar_width, y, bar_width, bar},
+                0.5f * bar_width, pack(style.color, 0.4f * opacity));
+    }
+    m_clip = outer;
 }
 
 } // namespace markup::detail

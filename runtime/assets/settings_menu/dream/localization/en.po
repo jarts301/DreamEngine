@@ -44,3 +44,21 @@ msgstr "Controls"
 
 msgid "dream.settings.back"
 msgstr "Back"
+
+msgid "dream.settings.text_size"
+msgstr "Text size"
+
+msgid "dream.settings.subtitles"
+msgstr "Subtitles"
+
+msgid "dream.settings.subtitle_size"
+msgstr "Their size"
+
+msgid "dream.settings.small"
+msgstr "Small"
+
+msgid "dream.settings.medium"
+msgstr "Medium"
+
+msgid "dream.settings.large"
+msgstr "Large"

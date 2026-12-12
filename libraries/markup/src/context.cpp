@@ -190,6 +190,11 @@ struct Context::Impl {
     Element* pressed = nullptr;
     Element* focus = nullptr;
     Element* dragging = nullptr;
+    // The scrolling element a press is in, which dragging far enough scrolls in place of a click.
+    Element* scroller = nullptr;
+    bool scrolling = false;
+    float drag_start = 0.0f;
+    float text_scale = 1.0f;
 
     Document* find(DocumentId id) {
         if (id.index >= documents.size() || !documents[id.index].alive ||
@@ -227,7 +232,7 @@ struct Context::Impl {
 
     // Drops pointers into a part of a tree that is about to go.
     void forget(const Element& subtree) {
-        for (Element** pointer : {&hover, &pressed, &focus, &dragging}) {
+        for (Element** pointer : {&hover, &pressed, &focus, &dragging, &scroller}) {
             if (*pointer != nullptr && contains(subtree, *pointer)) {
                 *pointer = nullptr;
             }
@@ -250,12 +255,16 @@ struct Context::Impl {
         if (element.style.display == Display::None || element.is_text()) {
             return nullptr;
         }
+        // What is scrolled out of sight can't be clicked.
+        if (element.scroll_range > 0.0f && !element.box.contains(x, y)) {
+            return nullptr;
+        }
         for (auto it = element.children.rbegin(); it != element.children.rend(); ++it) {
             if (Element* const found = hit(**it, x, y)) {
                 return found;
             }
         }
-        if (!element.style.visible) {
+        if (!element.style.visible || !element.style.pointer_events) {
             return nullptr;
         }
         if (!element.line_boxes.empty()) {
@@ -283,6 +292,18 @@ struct Context::Impl {
         for (; element != nullptr; element = element->parent) {
             element->*flag = value;
         }
+    }
+
+    // The nearest scrolling element around one whose contents don't fit, or null.
+    static Element* scroller_of(Element* element) {
+        while (element != nullptr && element->scroll_range <= 0.0f) {
+            element = element->parent;
+        }
+        return element;
+    }
+
+    static void scroll_by(Element& element, float distance) {
+        element.scroll = std::clamp(element.scroll + distance, 0.0f, element.scroll_range);
     }
 
     void update_hover() {
@@ -693,8 +714,23 @@ bool Context::set_value(DocumentId id, std::string_view element_id, std::string_
 
 bool Context::pointer_moved(float x, float y) {
     Impl& impl = *m_impl;
+    const float moved = y - impl.pointer_y;
     impl.pointer_x = x;
     impl.pointer_y = y;
+    if (impl.scroller != nullptr) {
+        if (!impl.scrolling && std::abs(y - impl.drag_start) > 8.0f * impl.scale) {
+            // The press was the start of a drag, not a click.
+            impl.scrolling = true;
+            Impl::set_chain(impl.pressed, &Element::active, false);
+            impl.pressed = nullptr;
+            Impl::scroll_by(*impl.scroller, impl.drag_start - y);
+        } else if (impl.scrolling) {
+            Impl::scroll_by(*impl.scroller, -moved);
+        }
+        if (impl.scrolling) {
+            return true;
+        }
+    }
     impl.update_hover();
     if (impl.dragging != nullptr) {
         impl.set_slider(*impl.dragging, x);
@@ -724,22 +760,33 @@ bool Context::pointer_button(Button button, bool pressed) {
         if (kind == Control::Range) {
             impl.dragging = control;
             impl.set_slider(*control, impl.pointer_x);
+        } else {
+            impl.scroller = Impl::scroller_of(target);
+            impl.scrolling = false;
+            impl.drag_start = impl.pointer_y;
         }
         return target != nullptr && wants_pointer();
     }
 
     Element* const was_pressed = impl.pressed;
     const bool was_dragging = impl.dragging != nullptr;
+    const bool was_scrolling = impl.scrolling;
     impl.dragging = nullptr;
     impl.pressed = nullptr;
+    impl.scroller = nullptr;
+    impl.scrolling = false;
     Impl::set_chain(was_pressed, &Element::active, false);
     if (was_pressed != nullptr && target != nullptr && contains(*was_pressed, target)) {
         impl.activate(*was_pressed);
     }
-    return was_dragging || wants_pointer();
+    return was_dragging || was_scrolling || wants_pointer();
 }
 
-bool Context::wheel(float /*dx*/, float /*dy*/) {
+bool Context::wheel(float /*dx*/, float dy) {
+    // A line of the wheel is 40 dp; positive scrolls up.
+    if (Element* const scroller = Impl::scroller_of(m_impl->hover)) {
+        Impl::scroll_by(*scroller, -dy * 40.0f * m_impl->scale);
+    }
     return wants_pointer();
 }
 
@@ -838,10 +885,14 @@ void Context::update(float width, float height, float /*delta_seconds*/, float s
                 impl.host.load_image(join_path(document.path, image.attribute("src")));
             return loaded.value_or(Image{});
         };
-        compute_styles(*document.body, document.sheet, impl.scale);
+        compute_styles(*document.body, document.sheet, impl.scale, impl.text_scale);
         layout_document(*document.body, width, height, services);
     }
     impl.update_hover();
+}
+
+void Context::set_text_scale(float text_scale) {
+    m_impl->text_scale = text_scale > 0.0f ? text_scale : 1.0f;
 }
 
 std::span<const Event> Context::events() const {

@@ -6,6 +6,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <ostream> // Needed for doctest to print std::string.
@@ -208,4 +210,121 @@ TEST_CASE_FIXTURE(Fixture, "markup takes taps as clicks") {
     frame();
     REQUIRE(ui->events().size() == 1);
     CHECK(ui->events()[0].element_id == "play");
+}
+
+// A scrolling list: a 100 px box over 300 px of buttons, moved by a transform as menus are.
+TEST_CASE_FIXTURE(Fixture, "markup scrolls what doesn't fit by the wheel and by dragging") {
+    host.files["assets:/ui/list.rml"] = R"(<rml><head><style>
+body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; }
+#list { display: block; position: absolute; left: 50%; top: 50%; width: 200px; max-height: 100px;
+        overflow-x: hidden; overflow-y: auto; transform: translate(-50%, -50%); }
+button { display: block; height: 100px; background-color: #336699; }
+scrollbarvertical { width: 10px; }
+</style></head><body><div id="list"><button id="one">1</button><button id="two">2</button><button id="three">3</button></div></body></rml>)";
+    const core::Result<DocumentHandle> list = ui->load_document("assets:/ui/list.rml");
+    REQUIRE(list.has_value());
+    ui->show(list.value());
+    frame();
+    frame();
+    // Clipped to the box, 250 to 350.
+    bool drawn = false;
+    for (const DrawCommand& command : ui->render().commands) {
+        REQUIRE(command.clip.has_value());
+        CHECK(command.clip->y == 250);
+        CHECK(command.clip->height <= 100);
+        drawn = true;
+    }
+    CHECK(drawn);
+
+    const auto clicked = [&](float x, float y) {
+        click(x, y);
+        frame();
+        std::string id;
+        for (const UiEvent& event : ui->events()) {
+            if (event.kind == UiEvent::Kind::Click) {
+                id = event.element_id;
+            }
+        }
+        frame();
+        return id;
+    };
+    CHECK(clicked(380.0f, 300.0f) == "one");
+    // What is scrolled out of sight isn't clicked.
+    CHECK(clicked(380.0f, 400.0f).empty());
+
+    // A finger dragging up shows what is below, and clicks nothing.
+    ui->handle_event(platform::PointerMoved{380.0f, 340.0f});
+    ui->handle_event(platform::PointerButtonChanged{platform::PointerButton::Left, true});
+    ui->handle_event(platform::PointerMoved{380.0f, 300.0f});
+    ui->handle_event(platform::PointerMoved{380.0f, 240.0f});
+    ui->handle_event(platform::PointerButtonChanged{platform::PointerButton::Left, false});
+    frame();
+    CHECK(ui->events().empty());
+    frame();
+    CHECK(clicked(380.0f, 300.0f) == "two");
+
+    for (int turn = 0; turn < 10; ++turn) {
+        ui->handle_event(platform::PointerWheel{0.0f, -3.0f});
+        for (int settle = 0; settle < 30; ++settle) {
+            frame();
+        }
+    }
+    CHECK(clicked(380.0f, 300.0f) == "three");
+}
+
+TEST_CASE_FIXTURE(Fixture, "markup grows text sized in em, not in pixels") {
+    host.files["assets:/ui/sizes.rml"] = R"(<rml><head><style>
+body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; }
+div { display: block; position: absolute; left: 0px; top: 0px; background-color: #ffffff; }
+#em { width: 10em; height: 2em; }
+</style></head><body><div id="em"></div></body></rml>)";
+    const auto right = [&] {
+        float most = 0.0f;
+        const DrawList& list = ui->render();
+        for (const DrawCommand& command : list.commands) {
+            for (std::uint32_t i = 0; i < command.index_count; ++i) {
+                most =
+                    std::max(most, list.vertices[list.indices[command.first_index + i]].position.x +
+                                       command.translation.x);
+            }
+        }
+        return most;
+    };
+    const core::Result<DocumentHandle> sizes = ui->load_document("assets:/ui/sizes.rml");
+    REQUIRE(sizes.has_value());
+    ui->show(sizes.value());
+    frame();
+    CHECK(right() == doctest::Approx(200.0f));
+    ui->set_text_scale(1.5f);
+    frame();
+    CHECK(right() == doctest::Approx(300.0f));
+    ui->set_text_scale(2.0f);
+    frame();
+    CHECK(right() == doctest::Approx(400.0f));
+    ui->set_text_scale(1.0f);
+    frame();
+    CHECK(right() == doctest::Approx(200.0f));
+
+    // Documents loaded later are sized too.
+    ui->hide(sizes.value());
+    ui->set_text_scale(2.0f);
+    const core::Result<DocumentHandle> later = ui->load_document("assets:/ui/sizes.rml");
+    REQUIRE(later.has_value());
+    ui->show(later.value());
+    frame();
+    CHECK(right() == doctest::Approx(400.0f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "markup lets the pointer through pointer-events: none") {
+    host.files["assets:/ui/over.rml"] = R"(<rml><head><style>
+body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; pointer-events: none; }
+div { display: block; position: absolute; left: 0px; top: 0px; width: 100%; height: 100%; }
+</style></head><body><div id="cover"></div></body></rml>)";
+    ui->show(menu);
+    const core::Result<DocumentHandle> over = ui->load_document("assets:/ui/over.rml");
+    REQUIRE(over.has_value());
+    ui->show(over.value());
+    frame();
+    click(700.0f, 500.0f);
+    CHECK_FALSE(ui->wants_pointer());
 }

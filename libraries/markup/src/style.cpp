@@ -207,6 +207,17 @@ void apply(Style& style, const Declaration& declaration, float scale, float pare
         if (parse_length(value, scale, em, length)) {
             *target = length;
         }
+    } else if (name == "max-height") {
+        Length length;
+        if (value == "none") {
+            style.max_height = Length{};
+        } else if (parse_length(value, scale, em, length)) {
+            style.max_height = length;
+        }
+    } else if (name == "overflow" || name == "overflow-y") {
+        style.scrolls = value == "auto" || value == "scroll";
+    } else if (name == "pointer-events") {
+        style.pointer_events = value != "none";
     } else if (name == "margin" || name == "padding") {
         Sides& sides = name == "margin" ? style.margin : style.padding;
         Sides parsed = sides;
@@ -406,7 +417,9 @@ bool matches_from(const Element& element, const Selector& selector, std::size_t 
     return false;
 }
 
-void compute(Element& element, const StyleSheet& sheet, float scale, const Style* parent) {
+// `text_scale` is the body's alone: what is inside inherits it, or is sized in em of it.
+void compute(Element& element, const StyleSheet& sheet, float scale, const Style* parent,
+             float text_scale = 1.0f) {
     Style style;
     if (parent != nullptr) {
         style.color = parent->color;
@@ -416,6 +429,7 @@ void compute(Element& element, const StyleSheet& sheet, float scale, const Style
         style.text_align = parent->text_align;
         style.line_height = parent->line_height;
         style.visible = parent->visible;
+        style.pointer_events = parent->pointer_events;
     }
     if (element.is_text()) {
         style.display = Display::Inline;
@@ -469,6 +483,9 @@ void compute(Element& element, const StyleSheet& sheet, float scale, const Style
         }
         for (const Declaration& declaration : inline_style) {
             apply_if(declaration);
+        }
+        if (pass == 0) {
+            style.font_size *= text_scale;
         }
     }
     element.style = style;
@@ -583,8 +600,9 @@ bool parse_color(std::string_view text, Color& color) {
     return false;
 }
 
-void compute_styles(Element& element, const StyleSheet& sheet, float scale) {
-    compute(element, sheet, scale, element.parent != nullptr ? &element.parent->style : nullptr);
+void compute_styles(Element& element, const StyleSheet& sheet, float scale, float text_scale) {
+    compute(element, sheet, scale, element.parent != nullptr ? &element.parent->style : nullptr,
+            text_scale);
 }
 
 } // namespace markup::detail

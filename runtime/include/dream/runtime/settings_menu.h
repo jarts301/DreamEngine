@@ -3,6 +3,7 @@
 #include "dream/audio/audio.h"
 #include "dream/core/result.h"
 #include "dream/runtime/event_bus.h"
+#include "dream/runtime/subtitles.h"
 #include "dream/ui/game_ui.h"
 
 #include <array>
@@ -25,6 +26,10 @@ struct SettingsMenuParts {
     Audio* audio = nullptr;
     Display* display = nullptr;
     Localization* text = nullptr;
+    Subtitles* subtitles = nullptr;
+    // Whether to offer larger text, for games whose own documents are made for it: see
+    // UserInterface::set_text_scale (ADR 0102).
+    bool text_size = false;
     // Whether to show a Controls button, which the game answers by showing its own controls
     // screen: clicking it publishes a ui::UiEvent with the element id "dream_controls".
     bool controls = false;
@@ -35,8 +40,9 @@ struct SettingsMenuParts {
 struct SettingsMenuClosed {};
 
 // A settings menu ready to use (ADR 0101): display mode, resolution and vsync, the music, effects
-// and interface volumes, and the language, each applied as the player changes it. The engine ships
-// its document, with English and Spanish text; a game adds it to its assets
+// and interface volumes, the language, the text's size and subtitles (ADR 0102), each applied as
+// the player changes it. The engine ships its document, with English and Spanish text; a game adds
+// it to its assets
 //
 //     dream_add_game(my_game ... ASSETS assets "${DREAM_SETTINGS_MENU_ASSETS}")
 //
@@ -47,7 +53,8 @@ struct SettingsMenuClosed {};
 //     m_settings.open();          // From the game's Settings button.
 //
 // The menu brings its own font, Lato, with Latin letters only: a language in another script needs
-// its font in [localization.fonts] (ADR 0100). The volumes and the language are kept in
+// its font in [localization.fonts] (ADR 0100). The volumes, the language, the text size and the
+// subtitles' settings are kept in
 // user:/settings/preferences.toml, and applied again by initialize on the next run; Display keeps
 // its own settings. The document's look is the game's to change: a copy of it, with the same
 // element ids, can be passed to initialize.
@@ -85,10 +92,13 @@ public:
     // "dream.language.<tag>" if the game has it, else the engine's own list, else the tag.
     [[nodiscard]] std::string language_name(std::string_view tag) const;
 
-    // The player's volumes and language as kept between runs.
+    // The player's choices as kept between runs.
     struct Preferences {
         std::array<std::optional<float>, static_cast<std::size_t>(audio::Bus::Count)> volumes;
         std::optional<std::string> language;
+        std::optional<float> text_scale;
+        std::optional<bool> subtitles;
+        std::optional<SubtitleSize> subtitle_size;
     };
     [[nodiscard]] static core::Result<Preferences> parse(std::string_view text);
     [[nodiscard]] static std::string format(const Preferences& preferences);
@@ -100,6 +110,9 @@ private:
     void next_display_mode();
     void next_resolution();
     void next_language();
+    void next_text_size();
+    void next_subtitle_size();
+    void apply(const Preferences& preferences);
     void set_volume(audio::Bus bus, std::string_view value);
     void save();
     // The text of `key` in the language in use, or `english` without it.

@@ -1,0 +1,30 @@
+# The accessibility sample's English text. The menu's own is the engine's (ADR 0101, ADR 0102).
+msgid ""
+msgstr ""
+"Language: en\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "title.heading"
+msgstr "Accessibility"
+
+msgid "title.talk"
+msgstr "Listen to them"
+
+msgid "title.settings"
+msgstr "Settings"
+
+msgid "title.quit"
+msgstr "Quit"
+
+msgid "talk.1"
+msgstr "The lighthouse has been dark for three nights."
+
+msgid "talk.2"
+msgstr "Then we sail by the stars, as we always did."
+
+msgid "talk.3"
+msgstr "(A bell rings far away.)"
+
+msgid "talk.4"
+msgstr "That is no ship's bell. Someone is still in the tower."
