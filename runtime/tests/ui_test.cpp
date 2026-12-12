@@ -719,6 +719,7 @@ struct SettingsMenuFixture : UiFixture {
                                  .text = &text,
                                  .subtitles = with_accessibility ? &subtitles : nullptr,
                                  .text_size = with_accessibility,
+                                 .renderer = with_accessibility ? &renderer : nullptr,
                                  .controls = with_display})
                     .has_value());
     }
@@ -763,6 +764,8 @@ TEST_CASE("SettingsMenu reads and writes the player's preferences") {
     CHECK_FALSE(SettingsMenu::parse("[accessibility]\ntext_scale = 30.0").has_value());
     CHECK_FALSE(SettingsMenu::parse("[accessibility]\nsubtitles = \"yes\"").has_value());
     CHECK_FALSE(SettingsMenu::parse("[accessibility]\nsubtitle_size = \"huge\"").has_value());
+    CHECK_FALSE(SettingsMenu::parse("[accessibility]\ncolor_vision = \"x-ray\"").has_value());
+    CHECK_FALSE(SettingsMenu::parse("[accessibility]\ncolor_strength = 2.0").has_value());
     CHECK(SettingsMenu::parse("").has_value());
 }
 
@@ -928,11 +931,50 @@ TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu applies the accessibility c
     CHECK(subtitles.size() == SubtitleSize::Small);
 }
 
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu steps through the filters for color-blind players") {
+    start(false, true);
+    CHECK_FALSE(game_ui->classes.contains("dream_color_vision_row.dream_hidden"));
+    // A strength means nothing without a filter.
+    CHECK(game_ui->classes.contains("dream_color_strength_row.dream_hidden"));
+    CHECK(game_ui->texts["dream_color_vision"] == "As they are");
+
+    send(ui::UiEvent::Kind::Click, "dream_color_vision");
+    CHECK(renderer.color_filter().vision == ColorVision::Protanopia);
+    CHECK(game_ui->texts["dream_color_vision"] == "For protanopia");
+    CHECK_FALSE(game_ui->classes.contains("dream_color_strength_row.dream_hidden"));
+    send(ui::UiEvent::Kind::Change, "dream_color_strength", "0.6");
+    CHECK(renderer.color_filter().strength == doctest::Approx(0.6f));
+    CHECK(game_ui->texts["dream_color_strength_amount"] == "60%");
+    send(ui::UiEvent::Kind::Change, "dream_color_strength", "lots");
+    CHECK(renderer.color_filter().strength == doctest::Approx(0.6f));
+    CHECK(saved().find("color_vision = \"protanopia\"") != std::string::npos);
+    CHECK(saved().find("color_strength = 0.60") != std::string::npos);
+
+    // Round to none.
+    for (int click = 0; click < 3; ++click) {
+        send(ui::UiEvent::Kind::Click, "dream_color_vision");
+    }
+    CHECK(renderer.color_filter().vision == ColorVision::Typical);
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu applies the color filter it kept") {
+    const std::string kept =
+        "[accessibility]\ncolor_vision = \"tritanopia\"\ncolor_strength = 0.4\n";
+    const auto bytes = std::as_bytes(std::span(kept));
+    platform.user_files["settings/preferences.toml"] =
+        std::vector<std::byte>(bytes.begin(), bytes.end());
+    start(false, true);
+    CHECK(renderer.color_filter() ==
+          ColorFilter{.vision = ColorVision::Tritanopia, .strength = 0.4f});
+}
+
 TEST_CASE_FIXTURE(SettingsMenuFixture,
                   "SettingsMenu offers neither text size nor subtitles unasked") {
     start();
     CHECK(game_ui->classes.contains("dream_text_size_row.dream_hidden"));
     CHECK(game_ui->classes.contains("dream_subtitles_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_color_vision_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_color_strength_row.dream_hidden"));
     CHECK(game_ui->classes.contains("dream_subtitle_size_row.dream_hidden"));
     send(ui::UiEvent::Kind::Click, "dream_text_size");
     send(ui::UiEvent::Kind::Click, "dream_subtitle_size");

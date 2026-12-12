@@ -768,6 +768,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
     }
 
     renderer::Frame frame{.size = size, .clear_color = clear_color};
+    frame.color_filter = color_filter_matrix(m_color_filter);
     m_meshes.clear();
     if (const std::optional<CameraView> camera = camera_view(world, size); camera.has_value()) {
         frame.view = renderer::View{.view_projection = camera->view_projection,

@@ -1,0 +1,16 @@
+<rml>
+<head>
+    <title>Harvest</title>
+    <link type="text/rcss" href="panel.rcss"/>
+</head>
+<body>
+    <div id="panel">
+        <h1 data-text="panel.heading">Harvest</h1>
+        <div class="kind"><span class="swatch" id="ripe"></span><span data-text="panel.ripe">Ripe</span></div>
+        <div class="kind"><span class="swatch" id="unripe"></span><span data-text="panel.unripe">Not yet</span></div>
+        <button id="simulate" data-text="panel.simulate">See it as they do</button>
+        <button id="settings" data-text="panel.settings">Settings</button>
+        <button id="quit" data-text="panel.quit">Quit</button>
+    </div>
+</body>
+</rml>

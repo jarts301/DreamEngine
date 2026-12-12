@@ -6,6 +6,7 @@
 #include "dream/runtime/audio.h"
 #include "dream/runtime/display.h"
 #include "dream/runtime/localization.h"
+#include "dream/runtime/renderer.h"
 #include "dream/runtime/ui.h"
 #include "dream/runtime/virtual_file_system.h"
 
@@ -58,6 +59,16 @@ constexpr std::array<float, 4> k_text_scales{1.0f, 1.25f, 1.5f, 2.0f};
 
 std::string percent(float volume) {
     return std::format("{}%", static_cast<int>(std::lround(volume * 100.0f)));
+}
+
+// A slider's value, from 0 to 1.
+std::optional<float> slider_value(std::string_view text) {
+    float value = 0.0f;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{}) {
+        return std::nullopt;
+    }
+    return std::clamp(value, 0.0f, 1.0f);
 }
 
 } // namespace
@@ -119,6 +130,24 @@ core::Result<SettingsMenu::Preferences> SettingsMenu::parse(std::string_view tex
                                "\"large\""};
         }
     }
+    if (config.value().contains("accessibility.color_vision")) {
+        preferences.color_vision = parse_color_vision(
+            config.value().get_string("accessibility.color_vision").value_or(""));
+        if (!preferences.color_vision.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "'accessibility.color_vision' must be \"typical\", "
+                               "\"protanopia\", \"deuteranopia\" or \"tritanopia\""};
+        }
+    }
+    if (config.value().contains("accessibility.color_strength")) {
+        const std::optional<double> strength =
+            config.value().get_float("accessibility.color_strength");
+        if (!strength.has_value() || *strength < 0.0 || *strength > 1.0) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "'accessibility.color_strength' must be from 0 to 1"};
+        }
+        preferences.color_strength = static_cast<float>(*strength);
+    }
     return preferences;
 }
 
@@ -146,6 +175,13 @@ std::string SettingsMenu::format(const Preferences& preferences) {
     if (preferences.subtitle_size.has_value()) {
         accessibility +=
             std::format("subtitle_size = \"{}\"\n", to_string(*preferences.subtitle_size));
+    }
+    if (preferences.color_vision.has_value()) {
+        accessibility +=
+            std::format("color_vision = \"{}\"\n", to_string(*preferences.color_vision));
+    }
+    if (preferences.color_strength.has_value()) {
+        accessibility += std::format("color_strength = {:.2f}\n", *preferences.color_strength);
     }
     if (!accessibility.empty()) {
         text += "\n[accessibility]\n" + accessibility;
@@ -221,6 +257,12 @@ void SettingsMenu::apply(const Preferences& preferences) {
             preferences.subtitles.value_or(m_parts.subtitles->enabled()));
         m_parts.subtitles->set_size(preferences.subtitle_size.value_or(m_parts.subtitles->size()));
     }
+    if (m_parts.renderer != nullptr) {
+        ColorFilter filter = m_parts.renderer->color_filter();
+        filter.vision = preferences.color_vision.value_or(filter.vision);
+        filter.strength = preferences.color_strength.value_or(filter.strength);
+        m_parts.renderer->set_color_filter(filter);
+    }
 }
 
 void SettingsMenu::open() {
@@ -269,6 +311,8 @@ void SettingsMenu::on_event(const ui::UiEvent& event) {
             next_text_size();
         } else if (event.element_id == "dream_subtitle_size") {
             next_subtitle_size();
+        } else if (event.element_id == "dream_color_vision") {
+            next_color_vision();
         } else if (event.element_id == "dream_back") {
             close();
             m_app->events().publish(SettingsMenuClosed{});
@@ -286,6 +330,9 @@ void SettingsMenu::on_event(const ui::UiEvent& event) {
             m_parts.subtitles->set_enabled(!event.value.empty());
             save();
             refresh();
+        }
+        if (event.element_id == "dream_color_strength") {
+            set_color_strength(event.value);
         }
         for (const BusRow& row : k_buses) {
             if (event.element_id == row.id) {
@@ -371,6 +418,30 @@ void SettingsMenu::refresh() {
             set_text("dream_subtitle_size", label("dream.settings.large", "Large"));
             break;
         }
+    }
+    const ColorFilter filter =
+        m_parts.renderer != nullptr ? m_parts.renderer->color_filter() : ColorFilter{};
+    show_row("dream_color_vision_row", m_parts.renderer != nullptr);
+    show_row("dream_color_strength_row", filter.vision != ColorVision::Typical);
+    if (m_parts.renderer != nullptr) {
+        switch (filter.vision) {
+        case ColorVision::Typical:
+            set_text("dream_color_vision", label("dream.settings.typical", "As they are"));
+            break;
+        case ColorVision::Protanopia:
+            set_text("dream_color_vision", label("dream.settings.protanopia", "For protanopia"));
+            break;
+        case ColorVision::Deuteranopia:
+            set_text("dream_color_vision",
+                     label("dream.settings.deuteranopia", "For deuteranopia"));
+            break;
+        case ColorVision::Tritanopia:
+            set_text("dream_color_vision", label("dream.settings.tritanopia", "For tritanopia"));
+            break;
+        }
+        (void)m_interface->ui().set_value(m_document, "dream_color_strength",
+                                          std::format("{:.2f}", filter.strength));
+        set_text("dream_color_strength_amount", percent(filter.strength));
     }
     show_row("dream_controls", m_parts.controls);
 }
@@ -489,20 +560,42 @@ void SettingsMenu::next_subtitle_size() {
     refresh();
 }
 
+void SettingsMenu::next_color_vision() {
+    if (m_parts.renderer == nullptr) {
+        return;
+    }
+    ColorFilter filter = m_parts.renderer->color_filter();
+    const auto next = (static_cast<std::size_t>(filter.vision) + 1) % k_color_visions.size();
+    filter.vision = k_color_visions[next];
+    m_parts.renderer->set_color_filter(filter);
+    save();
+    refresh();
+}
+
+void SettingsMenu::set_color_strength(std::string_view value) {
+    const std::optional<float> strength = slider_value(value);
+    if (m_parts.renderer == nullptr || !strength.has_value()) {
+        return;
+    }
+    ColorFilter filter = m_parts.renderer->color_filter();
+    filter.strength = *strength;
+    m_parts.renderer->set_color_filter(filter);
+    set_text("dream_color_strength_amount", percent(filter.strength));
+    save();
+}
+
 void SettingsMenu::set_volume(audio::Bus bus, std::string_view value) {
     if (m_parts.audio == nullptr) {
         return;
     }
-    float volume = 0.0f;
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), volume);
-    if (error != std::errc{}) {
+    const std::optional<float> volume = slider_value(value);
+    if (!volume.has_value()) {
         return;
     }
-    volume = std::clamp(volume, 0.0f, 1.0f);
-    m_parts.audio->set_bus_volume(bus, volume);
+    m_parts.audio->set_bus_volume(bus, *volume);
     for (const BusRow& row : k_buses) {
         if (row.bus == bus) {
-            set_text(std::format("{}_amount", row.id), percent(volume));
+            set_text(std::format("{}_amount", row.id), percent(*volume));
         }
     }
     save();
@@ -528,6 +621,10 @@ void SettingsMenu::save() {
     if (m_parts.subtitles != nullptr) {
         preferences.subtitles = m_parts.subtitles->enabled();
         preferences.subtitle_size = m_parts.subtitles->size();
+    }
+    if (m_parts.renderer != nullptr) {
+        preferences.color_vision = m_parts.renderer->color_filter().vision;
+        preferences.color_strength = m_parts.renderer->color_filter().strength;
     }
     const std::string text = format(preferences);
     if (const core::Result<void> written =

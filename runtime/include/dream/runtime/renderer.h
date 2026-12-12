@@ -7,6 +7,7 @@
 #include "dream/renderer/scene_renderer.h"
 #include "dream/rhi/rhi.h"
 #include "dream/runtime/asset_manager.h"
+#include "dream/runtime/color_filter.h"
 #include "dream/runtime/debug_lines.h"
 #include "dream/runtime/model.h"
 #include "dream/runtime/world.h"
@@ -202,6 +203,15 @@ public:
     void render(const World& world, rhi::CommandList& commands, platform::SurfaceSize size,
                 rhi::ClearColor clear_color = rhi::ClearColor{0.45f, 0.60f, 0.80f, 1.0f});
 
+    // Filters everything drawn from the next frame on, the scene and the interface, such as for
+    // color-blind players (ADR 0103). Costs a pass over the window, and nothing without one.
+    void set_color_filter(const ColorFilter& filter) {
+        m_color_filter = filter;
+    }
+    [[nodiscard]] const ColorFilter& color_filter() const noexcept {
+        return m_color_filter;
+    }
+
     // Lines to draw over the next frame, such as Physics3D::debug_draw adds.
     [[nodiscard]] DebugLines& debug_lines() noexcept {
         return m_debug_lines;
@@ -315,6 +325,7 @@ private:
     std::vector<renderer::SpriteBatch> m_sprite_batches;
     std::unique_ptr<SpriteScratch> m_sprite_scratch = std::make_unique<SpriteScratch>();
     renderer::FrameStats m_last_stats;
+    ColorFilter m_color_filter;
 };
 
 } // namespace dream::runtime

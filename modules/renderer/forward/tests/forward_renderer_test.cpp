@@ -356,6 +356,53 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws the scene in HDR, then to
     CHECK(state.textures.size() == made);
 }
 
+TEST_CASE_FIXTURE(Fixture, "The forward renderer draws a filtered frame aside, then onto the window") {
+    state.render_target_formats = {rhi::TextureFormat::Rg11B10Float,
+                                   rhi::TextureFormat::Depth32Float};
+    start();
+    const std::array meshes{mesh(0)};
+    Frame frame{.size = k_size, .view = view_from(Vec3{0.0f, 2.0f, 5.0f}), .meshes = meshes};
+    const std::size_t pipelines = state.pipelines.size();
+    const Calls plain = draw(frame);
+    // A frame without a filter makes and draws nothing for one.
+    CHECK(state.pipelines.size() == pipelines);
+
+    frame.color_filter = core::Mat4{};
+    const Calls filtered = draw(frame);
+    CHECK(std::ranges::count(filtered, "render_targets") ==
+          std::ranges::count(plain, "render_targets") + 1);
+    REQUIRE(state.pipelines.size() > pipelines);
+    for (std::size_t twin = pipelines; twin < state.pipelines.size(); ++twin) {
+        CHECK(state.pipelines[twin].color_target == rhi::TextureFormat::Rgba8Srgb);
+        CHECK_FALSE(state.pipelines[twin].depth_target.has_value());
+    }
+
+    // Kept for the next frame, and drawn straight into the window again without the filter.
+    const std::size_t with_twins = state.pipelines.size();
+    const std::size_t textures = state.textures.size();
+    draw(frame);
+    CHECK(state.pipelines.size() == with_twins);
+    CHECK(state.textures.size() == textures);
+    frame.color_filter.reset();
+    CHECK(std::ranges::count(draw(frame), "render_targets") ==
+          std::ranges::count(plain, "render_targets"));
+}
+
+TEST_CASE_FIXTURE(Fixture, "The forward renderer filters a frame without HDR, with its depth") {
+    start("[renderer]\nhdr = \"off\"");
+    const std::array meshes{mesh(0)};
+    const std::size_t pipelines = state.pipelines.size();
+    draw(Frame{.size = k_size,
+               .view = view_from(Vec3{0.0f, 2.0f, 5.0f}),
+               .meshes = meshes,
+               .color_filter = core::Mat4{}});
+    REQUIRE(state.pipelines.size() > pipelines);
+    for (std::size_t twin = pipelines; twin < state.pipelines.size(); ++twin) {
+        CHECK(state.pipelines[twin].color_target == rhi::TextureFormat::Rgba8Srgb);
+        CHECK(state.pipelines[twin].depth_target == rhi::TextureFormat::Depth32Float);
+    }
+}
+
 TEST_CASE_FIXTURE(Fixture, "The forward renderer draws shadow casters into the shadow map first") {
     state.render_target_formats = {rhi::TextureFormat::Depth32Float};
     start("[renderer.shadows]\nmode = \"on\"\ncascades = 4\nresolution = 2048");
