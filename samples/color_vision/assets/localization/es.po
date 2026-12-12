@@ -1,0 +1,24 @@
+# The color vision sample's Spanish text. The menu's own is the engine's (ADR 0101, ADR 0103).
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "panel.heading"
+msgstr "Cosecha"
+
+msgid "panel.ripe"
+msgstr "Maduras"
+
+msgid "panel.unripe"
+msgstr "Todavía no"
+
+msgid "panel.simulate"
+msgstr "Ver como ellos"
+
+msgid "panel.settings"
+msgstr "Ajustes"
+
+msgid "panel.quit"
+msgstr "Salir"

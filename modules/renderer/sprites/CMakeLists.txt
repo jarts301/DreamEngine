@@ -8,6 +8,7 @@ dream_add_module(renderer sprites
         ${forward_dir}/shaders/debug_lines.slang
         ${forward_dir}/shaders/sprites.slang
         ${forward_dir}/shaders/ui.slang
+        ${forward_dir}/shaders/color_filter.slang
 )
 target_compile_definitions(dream_module_renderer_sprites PRIVATE DREAM_SPRITES_RENDERER)
 

@@ -336,6 +336,10 @@ struct Frame {
     std::span<const UiLayer> ui_layers;
     // The texture an interface draw command names, by its id. Invalid draws as white.
     std::function<rhi::TextureHandle(ui::TextureId)> ui_texture;
+    // Applied last, to the scene and the interface together: a matrix over the linear colors shown,
+    // of which the upper left 3x3 is used, such as a filter for color-blind players (ADR 0103).
+    // Without one, the frame costs nothing more.
+    std::optional<core::Mat4> color_filter;
 };
 
 // What one frame drew, for profiling and tests.

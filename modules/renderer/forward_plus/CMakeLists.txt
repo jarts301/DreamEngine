@@ -28,6 +28,7 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/trails_gpu.slang
         ${forward_dir}/shaders/sprites.slang
         ${forward_dir}/shaders/ui.slang
+        ${forward_dir}/shaders/color_filter.slang
 )
 target_compile_definitions(dream_module_renderer_forward_plus PRIVATE DREAM_FORWARD_PLUS)
 

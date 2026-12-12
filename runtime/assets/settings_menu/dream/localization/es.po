@@ -62,3 +62,21 @@ msgstr "Medianos"
 
 msgid "dream.settings.large"
 msgstr "Grandes"
+
+msgid "dream.settings.colors"
+msgstr "Colores"
+
+msgid "dream.settings.typical"
+msgstr "Como son"
+
+msgid "dream.settings.protanopia"
+msgstr "Para protanopia"
+
+msgid "dream.settings.deuteranopia"
+msgstr "Para deuteranopia"
+
+msgid "dream.settings.tritanopia"
+msgstr "Para tritanopia"
+
+msgid "dream.settings.color_strength"
+msgstr "Intensidad"

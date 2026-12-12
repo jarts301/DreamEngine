@@ -40,6 +40,12 @@
         <div class="dream_row" id="dream_subtitle_size_row">
             <label data-text="dream.settings.subtitle_size">Their size</label><button class="dream_choice" id="dream_subtitle_size">Medium</button>
         </div>
+        <div class="dream_row" id="dream_color_vision_row">
+            <label data-text="dream.settings.colors">Colors</label><button class="dream_choice" id="dream_color_vision">As they are</button>
+        </div>
+        <div class="dream_row" id="dream_color_strength_row">
+            <label data-text="dream.settings.color_strength">Strength</label><input id="dream_color_strength" type="range" min="0" max="1" step="0.05" value="1"/><span class="dream_amount" id="dream_color_strength_amount">100%</span>
+        </div>
         <button id="dream_controls" data-text="dream.settings.controls">Controls</button>
         <button id="dream_back" data-text="dream.settings.back">Back</button>
         <div id="dream_end"></div>

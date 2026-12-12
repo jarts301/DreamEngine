@@ -26,6 +26,7 @@ dream_add_module(renderer forward
         shaders/trails_gpu.slang
         shaders/sprites.slang
         shaders/ui.slang
+        shaders/color_filter.slang
 )
 
 if(DREAM_BUILD_TESTS)

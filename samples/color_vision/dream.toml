@@ -1,0 +1,65 @@
+# The color vision sample (ADR 0103): filters for color-blind players over a 3D scene and its
+# interface, chosen in the engine's settings menu.
+[app]
+organization = "DreamEngine"
+name = "DreamColorVision"
+title = "Dream Color Vision"
+width = 1280
+height = 720
+
+[input.actions]
+back = ["key:escape", "key:back"]
+
+[localization]
+languages = ["en", "es"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengl", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+
+# What the editor opens (ADR 0046): dream_editor samples/color_vision
+[editor]
+scene = "assets:/scenes/harvest.toml"
+game = "dream_color_vision"
+assets = ["assets", "../assets"]

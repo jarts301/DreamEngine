@@ -2,6 +2,7 @@
 
 #include "dream/audio/audio.h"
 #include "dream/core/result.h"
+#include "dream/runtime/color_filter.h"
 #include "dream/runtime/event_bus.h"
 #include "dream/runtime/subtitles.h"
 #include "dream/ui/game_ui.h"
@@ -18,6 +19,7 @@ class App;
 class Audio;
 class Display;
 class Localization;
+class Renderer;
 class UserInterface;
 
 // What a settings menu changes. Each one is optional: the menu hides the rows of the ones not
@@ -30,6 +32,8 @@ struct SettingsMenuParts {
     // Whether to offer larger text, for games whose own documents are made for it: see
     // UserInterface::set_text_scale (ADR 0102).
     bool text_size = false;
+    // Offers filters for color-blind players over everything it draws (ADR 0103).
+    Renderer* renderer = nullptr;
     // Whether to show a Controls button, which the game answers by showing its own controls
     // screen: clicking it publishes a ui::UiEvent with the element id "dream_controls".
     bool controls = false;
@@ -40,8 +44,8 @@ struct SettingsMenuParts {
 struct SettingsMenuClosed {};
 
 // A settings menu ready to use (ADR 0101): display mode, resolution and vsync, the music, effects
-// and interface volumes, the language, the text's size and subtitles (ADR 0102), each applied as
-// the player changes it. The engine ships its document, with English and Spanish text; a game adds
+// and interface volumes, the language, the text's size and subtitles (ADR 0102), and filters for
+// color-blind players (ADR 0103), each applied as the player changes it. The engine ships its document, with English and Spanish text; a game adds
 // it to its assets
 //
 //     dream_add_game(my_game ... ASSETS assets "${DREAM_SETTINGS_MENU_ASSETS}")
@@ -53,8 +57,8 @@ struct SettingsMenuClosed {};
 //     m_settings.open();          // From the game's Settings button.
 //
 // The menu brings its own font, Lato, with Latin letters only: a language in another script needs
-// its font in [localization.fonts] (ADR 0100). The volumes, the language, the text size and the
-// subtitles' settings are kept in
+// its font in [localization.fonts] (ADR 0100). The volumes, the language, the text size, the
+// subtitles' settings and the color filter are kept in
 // user:/settings/preferences.toml, and applied again by initialize on the next run; Display keeps
 // its own settings. The document's look is the game's to change: a copy of it, with the same
 // element ids, can be passed to initialize.
@@ -99,6 +103,8 @@ public:
         std::optional<float> text_scale;
         std::optional<bool> subtitles;
         std::optional<SubtitleSize> subtitle_size;
+        std::optional<ColorVision> color_vision;
+        std::optional<float> color_strength;
     };
     [[nodiscard]] static core::Result<Preferences> parse(std::string_view text);
     [[nodiscard]] static std::string format(const Preferences& preferences);
@@ -112,6 +118,8 @@ private:
     void next_language();
     void next_text_size();
     void next_subtitle_size();
+    void next_color_vision();
+    void set_color_strength(std::string_view value);
     void apply(const Preferences& preferences);
     void set_volume(audio::Bus bus, std::string_view value);
     void save();

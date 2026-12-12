@@ -62,3 +62,21 @@ msgstr "Medium"
 
 msgid "dream.settings.large"
 msgstr "Large"
+
+msgid "dream.settings.colors"
+msgstr "Colors"
+
+msgid "dream.settings.typical"
+msgstr "As they are"
+
+msgid "dream.settings.protanopia"
+msgstr "For protanopia"
+
+msgid "dream.settings.deuteranopia"
+msgstr "For deuteranopia"
+
+msgid "dream.settings.tritanopia"
+msgstr "For tritanopia"
+
+msgid "dream.settings.color_strength"
+msgstr "Strength"

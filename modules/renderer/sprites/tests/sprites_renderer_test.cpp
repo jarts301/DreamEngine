@@ -47,7 +47,7 @@ struct Fixture {
         const FileReader files =
             [this](std::string_view path) -> core::Result<std::vector<std::byte>> {
             read.emplace(path);
-            for (const std::string_view own : {"debug_lines", "sprites", "ui."}) {
+            for (const std::string_view own : {"debug_lines", "sprites", "ui.", "color_filter"}) {
                 if (path.find(own) != std::string_view::npos) {
                     return std::vector<std::byte>(4);
                 }
@@ -68,7 +68,7 @@ struct Fixture {
 } // namespace
 
 TEST_CASE_FIXTURE(Fixture, "The sprites renderer loads only its 2D shaders, and makes no 3D targets") {
-    CHECK(read.size() == 6);
+    CHECK(read.size() == 8);
     CHECK(std::ranges::none_of(read, [](const std::string& path) {
         return path.find("forward") != std::string::npos || path.find("shadow") != std::string::npos;
     }));
@@ -92,6 +92,20 @@ TEST_CASE_FIXTURE(Fixture, "The sprites renderer draws sprites, lines and the in
     // Straight into the window: no pass into targets of its own.
     CHECK(std::ranges::count(state.calls, "render_targets") == 0);
     CHECK(std::ranges::find(state.calls, "draw 0+6 x2") != state.calls.end());
+}
+
+TEST_CASE_FIXTURE(Fixture, "The sprites renderer filters its frame's colors on the way to the window") {
+    const std::array sprites{SpriteQuad{}};
+    const std::array batches{SpriteBatch{.sprites = sprites}};
+    draw(Frame{.size = k_size,
+               .sprite_view = core::orthographic(-5, 5, -5, 5, -1, 1),
+               .sprites = batches,
+               .color_filter = core::Mat4{}});
+    CHECK(std::ranges::count(state.calls, "render_targets") == 1);
+    // No depth: nothing in 2D tests it.
+    CHECK(std::ranges::none_of(state.textures, [](const rhi::TextureDesc& desc) {
+        return rhi::is_depth(desc.format);
+    }));
 }
 
 TEST_CASE_FIXTURE(Fixture, "The sprites renderer leaves out a 3D scene") {

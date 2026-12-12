@@ -23,6 +23,7 @@ add_library(dream_runtime STATIC
     src/display.cpp
     src/settings_menu.cpp
     src/subtitles.cpp
+    src/color_filter.cpp
     src/localization.cpp
     src/memory_budget.cpp
     src/memory_guard.cpp
@@ -73,6 +74,7 @@ if(DREAM_BUILD_TESTS)
             tests/app_test.cpp
             tests/asset_manager_test.cpp
             tests/audio_test.cpp
+            tests/color_filter_test.cpp
             tests/crash_reports_test.cpp
             tests/crash_uploads_test.cpp
             tests/environment_test.cpp

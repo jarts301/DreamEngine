@@ -127,6 +127,15 @@ m_settings.initialize(app, m_interface, {.subtitles = &m_subtitles, .text_size =
 m_subtitles.show(m_text.text("talk.1"), {.speaker = "Ana"});
 ```
 
+Color-blind players can choose a filter over the whole picture
+([ADR 0103](docs/adr/0103-color-filters.md)), with a row in that menu too. The same call shows a game
+as they see it, to check its colors. See the `color_vision` sample:
+
+```cpp
+m_settings.initialize(app, m_interface, {.renderer = &m_renderer});
+m_renderer.set_color_filter({.vision = runtime::ColorVision::Deuteranopia, .simulate = true});
+```
+
 Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
 Every feature that can be seen has a small sample of its own, such as `samples/materials`,

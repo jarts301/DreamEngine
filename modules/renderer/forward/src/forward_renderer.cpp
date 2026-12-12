@@ -155,6 +155,13 @@ struct ToneMapConstants {
     Vec4 bloom_texel;
 };
 
+// The rows of color_filter.slang's matrix (ADR 0103).
+struct ColorFilterConstants {
+    Vec4 red;
+    Vec4 green;
+    Vec4 blue;
+};
+
 struct UiConstants {
     core::Vec2 scale;
     core::Vec2 offset;
@@ -298,6 +305,8 @@ constexpr std::array<ScreenVertex, 3> k_screen_triangle{{
 
 // The scene's depth, beside the HDR color target, and the shadow map's.
 constexpr rhi::TextureFormat k_depth_format = rhi::TextureFormat::Depth32Float;
+// What a frame with a color filter is drawn into, encoded as the window is (ADR 0103).
+constexpr rhi::TextureFormat k_filter_format = rhi::TextureFormat::Rgba8Srgb;
 constexpr std::uint32_t k_max_cascades = 4;
 // Spot and point lights that cast shadows: at most, and unless the game says otherwise (ADR 0059,
 // 0060). A spot's shadow is one view of the scene, a point light's six, one along each axis.
@@ -1023,6 +1032,17 @@ struct LitPipelines {
     SidedPipelines blended_skinned;
 };
 
+// A pipeline that draws into the window, and how to make its twin, which draws into the color
+// filter's target instead (ADR 0103). The twin is made the first time a frame has a filter, so
+// games that use none make no more pipelines.
+struct WindowPipeline {
+    rhi::PipelineHandle window;
+    rhi::PipelineDesc desc;
+    std::vector<rhi::VertexAttribute> attributes;
+    std::vector<rhi::VertexAttribute> instance_attributes;
+    OwnedPipeline filtered;
+};
+
 struct Pipelines {
     std::vector<OwnedShader> shaders;
     // Lit parts without spot and point lights' shadows, and, only where lights may cast shadows,
@@ -1056,6 +1076,9 @@ struct Pipelines {
     // Bloom's halving and adding back, only with HDR (ADR 0040).
     OwnedPipeline bloom_down;
     OwnedPipeline bloom_up;
+    // The frame onto the window through a color matrix (ADR 0103).
+    OwnedPipeline color_filter;
+    std::vector<WindowPipeline> window;
 };
 
 class ForwardRenderer final : public SceneRenderer {
@@ -1078,6 +1101,8 @@ public:
         m_hdr_color.reset();
         m_hdr_depth.reset();
         m_bloom.clear();
+        m_filter_color.reset();
+        m_filter_depth.reset();
     }
 
     core::Result<void> start(rhi::Device& device) override {
@@ -1113,6 +1138,7 @@ public:
         }
         // Between frames, as hot reloading calls this, so nothing still draws with the old ones.
         m_pipelines = std::make_unique<Pipelines>(std::move(made).value());
+        m_filter_failed = false;
         return {};
     }
 
@@ -1317,11 +1343,21 @@ private:
         return OwnedShader(*m_device, shader.value());
     }
 
+    // Makes a pipeline, remembering in `made` how to make its twin if it draws into the window.
+    core::Result<OwnedPipeline> make_pipeline(const rhi::PipelineDesc& desc, Pipelines& made);
     core::Result<Pipelines> make_pipelines(const FileReader& read_file);
     // The 3D scene's pipelines, added to those make_pipelines made, which every renderer of this
     // file draws with.
     core::Result<Pipelines> make_scene_pipelines(const FileReader& read_file, Pipelines made);
     void fit_hdr_targets(platform::SurfaceSize size);
+    // Makes what a frame with a color filter needs, and says whether it can be drawn with it.
+    bool prepare_filter(const Frame& frame);
+    // Binds the pipeline, or its twin when the frame is drawn into the color filter's target.
+    void bind(rhi::CommandList& commands, rhi::PipelineHandle pipeline);
+    // The pass that ends on the window: straight into it, or, with a color filter, into a target
+    // that end_window_pass then draws onto it.
+    void begin_window_pass(rhi::CommandList& commands, rhi::ClearColor clear_color);
+    void end_window_pass(rhi::CommandList& commands, const Frame& frame);
     // Works out what every part draws this frame: its box in the world, the version of it for its
     // size on screen, and its instance data.
     void prepare_meshes(const Frame& frame, bool boxes);
@@ -1439,6 +1475,13 @@ private:
     std::vector<OwnedTexture> m_bloom;
     std::vector<platform::SurfaceSize> m_bloom_sizes;
     platform::SurfaceSize m_hdr_size;
+    // The color filter's target (ADR 0103), kept only while frames have a filter. With depth where
+    // the 3D scene is drawn straight into it, without HDR.
+    OwnedTexture m_filter_color;
+    OwnedTexture m_filter_depth;
+    platform::SurfaceSize m_filter_size;
+    bool m_filtering = false;
+    bool m_filter_failed = false;
     // What prepare_meshes works out for each part this frame, reused between frames.
     struct Chosen {
         std::uint32_t first_index = 0;
@@ -1458,8 +1501,26 @@ private:
     bool m_warned_light_lists = false;
 };
 
+core::Result<OwnedPipeline> ForwardRenderer::make_pipeline(const rhi::PipelineDesc& desc,
+                                                           Pipelines& made) {
+    const core::Result<rhi::PipelineHandle> created = m_device->create_pipeline(desc);
+    if (!created.has_value()) {
+        return created.error();
+    }
+    if (!desc.color_target.has_value() && !desc.depth_target.has_value()) {
+        // The attributes are copied, as the caller's may not outlive this call.
+        made.window.push_back(WindowPipeline{
+            .window = created.value(),
+            .desc = desc,
+            .attributes = {desc.attributes.begin(), desc.attributes.end()},
+            .instance_attributes = {desc.instance_attributes.begin(),
+                                    desc.instance_attributes.end()},
+            .filtered = {}});
+    }
+    return OwnedPipeline(*m_device, created.value());
+}
+
 core::Result<Pipelines> ForwardRenderer::make_pipelines(const FileReader& read_file) {
-    rhi::Device& device = *m_device;
     Pipelines made;
     const auto shader = [&](std::string_view name,
                             rhi::ShaderStage stage) -> core::Result<rhi::ShaderHandle> {
@@ -1470,12 +1531,8 @@ core::Result<Pipelines> ForwardRenderer::make_pipelines(const FileReader& read_f
         made.shaders.push_back(std::move(loaded).value());
         return made.shaders.back().get();
     };
-    const auto pipeline = [&](const rhi::PipelineDesc& desc) -> core::Result<OwnedPipeline> {
-        const core::Result<rhi::PipelineHandle> created = device.create_pipeline(desc);
-        if (!created.has_value()) {
-            return created.error();
-        }
-        return OwnedPipeline(device, created.value());
+    const auto pipeline = [&](const rhi::PipelineDesc& desc) {
+        return make_pipeline(desc, made);
     };
 
     // What every renderer of this file draws: the 2D world's sprites, debug lines and the
@@ -1579,6 +1636,35 @@ core::Result<Pipelines> ForwardRenderer::make_pipelines(const FileReader& read_f
             return ui_premultiplied.error();
         }
         made.ui_premultiplied = std::move(ui_premultiplied).value();
+
+        const core::Result<rhi::ShaderHandle> filter_vertex =
+            shader("color_filter.vert", rhi::ShaderStage::Vertex);
+        if (!filter_vertex.has_value()) {
+            return filter_vertex.error();
+        }
+        const core::Result<rhi::ShaderHandle> filter_fragment =
+            shader("color_filter.frag", rhi::ShaderStage::Fragment);
+        if (!filter_fragment.has_value()) {
+            return filter_fragment.error();
+        }
+        constexpr std::array k_screen_attributes{
+            rhi::VertexAttribute{0, rhi::VertexFormat::Float2, offsetof(ScreenVertex, position)},
+            rhi::VertexAttribute{1, rhi::VertexFormat::Float2, offsetof(ScreenVertex, uv)},
+        };
+        core::Result<OwnedPipeline> color_filter = pipeline(rhi::PipelineDesc{
+            .vertex_shader = filter_vertex.value(),
+            .fragment_shader = filter_fragment.value(),
+            .vertex_stride = sizeof(ScreenVertex),
+            .attributes = k_screen_attributes,
+            .depth_test = false,
+            .cull = rhi::CullMode::None,
+        });
+        if (!color_filter.has_value()) {
+            return color_filter.error();
+        }
+        made.color_filter = std::move(color_filter).value();
+        // It only ever draws into the window, so it needs no twin.
+        made.window.pop_back();
         return {};
     };
     if (core::Result<void> overlays = make_overlays(); !overlays.has_value()) {
@@ -1604,12 +1690,8 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         made.shaders.push_back(std::move(loaded).value());
         return made.shaders.back().get();
     };
-    const auto pipeline = [&](const rhi::PipelineDesc& desc) -> core::Result<OwnedPipeline> {
-        const core::Result<rhi::PipelineHandle> created = device.create_pipeline(desc);
-        if (!created.has_value()) {
-            return created.error();
-        }
-        return OwnedPipeline(device, created.value());
+    const auto pipeline = [&](const rhi::PipelineDesc& desc) {
+        return make_pipeline(desc, made);
     };
     constexpr std::array k_corner_attributes{
         rhi::VertexAttribute{0, rhi::VertexFormat::Float2, 0},
@@ -2161,7 +2243,7 @@ bool ForwardRenderer::draw_sky(rhi::CommandList& commands, const Frame& frame) {
         .eye = extend(frame.view->eye, 1.0f),
         .environment = Vec4{environment.intensity, 0.0f, std::cos(environment.rotation),
                             std::sin(environment.rotation)}};
-    commands.bind_pipeline(m_pipelines->sky.get());
+    bind(commands, m_pipelines->sky.get());
     commands.bind_texture(k_environment_slot, environment.radiance);
     commands.push_constants(std::as_bytes(std::span(&constants, 1)));
     commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
@@ -2772,7 +2854,7 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         first = last;
 
         if (const rhi::PipelineHandle wanted = pipeline_for(mesh); wanted != bound_pipeline) {
-            commands.bind_pipeline(wanted);
+            bind(commands, wanted);
             bound_pipeline = wanted;
         }
         if (!mesh.joint_matrices.empty() && !casters) {
@@ -2828,7 +2910,7 @@ void ForwardRenderer::draw_lines(rhi::CommandList& commands, std::span<const Lin
     if (lines.empty()) {
         return;
     }
-    commands.bind_pipeline(m_pipelines->lines.get());
+    bind(commands, m_pipelines->lines.get());
     // Drawn in pieces that fit the frame's vertex memory, until it is used up.
     constexpr std::size_t k_vertices_per_draw = 8192;
     for (std::size_t first = 0; first < lines.size(); first += k_vertices_per_draw) {
@@ -2851,7 +2933,7 @@ void ForwardRenderer::draw_sprites(rhi::CommandList& commands, const Frame& fram
     DREAM_PROFILE_ZONE("Sprites");
     FrameUniforms camera{};
     camera.view_projection = *frame.sprite_view;
-    commands.bind_pipeline(m_pipelines->sprites.get());
+    bind(commands, m_pipelines->sprites.get());
     commands.set_uniforms(std::as_bytes(std::span(&camera, 1)));
     commands.bind_vertex_buffer(m_quad_corners.get());
     commands.bind_index_buffer(m_quad_indices.get(), rhi::IndexFormat::UInt32);
@@ -2907,7 +2989,7 @@ void ForwardRenderer::draw_trails(rhi::CommandList& commands, const Frame& frame
                 continue;
             }
             if (!bound) {
-                commands.bind_pipeline(m_pipelines->trails_gpu.get());
+                bind(commands, m_pipelines->trails_gpu.get());
                 commands.bind_vertex_buffer(m_trail_ribbon.get());
                 commands.bind_index_buffer(m_trail_ribbon_indices.get(), rhi::IndexFormat::UInt32);
                 bound = true;
@@ -2930,7 +3012,7 @@ void ForwardRenderer::draw_trails(rhi::CommandList& commands, const Frame& frame
             stats.trails += batch.gpu_count;
         }
     }
-    commands.bind_pipeline(m_pipelines->trails.get());
+    bind(commands, m_pipelines->trails.get());
     for (const TrailBatch& batch : frame.trails) {
         if (batch.gpu_trails.is_valid()) {
             continue;
@@ -3039,7 +3121,7 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
 
     const rhi::PipelineHandle pipeline =
         soft ? m_pipelines->particles_soft.get() : m_pipelines->particles.get();
-    commands.bind_pipeline(pipeline);
+    bind(commands, pipeline);
     if (soft) {
         commands.bind_texture(rhi::k_depth_read_slot, m_hdr_depth.get());
     }
@@ -3155,8 +3237,8 @@ void ForwardRenderer::draw_ui(rhi::CommandList& commands, const Frame& frame, Fr
         if (list.commands.empty() || list.vertices.empty()) {
             continue;
         }
-        commands.bind_pipeline(list.premultiplied_alpha ? m_pipelines->ui_premultiplied.get()
-                                                        : m_pipelines->ui.get());
+        bind(commands, list.premultiplied_alpha ? m_pipelines->ui_premultiplied.get()
+                                                : m_pipelines->ui.get());
         if (!commands.bind_frame_geometry(std::as_bytes(std::span(list.vertices)), list.indices)) {
             continue;
         }
@@ -3192,6 +3274,109 @@ void ForwardRenderer::draw_ui(rhi::CommandList& commands, const Frame& frame, Fr
     }
 }
 
+bool ForwardRenderer::prepare_filter(const Frame& frame) {
+    if (!frame.color_filter.has_value() || m_filter_failed || frame.size.width == 0 ||
+        frame.size.height == 0) {
+        m_filter_color.reset();
+        m_filter_depth.reset();
+        m_filter_size = {};
+        return false;
+    }
+    const auto failed = [this](const core::Error& error) {
+        DREAM_LOG_ERROR("Frames are drawn without their color filter: {}", error.message);
+        m_filter_failed = true;
+        m_filter_color.reset();
+        m_filter_depth.reset();
+        m_filter_size = {};
+        return false;
+    };
+    // With HDR the scene has its own depth, and what is drawn after it needs none.
+    const bool depth = !k_sprites_only && !m_settings.hdr_format.has_value();
+    for (WindowPipeline& pipeline : m_pipelines->window) {
+        if (pipeline.filtered.exists()) {
+            continue;
+        }
+        rhi::PipelineDesc desc = pipeline.desc;
+        desc.attributes = pipeline.attributes;
+        desc.instance_attributes = pipeline.instance_attributes;
+        desc.color_target = k_filter_format;
+        desc.depth_target = depth ? std::optional(k_depth_format) : std::nullopt;
+        const core::Result<rhi::PipelineHandle> created = m_device->create_pipeline(desc);
+        if (!created.has_value()) {
+            return failed(created.error());
+        }
+        pipeline.filtered = OwnedPipeline(*m_device, created.value());
+    }
+    if (m_filter_size == frame.size) {
+        return true;
+    }
+    m_filter_color.reset();
+    m_filter_depth.reset();
+    const auto make = [&](rhi::TextureFormat format) {
+        return m_device->create_texture(rhi::TextureDesc{.width = frame.size.width,
+                                                         .height = frame.size.height,
+                                                         .format = format,
+                                                         .generate_mipmaps = false,
+                                                         .render_target = true},
+                                        {});
+    };
+    const core::Result<rhi::TextureHandle> color = make(k_filter_format);
+    if (!color.has_value()) {
+        return failed(color.error());
+    }
+    m_filter_color = OwnedTexture(*m_device, color.value());
+    if (depth) {
+        const core::Result<rhi::TextureHandle> made = make(k_depth_format);
+        if (!made.has_value()) {
+            return failed(made.error());
+        }
+        m_filter_depth = OwnedTexture(*m_device, made.value());
+    }
+    m_filter_size = frame.size;
+    return true;
+}
+
+void ForwardRenderer::bind(rhi::CommandList& commands, rhi::PipelineHandle pipeline) {
+    if (m_filtering) {
+        const auto found = std::ranges::find(m_pipelines->window, pipeline, &WindowPipeline::window);
+        if (found != m_pipelines->window.end()) {
+            pipeline = found->filtered.get();
+        }
+    }
+    commands.bind_pipeline(pipeline);
+}
+
+void ForwardRenderer::begin_window_pass(rhi::CommandList& commands, rhi::ClearColor clear_color) {
+    if (m_filtering) {
+        commands.begin_render_pass(rhi::RenderTargets{.color = m_filter_color.get(),
+                                                      .depth = m_filter_depth.get(),
+                                                      .clear_color = clear_color});
+    } else {
+        commands.begin_render_pass(clear_color);
+    }
+}
+
+void ForwardRenderer::end_window_pass(rhi::CommandList& commands, const Frame& frame) {
+    commands.end_render_pass();
+    if (!m_filtering) {
+        return;
+    }
+    DREAM_PROFILE_ZONE("Color filter");
+    const auto row = [&](auto component) {
+        const std::array<Vec4, 4>& columns = frame.color_filter->columns;
+        return Vec4{columns[0].*component, columns[1].*component, columns[2].*component, 0.0f};
+    };
+    const ColorFilterConstants constants{
+        .red = row(&Vec4::x), .green = row(&Vec4::y), .blue = row(&Vec4::z)};
+    commands.begin_render_pass(rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
+    commands.bind_pipeline(m_pipelines->color_filter.get());
+    commands.bind_texture(1, m_filter_color.get());
+    commands.push_constants(std::as_bytes(std::span(&constants, 1)));
+    commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
+                           static_cast<std::uint32_t>(k_screen_triangle.size()));
+    commands.end_render_pass();
+}
+
 FrameStats ForwardRenderer::render_flat(rhi::CommandList& commands, const Frame& frame) {
     FrameStats stats;
     if ((!frame.meshes.empty() || !frame.particles.empty() || !frame.lights.empty()) &&
@@ -3202,7 +3387,7 @@ FrameStats ForwardRenderer::render_flat(rhi::CommandList& commands, const Frame&
                           "them",
                           frame.meshes.size(), frame.particles.size(), frame.lights.size());
     }
-    commands.begin_render_pass(frame.clear_color);
+    begin_window_pass(commands, frame.clear_color);
     if (frame.sprite_view.has_value()) {
         draw_sprites(commands, frame, stats);
         // Debug lines, such as Physics2D's, in the 2D camera's view.
@@ -3212,7 +3397,7 @@ FrameStats ForwardRenderer::render_flat(rhi::CommandList& commands, const Frame&
         draw_lines(commands, frame.lines, stats);
     }
     draw_ui(commands, frame, stats);
-    commands.end_render_pass();
+    end_window_pass(commands, frame);
     DREAM_PROFILE_VALUE("Debug lines", stats.lines);
     DREAM_PROFILE_VALUE("UI draw commands", stats.ui_commands);
     return stats;
@@ -3227,6 +3412,7 @@ FrameStats ForwardRenderer::render(rhi::CommandList& commands, const Frame& fram
         commands.end_render_pass();
         return stats;
     }
+    m_filtering = prepare_filter(frame);
     if constexpr (k_sprites_only) {
         return render_flat(commands, frame);
     } else {
@@ -3405,7 +3591,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         if (!uniforms.has_value()) {
             return;
         }
-        commands.bind_pipeline(m_pipelines->lit.forward.one_sided.get());
+        bind(commands, m_pipelines->lit.forward.one_sided.get());
         commands.set_uniforms(uniform_bytes());
         if (uniforms->environment.x > 0.0f) {
             commands.bind_texture(k_environment_slot, frame.environment->radiance);
@@ -3456,7 +3642,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             draw_bloom(commands);
         }
 
-        commands.begin_render_pass(rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
+        begin_window_pass(commands, rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
         {
             DREAM_PROFILE_ZONE("Tone mapping");
             // The bloom's levels are added up, so its intensity is shared among them.
@@ -3471,7 +3657,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                     bloom ? Vec4{1.0f / static_cast<float>(m_bloom_sizes[0].width),
                                  1.0f / static_cast<float>(m_bloom_sizes[0].height), 0.0f, 0.0f}
                           : Vec4{}};
-            commands.bind_pipeline(m_pipelines->tone_map.get());
+            bind(commands, m_pipelines->tone_map.get());
             commands.bind_texture(1, m_hdr_color.get());
             if (bloom) {
                 commands.bind_texture(3, m_bloom[0].get());
@@ -3485,7 +3671,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             commands.set_uniforms(uniform_bytes());
         }
     } else {
-        commands.begin_render_pass(frame.clear_color);
+        begin_window_pass(commands, frame.clear_color);
         draw_lit_scene();
     }
 
@@ -3506,7 +3692,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         draw_lines(commands, frame.lines, stats);
     }
     draw_ui(commands, frame, stats);
-    commands.end_render_pass();
+    end_window_pass(commands, frame);
     DREAM_PROFILE_VALUE("Draw calls", stats.draws);
     DREAM_PROFILE_VALUE("Shadow casters", stats.shadow_casters);
     DREAM_PROFILE_VALUE("Culled parts", stats.culled);
