@@ -1,0 +1,85 @@
+# The quality sample (ADR 0105): how much is drawn, chosen by the player in the engine's settings
+# menu, or by the engine from how fast it measures the GPU to be.
+[app]
+organization = "DreamEngine"
+name = "DreamQuality"
+title = "Dream Quality"
+width = 1280
+height = 720
+
+[input.actions]
+back = ["key:escape", "key:back"]
+
+[quality]
+preset = "automatic"
+target_fps = 60
+
+# What this scene costs, measured on two phones (ADR 0105). Its many lights and shadows make it
+# about twice as dear as the engine expects of a game.
+[quality.low]
+cost = 1.2
+
+[quality.medium]
+cost = 3.0
+
+[quality.high]
+cost = 4.2
+
+[localization]
+languages = ["en", "es"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["shading", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["shading", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengl", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["shading", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["shading", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["shading", "null"]
+
+# What the editor opens (ADR 0046): dream_editor samples/quality
+[editor]
+scene = "assets:/scenes/courtyard.toml"
+game = "dream_quality"
+assets = ["assets", "../assets", "../assets_3d"]

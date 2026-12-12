@@ -436,6 +436,10 @@ public:
         }
     }
 
+    std::string_view gpu_name() const override {
+        return m_gpu_name;
+    }
+
     std::string_view shader_file_suffix() const override {
         return ".spv";
     }
@@ -1329,6 +1333,7 @@ private:
 
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(m_physical_device, &properties);
+        m_gpu_name = properties.deviceName;
         DREAM_LOG_INFO("Vulkan device: {} (Vulkan {}.{}.{})", properties.deviceName,
                        VK_API_VERSION_MAJOR(properties.apiVersion),
                        VK_API_VERSION_MINOR(properties.apiVersion),
@@ -3129,6 +3134,7 @@ private:
     VkInstance m_instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
     VkPhysicalDevice m_physical_device = VK_NULL_HANDLE;
+    std::string m_gpu_name;
     // Whether the device turned on BC or ASTC textures.
     bool m_has_bc = false;
     bool m_has_astc = false;

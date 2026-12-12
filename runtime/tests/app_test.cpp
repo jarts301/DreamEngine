@@ -513,6 +513,44 @@ TEST_CASE("App limits frames on battery, and asks the display to match") {
     }
 }
 
+TEST_CASE("App's frame limit changes while the game runs") {
+    const auto config = core::Config::parse("[app]\nmax_fps = 0\nmax_fps_on_battery = 50");
+    REQUIRE(config.has_value());
+
+    struct LimitGame final : Game {
+        std::vector<std::uint32_t> limits{30, 200, 0};
+        std::uint32_t first = 1;
+
+        core::Result<void> on_start(App& app) override {
+            first = app.frame_limit();
+            return {};
+        }
+        void on_update(App& app, const core::FrameTime& time) override {
+            if (time.frame_index < limits.size()) {
+                app.set_frame_limit(limits[time.frame_index]);
+            }
+        }
+    };
+    FakeState state;
+    state.script = {k_end_of_frame, k_end_of_frame, k_end_of_frame, k_end_of_frame};
+    FakeDeviceState device;
+    LimitGame game;
+    std::vector<float> expected;
+    SUBCASE("plugged in") {
+        state.on_battery = false;
+        expected = {0.0f, 30.0f, 200.0f, 0.0f};
+    }
+    SUBCASE("on battery, whose limit still holds when it is lower") {
+        state.on_battery = true;
+        expected = {0.0f, 30.0f, 50.0f};
+    }
+    App app(std::make_unique<FakePlatform>(state), config.value(),
+            std::make_unique<FakeDevice>(device));
+    REQUIRE(app.run(game).has_value());
+    CHECK(game.first == 0);
+    CHECK(state.frame_rate_hints == expected);
+}
+
 TEST_CASE("App runs fixed updates at the configured rate, before each update") {
     const auto config = core::Config::parse("[app]\nmax_fps = 0\nfixed_rate = 200");
     REQUIRE(config.has_value());

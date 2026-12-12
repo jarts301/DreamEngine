@@ -488,6 +488,8 @@ struct Settings {
     // How far before a surface particles fade out, in meters, in HDR only; 0 draws them with hard
     // edges where they cross it. Phones default to 0 (ADR 0058).
     float soft_particles = 0.5f;
+    // The scene's size against the window's, which only a lowered quality changes (ADR 0105).
+    float render_scale = 1.0f;
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -753,6 +755,42 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     return settings;
 }
 
+// The project's settings lowered to `quality` (ADR 0105).
+Settings lowered(const Settings& project, const Quality& quality) {
+    Settings settings = project;
+    settings.shadow_resolution =
+        std::min(project.shadow_resolution, quality.max_shadow_resolution);
+    settings.shadow_cascades =
+        std::min(project.shadow_cascades, std::max(quality.max_shadow_cascades, 1u));
+    settings.spot_shadows = std::min(project.spot_shadows, quality.max_shadowed_lights);
+    settings.point_shadows = std::min(project.point_shadows, quality.max_shadowed_lights);
+    settings.spot_shadow_resolution =
+        std::min(project.spot_shadow_resolution, quality.max_shadow_resolution / 2);
+    settings.point_shadow_resolution =
+        std::min(project.point_shadow_resolution, quality.max_shadow_resolution / 4);
+    // As read_settings leaves them where there is nothing to draw.
+    if (settings.shadow_resolution == 0) {
+        settings.shadow_cascades = 0;
+        settings.spot_shadows = 0;
+        settings.point_shadows = 0;
+    }
+    if (settings.spot_shadows == 0) {
+        settings.spot_shadow_resolution = 0;
+    }
+    if (settings.point_shadows == 0) {
+        settings.point_shadow_resolution = 0;
+    }
+    settings.sun_shadow_samples =
+        std::min(project.sun_shadow_samples, std::max(quality.max_shadow_samples, 1u));
+    settings.light_shadow_samples =
+        std::min(project.light_shadow_samples, std::max(quality.max_shadow_samples, 1u));
+    settings.bloom = project.bloom && quality.bloom;
+    settings.soft_particles = quality.soft_particles ? project.soft_particles : 0.0f;
+    settings.lod_error = project.lod_error * std::max(quality.lod_error_scale, 0.0f);
+    settings.render_scale = std::clamp(quality.render_scale, 0.25f, 1.0f);
+    return settings;
+}
+
 // Where each part of the shadow map lies, in texels from its top left: the sun's cascades two
 // across, then two down; below them the spot lights' squares, as many to a row as fit; and below
 // those the point lights', six each (ADR 0029, 0059, 0060). Shaders read one shadow texture, so
@@ -764,6 +802,8 @@ struct ShadowAtlas {
     std::uint32_t spots = 0;
     std::uint32_t point_size = 0;
     std::uint32_t points = 0;
+
+    friend bool operator==(const ShadowAtlas&, const ShadowAtlas&) = default;
 
     [[nodiscard]] std::uint32_t cascades_height() const {
         return cascade_size * (cascades > 2 ? 2 : 1);
@@ -1123,6 +1163,7 @@ public:
             if (!made.has_value()) {
                 return made;
             }
+            m_project = m_settings;
             m_description = "Only 2D: sprites, debug lines and the interface, straight into the "
                             "window";
             return {};
@@ -1140,6 +1181,29 @@ public:
         m_pipelines = std::make_unique<Pipelines>(std::move(made).value());
         m_filter_failed = false;
         return {};
+    }
+
+    bool set_quality(const Quality& quality) override {
+        if constexpr (k_sprites_only) {
+            return false;
+        } else {
+            const ShadowAtlas before = shadow_atlas(m_settings);
+            const bool bloom = m_settings.bloom;
+            m_settings = lowered(m_project, quality);
+            const ShadowAtlas after = shadow_atlas(m_settings);
+            if (before != after || (m_settings.shadow_resolution > 0 && !m_shadow_map.exists())) {
+                make_shadow_map();
+            }
+            if (bloom != m_settings.bloom) {
+                // Made again by the next frame, with bloom's images or without.
+                m_hdr_color.reset();
+                m_hdr_depth.reset();
+                m_bloom.clear();
+                m_bloom_sizes.clear();
+                m_hdr_size = {};
+            }
+            return true;
+        }
     }
 
     std::string_view describe() const override {
@@ -1238,31 +1302,10 @@ private:
             m_settings.point_shadow_resolution = 0;
         }
         if (m_settings.shadow_resolution > 0) {
-            // The cascades and the spot and point lights' squares in one map, since shaders read
-            // one shadow texture.
-            const ShadowAtlas atlas = shadow_atlas(m_settings);
-            const core::Result<rhi::TextureHandle> shadow_map = device.create_texture(
-                rhi::TextureDesc{.width = atlas.width(),
-                                 .height = atlas.height(),
-                                 .format = k_depth_format,
-                                 .render_target = true},
-                {});
-            if (!shadow_map.has_value()) {
-                DREAM_LOG_WARNING("Could not make the shadow map, so there are no shadows: {}",
-                                  shadow_map.error().message);
-                m_settings.shadow_resolution = 0;
-                m_settings.shadow_cascades = 0;
-                m_settings.spot_shadows = 0;
-                m_settings.spot_shadow_resolution = 0;
-                m_settings.point_shadows = 0;
-                m_settings.point_shadow_resolution = 0;
-            } else {
-                m_shadow_map = OwnedTexture(device, shadow_map.value());
-                m_shadow_map_fresh = true;
-                m_spot_slots = {};
-                m_point_slots = {};
-            }
+            make_shadow_map();
         }
+        // What pipelines are made for, and what set_quality lowers.
+        m_project = m_settings;
         if (m_settings.shadow_resolution > 0) {
             description += std::format("; shadows: {0} cascades of {1}x{1}, reaching {2} from the "
                                        "camera",
@@ -1322,6 +1365,38 @@ private:
         }
         m_description = std::move(description);
         return {};
+    }
+
+    // Makes the shadow map the settings ask for, or turns shadows off if the device can't.
+    void make_shadow_map() {
+        m_shadow_map.reset();
+        if (m_settings.shadow_resolution == 0) {
+            return;
+        }
+        // The cascades and the spot and point lights' squares in one map, since shaders read one
+        // shadow texture.
+        const ShadowAtlas atlas = shadow_atlas(m_settings);
+        const core::Result<rhi::TextureHandle> shadow_map = m_device->create_texture(
+            rhi::TextureDesc{.width = atlas.width(),
+                             .height = atlas.height(),
+                             .format = k_depth_format,
+                             .render_target = true},
+            {});
+        if (!shadow_map.has_value()) {
+            DREAM_LOG_WARNING("Could not make the shadow map, so there are no shadows: {}",
+                              shadow_map.error().message);
+            m_settings.shadow_resolution = 0;
+            m_settings.shadow_cascades = 0;
+            m_settings.spot_shadows = 0;
+            m_settings.spot_shadow_resolution = 0;
+            m_settings.point_shadows = 0;
+            m_settings.point_shadow_resolution = 0;
+            return;
+        }
+        m_shadow_map = OwnedTexture(*m_device, shadow_map.value());
+        m_shadow_map_fresh = true;
+        m_spot_slots = {};
+        m_point_slots = {};
     }
 
     bool m_warned_3d = false;
@@ -1395,7 +1470,10 @@ private:
 
     core::Config m_config;
     rhi::Device* m_device = nullptr;
+    // The settings drawn with, and the project's, which set_quality lowers them from. Pipelines are
+    // made for the project's, so a change of quality makes none.
     Settings m_settings;
+    Settings m_project;
     std::string m_description;
     std::unique_ptr<Pipelines> m_pipelines;
     OwnedTexture m_shadow_map;
@@ -1680,7 +1758,7 @@ core::Result<Pipelines> ForwardRenderer::make_pipelines(const FileReader& read_f
 core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& read_file,
                                                               Pipelines made) {
     rhi::Device& device = *m_device;
-    const std::optional<rhi::TextureFormat> hdr = m_settings.hdr_format;
+    const std::optional<rhi::TextureFormat> hdr = m_project.hdr_format;
     const auto shader = [&](std::string_view name,
                             rhi::ShaderStage stage) -> core::Result<rhi::ShaderHandle> {
         core::Result<OwnedShader> loaded = load_shader(read_file, name, stage);
@@ -1800,7 +1878,7 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
     if (core::Result<void> made_lit = lit("", made.lit); !made_lit.has_value()) {
         return made_lit.error();
     }
-    if (m_settings.spot_shadows > 0 || m_settings.point_shadows > 0) {
+    if (m_project.spot_shadows > 0 || m_project.point_shadows > 0) {
         made.lit_light_shadows.emplace();
         if (core::Result<void> made_lit = lit("_light_shadows", *made.lit_light_shadows);
             !made_lit.has_value()) {
@@ -1925,7 +2003,7 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         made.trails_gpu = std::move(gpu_trails).value();
     }
 
-    if (m_settings.shadow_resolution > 0) {
+    if (m_project.shadow_resolution > 0) {
         const core::Result<rhi::ShaderHandle> shadow_vertex =
             shader("shadow.vert", rhi::ShaderStage::Vertex);
         if (!shadow_vertex.has_value()) {
@@ -2104,7 +2182,7 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         }
         made.tone_map = std::move(tone_map).value();
 
-        if (m_settings.bloom) {
+        if (m_project.bloom) {
             for (const auto& [name, blend, out] :
                  {std::tuple{"bloom_down", rhi::BlendMode::Opaque, &made.bloom_down},
                   std::tuple{"bloom_up", rhi::BlendMode::PremultipliedAlpha, &made.bloom_up}}) {
@@ -3581,7 +3659,12 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     const bool hdr = m_settings.hdr_format.has_value() && m_pipelines->tone_map.exists() &&
                      frame.view.has_value();
     if (hdr) {
-        fit_hdr_targets(frame.size);
+        const auto scaled = [&](std::uint32_t pixels) {
+            return std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(pixels) *
+                                                                   m_settings.render_scale)),
+                            std::min(pixels, 1u));
+        };
+        fit_hdr_targets({scaled(frame.size.width), scaled(frame.size.height)});
     }
     // Soft particles read the scene's depth, so they are drawn after its pass, in one of their own.
     const bool soft_particles = hdr && m_hdr_color.exists() && m_hdr_depth.exists() &&

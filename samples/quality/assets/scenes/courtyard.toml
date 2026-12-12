@@ -1,0 +1,392 @@
+# A courtyard of metal and plastic balls under an evening sun, with lamps and spot lights that cast
+# shadows (ADR 0105): enough of everything the quality presets lower to see and measure each one.
+
+[entities.camera.transform]
+position = [0.0, 5.5, 11.0]
+
+[entities.camera.camera]
+vertical_fov = 50.0
+target = [0.0, 0.6, 0.0]
+
+[entities.sun.directional_light]
+direction = [-0.7, -0.6, -0.5]
+color = [1.0, 0.82, 0.62]
+intensity = 0.9
+ambient = 0.2
+
+[entities.ground.transform]
+scale = [14.0, 1.0, 14.0]
+
+[entities.ground.mesh]
+model = "assets:/models/ground.glb"
+
+[entities.ball_0.transform]
+position = [-6.00, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_0.mesh]
+model = "assets:/models/metal_0.glb"
+
+[entities.ball_1.transform]
+position = [-4.50, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_1.mesh]
+model = "assets:/models/plastic_1.glb"
+
+[entities.ball_2.transform]
+position = [-3.00, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_2.mesh]
+model = "assets:/models/metal_2.glb"
+
+[entities.ball_3.transform]
+position = [-1.50, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_3.mesh]
+model = "assets:/models/plastic_3.glb"
+
+[entities.ball_4.transform]
+position = [0.00, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_4.mesh]
+model = "assets:/models/metal_4.glb"
+
+[entities.ball_5.transform]
+position = [1.50, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_5.mesh]
+model = "assets:/models/plastic_0.glb"
+
+[entities.ball_6.transform]
+position = [3.00, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_6.mesh]
+model = "assets:/models/metal_1.glb"
+
+[entities.ball_7.transform]
+position = [4.50, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_7.mesh]
+model = "assets:/models/plastic_2.glb"
+
+[entities.ball_8.transform]
+position = [6.00, 0.5, 3.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_8.mesh]
+model = "assets:/models/metal_3.glb"
+
+[entities.ball_9.transform]
+position = [-6.00, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_9.mesh]
+model = "assets:/models/plastic_1.glb"
+
+[entities.ball_10.transform]
+position = [-4.50, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_10.mesh]
+model = "assets:/models/metal_2.glb"
+
+[entities.ball_11.transform]
+position = [-3.00, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_11.mesh]
+model = "assets:/models/plastic_3.glb"
+
+[entities.ball_12.transform]
+position = [-1.50, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_12.mesh]
+model = "assets:/models/metal_4.glb"
+
+[entities.ball_13.transform]
+position = [0.00, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_13.mesh]
+model = "assets:/models/plastic_0.glb"
+
+[entities.ball_14.transform]
+position = [1.50, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_14.mesh]
+model = "assets:/models/metal_1.glb"
+
+[entities.ball_15.transform]
+position = [3.00, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_15.mesh]
+model = "assets:/models/plastic_2.glb"
+
+[entities.ball_16.transform]
+position = [4.50, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_16.mesh]
+model = "assets:/models/metal_3.glb"
+
+[entities.ball_17.transform]
+position = [6.00, 0.5, 1.00]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_17.mesh]
+model = "assets:/models/plastic_4.glb"
+
+[entities.ball_18.transform]
+position = [-6.00, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_18.mesh]
+model = "assets:/models/metal_2.glb"
+
+[entities.ball_19.transform]
+position = [-4.50, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_19.mesh]
+model = "assets:/models/plastic_3.glb"
+
+[entities.ball_20.transform]
+position = [-3.00, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_20.mesh]
+model = "assets:/models/metal_4.glb"
+
+[entities.ball_21.transform]
+position = [-1.50, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_21.mesh]
+model = "assets:/models/plastic_0.glb"
+
+[entities.ball_22.transform]
+position = [0.00, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_22.mesh]
+model = "assets:/models/metal_1.glb"
+
+[entities.ball_23.transform]
+position = [1.50, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_23.mesh]
+model = "assets:/models/plastic_2.glb"
+
+[entities.ball_24.transform]
+position = [3.00, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_24.mesh]
+model = "assets:/models/metal_3.glb"
+
+[entities.ball_25.transform]
+position = [4.50, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_25.mesh]
+model = "assets:/models/plastic_4.glb"
+
+[entities.ball_26.transform]
+position = [6.00, 0.5, -1.20]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_26.mesh]
+model = "assets:/models/metal_0.glb"
+
+[entities.ball_27.transform]
+position = [-6.00, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_27.mesh]
+model = "assets:/models/plastic_3.glb"
+
+[entities.ball_28.transform]
+position = [-4.50, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_28.mesh]
+model = "assets:/models/metal_4.glb"
+
+[entities.ball_29.transform]
+position = [-3.00, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_29.mesh]
+model = "assets:/models/plastic_0.glb"
+
+[entities.ball_30.transform]
+position = [-1.50, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_30.mesh]
+model = "assets:/models/metal_1.glb"
+
+[entities.ball_31.transform]
+position = [0.00, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_31.mesh]
+model = "assets:/models/plastic_2.glb"
+
+[entities.ball_32.transform]
+position = [1.50, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_32.mesh]
+model = "assets:/models/metal_3.glb"
+
+[entities.ball_33.transform]
+position = [3.00, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_33.mesh]
+model = "assets:/models/plastic_4.glb"
+
+[entities.ball_34.transform]
+position = [4.50, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_34.mesh]
+model = "assets:/models/metal_0.glb"
+
+[entities.ball_35.transform]
+position = [6.00, 0.5, -3.40]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_35.mesh]
+model = "assets:/models/plastic_1.glb"
+
+[entities.ball_36.transform]
+position = [-6.00, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_36.mesh]
+model = "assets:/models/metal_4.glb"
+
+[entities.ball_37.transform]
+position = [-4.50, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_37.mesh]
+model = "assets:/models/plastic_0.glb"
+
+[entities.ball_38.transform]
+position = [-3.00, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_38.mesh]
+model = "assets:/models/metal_1.glb"
+
+[entities.ball_39.transform]
+position = [-1.50, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_39.mesh]
+model = "assets:/models/plastic_2.glb"
+
+[entities.ball_40.transform]
+position = [0.00, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_40.mesh]
+model = "assets:/models/metal_3.glb"
+
+[entities.ball_41.transform]
+position = [1.50, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_41.mesh]
+model = "assets:/models/plastic_4.glb"
+
+[entities.ball_42.transform]
+position = [3.00, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_42.mesh]
+model = "assets:/models/metal_0.glb"
+
+[entities.ball_43.transform]
+position = [4.50, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_43.mesh]
+model = "assets:/models/plastic_1.glb"
+
+[entities.ball_44.transform]
+position = [6.00, 0.5, -5.60]
+scale = [0.5, 0.5, 0.5]
+
+[entities.ball_44.mesh]
+model = "assets:/models/metal_2.glb"
+
+[entities.lamp_0.transform]
+position = [-6.8, 1.4, -4.5]
+scale = [0.4, 0.4, 0.4]
+
+[entities.lamp_0.mesh]
+model = "assets:/models/lamp_blue.glb"
+casts_shadows = false
+
+[entities.lamp_0.point_light]
+color = [0.3, 0.5, 1.0]
+intensity = 3.0
+range = 7.0
+casts_shadows = true
+
+[entities.lamp_1.transform]
+position = [6.8, 1.4, -4.5]
+scale = [0.4, 0.4, 0.4]
+
+[entities.lamp_1.mesh]
+model = "assets:/models/lamp_pink.glb"
+casts_shadows = false
+
+[entities.lamp_1.point_light]
+color = [1.0, 0.3, 0.6]
+intensity = 3.0
+range = 7.0
+casts_shadows = true
+
+[entities.lamp_2.transform]
+position = [-6.8, 1.4, 2.5]
+scale = [0.4, 0.4, 0.4]
+
+[entities.lamp_2.mesh]
+model = "assets:/models/lamp_pink.glb"
+casts_shadows = false
+
+[entities.lamp_2.point_light]
+color = [1.0, 0.3, 0.6]
+intensity = 3.0
+range = 7.0
+casts_shadows = false
+
+[entities.lamp_3.transform]
+position = [6.8, 1.4, 2.5]
+scale = [0.4, 0.4, 0.4]
+
+[entities.lamp_3.mesh]
+model = "assets:/models/lamp_blue.glb"
+casts_shadows = false
+
+[entities.lamp_3.point_light]
+color = [0.3, 0.5, 1.0]
+intensity = 3.0
+range = 7.0
+casts_shadows = false

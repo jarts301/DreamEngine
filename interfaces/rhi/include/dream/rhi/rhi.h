@@ -519,6 +519,13 @@ public:
 
     virtual void resize_surface(platform::SurfaceSize size) = 0;
 
+    // The GPU's name as its driver gives it, such as "Mali-G76 MC4", for logs and for telling
+    // whether the hardware is the one something was measured on (ADR 0105). Empty by default, for a
+    // backend without one.
+    [[nodiscard]] virtual std::string_view gpu_name() const {
+        return {};
+    }
+
     // Appended to a shader's asset name, because each graphics API has its own compiled format.
     [[nodiscard]] virtual std::string_view shader_file_suffix() const = 0;
 

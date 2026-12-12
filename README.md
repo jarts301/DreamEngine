@@ -145,6 +145,24 @@ slides to keep the field in sight. Where the system has none, a gamepad opens th
 <input id="email" type="text" inputmode="email"/>
 ```
 
+How much is drawn can follow the player's device. On a first run the engine measures the GPU in the
+background for a couple of seconds and takes the best of three presets expected to keep 60 frames a
+second; the settings menu lets the player choose another, or limit the frame rate
+([ADR 0105](docs/adr/0105-graphics-quality.md)). See the `quality` sample:
+
+```cpp
+m_quality.initialize(app, m_renderer);
+m_settings.initialize(app, m_interface, {.quality = &m_quality, .frame_limit = true});
+```
+
+```toml
+[modules.android]
+benchmark = ["shading", "null"]
+
+[quality]
+target_fps = 60
+```
+
 Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
 Every feature that can be seen has a small sample of its own, such as `samples/materials`,
@@ -678,6 +696,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `presence` | `local`, `null` | all | all | What friends see the player doing, sent at most once a frame; `local` logs it. Stores' backends are game modules ([ADR 0096](docs/adr/0096-presence-and-ads.md)). |
 | `ads` | `local`, `null` | all | all | Banners, full-screen and rewarded ads by placement, as events once a frame, not personalized until the game says so; `local` plays an ad's events without showing one. Ad networks' backends are game modules (ADR 0096). |
 | `save_storage` | `local_files`, `null` | all | all | Where saves are kept: `local_files` keeps two copies of each slot with checksums, so a write cut short never loses the last good one. The runtime's `Saves` upgrades old save formats and copies saves to `cloud_saves`. See the `saves` sample and [ADR 0097](docs/adr/0097-saves.md). |
+| `benchmark` | `shading`, `null` | all | all | Measures how fast the GPU is while the game runs, for the runtime's `GraphicsQuality` to choose a preset: `shading` times lit, textured pixels drawn off screen. Optional; without it the choice goes by the machine's memory ([ADR 0105](docs/adr/0105-graphics-quality.md)). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start; Windows and Android. Optional; see [crash reports](docs/reports/crash-reports.md). |
 

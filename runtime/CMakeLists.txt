@@ -21,6 +21,7 @@ add_library(dream_runtime STATIC
     src/input_actions.cpp
     src/leaderboards.cpp
     src/display.cpp
+    src/graphics_quality.cpp
     src/settings_menu.cpp
     src/subtitles.cpp
     src/on_screen_keyboard.cpp
@@ -64,6 +65,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_tile_map_format dream::interface_achievements dream::interface_billing
     dream::interface_cloud_saves dream::interface_leaderboards dream::interface_presence
     dream::interface_ads dream::interface_save_storage dream::interface_localization
+    dream::interface_benchmark
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -96,6 +98,7 @@ if(DREAM_BUILD_TESTS)
             tests/scene_loader_test.cpp
             tests/screenshot_test.cpp
             tests/display_test.cpp
+            tests/graphics_quality_test.cpp
             tests/localization_test.cpp
             tests/saves_test.cpp
             tests/store_services_test.cpp

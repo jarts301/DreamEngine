@@ -337,6 +337,10 @@ public:
         return true;
     }
 
+    std::string_view gpu_name() const override {
+        return m_gpu_name;
+    }
+
     std::string_view shader_file_suffix() const override {
         return ".dxbc";
     }
@@ -728,8 +732,9 @@ private:
         DXGI_ADAPTER_DESC adapter_desc{};
         adapter->GetDesc(&adapter_desc);
         const auto level_bits = static_cast<unsigned>(level);
-        DREAM_LOG_INFO("Direct3D device: {} (feature level {}.{})",
-                       to_utf8(adapter_desc.Description), (level_bits >> 12) & 0xF,
+        m_gpu_name = to_utf8(adapter_desc.Description);
+        DREAM_LOG_INFO("Direct3D device: {} (feature level {}.{})", m_gpu_name,
+                       (level_bits >> 12) & 0xF,
                        (level_bits >> 8) & 0xF);
         return {};
     }
@@ -765,6 +770,11 @@ private:
         if (m_timing_this_frame) {
             FrameTimingQueries& queries = next_timing_queries();
             m_context->Begin(queries.disjoint.Get());
+            // The GPU waits for the screen to let go of the window's picture before its first use,
+            // which would count as work, so that happens before the clock starts. Every frame
+            // draws the whole window, so clearing it changes nothing.
+            constexpr std::array<float, 4> k_black{};
+            m_context->ClearRenderTargetView(m_render_target.Get(), k_black.data());
             m_context->End(queries.start.Get());
         }
     }
@@ -1793,6 +1803,7 @@ private:
     // Released in reverse order, so the device outlives everything made from it, and the adapter
     // outlives the device.
     ComPtr<IDXGIAdapter3> m_adapter;
+    std::string m_gpu_name;
     ComPtr<ID3D11Device> m_device;
     ComPtr<ID3D11DeviceContext> m_context;
     ComPtr<ID3D11InfoQueue> m_info_queue;

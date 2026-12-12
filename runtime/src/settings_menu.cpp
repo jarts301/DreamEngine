@@ -5,6 +5,7 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
 #include "dream/runtime/display.h"
+#include "dream/runtime/graphics_quality.h"
 #include "dream/runtime/localization.h"
 #include "dream/runtime/renderer.h"
 #include "dream/runtime/ui.h"
@@ -57,6 +58,9 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 16> k_langua
 // What the text size row steps through.
 constexpr std::array<float, 4> k_text_scales{1.0f, 1.25f, 1.5f, 2.0f};
 
+// What the frame limit row steps through, 0 for none.
+constexpr std::array<std::uint32_t, 4> k_frame_limits{0, 30, 60, 120};
+
 std::string percent(float volume) {
     return std::format("{}%", static_cast<int>(std::lround(volume * 100.0f)));
 }
@@ -77,6 +81,7 @@ SettingsMenu::~SettingsMenu() {
     // First, so no event reaches a menu partly gone.
     m_ui_events.reset();
     m_language_changed.reset();
+    m_quality_changed.reset();
 }
 
 core::Result<SettingsMenu::Preferences> SettingsMenu::parse(std::string_view text) {
@@ -148,6 +153,14 @@ core::Result<SettingsMenu::Preferences> SettingsMenu::parse(std::string_view tex
         }
         preferences.color_strength = static_cast<float>(*strength);
     }
+    if (config.value().contains("graphics.frame_limit")) {
+        const std::optional<std::int64_t> limit = config.value().get_int("graphics.frame_limit");
+        if (!limit.has_value() || *limit < 0 || *limit > 1000) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "'graphics.frame_limit' must be from 0, for none, to 1000"};
+        }
+        preferences.frame_limit = static_cast<std::uint32_t>(*limit);
+    }
     return preferences;
 }
 
@@ -185,6 +198,9 @@ std::string SettingsMenu::format(const Preferences& preferences) {
     }
     if (!accessibility.empty()) {
         text += "\n[accessibility]\n" + accessibility;
+    }
+    if (preferences.frame_limit.has_value()) {
+        text += std::format("\n[graphics]\nframe_limit = {}\n", *preferences.frame_limit);
     }
     return text;
 }
@@ -228,6 +244,9 @@ core::Result<void> SettingsMenu::initialize(App& app, UserInterface& interface,
         [this](const UiEventPublished& published) { on_event(published.event); });
     m_language_changed =
         app.events().subscribe<LanguageChanged>([this](const LanguageChanged&) { refresh(); });
+    // The first run's measurement may end while the menu is open.
+    m_quality_changed =
+        app.events().subscribe<QualityChanged>([this](const QualityChanged&) { refresh(); });
     refresh();
     return {};
 }
@@ -262,6 +281,9 @@ void SettingsMenu::apply(const Preferences& preferences) {
         filter.vision = preferences.color_vision.value_or(filter.vision);
         filter.strength = preferences.color_strength.value_or(filter.strength);
         m_parts.renderer->set_color_filter(filter);
+    }
+    if (m_parts.frame_limit && preferences.frame_limit.has_value()) {
+        m_app->set_frame_limit(*preferences.frame_limit);
     }
 }
 
@@ -313,6 +335,10 @@ void SettingsMenu::on_event(const ui::UiEvent& event) {
             next_subtitle_size();
         } else if (event.element_id == "dream_color_vision") {
             next_color_vision();
+        } else if (event.element_id == "dream_quality") {
+            next_quality();
+        } else if (event.element_id == "dream_frame_limit") {
+            next_frame_limit();
         } else if (event.element_id == "dream_back") {
             close();
             m_app->events().publish(SettingsMenuClosed{});
@@ -443,6 +469,34 @@ void SettingsMenu::refresh() {
                                           std::format("{:.2f}", filter.strength));
         set_text("dream_color_strength_amount", percent(filter.strength));
     }
+    // A renderer that draws every preset alike, such as one for 2D, has nothing to offer.
+    const bool quality = m_parts.quality != nullptr && m_parts.quality->is_supported();
+    show_row("dream_quality_row", quality);
+    if (quality) {
+        std::string name;
+        switch (m_parts.quality->preset()) {
+        case QualityPreset::Low:
+            name = label("dream.settings.quality_low", "Low");
+            break;
+        case QualityPreset::Medium:
+            name = label("dream.settings.quality_medium", "Medium");
+            break;
+        case QualityPreset::High:
+            name = label("dream.settings.quality_high", "High");
+            break;
+        }
+        set_text("dream_quality",
+                 m_parts.quality->chosen().has_value()
+                     ? name
+                     : std::format("{} ({})", label("dream.settings.quality_automatic", "Auto"),
+                                   name));
+    }
+    show_row("dream_frame_limit_row", m_parts.frame_limit);
+    if (m_parts.frame_limit) {
+        set_text("dream_frame_limit",
+                 m_app->frame_limit() == 0 ? label("dream.settings.no_frame_limit", "No limit")
+                                           : std::format("{} FPS", m_app->frame_limit()));
+    }
     show_row("dream_controls", m_parts.controls);
 }
 
@@ -572,6 +626,31 @@ void SettingsMenu::next_color_vision() {
     refresh();
 }
 
+void SettingsMenu::next_quality() {
+    if (m_parts.quality == nullptr) {
+        return;
+    }
+    // From the engine's choice up through the presets, and round to it again.
+    const std::optional<QualityPreset> chosen = m_parts.quality->chosen();
+    const std::size_t next = chosen.has_value() ? static_cast<std::size_t>(*chosen) + 1 : 0;
+    m_parts.quality->choose(next < k_quality_presets.size()
+                                ? std::optional(k_quality_presets[next])
+                                : std::nullopt);
+    refresh();
+}
+
+void SettingsMenu::next_frame_limit() {
+    if (!m_parts.frame_limit) {
+        return;
+    }
+    // The first higher than the one in use, or none after the highest.
+    const auto higher = std::ranges::find_if(
+        k_frame_limits, [&](std::uint32_t limit) { return limit > m_app->frame_limit(); });
+    m_app->set_frame_limit(higher == k_frame_limits.end() ? 0 : *higher);
+    save();
+    refresh();
+}
+
 void SettingsMenu::set_color_strength(std::string_view value) {
     const std::optional<float> strength = slider_value(value);
     if (m_parts.renderer == nullptr || !strength.has_value()) {
@@ -625,6 +704,9 @@ void SettingsMenu::save() {
     if (m_parts.renderer != nullptr) {
         preferences.color_vision = m_parts.renderer->color_filter().vision;
         preferences.color_strength = m_parts.renderer->color_filter().strength;
+    }
+    if (m_parts.frame_limit) {
+        preferences.frame_limit = m_app->frame_limit();
     }
     const std::string text = format(preferences);
     if (const core::Result<void> written =
