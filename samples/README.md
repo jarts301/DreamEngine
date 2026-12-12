@@ -5,7 +5,9 @@ and never include platform or backend headers.
 
 Each feature that can be seen has a sample of its own, small enough to read in one sitting: a
 scene file for what the feature needs, and a short game that does only what the scene can't say.
-Each compares a picture with a reference on all five PC graphics backends, and on WARP in CTest.
+Those that draw compare a picture with a reference on all five PC graphics backends, and on WARP in
+CTest. The roadmap lists the samples [by phase](../docs/roadmap.md#samples-by-phase), and names the
+ones that show each feature.
 
 | Feature sample | Shows | Guide |
 |---|---|---|
@@ -21,6 +23,10 @@ Each compares a picture with a reference on all five PC graphics backends, and o
 | [forest](forest) | 6,600 trees and rocks in a few dozen draws: instancing, culling, and levels of detail made at build time | [ADR 0032](../docs/adr/0032-instancing-and-lods.md) |
 | [physics](physics) | Dominoes, a Newton's cradle on distance joints, a hinged gate, bouncy balls in a sensor, a laser of ray casts, and balls thrown where you click | [ADR 0011](../docs/adr/0011-physics.md) |
 | [input](input) | A ball moved by keys, sticks, triggers or a finger, and a panel showing each action's state and strength | [Input](../docs/guides/input.md) |
+| [display](display) | Frame rates with vsync on and off and, on desktops, the window borderless, full screen and windowed; run by hand, as it takes the screen for a few seconds | [ADR 0099](../docs/adr/0099-display-modes.md) |
+| [localization](localization) | Text in English, Spanish and Polish from gettext's `.po` files, starting in the system's language; printed, not drawn | [ADR 0098](../docs/adr/0098-localization.md) |
+| [saves](saves) | A save upgraded from an old format, read from its older copy when the latest is damaged, and downloaded from the `local` cloud; printed, not drawn | [ADR 0097](../docs/adr/0097-saves.md) |
+| [stores](stores) | Achievements, billing, leaderboards, cloud saves, presence and ads with the engine's `local` backends; printed, not drawn | [ADR 0094](../docs/adr/0094-store-services.md), [0095](../docs/adr/0095-leaderboards-and-cloud-saves.md), [0096](../docs/adr/0096-presence-and-ads.md) |
 | [settings_menu](settings_menu) | The engine's settings menu from a title screen: display mode, resolution, vsync, volumes and language, kept between runs | [ADR 0101](../docs/adr/0101-settings-menu.md) |
 | [accessibility](accessibility) | Text the player sizes, and a conversation in subtitles, with their rows in the settings menu | [ADR 0102](../docs/adr/0102-text-size-and-subtitles.md) |
 | [ui](ui) | A title menu, settings with sliders and switches, and a HUD with health, score and timer, in RML and RCSS | [ADR 0012](../docs/adr/0012-audio-and-ui.md) |
