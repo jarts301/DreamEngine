@@ -1,0 +1,19 @@
+<rml>
+<head>
+    <title>Quality</title>
+    <link type="text/rcss" href="panel.rcss"/>
+</head>
+<body>
+    <div id="panel">
+        <h1 id="quality">High</h1>
+        <div id="how">Chosen for your GPU</div>
+        <div class="row"><span class="name" data-text="panel.rate">Frames a second</span><span class="value" id="rate">-</span></div>
+        <div class="row"><span class="name" data-text="panel.gpu_time">GPU, each frame</span><span class="value" id="gpu_time">-</span></div>
+        <div class="row"><span class="name" data-text="panel.score">GPU, a megapixel</span><span class="value" id="score">-</span></div>
+        <div id="gpu"></div>
+        <button id="measure" data-text="panel.measure">Measure again</button>
+        <button id="settings" data-text="panel.settings">Settings</button>
+        <button id="quit" data-text="panel.quit">Quit</button>
+    </div>
+</body>
+</rml>

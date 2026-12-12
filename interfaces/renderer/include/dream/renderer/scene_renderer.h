@@ -385,6 +385,30 @@ struct FrameStats {
     std::uint32_t trail_segments = 0;
 };
 
+// How much of its work a renderer does, below what the project's settings ask for, so a slower GPU
+// keeps up (ADR 0105). Each is a ceiling or a reduction: the project's settings with this default
+// are drawn in full, and nothing here can add to them.
+struct Quality {
+    // The 3D scene's size against the window's, across and down, from 0.25 to 1: less is drawn
+    // smaller and stretched to fit. The interface, sprites and debug lines keep the window's size.
+    // Only where the scene is drawn in HDR, as it is then drawn apart from the window.
+    float render_scale = 1.0f;
+    // The sun's shadow map's largest size for each cascade, 0 for no shadows at all. Spot lights'
+    // shadows are at most half of it across, and point lights' a quarter.
+    std::uint32_t max_shadow_resolution = 8192;
+    std::uint32_t max_shadow_cascades = 4;
+    // How many filtered samples a pixel takes of a shadow: 1, 4 or 9.
+    std::uint32_t max_shadow_samples = 9;
+    // At most this many spot lights with shadows, and as many point lights.
+    std::uint32_t max_shadowed_lights = 64;
+    bool bloom = true;
+    bool soft_particles = true;
+    // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
+    float lod_error_scale = 1.0f;
+
+    friend bool operator==(const Quality&, const Quality&) = default;
+};
+
 // Reads one of the game's files, such as "assets:/shaders/forward.vert.spv".
 using FileReader = std::function<core::Result<std::vector<std::byte>>(std::string_view path)>;
 
@@ -407,6 +431,15 @@ public:
     // Records the frame into `commands`: it begins and ends its own render passes, ending with
     // one into the window.
     virtual FrameStats render(rhi::CommandList& commands, const Frame& frame) = 0;
+
+    // An optional capability (ADR 0105): draws with this quality from the next frame on. It may
+    // make the shadow map and the scene's targets again, waiting for the GPU, so call it between
+    // frames and not in every one. Returns whether the renderer has anything to lower, which by
+    // default it hasn't.
+    virtual bool set_quality(const Quality& quality) {
+        (void)quality;
+        return false;
+    }
 
     // A line for the log, saying what the renderer chose for this device, such as its HDR format
     // and shadows.

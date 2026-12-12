@@ -54,6 +54,9 @@ struct FakeRendererState {
     // Read through the reader load_shaders is given, and fails the load when missing.
     std::string shader_file = "assets:/shaders/fake_renderer.txt";
     std::vector<FakeFrame> frames;
+    // Whether it draws presets differently, and each one it was given (ADR 0105).
+    bool takes_quality = false;
+    std::vector<renderer::Quality> qualities;
 };
 
 // A renderer module that records what the runtime gives it, and only clears the window.
@@ -73,6 +76,11 @@ public:
         }
         ++m_state.shader_loads;
         return {};
+    }
+
+    bool set_quality(const renderer::Quality& quality) override {
+        m_state.qualities.push_back(quality);
+        return m_state.takes_quality;
     }
 
     renderer::FrameStats render(rhi::CommandList& commands,

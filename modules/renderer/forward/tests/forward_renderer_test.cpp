@@ -388,6 +388,76 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer draws a filtered frame aside, t
           std::ranges::count(plain, "render_targets"));
 }
 
+TEST_CASE_FIXTURE(Fixture, "The forward renderer draws less for a lower quality, and no new pipeline") {
+    state.render_target_formats = {rhi::TextureFormat::Rg11B10Float,
+                                   rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 4\nresolution = 2048");
+    const std::array meshes{mesh(0)};
+    const Frame frame{.size = k_size,
+                      .view = view_from({0, 3, 8}),
+                      .sun = Sunlight{},
+                      .meshes = meshes};
+    draw(frame);
+    const std::size_t pipelines = state.pipelines.size();
+    const auto largest_depth = [&] {
+        std::uint32_t width = 0;
+        for (const rhi::TextureDesc& desc : state.textures) {
+            if (desc.render_target && desc.format == rhi::TextureFormat::Depth32Float) {
+                width = std::max(width, desc.width);
+            }
+        }
+        return width;
+    };
+    const auto color_targets = [&] {
+        return std::ranges::count_if(state.textures, [](const rhi::TextureDesc& desc) {
+            return desc.render_target && desc.format == rhi::TextureFormat::Rg11B10Float;
+        });
+    };
+    CHECK(largest_depth() == 4096);
+
+    // Half the size, without bloom's images, and with a shadow map of two cascades of 512.
+    state.textures.clear();
+    REQUIRE(renderer->set_quality(Quality{.render_scale = 0.5f,
+                                          .max_shadow_resolution = 512,
+                                          .max_shadow_cascades = 2,
+                                          .max_shadow_samples = 1,
+                                          .max_shadowed_lights = 0,
+                                          .bloom = false}));
+    FrameStats stats;
+    draw(frame, &stats);
+    CHECK(stats.shadow_casters == 2);
+    CHECK(largest_depth() == 1024);
+    CHECK(color_targets() == 1);
+    CHECK(std::ranges::any_of(state.textures, [](const rhi::TextureDesc& desc) {
+        return desc.width == k_size.width / 2 && desc.height == k_size.height / 2;
+    }));
+
+    // The same again makes nothing.
+    state.textures.clear();
+    REQUIRE(renderer->set_quality(Quality{.render_scale = 0.5f,
+                                          .max_shadow_resolution = 512,
+                                          .max_shadow_cascades = 2,
+                                          .max_shadow_samples = 1,
+                                          .max_shadowed_lights = 0,
+                                          .bloom = false}));
+    draw(frame);
+    CHECK(state.textures.empty());
+
+    // Without shadows at all, the scene is still drawn.
+    REQUIRE(renderer->set_quality(Quality{.max_shadow_resolution = 0}));
+    draw(frame, &stats);
+    CHECK(stats.shadow_casters == 0);
+    CHECK(stats.draws == 1);
+
+    // Back to the project's settings in full.
+    state.textures.clear();
+    REQUIRE(renderer->set_quality(Quality{}));
+    draw(frame, &stats);
+    CHECK(stats.shadow_casters == 4);
+    CHECK(largest_depth() == 4096);
+    CHECK(state.pipelines.size() == pipelines);
+}
+
 TEST_CASE_FIXTURE(Fixture, "The forward renderer filters a frame without HDR, with its depth") {
     start("[renderer]\nhdr = \"off\"");
     const std::array meshes{mesh(0)};

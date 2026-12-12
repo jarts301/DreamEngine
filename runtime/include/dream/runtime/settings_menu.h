@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +19,7 @@ namespace dream::runtime {
 class App;
 class Audio;
 class Display;
+class GraphicsQuality;
 class Localization;
 class Renderer;
 class UserInterface;
@@ -34,6 +36,11 @@ struct SettingsMenuParts {
     bool text_size = false;
     // Offers filters for color-blind players over everything it draws (ADR 0103).
     Renderer* renderer = nullptr;
+    // Offers the quality presets, or the engine's own choice among them (ADR 0105).
+    GraphicsQuality* quality = nullptr;
+    // Whether to offer a limit on frames a second, which saves battery and heat: see
+    // App::set_frame_limit.
+    bool frame_limit = false;
     // Whether to show a Controls button, which the game answers by showing its own controls
     // screen: clicking it publishes a ui::UiEvent with the element id "dream_controls".
     bool controls = false;
@@ -44,9 +51,10 @@ struct SettingsMenuParts {
 struct SettingsMenuClosed {};
 
 // A settings menu ready to use (ADR 0101): display mode, resolution and vsync, the music, effects
-// and interface volumes, the language, the text's size and subtitles (ADR 0102), and filters for
-// color-blind players (ADR 0103), each applied as the player changes it. The engine ships its document, with English and Spanish text; a game adds
-// it to its assets
+// and interface volumes, the language, the text's size and subtitles (ADR 0102), filters for
+// color-blind players (ADR 0103), and the graphics quality and a frame limit (ADR 0105), each
+// applied as the player changes it. The engine ships its document, with English and Spanish text;
+// a game adds it to its assets
 //
 //     dream_add_game(my_game ... ASSETS assets "${DREAM_SETTINGS_MENU_ASSETS}")
 //
@@ -58,9 +66,9 @@ struct SettingsMenuClosed {};
 //
 // The menu brings its own font, Lato, with Latin letters only: a language in another script needs
 // its font in [localization.fonts] (ADR 0100). The volumes, the language, the text size, the
-// subtitles' settings and the color filter are kept in
-// user:/settings/preferences.toml, and applied again by initialize on the next run; Display keeps
-// its own settings. The document's look is the game's to change: a copy of it, with the same
+// subtitles' settings, the color filter and the frame limit are kept in
+// user:/settings/preferences.toml, and applied again by initialize on the next run; Display and
+// GraphicsQuality keep their own settings. The document's look is the game's to change: a copy of it, with the same
 // element ids, can be passed to initialize.
 //
 //     [settings_menu]
@@ -105,6 +113,7 @@ public:
         std::optional<SubtitleSize> subtitle_size;
         std::optional<ColorVision> color_vision;
         std::optional<float> color_strength;
+        std::optional<std::uint32_t> frame_limit;
     };
     [[nodiscard]] static core::Result<Preferences> parse(std::string_view text);
     [[nodiscard]] static std::string format(const Preferences& preferences);
@@ -119,6 +128,8 @@ private:
     void next_text_size();
     void next_subtitle_size();
     void next_color_vision();
+    void next_quality();
+    void next_frame_limit();
     void set_color_strength(std::string_view value);
     void apply(const Preferences& preferences);
     void set_volume(audio::Bus bus, std::string_view value);
@@ -135,6 +146,7 @@ private:
     bool m_keep = true;
     std::optional<Subscription> m_ui_events;
     std::optional<Subscription> m_language_changed;
+    std::optional<Subscription> m_quality_changed;
 };
 
 } // namespace dream::runtime

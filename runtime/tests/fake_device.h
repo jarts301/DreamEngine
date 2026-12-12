@@ -42,6 +42,7 @@ struct FakeDeviceState {
     // Whether set_vsync can turn vsync off, and what it was last asked.
     bool vsync_can_stop = true;
     std::optional<bool> vsync;
+    std::string gpu_name;
 };
 
 class FakeDevice final : public rhi::Device, private rhi::CommandList {
@@ -71,6 +72,10 @@ public:
 
     void resize_surface(platform::SurfaceSize size) override {
         m_state.calls.push_back(std::format("resize {}x{}", size.width, size.height));
+    }
+
+    std::string_view gpu_name() const override {
+        return m_state.gpu_name;
     }
 
     std::string_view shader_file_suffix() const override {

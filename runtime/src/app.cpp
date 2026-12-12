@@ -209,6 +209,7 @@ core::Result<bool> App::render_frame(Game& game, double& wait_seconds) {
 
     {
         DREAM_PROFILE_ZONE("Render");
+        m_events.publish(FrameRecording{*frame.value()});
         game.on_render(*this, *frame.value());
     }
     // Presenting can also wait for the display, so it counts as waiting too.
@@ -258,6 +259,8 @@ core::Result<void> App::run(Game& game) {
     if (!max_fps.has_value()) {
         return max_fps.error();
     }
+    // Before the game starts, which may set the player's own.
+    m_frame_limit = max_fps.value();
     const core::Result<std::uint32_t> battery_fps =
         read_setting(m_config, "app.max_fps_on_battery", 0, 0);
     if (!battery_fps.has_value()) {
@@ -389,10 +392,18 @@ core::Result<void> App::run(Game& game) {
     std::uint32_t frame_limit = 0;
     bool limit_applied = false;
     Duration frame_period = Duration::zero();
-    const auto apply_limit = [&](std::uint32_t limit) {
+    bool unplugged = false;
+    const auto apply_limit = [&] {
+        // The lower of the two, where 0 is none.
+        std::uint32_t limit = m_frame_limit;
+        if (unplugged && battery_fps.value() != 0 &&
+            (limit == 0 || battery_fps.value() < limit)) {
+            limit = battery_fps.value();
+        }
         if (limit_applied && limit == frame_limit) {
             return;
         }
+        const bool lifted = limit_applied && limit == 0;
         limit_applied = true;
         frame_limit = limit;
         frame_period = limit == 0 ? Duration::zero()
@@ -405,12 +416,11 @@ core::Result<void> App::run(Game& game) {
         }
         if (limit != 0) {
             DREAM_LOG_INFO("Frames are limited to {} per second", limit);
+        } else if (lifted) {
+            DREAM_LOG_INFO("Frames are no longer limited");
         }
     };
-    apply_limit(max_fps.value());
-    const bool battery_limit =
-        battery_fps.value() != 0 &&
-        (max_fps.value() == 0 || battery_fps.value() < max_fps.value());
+    apply_limit();
     core::TimePoint next_battery_check = core::now();
 
     core::Clock clock;
@@ -570,11 +580,12 @@ core::Result<void> App::run(Game& game) {
             }
 
             // On battery, the lower limit, checked every few seconds as it costs a moment.
-            if (battery_limit && core::now() >= next_battery_check) {
+            if (battery_fps.value() != 0 && core::now() >= next_battery_check) {
                 next_battery_check = core::now() + std::chrono::seconds(3);
-                const bool unplugged = m_platform->on_battery().value_or(false);
-                apply_limit(unplugged ? battery_fps.value() : max_fps.value());
+                unplugged = m_platform->on_battery().value_or(false);
             }
+            // The game may have changed its own.
+            apply_limit();
 
             // Stops the loop using a whole CPU core when nothing else sets the pace.
             if (frame_period > Duration::zero()) {
@@ -589,6 +600,14 @@ core::Result<void> App::run(Game& game) {
         timing.frame_seconds =
             std::chrono::duration<double>(frame_end - *previous_frame_end).count();
         previous_frame_end = frame_end;
+        if (m_device != nullptr) {
+            while (const std::optional<double> gpu_seconds = m_device->take_gpu_frame_seconds()) {
+                if (core::profile_sink() != nullptr) {
+                    DREAM_PROFILE_VALUE("GPU frame time (ms)", *gpu_seconds * 1000.0);
+                }
+                m_events.publish(GpuFrameMeasured{*gpu_seconds});
+            }
+        }
         resources.end_frame(timing, m_device.get());
 
         // After the frame's zone and values, so a profiler that records a range of frames gets

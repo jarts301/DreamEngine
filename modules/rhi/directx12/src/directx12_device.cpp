@@ -491,6 +491,10 @@ public:
         return true;
     }
 
+    std::string_view gpu_name() const override {
+        return m_gpu_name;
+    }
+
     std::string_view shader_file_suffix() const override {
         return ".dxbc";
     }
@@ -1000,7 +1004,8 @@ private:
         static_cast<void>(adapter.As(&m_adapter));
         DXGI_ADAPTER_DESC1 adapter_desc{};
         adapter->GetDesc1(&adapter_desc);
-        DREAM_LOG_INFO("Direct3D 12 device: {}", to_utf8(adapter_desc.Description));
+        m_gpu_name = to_utf8(adapter_desc.Description);
+        DREAM_LOG_INFO("Direct3D 12 device: {}", m_gpu_name);
 
         const D3D12_COMMAND_QUEUE_DESC queue{.Type = D3D12_COMMAND_LIST_TYPE_DIRECT};
         result = m_device->CreateCommandQueue(&queue, IID_PPV_ARGS(&m_queue));
@@ -2425,6 +2430,7 @@ private:
     // Released in reverse order, so the device outlives everything made from it, and the adapter
     // outlives the device.
     ComPtr<IDXGIAdapter3> m_adapter;
+    std::string m_gpu_name;
     ComPtr<IDXGIFactory4> m_factory;
     // Whether frames wait for the display's refresh, and whether the swapchain may tear when they
     // don't (ADR 0099).

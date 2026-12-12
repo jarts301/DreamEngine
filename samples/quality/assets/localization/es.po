@@ -1,0 +1,41 @@
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "panel.low"
+msgstr "Baja"
+
+msgid "panel.medium"
+msgstr "Media"
+
+msgid "panel.high"
+msgstr "Alta"
+
+msgid "panel.chosen"
+msgstr "La que elegiste"
+
+msgid "panel.automatic"
+msgstr "Elegida para tu GPU"
+
+msgid "panel.measuring"
+msgstr "Midiendo tu GPU..."
+
+msgid "panel.rate"
+msgstr "Cuadros/segundo"
+
+msgid "panel.gpu_time"
+msgstr "GPU, cada cuadro"
+
+msgid "panel.score"
+msgstr "GPU, un megapíxel"
+
+msgid "panel.measure"
+msgstr "Medir otra vez"
+
+msgid "panel.settings"
+msgstr "Ajustes"
+
+msgid "panel.quit"
+msgstr "Salir"

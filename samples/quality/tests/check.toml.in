@@ -1,0 +1,81 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample. They
+# draw the courtyard with the low preset, in English: a preset of their own, as measuring the GPU
+# would give each machine another picture, and the player's saved choices aren't read.
+[app]
+window = "hidden"
+title = "Dream Quality Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+time = 3.0  # Where the lights stand, so every picture is the same.
+
+[quality]
+preset = "low"
+keep = false
+
+[settings_menu]
+keep = false
+
+[input.actions]
+back = ["key:escape"]
+
+[localization]
+languages = ["en"]
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+ui = ["rmlui"]
+localization = ["po"]
+texture_decoder = ["ktx", "null"]
+benchmark = ["null"]

@@ -215,7 +215,8 @@ public:
                 return core::Error{core::ErrorCode::Unknown,
                                    "Could not make a Metal command queue"};
             }
-            DREAM_LOG_INFO("Metal device: {}", [[m_device name] UTF8String]);
+            m_gpu_name = [[m_device name] UTF8String];
+            DREAM_LOG_INFO("Metal device: {}", m_gpu_name);
             m_frames_free = dispatch_semaphore_create(static_cast<long>(k_frames_in_flight));
 
             for (FrameMemory& frame : m_frames) {
@@ -295,6 +296,10 @@ public:
             m_requested_size = size;
             m_needs_resize = true;
         }
+    }
+
+    std::string_view gpu_name() const override {
+        return m_gpu_name;
     }
 
     std::string_view shader_file_suffix() const override {
@@ -1352,6 +1357,7 @@ private:
     }
 
     id<MTLDevice> m_device;
+    std::string m_gpu_name;
     id<MTLCommandQueue> m_queue;
     std::array<id<MTLSamplerState>, k_texture_slots> m_samplers;
     id<MTLBuffer> m_empty_storage;

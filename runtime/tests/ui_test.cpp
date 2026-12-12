@@ -6,6 +6,7 @@
 #include "dream/runtime/input_actions.h"
 #include "dream/runtime/localization.h"
 #include "dream/runtime/renderer.h"
+#include "dream/runtime/graphics_quality.h"
 #include "dream/runtime/settings_menu.h"
 #include "dream/runtime/subtitles.h"
 #include "fake_device.h"
@@ -919,7 +920,12 @@ struct SettingsMenuFixture : UiFixture {
     }
 
     // Starts the parts and the menu over a fake interface, as a game's on_start does.
-    void start(bool with_display = false, bool with_accessibility = false) {
+    void start(bool with_display = false, bool with_accessibility = false,
+               bool with_graphics = false) {
+        if (with_graphics) {
+            drawn.takes_quality = true;
+            REQUIRE(quality.initialize(app, renderer, nullptr).has_value());
+        }
         if (with_display) {
             REQUIRE(display.initialize(app).has_value());
         }
@@ -938,6 +944,8 @@ struct SettingsMenuFixture : UiFixture {
                                  .subtitles = with_accessibility ? &subtitles : nullptr,
                                  .text_size = with_accessibility,
                                  .renderer = with_accessibility ? &renderer : nullptr,
+                                 .quality = with_graphics ? &quality : nullptr,
+                                 .frame_limit = with_graphics,
                                  .controls = with_display})
                     .has_value());
     }
@@ -954,6 +962,7 @@ struct SettingsMenuFixture : UiFixture {
     Localization text;
     UserInterface interface;
     Subtitles subtitles;
+    GraphicsQuality quality;
     SettingsMenu menu;
     FakeGameUi* game_ui = nullptr;
 };
@@ -984,6 +993,7 @@ TEST_CASE("SettingsMenu reads and writes the player's preferences") {
     CHECK_FALSE(SettingsMenu::parse("[accessibility]\nsubtitle_size = \"huge\"").has_value());
     CHECK_FALSE(SettingsMenu::parse("[accessibility]\ncolor_vision = \"x-ray\"").has_value());
     CHECK_FALSE(SettingsMenu::parse("[accessibility]\ncolor_strength = 2.0").has_value());
+    CHECK_FALSE(SettingsMenu::parse("[graphics]\nframe_limit = -1").has_value());
     CHECK(SettingsMenu::parse("").has_value());
 }
 
@@ -1186,9 +1196,49 @@ TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu applies the color filter it
           ColorFilter{.vision = ColorVision::Tritanopia, .strength = 0.4f});
 }
 
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu steps through quality and frame limits") {
+    start(false, false, true);
+    CHECK_FALSE(game_ui->classes.contains("dream_quality_row.dream_hidden"));
+    CHECK(game_ui->texts["dream_quality"].starts_with("Auto ("));
+    send(ui::UiEvent::Kind::Click, "dream_quality");
+    CHECK(quality.chosen() == QualityPreset::Low);
+    CHECK(game_ui->texts["dream_quality"] == "Low");
+    send(ui::UiEvent::Kind::Click, "dream_quality");
+    CHECK(game_ui->texts["dream_quality"] == "Medium");
+    send(ui::UiEvent::Kind::Click, "dream_quality");
+    CHECK(quality.preset() == QualityPreset::High);
+    send(ui::UiEvent::Kind::Click, "dream_quality");
+    CHECK_FALSE(quality.chosen().has_value());
+    // From elsewhere, such as a first run's measurement ending.
+    quality.choose(QualityPreset::Medium);
+    CHECK(game_ui->texts["dream_quality"] == "Medium");
+
+    CHECK(game_ui->texts["dream_frame_limit"] == "No limit");
+    for (const std::uint32_t limit : {30u, 60u, 120u}) {
+        send(ui::UiEvent::Kind::Click, "dream_frame_limit");
+        CHECK(app.frame_limit() == limit);
+        CHECK(game_ui->texts["dream_frame_limit"] == std::format("{} FPS", limit));
+    }
+    CHECK(saved().find("frame_limit = 120") != std::string::npos);
+    send(ui::UiEvent::Kind::Click, "dream_frame_limit");
+    CHECK(app.frame_limit() == 0);
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu applies the frame limit it kept") {
+    const std::string kept = "[graphics]\nframe_limit = 30\n";
+    const auto bytes = std::as_bytes(std::span(kept));
+    platform.user_files["settings/preferences.toml"] =
+        std::vector<std::byte>(bytes.begin(), bytes.end());
+    start(false, false, true);
+    CHECK(app.frame_limit() == 30);
+    CHECK(game_ui->texts["dream_frame_limit"] == "30 FPS");
+}
+
 TEST_CASE_FIXTURE(SettingsMenuFixture,
                   "SettingsMenu offers neither text size nor subtitles unasked") {
     start();
+    CHECK(game_ui->classes.contains("dream_quality_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_frame_limit_row.dream_hidden"));
     CHECK(game_ui->classes.contains("dream_text_size_row.dream_hidden"));
     CHECK(game_ui->classes.contains("dream_subtitles_row.dream_hidden"));
     CHECK(game_ui->classes.contains("dream_color_vision_row.dream_hidden"));

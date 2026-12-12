@@ -26,6 +26,18 @@
 
 namespace dream::runtime {
 
+// Published as a frame starts being recorded, before Game::on_render and outside any render pass,
+// for work that isn't the game's own, such as measuring the GPU (ADR 0105).
+struct FrameRecording {
+    rhi::CommandList& commands;
+};
+
+// Published for each time the device gives from rhi::Device::take_gpu_frame_seconds: how long the
+// GPU took over a frame, a few frames late. Never on a device that can't tell.
+struct GpuFrameMeasured {
+    double seconds = 0.0;
+};
+
 // Runs a game's main loop and gives it access to the engine.
 //
 // The window and frame rate come from the project configuration:
@@ -72,6 +84,16 @@ public:
     // Ends the main loop after the current frame.
     void request_quit() noexcept {
         m_running = false;
+    }
+
+    // At most this many frames a second from the next frame on, 0 for no limit but the screen's
+    // own, such as a player's choice to save battery (ADR 0105). It starts as app.max_fps, and
+    // app.max_fps_on_battery still lowers it while the device is unplugged.
+    void set_frame_limit(std::uint32_t frames_per_second) noexcept {
+        m_frame_limit = frames_per_second;
+    }
+    [[nodiscard]] std::uint32_t frame_limit() const noexcept {
+        return m_frame_limit;
     }
 
     [[nodiscard]] const InputActions& input() const noexcept {
@@ -259,6 +281,7 @@ private:
     bool m_surface_attached = false;
     // The refresh rate asked of the display for the frame-rate limit, 0 for none.
     float m_frame_rate_hint = 0.0f;
+    std::uint32_t m_frame_limit = 0;
     MemoryPressure m_memory_pressure = MemoryPressure::Normal;
     bool m_refuse_loads_when_critical = true;
 };

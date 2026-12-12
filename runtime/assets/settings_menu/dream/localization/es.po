@@ -95,3 +95,24 @@ msgstr "Cerrar"
 
 msgid "dream.keyboard.done"
 msgstr "Listo"
+
+msgid "dream.settings.quality"
+msgstr "Calidad"
+
+msgid "dream.settings.quality_automatic"
+msgstr "Auto"
+
+msgid "dream.settings.quality_low"
+msgstr "Baja"
+
+msgid "dream.settings.quality_medium"
+msgstr "Media"
+
+msgid "dream.settings.quality_high"
+msgstr "Alta"
+
+msgid "dream.settings.frame_limit"
+msgstr "Límite"
+
+msgid "dream.settings.no_frame_limit"
+msgstr "Sin límite"

@@ -171,7 +171,6 @@ Not yet possible without writing engine code first:
 | Need | Why it matters | As a module |
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
-| Settings | A frame cap and quality presets in the settings menu (display modes, vsync, volumes and language exist, ADR 0101) | Rows with values from each module |
 | Languages written right to left | Stores expect several languages (`po` files and translated documents exist, ADR 0098, 0100) | The `localization` and `ui` modules |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
@@ -264,7 +263,7 @@ here, and a new sample goes in both places.
 | [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database and the release pipeline | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, waiting on test CI running again |
-| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, the store interfaces, saves, localization, display modes, a settings menu, text size, subtitles and color-blind filters | Store modules, the rest of the player-facing basics, consent and analytics, signed store builds, Linux |
+| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, the store interfaces, saves, localization, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards and graphics quality | Store modules, the rest of the player-facing basics, consent and analytics, signed store builds, Linux |
 | [16. Online play](#phase-16-online-play) | Not started | Nothing | Everything |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
@@ -464,6 +463,7 @@ Android, macOS and iOS.
 | Text size and subtitles | `UserInterface::set_text_scale`, which grows text sized in em; documents that scroll what doesn't fit, by wheel, finger or focus; the runtime's `Subtitles`; their rows in the settings menu | ADR [0102](adr/0102-text-size-and-subtitles.md) | `accessibility` |
 | Color-blind filters | `Renderer::set_color_filter`, over the scene and the interface, for protanopia, deuteranopia and tritanopia, with a strength; a view of the game as these players see it; their row in the settings menu | ADR [0103](adr/0103-color-filters.md) | `color_vision` |
 | On-screen keyboards | The system's on phones and tablets, with the keys each text field needs, the picture slid to keep the field in sight, and the field left once it is put away; the engine's own `OnScreenKeyboard` for gamepads where the system has none, or for every field, as a document a game can replace | ADR [0104](adr/0104-on-screen-keyboards.md), [Input](guides/input.md) | `text_fields` |
+| Graphics quality | Low, Medium and High presets that change while the game runs, with the 3D scene drawn smaller than the window, smaller shadows and no bloom; the engine's own choice for a first run, from a measurement of the GPU in the background with the `benchmark` modules `shading` and `null`; a limit on frames a second; their rows in the settings menu | ADR [0105](adr/0105-graphics-quality.md) | `quality` |
 
 **Missing, in the order planned**
 
@@ -471,7 +471,7 @@ Android, macOS and iOS.
 |---|---|---|---|
 | 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone. Windows and Android are done | ADR [0093](adr/0093-game-module-folders.md); Phase 14 resuming |
 | 2 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS | ADR [0094](adr/0094-store-services.md), [0095](adr/0095-leaderboards-and-cloud-saves.md), [0096](adr/0096-presence-and-ads.md); the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
-| 3 | Player-facing basics | Text running right to left; a frame cap and quality presets in the settings menu; the Mac's own full screen and vsync on Metal; and frame pacing on ProMotion displays | ADR [0098](adr/0098-localization.md), [0099](adr/0099-display-modes.md), [0101](adr/0101-settings-menu.md), [0102](adr/0102-text-size-and-subtitles.md); a Mac and an iPhone, for the last two |
+| 3 | Player-facing basics | Text running right to left; the Mac's own full screen and vsync on Metal; and frame pacing on ProMotion displays | ADR [0098](adr/0098-localization.md), [0099](adr/0099-display-modes.md), [0101](adr/0101-settings-menu.md), [0102](adr/0102-text-size-and-subtitles.md); a Mac and an iPhone, for the last two |
 | 4 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0096](adr/0096-presence-and-ads.md) |
 | 5 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
 | 6 | Linux | Made a tested platform, for Steam Deck | It builds, untested |
@@ -581,6 +581,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 15 | [accessibility](../samples/accessibility) | Text size and subtitles | |
 | 15 | [color_vision](../samples/color_vision) | Filters for color-blind players | |
 | 15 | [text_fields](../samples/text_fields) | Text fields with the system's keyboard or the engine's | |
+| 15 | [quality](../samples/quality) | Quality presets, the choice made for the GPU, and a frame limit | Lights, shadows and bloom (12) |
 
 ## 5. Decisions to make before these phases
 

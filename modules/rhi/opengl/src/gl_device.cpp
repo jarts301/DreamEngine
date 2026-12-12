@@ -947,6 +947,10 @@ public:
         return m_context.set_vsync(enabled);
     }
 
+    std::string_view gpu_name() const override {
+        return m_gpu_name;
+    }
+
     std::string_view shader_file_suffix() const override {
         return k_es ? ".essl" : ".glsl";
     }
@@ -1336,8 +1340,9 @@ private:
             return value != nullptr ? std::string(reinterpret_cast<const char*>(value))
                                     : std::string();
         };
-        DREAM_LOG_INFO("{} device: {} ({})", k_api, text(GL_RENDERER), text(GL_VERSION));
-        m_flush_before_writes = k_es && text(GL_RENDERER).find("Mali") != std::string::npos;
+        m_gpu_name = text(GL_RENDERER);
+        DREAM_LOG_INFO("{} device: {} ({})", k_api, m_gpu_name, text(GL_VERSION));
+        m_flush_before_writes = k_es && m_gpu_name.find("Mali") != std::string::npos;
         if (major < k_major_version || (major == k_major_version && minor < k_minor_version)) {
             return failure(std::format("{} {}.{} is needed, and the driver has {}.{}", k_api,
                                        k_major_version, k_minor_version, major, minor));
@@ -1920,7 +1925,9 @@ void main() {
             // In nanoseconds. 32 bits hold more than 4 seconds, far longer than any frame.
             GLuint nanoseconds = 0;
             m_gl.GetQueryObjectuiv(query.id, GL_QUERY_RESULT, &nanoseconds);
-            if (!disjoint) {
+            // Adreno GPUs' OpenGL ES drivers (seen on an Adreno 642L) answer every query with the
+            // largest number there is, which is no time at all.
+            if (!disjoint && nanoseconds != ~GLuint{0}) {
                 if (m_gpu_frame_seconds.size() == k_kept_gpu_frame_times) {
                     m_gpu_frame_seconds.pop_front();
                 }
@@ -2470,6 +2477,7 @@ void main() {
     // Whether buffers are written only after a glFlush of the draws before (ADR 0082), and whether
     // draws were made since the last.
     bool m_flush_before_writes = false;
+    std::string m_gpu_name;
     bool m_unsent_draws = false;
     GLuint m_frame_buffer = 0;
 
