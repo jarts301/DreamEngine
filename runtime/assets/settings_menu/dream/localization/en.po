@@ -80,3 +80,18 @@ msgstr "For tritanopia"
 
 msgid "dream.settings.color_strength"
 msgstr "Strength"
+
+msgid "dream.keyboard.shift"
+msgstr "Shift"
+
+msgid "dream.keyboard.delete"
+msgstr "Delete"
+
+msgid "dream.keyboard.space"
+msgstr "Space"
+
+msgid "dream.keyboard.close"
+msgstr "Close"
+
+msgid "dream.keyboard.done"
+msgstr "Done"

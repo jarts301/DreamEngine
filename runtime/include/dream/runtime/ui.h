@@ -3,6 +3,7 @@
 #include "dream/core/result.h"
 #include "dream/debug_ui/debug_ui.h"
 #include "dream/runtime/event_bus.h"
+#include "dream/runtime/on_screen_keyboard.h"
 #include "dream/ui/game_ui.h"
 
 #include <cstdint>
@@ -112,12 +113,17 @@ struct UiEventPublished {
 //     on_update:  interface.update(app, delta);
 //                 for (const ui::UiEvent& event : interface.ui().events()) { ... }
 //
-// Documents are laid out inside the screen's safe area, away from status bars and cutouts. It also
-// turns text input on while a text field has focus. Menus are stepped through with the menu actions
-// (ADR 0073): ui_up, ui_down, ui_left and ui_right move the focus and ui_accept clicks, and while
-// the player last used a gamepad, a menu shown gets the focus on its first element, for style
-// sheets to mark with :focus-visible. Keys reach the interface as keys, which RmlUi steps through
-// menus with as well.
+// Documents are laid out inside the screen's safe area, away from status bars and cutouts.
+//
+// While a text field has the focus, text input is on, so phones and tablets show their keyboard and
+// slide the picture up to keep the field in sight. Escape, Back, Enter on a phone, or putting the
+// keyboard away takes the focus from the field. A gamepad steps over fields until it accepts one,
+// which opens the phone's keyboard, or the engine's own where the system has none (ADR 0104).
+//
+// Menus are stepped through with the menu actions (ADR 0073): ui_up, ui_down, ui_left and ui_right
+// move the focus and ui_accept clicks, and while the player last used a gamepad, a menu shown gets
+// the focus on its first element, for style sheets to mark with :focus-visible. Keys reach the
+// interface as keys, which RmlUi steps through menus with as well.
 //
 // While the aiming cursor is on (ADR 0075), the menu actions step through nothing, as the sticks
 // aim, and a reticle is drawn at the cursor while the player last used a gamepad. The cursor's
@@ -173,6 +179,18 @@ public:
 
     [[nodiscard]] bool wants_pointer() const;
 
+    // Whether the player is typing in a text field, or finished this frame (ADR 0104). The game's
+    // keys then belong to the field, and Escape, Back or ui_back put the keyboard away rather than
+    // asked to leave the screen.
+    [[nodiscard]] bool is_typing() const noexcept {
+        return m_typing;
+    }
+
+    // When to show the engine's on-screen keyboard, instead of the project's setting.
+    void set_on_screen_keyboard(OnScreenKeyboardUse use) noexcept {
+        m_keyboard_use = use;
+    }
+
     // While off, the interface takes no input: no keys, pointer or touch, and no menu steps, such
     // as while a settings menu catches the next input to bind (ADR 0074). On by default.
     void set_input_enabled(bool enabled) noexcept {
@@ -184,6 +202,16 @@ public:
     }
 
 private:
+    void forward(App& app, const platform::Event& event);
+    // Starts typing in the focused text field, if there is one, with the on-screen keyboard a
+    // gamepad needs. Returns whether it did.
+    bool accept_field(App& app);
+    // The engine's keyboard, loaded the first time. Null if the project has none.
+    OnScreenKeyboard* load_keyboard(App& app);
+    void close_keyboard();
+    void finish_typing();
+    void update_text_input(App& app, bool gamepad);
+
     std::unique_ptr<ui::GameUi> m_backend;
     Renderer* m_renderer = nullptr;
     std::vector<Subscription> m_subscriptions;
@@ -194,7 +222,19 @@ private:
     float m_text_scale = 1.0f;
     bool m_engine_fonts = false;
     core::Vec2 m_origin;
-    bool m_text_input = false;
+    // What the platform was last told is typed in.
+    std::optional<platform::TextInput> m_text_input;
+    OnScreenKeyboard m_keyboard;
+    OnScreenKeyboardUse m_keyboard_use = OnScreenKeyboardUse::Auto;
+    bool m_keyboard_loaded = false;
+    bool m_keyboard_failed = false;
+    // The field a gamepad accepted, and the last one seen with the focus. 0 for none.
+    std::uint64_t m_accepted_field = 0;
+    std::uint64_t m_focused_field = 0;
+    bool m_typing = false;
+    // Whether typing ended since the last update.
+    bool m_typing_ended = false;
+    std::uint32_t m_height = 0;
     // The backend's events of the last update, copied before they are published.
     std::vector<ui::UiEvent> m_events;
     MenuSteps m_steps;

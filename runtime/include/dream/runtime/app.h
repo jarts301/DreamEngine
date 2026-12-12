@@ -159,10 +159,15 @@ public:
         return m_platform->safe_area();
     }
 
-    // While on, typing arrives as platform::TextEntered events, and touch screens show their
-    // keyboard.
-    void set_text_input(bool enabled) {
-        m_platform->set_text_input(enabled);
+    // Given the field typed in, typing arrives as platform::TextEntered events, and touch screens
+    // show their keyboard; given nothing, typing is off. See platform::Platform::set_text_input.
+    void set_text_input(const std::optional<platform::TextInput>& input) {
+        m_platform->set_text_input(input);
+    }
+
+    // See platform::Platform::has_screen_keyboard.
+    [[nodiscard]] bool has_screen_keyboard() const {
+        return m_platform->has_screen_keyboard();
     }
 
     // How close the game is to running out of memory, as of the last check.

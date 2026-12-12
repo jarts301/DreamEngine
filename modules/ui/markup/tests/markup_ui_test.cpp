@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
 #include <vector>
@@ -327,4 +328,33 @@ div { display: block; position: absolute; left: 0px; top: 0px; width: 100%; heig
     frame();
     click(700.0f, 500.0f);
     CHECK_FALSE(ui->wants_pointer());
+}
+
+TEST_CASE_FIXTURE(Fixture, "markup says which text field has the focus") {
+    ui->show(menu);
+    frame();
+    CHECK_FALSE(ui->text_field().has_value());
+    CHECK_FALSE(ui->focus(menu, "missing"));
+    REQUIRE(ui->focus(menu, "name"));
+    frame();
+    std::optional<TextField> field = ui->text_field();
+    REQUIRE(field.has_value());
+    CHECK(field->document == menu);
+    CHECK(field->element_id == "name");
+    CHECK(field->input.kind == platform::TextInput::Kind::Text);
+    CHECK(field->input.area.x == 100);
+    CHECK(field->input.area.y == 300);
+    CHECK(field->input.area.width == 200);
+    CHECK(field->input.area.height == 30);
+
+    // Enter sends the field.
+    ui->handle_event(platform::KeyChanged{platform::Key::Enter, true});
+    frame();
+    REQUIRE(ui->events().size() == 1);
+    CHECK(ui->events()[0].kind == UiEvent::Kind::Submit);
+    CHECK(ui->events()[0].element_id == "name");
+
+    ui->clear_focus();
+    CHECK_FALSE(ui->wants_text());
+    CHECK_FALSE(ui->text_field().has_value());
 }

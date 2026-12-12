@@ -205,6 +205,7 @@ public:
     // Actions don't use these.
     void apply(const platform::PointerWheel& /*event*/) noexcept {}
     void apply(const platform::TextEntered& /*event*/) noexcept {}
+    void apply(const platform::TextInputClosed& /*event*/) noexcept {}
     void release_all() noexcept;
 
 private:

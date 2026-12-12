@@ -128,7 +128,7 @@ void DebugOverlay::end_frame() {
     // Typed text reaches the tools only while a field of theirs is being typed in.
     if (const bool wants_text = m_visible && m_backend->wants_text(); wants_text != m_text_input) {
         m_text_input = wants_text;
-        m_app->set_text_input(wants_text);
+        m_app->set_text_input(wants_text ? std::optional(platform::TextInput{}) : std::nullopt);
     }
 }
 
@@ -258,13 +258,24 @@ core::Result<void> UserInterface::initialize(App& app, Renderer& renderer,
     m_backend->set_text_scale(m_text_scale);
     m_engine_fonts = false;
     m_renderer = &renderer;
-    m_subscriptions = subscribe_input(app.events(), &m_origin, [this](const platform::Event& event) {
-        // Pausing and resuming still reach it, which aren't the player's input.
-        if (m_input_enabled || std::holds_alternative<platform::AppPaused>(event) ||
-            std::holds_alternative<platform::AppResumed>(event)) {
-            m_backend->handle_event(event);
+    if (const auto use = app.config().get_string("on_screen_keyboard.use")) {
+        const std::optional<OnScreenKeyboardUse> parsed = parse_on_screen_keyboard_use(*use);
+        if (!parsed.has_value()) {
+            return core::Error{
+                core::ErrorCode::InvalidArgument,
+                "on_screen_keyboard.use must be \"auto\", \"always\" or \"never\""};
         }
-    });
+        m_keyboard_use = *parsed;
+    }
+    m_subscriptions =
+        subscribe_input(app.events(), &m_origin,
+                        [this, &app](const platform::Event& event) { forward(app, event); });
+    m_subscriptions.push_back(app.events().subscribe<platform::TextInputClosed>(
+        [this](const platform::TextInputClosed&) {
+            // The platform turned typing off by itself.
+            m_text_input.reset();
+            finish_typing();
+        }));
     return {};
 }
 
@@ -302,6 +313,153 @@ core::Result<void> UserInterface::use_localization(App& app, const Localization&
     return follow();
 }
 
+void UserInterface::forward(App& app, const platform::Event& event) {
+    // Pausing and resuming still reach it, which aren't the player's input.
+    if (!m_input_enabled && !std::holds_alternative<platform::AppPaused>(event) &&
+        !std::holds_alternative<platform::AppResumed>(event)) {
+        return;
+    }
+    // Phones hide their keyboard while the player is in another app, and not all bring it back.
+    if (std::holds_alternative<platform::AppPaused>(event) && m_text_input.has_value() &&
+        app.has_screen_keyboard()) {
+        m_text_input.reset();
+        app.set_text_input(std::nullopt);
+        finish_typing();
+    }
+    const auto* const key = std::get_if<platform::KeyChanged>(&event);
+    const bool leaves = key != nullptr && (key->key == platform::Key::Escape ||
+                                           key->key == platform::Key::Back);
+    // A real keyboard still types while the engine's is open, though its keys have the focus.
+    if (m_keyboard.is_open()) {
+        if (const auto* const typed = std::get_if<platform::TextEntered>(&event)) {
+            m_keyboard.type(typed->text);
+            return;
+        }
+        if (leaves) {
+            if (key->pressed) {
+                close_keyboard();
+            }
+            return;
+        }
+        if (key != nullptr && key->key == platform::Key::Backspace) {
+            if (key->pressed) {
+                m_keyboard.press(key->key);
+            }
+            return;
+        }
+    }
+    const bool typing = key != nullptr && key->pressed && m_text_input.has_value();
+    m_backend->handle_event(event);
+    // A phone's keyboard covers the screen, so it goes once its Enter finished the field.
+    if (typing && (leaves ||
+                   (key->key == platform::Key::Enter && !m_text_input->multiline &&
+                    app.has_screen_keyboard()))) {
+        finish_typing();
+    }
+}
+
+void UserInterface::finish_typing() {
+    m_typing_ended = true;
+    // A gamepad's focus stays on the field, to step on from.
+    if (std::exchange(m_accepted_field, 0) == 0) {
+        m_backend->clear_focus();
+    }
+}
+
+void UserInterface::close_keyboard() {
+    // The field isn't newly focused as it gets the focus back.
+    m_focused_field = m_keyboard.field().has_value() ? m_keyboard.field()->input.field : 0;
+    m_keyboard.close();
+    m_accepted_field = 0;
+    m_typing_ended = true;
+}
+
+OnScreenKeyboard* UserInterface::load_keyboard(App& app) {
+    if (!m_keyboard_loaded && !m_keyboard_failed) {
+        const std::string document(app.config()
+                                       .get_string("on_screen_keyboard.document")
+                                       .value_or(OnScreenKeyboard::k_document));
+        const core::Result<void> ready = m_keyboard.initialize(*this, document);
+        m_keyboard_loaded = ready.has_value();
+        m_keyboard_failed = !ready.has_value();
+        if (m_keyboard_failed) {
+            DREAM_LOG_WARNING("The engine's on-screen keyboard can't be shown: {}",
+                              ready.error().message);
+        }
+    }
+    return m_keyboard_loaded ? &m_keyboard : nullptr;
+}
+
+bool UserInterface::accept_field(App& app) {
+    const std::optional<ui::TextField> field = m_backend->text_field();
+    if (!field.has_value()) {
+        return false;
+    }
+    if (!app.has_screen_keyboard() || m_keyboard_use == OnScreenKeyboardUse::Always) {
+        if (m_keyboard_use == OnScreenKeyboardUse::Never || field->element_id.empty()) {
+            return false;
+        }
+        OnScreenKeyboard* const keyboard = load_keyboard(app);
+        if (keyboard == nullptr) {
+            return false;
+        }
+        keyboard->open(*field, true, m_height);
+    }
+    m_accepted_field = field->input.field;
+    return true;
+}
+
+void UserInterface::update_text_input(App& app, bool gamepad) {
+    const std::optional<ui::TextField> field = m_backend->text_field();
+    const std::uint64_t focused = field.has_value() ? field->input.field : 0;
+    const bool newly_focused = focused != 0 && focused != m_focused_field;
+    m_focused_field = focused;
+
+    // A field a pointer focused, while the engine's keyboard serves them all.
+    if (newly_focused && !gamepad && m_keyboard_use == OnScreenKeyboardUse::Always &&
+        !field->element_id.empty() &&
+        (!m_keyboard.is_open() || m_keyboard.field()->input.field != focused)) {
+        if (OnScreenKeyboard* const keyboard = load_keyboard(app)) {
+            keyboard->open(*field, false, m_height);
+        }
+    }
+    if (m_keyboard.is_open() && !m_backend->is_visible(m_keyboard.field()->document)) {
+        close_keyboard();
+    }
+    if (!m_keyboard.is_open() && m_accepted_field != focused) {
+        m_accepted_field = 0;
+    }
+
+    std::optional<platform::TextInput> wanted;
+    const bool accepted = !gamepad || m_accepted_field != 0;
+    if (m_keyboard.is_open()) {
+        // For a real keyboard beside it. A phone's own would cover it.
+        if (!app.has_screen_keyboard()) {
+            wanted = m_keyboard.field()->input;
+        }
+    } else if (field.has_value()) {
+        // Where a keyboard would cover the screen, a gamepad only steps over fields until it
+        // accepts one.
+        const bool engine = m_keyboard_use == OnScreenKeyboardUse::Always && m_keyboard_loaded;
+        if (!app.has_screen_keyboard() || (accepted && !engine)) {
+            wanted = field->input;
+        }
+    } else if (m_backend->wants_text()) {
+        // A backend that doesn't say which field.
+        wanted = platform::TextInput{};
+    }
+    if (wanted.has_value()) {
+        wanted->area.x += static_cast<std::int32_t>(m_origin.x);
+        wanted->area.y += static_cast<std::int32_t>(m_origin.y);
+    }
+    if (wanted != m_text_input) {
+        m_text_input = wanted;
+        app.set_text_input(wanted);
+    }
+    m_typing = m_keyboard.is_open() || (wanted.has_value() && accepted) ||
+               std::exchange(m_typing_ended, false);
+}
+
 void UserInterface::set_text_scale(float scale) {
     m_text_scale = std::clamp(scale, 0.5f, 3.0f);
     if (m_backend != nullptr) {
@@ -331,13 +489,20 @@ void UserInterface::update(App& app, float delta_seconds) {
     const InputActions& input = app.input();
     // While the cursor is on, the sticks aim rather than step through menus.
     const bool stepping = m_input_enabled && !input.cursor_enabled();
+    const bool gamepad = input.last_source() == InputActions::Source::Gamepad;
+    m_height = frame.size.height;
     // Before the backend's update, which makes what the steps did this frame's events.
-    if (stepping && input.last_source() == InputActions::Source::Gamepad) {
+    if (stepping && gamepad) {
         m_backend->focus_first();
     }
     if (stepping) {
+        if (m_keyboard.is_open() && input.has("ui_back") && input.was_pressed("ui_back")) {
+            close_keyboard();
+        }
         for (const ui::Navigation step : m_steps.update(input, delta_seconds)) {
-            m_backend->navigate(step);
+            if (step != ui::Navigation::Accept || m_keyboard.is_open() || !accept_field(app)) {
+                m_backend->navigate(step);
+            }
         }
     } else {
         // A direction held as input comes back steps only once pressed again.
@@ -361,6 +526,17 @@ void UserInterface::update(App& app, float delta_seconds) {
     // frame.
     m_events.assign(m_backend->events().begin(), m_backend->events().end());
     for (const ui::UiEvent& event : m_events) {
+        // The engine's keyboard is its own business: the game hears what it does to the field.
+        const std::uint64_t typed_in =
+            m_keyboard.is_open() ? m_keyboard.field()->input.field : 0;
+        if (m_keyboard.handle(event)) {
+            if (typed_in != 0 && !m_keyboard.is_open()) {
+                m_focused_field = typed_in;
+                m_accepted_field = 0;
+                m_typing_ended = true;
+            }
+            continue;
+        }
         app.events().publish(UiEventPublished{event});
     }
     m_renderer->set_ui_layer(UiLayer::Game, m_backend->render(), m_origin);
@@ -375,10 +551,7 @@ void UserInterface::update(App& app, float delta_seconds) {
         m_reticle_drawn = false;
     }
 
-    if (const bool wants_text = m_backend->wants_text(); wants_text != m_text_input) {
-        m_text_input = wants_text;
-        app.set_text_input(wants_text);
-    }
+    update_text_input(app, gamepad);
 }
 
 bool UserInterface::wants_pointer() const {

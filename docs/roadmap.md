@@ -162,7 +162,6 @@ Not yet possible without writing engine code first:
   streaming or spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
-- **Input:** an on-screen keyboard for text fields.
 - **Online:** any online play.
 
 ## 3. What is missing for a professional, published game
@@ -201,7 +200,7 @@ What is already done is in [section 4](#4-the-plan), phase by phase, with the sa
   - full gamepad support: gamepads drive actions (ADR 0035), menus (ADR 0073), rebinding
     (ADR 0074) and games aimed with the pointer (ADR 0075);
   - legible text at 1280×800;
-  - an on-screen keyboard for text input;
+  - an on-screen keyboard for text input, which the engine has (ADR 0104);
   - running on Linux natively or under Proton.
 
   That makes Linux testing part of the Steam work.
@@ -464,6 +463,7 @@ Android, macOS and iOS.
 | Settings menu | The runtime's `SettingsMenu` over a document the engine ships, with display mode, resolution, vsync, volumes and language, kept between runs | ADR [0101](adr/0101-settings-menu.md) | `settings_menu` |
 | Text size and subtitles | `UserInterface::set_text_scale`, which grows text sized in em; documents that scroll what doesn't fit, by wheel, finger or focus; the runtime's `Subtitles`; their rows in the settings menu | ADR [0102](adr/0102-text-size-and-subtitles.md) | `accessibility` |
 | Color-blind filters | `Renderer::set_color_filter`, over the scene and the interface, for protanopia, deuteranopia and tritanopia, with a strength; a view of the game as these players see it; their row in the settings menu | ADR [0103](adr/0103-color-filters.md) | `color_vision` |
+| On-screen keyboards | The system's on phones and tablets, with the keys each text field needs, the picture slid to keep the field in sight, and the field left once it is put away; the engine's own `OnScreenKeyboard` for gamepads where the system has none, or for every field, as a document a game can replace | ADR [0104](adr/0104-on-screen-keyboards.md), [Input](guides/input.md) | `text_fields` |
 
 **Missing, in the order planned**
 
@@ -471,7 +471,7 @@ Android, macOS and iOS.
 |---|---|---|---|
 | 1 | Game modules on Apple platforms | The frameworks a game module links, its Info.plist keys, entitlements and Objective-C or Swift code, checked with Toppler Valley on a Mac and an iPhone. Windows and Android are done | ADR [0093](adr/0093-game-module-folders.md); Phase 14 resuming |
 | 2 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS | ADR [0094](adr/0094-store-services.md), [0095](adr/0095-leaderboards-and-cloud-saves.md), [0096](adr/0096-presence-and-ads.md); the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
-| 3 | Player-facing basics | An on-screen keyboard for text fields, the system's on phones and tablets; text running right to left; a frame cap and quality presets in the settings menu; the Mac's own full screen and vsync on Metal; and frame pacing on ProMotion displays | ADR [0098](adr/0098-localization.md), [0099](adr/0099-display-modes.md), [0101](adr/0101-settings-menu.md), [0102](adr/0102-text-size-and-subtitles.md); a Mac and an iPhone, for the last two |
+| 3 | Player-facing basics | Text running right to left; a frame cap and quality presets in the settings menu; the Mac's own full screen and vsync on Metal; and frame pacing on ProMotion displays | ADR [0098](adr/0098-localization.md), [0099](adr/0099-display-modes.md), [0101](adr/0101-settings-menu.md), [0102](adr/0102-text-size-and-subtitles.md); a Mac and an iPhone, for the last two |
 | 4 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0096](adr/0096-presence-and-ads.md) |
 | 5 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
 | 6 | Linux | Made a tested platform, for Steam Deck | It builds, untested |
@@ -580,6 +580,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 15 | [settings_menu](../samples/settings_menu) | The engine's settings menu | |
 | 15 | [accessibility](../samples/accessibility) | Text size and subtitles | |
 | 15 | [color_vision](../samples/color_vision) | Filters for color-blind players | |
+| 15 | [text_fields](../samples/text_fields) | Text fields with the system's keyboard or the engine's | |
 
 ## 5. Decisions to make before these phases
 
@@ -610,7 +611,6 @@ commercial release on Steam, Google Play or the App Store, it most needs:
 - release signing on Android, depots on Steam and App Store uploads; the App Bundle exists
   (Phase 15);
 - notarization and TestFlight, which wait on a paid Apple developer account (Phase 14);
-- an on-screen keyboard for text fields (Phase 15);
 - reflection probes (Phase 12);
 - an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
 

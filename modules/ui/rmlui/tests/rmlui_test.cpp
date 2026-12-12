@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
 #include <thread>
@@ -431,4 +432,77 @@ div { display: block; position: absolute; left: 0px; top: 0px; width: 100%; heig
     frame();
     click(700.0f, 500.0f);
     CHECK_FALSE(ui->wants_pointer());
+}
+
+TEST_CASE_FIXTURE(Fixture, "RmlUi says which text field has the focus") {
+    ui->show(menu);
+    frame();
+    CHECK_FALSE(ui->text_field().has_value());
+    CHECK_FALSE(ui->focus(menu, "missing"));
+    REQUIRE(ui->focus(menu, "name"));
+    frame();
+    std::optional<TextField> field = ui->text_field();
+    REQUIRE(field.has_value());
+    CHECK(field->document == menu);
+    CHECK(field->element_id == "name");
+    CHECK(field->input.kind == platform::TextInput::Kind::Text);
+    CHECK(field->input.area.x == 100);
+    CHECK(field->input.area.y == 300);
+    CHECK(field->input.area.width == 200);
+    CHECK(field->input.area.height == 30);
+
+    // Enter sends the field.
+    ui->handle_event(platform::KeyChanged{platform::Key::Enter, true});
+    frame();
+    REQUIRE(ui->events().size() == 1);
+    CHECK(ui->events()[0].kind == UiEvent::Kind::Submit);
+    CHECK(ui->events()[0].element_id == "name");
+
+    ui->clear_focus();
+    CHECK_FALSE(ui->wants_text());
+    CHECK_FALSE(ui->text_field().has_value());
+}
+
+// As the engine's on-screen keyboard does with a gamepad (ADR 0104).
+TEST_CASE_FIXTURE(Fixture, "Keys in a document in front type in a field of another") {
+    host.files["assets:/ui/keys.rml"] = R"(<rml>
+<head><style>
+body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; z-index: 1000;
+       pointer-events: none; }
+button { display: block; position: absolute; top: 250px; width: 100px; height: 150px;
+         pointer-events: auto; }
+#key_1 { left: 100px; }
+#key_2 { left: 220px; }
+</style></head>
+<body><button id="key_1" value="&quot; A">a</button><button id="key_2">b</button></body>
+</rml>)";
+    const DocumentHandle keys = ui->load_document("assets:/ui/keys.rml").value();
+    CHECK(ui->value(keys, "key_1") == "\" A");
+    ui->show(menu);
+    ui->show(keys);
+    REQUIRE(ui->focus(keys, "key_1"));
+    frame();
+    CHECK_FALSE(ui->text_field().has_value());
+
+    // Typing gives the field the focus for a moment.
+    REQUIRE(ui->focus(menu, "name"));
+    ui->handle_event(platform::TextEntered{"e"});
+    REQUIRE(ui->focus(keys, "key_1"));
+    frame();
+    CHECK(ui->value(menu, "name") == "Anne");
+
+    // The keys are still stepped through, and clicked.
+    CHECK(ui->navigate(Navigation::Right));
+    CHECK(ui->navigate(Navigation::Accept));
+    frame();
+    REQUIRE(ui->events().size() == 1);
+    CHECK(ui->events()[0].element_id == "key_2");
+
+    // They stay in front of the field's document, so a pointer presses them over the field.
+    REQUIRE(ui->focus(menu, "name"));
+    frame();
+    click(150.0f, 315.0f);
+    frame();
+    REQUIRE(ui->events().size() == 1);
+    CHECK(ui->events()[0].element_id == "key_1");
 }

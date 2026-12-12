@@ -908,6 +908,47 @@ bool Context::wants_text() const {
     return m_impl->text_field_focused();
 }
 
+std::optional<FocusedField> Context::focused_field() const {
+    if (!m_impl->text_field_focused()) {
+        return std::nullopt;
+    }
+    const Element& field = *m_impl->focus;
+    FocusedField result{.element_id = field.id,
+                        .x = field.box.x,
+                        .y = field.box.y,
+                        .width = field.box.width,
+                        .height = field.box.height,
+                        .password = control_of(field) == Control::Password,
+                        .input_mode = lower(field.attribute("inputmode"))};
+    for (std::size_t index = 0; index < m_impl->documents.size(); ++index) {
+        const Document& document = m_impl->documents[index];
+        if (document.alive && contains(*document.root, &field)) {
+            result.document =
+                DocumentId{static_cast<std::uint32_t>(index), document.generation};
+        }
+    }
+    return result;
+}
+
+bool Context::focus(DocumentId id, std::string_view element_id) {
+    Document* const document = m_impl->find(id);
+    Element* const element =
+        document != nullptr && document->visible ? find_id(*document->body, element_id) : nullptr;
+    if (element == nullptr) {
+        return false;
+    }
+    const Control control = control_of(*element);
+    if (control != Control::Text && control != Control::Password) {
+        return false;
+    }
+    m_impl->set_focus(element);
+    return true;
+}
+
+void Context::clear_focus() {
+    m_impl->set_focus(nullptr);
+}
+
 const DrawList& Context::render() {
     Impl& impl = *m_impl;
     impl.list.clear();

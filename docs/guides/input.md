@@ -226,6 +226,29 @@ as the `ui` sample's checks do from `[demo] steps`.
 
 The `markup` module doesn't move the focus: with it, `navigate` does nothing.
 
+### Typing with a gamepad
+
+`ui_accept` on a text field opens a keyboard on the screen: the phone's or tablet's, or else the
+engine's own, which the player steps through like any menu. `ui_back` puts it away, as do its Done
+and Close keys. The field needs an `id`, and the game the engine's menu assets:
+
+```cmake
+dream_add_game(my_game ... ASSETS assets "${DREAM_SETTINGS_MENU_ASSETS}")
+```
+
+While the player types, the keys and `ui_back` aren't the game's:
+
+```cpp
+interface.update(app, delta);
+if (!interface.is_typing() && app.input().was_pressed("ui_back")) {
+    close_settings();
+}
+```
+
+The `text_fields` sample shows it, and
+[ADR 0104](../adr/0104-on-screen-keyboards.md) how to use the engine's keyboard for every field, or
+one with another alphabet.
+
 ## Aiming with a stick
 
 Games that aim with the pointer, reading `pointer_position()` when the player clicks or taps, can
@@ -336,6 +359,5 @@ says was last used. Push a stick part way, or pull a trigger slowly, to see the 
 
 ## Limits
 
-- Menus step with a gamepad only with the `rmlui` module, and text fields can't be typed in
-  without a keyboard: there is no on-screen keyboard.
+- Menus step with a gamepad only with the `rmlui` module, and so does typing with one.
 - No gyroscopes, touchpads, lights or adaptive triggers.

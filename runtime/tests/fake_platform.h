@@ -28,7 +28,10 @@ struct FakeState {
     platform::NativeWindow native_window;
     float display_scale = 1.0f;
     std::optional<platform::SurfaceRect> safe_area;
+    // Whether typing is on, in which field, and whether the system has an on-screen keyboard.
     bool text_input = false;
+    platform::TextInput text_field;
+    bool screen_keyboard = false;
     std::map<std::string, std::vector<std::byte>, std::less<>> assets;
     std::map<std::string, std::vector<std::byte>, std::less<>> user_files;
     // What file_version reports for assets, once a test turns it on: the version given here, 1 for
@@ -74,8 +77,13 @@ public:
         return m_state.display_scale;
     }
 
-    void set_text_input(bool enabled) override {
-        m_state.text_input = enabled;
+    void set_text_input(const std::optional<platform::TextInput>& input) override {
+        m_state.text_input = input.has_value();
+        m_state.text_field = input.value_or(platform::TextInput{});
+    }
+
+    bool has_screen_keyboard() const override {
+        return m_state.screen_keyboard;
     }
 
     platform::SurfaceRect safe_area() const override {

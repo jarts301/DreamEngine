@@ -97,8 +97,11 @@ struct TextEntered {
     std::string text;
 };
 
+// The player put the system's on-screen keyboard away, so text input is off again (ADR 0104).
+struct TextInputClosed {};
+
 using Event = std::variant<QuitRequested, AppPaused, AppResumed, SurfaceLost, SurfaceRestored,
                            SurfaceResized, LowMemory, KeyChanged, PointerButtonChanged,
-                           PointerMoved, PointerWheel, TextEntered>;
+                           PointerMoved, PointerWheel, TextEntered, TextInputClosed>;
 
 } // namespace dream::platform

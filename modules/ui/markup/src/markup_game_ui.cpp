@@ -5,10 +5,12 @@
 #include <markup/markup.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -98,6 +100,24 @@ DocumentHandle from_markup(markup::DocumentId document) {
 
 markup::DocumentId to_markup(DocumentHandle document) {
     return markup::DocumentId{document.index, document.generation};
+}
+
+// The pixels a field covers, as platforms take them.
+platform::SurfaceRect field_area(float x, float y, float width, float height) {
+    return platform::SurfaceRect{static_cast<std::int32_t>(x), static_cast<std::int32_t>(y),
+                                 static_cast<std::uint32_t>(std::max(width, 0.0f)),
+                                 static_cast<std::uint32_t>(std::max(height, 0.0f))};
+}
+
+platform::TextInput::Kind field_kind(bool password, std::string_view input_mode) {
+    if (password) {
+        return platform::TextInput::Kind::Password;
+    }
+    if (input_mode == "email") {
+        return platform::TextInput::Kind::Email;
+    }
+    return input_mode == "numeric" ? platform::TextInput::Kind::Number
+                                   : platform::TextInput::Kind::Text;
 }
 
 class MarkupGameUi final : public GameUi {
@@ -262,6 +282,32 @@ public:
 
     bool wants_text() const override {
         return m_context != nullptr && m_context->wants_text();
+    }
+
+    std::optional<TextField> text_field() const override {
+        const std::optional<markup::FocusedField> field =
+            m_context != nullptr ? m_context->focused_field() : std::nullopt;
+        if (!field.has_value()) {
+            return std::nullopt;
+        }
+        // markup's fields are all one line.
+        TextField result{.document = from_markup(field->document), .element_id = field->element_id};
+        result.input.kind = field_kind(field->password, field->input_mode);
+        result.input.area = field_area(field->x, field->y, field->width, field->height);
+        result.input.field = (std::uint64_t{field->document.index} << 32u) ^
+                             std::hash<std::string>{}(field->element_id);
+        return result;
+    }
+
+    // Only text fields take it.
+    bool focus(DocumentHandle document, std::string_view element_id) override {
+        return m_context != nullptr && m_context->focus(to_markup(document), element_id);
+    }
+
+    void clear_focus() override {
+        if (m_context != nullptr) {
+            m_context->clear_focus();
+        }
     }
 
     const DrawList& render() override {
