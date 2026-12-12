@@ -6,8 +6,9 @@
 // It supports a useful subset: block, inline, inline-block and absolutely positioned boxes;
 // margins, borders, padding and rounded corners; colors and opacity; TrueType text with wrapping
 // and alignment; selectors by tag, id, class, descendant and child, with :hover, :active, :focus
-// and :checked; and buttons, sliders, checkboxes and text fields. It has no scrolling, animation,
-// transforms or tables.
+// and :checked; buttons, sliders, checkboxes and text fields; and boxes whose contents scroll
+// with the wheel or by dragging, with overflow: auto. It has no animation, tables, or transforms
+// but translations.
 //
 // It draws nothing itself: it describes triangles in a DrawList for the embedder to draw, and gets
 // files and textures through a Host. Not thread-safe: use a context from one thread at a time.
@@ -187,6 +188,11 @@ public:
     // of pixels per dp, the style sheets' density-independent unit. Events from the input since the
     // last update become available from events().
     void update(float width, float height, float delta_seconds, float scale);
+
+    // Multiplies the documents' own font size, the body's, from the next update: text that
+    // inherits it or is sized in em grows, with boxes sized in em, while sizes in dp and pixels
+    // stay. 1 by default.
+    void set_text_scale(float text_scale);
 
     [[nodiscard]] std::span<const Event> events() const;
 

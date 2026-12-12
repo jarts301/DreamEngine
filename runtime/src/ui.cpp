@@ -255,6 +255,8 @@ core::Result<void> UserInterface::initialize(App& app, Renderer& renderer,
         return ready;
     }
     m_backend = std::move(backend);
+    m_backend->set_text_scale(m_text_scale);
+    m_engine_fonts = false;
     m_renderer = &renderer;
     m_subscriptions = subscribe_input(app.events(), &m_origin, [this](const platform::Event& event) {
         // Pausing and resuming still reach it, which aren't the player's input.
@@ -298,6 +300,27 @@ core::Result<void> UserInterface::use_localization(App& app, const Localization&
         }
     });
     return follow();
+}
+
+void UserInterface::set_text_scale(float scale) {
+    m_text_scale = std::clamp(scale, 0.5f, 3.0f);
+    if (m_backend != nullptr) {
+        m_backend->set_text_scale(m_text_scale);
+    }
+}
+
+core::Result<void> UserInterface::load_engine_fonts() {
+    if (m_engine_fonts) {
+        return {};
+    }
+    for (const std::string_view font :
+         {"assets:/dream/fonts/LatoLatin-Regular.ttf", "assets:/dream/fonts/LatoLatin-Bold.ttf"}) {
+        if (const core::Result<void> loaded = m_backend->load_font(font); !loaded.has_value()) {
+            return loaded;
+        }
+    }
+    m_engine_fonts = true;
+    return {};
 }
 
 void UserInterface::update(App& app, float delta_seconds) {

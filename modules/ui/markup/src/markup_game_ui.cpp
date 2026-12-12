@@ -108,6 +108,7 @@ public:
         }
         m_bridge = std::make_unique<Bridge>(host);
         m_context = std::make_unique<markup::Context>(*m_bridge);
+        m_context->set_text_scale(m_text_scale);
         return {};
     }
 
@@ -219,6 +220,13 @@ public:
             event);
     }
 
+    void set_text_scale(float scale) override {
+        m_text_scale = scale;
+        if (m_context != nullptr) {
+            m_context->set_text_scale(scale);
+        }
+    }
+
     void update(const FrameInfo& frame) override {
         m_context->update(static_cast<float>(frame.size.width),
                           static_cast<float>(frame.size.height), frame.delta_seconds,
@@ -287,6 +295,7 @@ private:
     std::unique_ptr<markup::Context> m_context;
     std::vector<markup::DocumentId> m_documents;
     std::function<std::string(std::string_view key)> m_translate;
+    float m_text_scale = 1.0f;
     std::vector<UiEvent> m_events;
     DrawList m_list;
 };

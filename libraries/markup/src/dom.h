@@ -66,6 +66,10 @@ struct Style {
     Length bottom;
     Length width;
     Length height;
+    // Auto for no limit.
+    Length max_height;
+    // overflow: auto or scroll, vertically only.
+    bool scrolls = false;
     Sides margin{Length::pixels(0.0f), Length::pixels(0.0f), Length::pixels(0.0f),
                  Length::pixels(0.0f)};
     Sides padding{Length::pixels(0.0f), Length::pixels(0.0f), Length::pixels(0.0f),
@@ -87,6 +91,8 @@ struct Style {
     TextAlign text_align = TextAlign::Left;
     float line_height = 1.2f;
     bool visible = true;
+    // pointer-events: none lets the pointer through to what is below.
+    bool pointer_events = true;
 };
 
 struct Rect {
@@ -139,6 +145,9 @@ struct Element {
     std::array<float, 4> paddings{};
     std::vector<Rect> line_boxes;
     std::vector<TextRun> runs;
+    // How far down a scrolling element's contents are, and the furthest they go: 0 when they fit.
+    float scroll = 0.0f;
+    float scroll_range = 0.0f;
     // Where an image is, for img elements.
     Image image;
     bool image_loaded = false;

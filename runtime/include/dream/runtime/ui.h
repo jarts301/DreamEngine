@@ -153,6 +153,21 @@ public:
     // languages, so documents keep their own text, or with a ui module that can't translate.
     [[nodiscard]] core::Result<void> use_localization(App& app, const Localization& text);
 
+    // How large the player wants the text (ADR 0102), from 0.5 to 3 times the style sheets'
+    // size; 1 until set. It multiplies each document's own font size, its body's, so text that
+    // inherits it or is sized in em grows, with boxes sized in em, while sizes in dp stay.
+    // Documents are made for it by sizing text in em, letting boxes grow with it, and scrolling
+    // what may not fit with overflow: auto and a max-height. Does nothing with a ui module that
+    // can't.
+    void set_text_scale(float scale);
+    [[nodiscard]] float text_scale() const noexcept {
+        return m_text_scale;
+    }
+
+    // Loads Lato, which the engine's own documents use and bring with them, once. Those that
+    // need it call this themselves.
+    [[nodiscard]] core::Result<void> load_engine_fonts();
+
     // Lays out the documents, publishes what the player did, and hands the result to the renderer.
     void update(App& app, float delta_seconds);
 
@@ -176,6 +191,8 @@ private:
     const Localization* m_text = nullptr;
     // Language fonts already loaded, each loaded once.
     std::vector<std::string> m_fonts;
+    float m_text_scale = 1.0f;
+    bool m_engine_fonts = false;
     core::Vec2 m_origin;
     bool m_text_input = false;
     // The backend's events of the last update, copied before they are published.

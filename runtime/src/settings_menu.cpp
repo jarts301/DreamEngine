@@ -53,10 +53,8 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 16> k_langua
     {"zh", "中文"},
 }};
 
-constexpr std::array<std::string_view, 2> k_fonts{
-    "assets:/dream/fonts/LatoLatin-Regular.ttf",
-    "assets:/dream/fonts/LatoLatin-Bold.ttf",
-};
+// What the text size row steps through.
+constexpr std::array<float, 4> k_text_scales{1.0f, 1.25f, 1.5f, 2.0f};
 
 std::string percent(float volume) {
     return std::format("{}%", static_cast<int>(std::lround(volume * 100.0f)));
@@ -97,6 +95,30 @@ core::Result<SettingsMenu::Preferences> SettingsMenu::parse(std::string_view tex
         }
         preferences.language = std::string(*language);
     }
+    if (config.value().contains("accessibility.text_scale")) {
+        const std::optional<double> scale = config.value().get_float("accessibility.text_scale");
+        if (!scale.has_value() || *scale < 0.5 || *scale > 3.0) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "'accessibility.text_scale' must be from 0.5 to 3"};
+        }
+        preferences.text_scale = static_cast<float>(*scale);
+    }
+    if (config.value().contains("accessibility.subtitles")) {
+        preferences.subtitles = config.value().get_bool("accessibility.subtitles");
+        if (!preferences.subtitles.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "'accessibility.subtitles' must be true or false"};
+        }
+    }
+    if (config.value().contains("accessibility.subtitle_size")) {
+        preferences.subtitle_size = parse_subtitle_size(
+            config.value().get_string("accessibility.subtitle_size").value_or(""));
+        if (!preferences.subtitle_size.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "'accessibility.subtitle_size' must be \"small\", \"medium\" or "
+                               "\"large\""};
+        }
+    }
     return preferences;
 }
 
@@ -114,6 +136,20 @@ std::string SettingsMenu::format(const Preferences& preferences) {
     if (preferences.language.has_value()) {
         text += std::format("\n[localization]\nlanguage = \"{}\"\n", *preferences.language);
     }
+    std::string accessibility;
+    if (preferences.text_scale.has_value()) {
+        accessibility += std::format("text_scale = {:.2f}\n", *preferences.text_scale);
+    }
+    if (preferences.subtitles.has_value()) {
+        accessibility += std::format("subtitles = {}\n", *preferences.subtitles);
+    }
+    if (preferences.subtitle_size.has_value()) {
+        accessibility +=
+            std::format("subtitle_size = \"{}\"\n", to_string(*preferences.subtitle_size));
+    }
+    if (!accessibility.empty()) {
+        text += "\n[accessibility]\n" + accessibility;
+    }
     return text;
 }
 
@@ -124,12 +160,8 @@ core::Result<void> SettingsMenu::initialize(App& app, UserInterface& interface,
         return core::Error{core::ErrorCode::InvalidArgument,
                            "The settings menu needs an interface with a ui module"};
     }
-    // The menu's own font: RmlUi shows no text in a family it hasn't loaded.
-    for (const std::string_view font : k_fonts) {
-        if (const core::Result<void> font_loaded = interface.ui().load_font(font);
-            !font_loaded.has_value()) {
-            return font_loaded.error();
-        }
+    if (const core::Result<void> fonts = interface.load_engine_fonts(); !fonts.has_value()) {
+        return fonts;
     }
     const core::Result<ui::DocumentHandle> loaded = interface.ui().load_document(document);
     if (!loaded.has_value()) {
@@ -151,24 +183,7 @@ core::Result<void> SettingsMenu::initialize(App& app, UserInterface& interface,
                 DREAM_LOG_WARNING("Ignoring '{}': {}", k_preferences_path,
                                   preferences.error().message);
             } else {
-                if (m_parts.audio != nullptr) {
-                    for (const BusRow& row : k_buses) {
-                        if (const auto& volume =
-                                preferences.value().volumes[static_cast<std::size_t>(row.bus)]) {
-                            m_parts.audio->set_bus_volume(row.bus, *volume);
-                        }
-                    }
-                }
-                // A language the game no longer has keeps the one the system chose.
-                if (m_parts.text != nullptr && preferences.value().language.has_value() &&
-                    std::ranges::find(m_parts.text->languages(), *preferences.value().language) !=
-                        m_parts.text->languages().end()) {
-                    if (const core::Result<void> set =
-                            m_parts.text->set_language(*preferences.value().language);
-                        !set.has_value()) {
-                        DREAM_LOG_WARNING("{}", set.error().message);
-                    }
-                }
+                apply(preferences.value());
             }
         }
     }
@@ -179,6 +194,33 @@ core::Result<void> SettingsMenu::initialize(App& app, UserInterface& interface,
         app.events().subscribe<LanguageChanged>([this](const LanguageChanged&) { refresh(); });
     refresh();
     return {};
+}
+
+void SettingsMenu::apply(const Preferences& preferences) {
+    if (m_parts.audio != nullptr) {
+        for (const BusRow& row : k_buses) {
+            if (const auto& volume = preferences.volumes[static_cast<std::size_t>(row.bus)]) {
+                m_parts.audio->set_bus_volume(row.bus, *volume);
+            }
+        }
+    }
+    // A language the game no longer has keeps the one the system chose.
+    if (m_parts.text != nullptr && preferences.language.has_value() &&
+        std::ranges::find(m_parts.text->languages(), *preferences.language) !=
+            m_parts.text->languages().end()) {
+        if (const core::Result<void> set = m_parts.text->set_language(*preferences.language);
+            !set.has_value()) {
+            DREAM_LOG_WARNING("{}", set.error().message);
+        }
+    }
+    if (m_parts.text_size && preferences.text_scale.has_value()) {
+        m_interface->set_text_scale(*preferences.text_scale);
+    }
+    if (m_parts.subtitles != nullptr) {
+        m_parts.subtitles->set_enabled(
+            preferences.subtitles.value_or(m_parts.subtitles->enabled()));
+        m_parts.subtitles->set_size(preferences.subtitle_size.value_or(m_parts.subtitles->size()));
+    }
 }
 
 void SettingsMenu::open() {
@@ -223,6 +265,10 @@ void SettingsMenu::on_event(const ui::UiEvent& event) {
             next_resolution();
         } else if (event.element_id == "dream_language") {
             next_language();
+        } else if (event.element_id == "dream_text_size") {
+            next_text_size();
+        } else if (event.element_id == "dream_subtitle_size") {
+            next_subtitle_size();
         } else if (event.element_id == "dream_back") {
             close();
             m_app->events().publish(SettingsMenuClosed{});
@@ -235,6 +281,11 @@ void SettingsMenu::on_event(const ui::UiEvent& event) {
                 !applied.has_value()) {
                 DREAM_LOG_WARNING("{}", applied.error().message);
             }
+        }
+        if (event.element_id == "dream_show_subtitles" && m_parts.subtitles != nullptr) {
+            m_parts.subtitles->set_enabled(!event.value.empty());
+            save();
+            refresh();
         }
         for (const BusRow& row : k_buses) {
             if (event.element_id == row.id) {
@@ -295,6 +346,31 @@ void SettingsMenu::refresh() {
     show_row("dream_language_row", languages);
     if (languages) {
         set_text("dream_language", language_name(m_parts.text->language()));
+    }
+
+    show_row("dream_text_size_row", m_parts.text_size);
+    set_text("dream_text_size", percent(m_interface->text_scale()));
+    // Larger text doesn't fit beside its control, so the style sheet puts it above.
+    (void)m_interface->ui().set_class(m_document, "dream_panel", "dream_large_text",
+                                      m_interface->text_scale() > 1.0f);
+
+    const bool subtitles = m_parts.subtitles != nullptr;
+    show_row("dream_subtitles_row", subtitles);
+    show_row("dream_subtitle_size_row", subtitles && m_parts.subtitles->enabled());
+    if (subtitles) {
+        (void)m_interface->ui().set_value(m_document, "dream_show_subtitles",
+                                          m_parts.subtitles->enabled() ? "1" : "");
+        switch (m_parts.subtitles->size()) {
+        case SubtitleSize::Small:
+            set_text("dream_subtitle_size", label("dream.settings.small", "Small"));
+            break;
+        case SubtitleSize::Medium:
+            set_text("dream_subtitle_size", label("dream.settings.medium", "Medium"));
+            break;
+        case SubtitleSize::Large:
+            set_text("dream_subtitle_size", label("dream.settings.large", "Large"));
+            break;
+        }
     }
     show_row("dream_controls", m_parts.controls);
 }
@@ -381,6 +457,38 @@ void SettingsMenu::next_language() {
     save();
 }
 
+void SettingsMenu::next_text_size() {
+    if (!m_parts.text_size) {
+        return;
+    }
+    // The first larger than the one in use, or the first of all after the largest.
+    const float current = m_interface->text_scale();
+    const auto larger =
+        std::ranges::find_if(k_text_scales, [&](float scale) { return scale > current + 0.01f; });
+    m_interface->set_text_scale(larger == k_text_scales.end() ? k_text_scales.front() : *larger);
+    save();
+    refresh();
+}
+
+void SettingsMenu::next_subtitle_size() {
+    if (m_parts.subtitles == nullptr) {
+        return;
+    }
+    switch (m_parts.subtitles->size()) {
+    case SubtitleSize::Small:
+        m_parts.subtitles->set_size(SubtitleSize::Medium);
+        break;
+    case SubtitleSize::Medium:
+        m_parts.subtitles->set_size(SubtitleSize::Large);
+        break;
+    case SubtitleSize::Large:
+        m_parts.subtitles->set_size(SubtitleSize::Small);
+        break;
+    }
+    save();
+    refresh();
+}
+
 void SettingsMenu::set_volume(audio::Bus bus, std::string_view value) {
     if (m_parts.audio == nullptr) {
         return;
@@ -413,6 +521,13 @@ void SettingsMenu::save() {
     }
     if (m_parts.text != nullptr && !m_parts.text->language().empty()) {
         preferences.language = m_parts.text->language();
+    }
+    if (m_parts.text_size) {
+        preferences.text_scale = m_interface->text_scale();
+    }
+    if (m_parts.subtitles != nullptr) {
+        preferences.subtitles = m_parts.subtitles->enabled();
+        preferences.subtitle_size = m_parts.subtitles->size();
     }
     const std::string text = format(preferences);
     if (const core::Result<void> written =

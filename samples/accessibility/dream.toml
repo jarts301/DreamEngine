@@ -1,0 +1,59 @@
+# The accessibility sample (ADR 0102): a conversation with subtitles, and the settings menu's rows
+# for them and for the text's size.
+[app]
+organization = "DreamEngine"
+name = "DreamAccessibility"
+title = "Dream Accessibility"
+width = 1280
+height = 720
+
+[input.actions]
+back = ["key:escape", "key:back"]
+
+# A first run's subtitles; the player's choices are kept in user:/settings/preferences.toml.
+[subtitles]
+enabled = true
+size = "medium"
+
+[localization]
+languages = ["en", "es"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengl", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ui = ["rmlui", "markup"]
+localization = ["po"]

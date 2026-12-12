@@ -7,6 +7,7 @@
 #include "dream/runtime/localization.h"
 #include "dream/runtime/renderer.h"
 #include "dream/runtime/settings_menu.h"
+#include "dream/runtime/subtitles.h"
 #include "fake_device.h"
 #include "fake_platform.h"
 #include "fake_renderer.h"
@@ -225,6 +226,9 @@ public:
     void set_translator(std::function<std::string(std::string_view)> translate) override {
         translator = std::move(translate);
     }
+    void set_text_scale(float scale) override {
+        text_scale = scale;
+    }
     // Translates the one key each document has.
     void translate_documents() override {
         shown = translator ? translator("menu.start") : std::string();
@@ -232,6 +236,7 @@ public:
 
     std::function<std::string(std::string_view)> translator;
     std::string shown;
+    float text_scale = 0.0f;
     std::vector<std::string> fonts;
     std::vector<std::string> documents;
     std::set<std::uint32_t> hidden;
@@ -696,7 +701,7 @@ struct SettingsMenuFixture : UiFixture {
     }
 
     // Starts the parts and the menu over a fake interface, as a game's on_start does.
-    void start(bool with_display = false) {
+    void start(bool with_display = false, bool with_accessibility = false) {
         if (with_display) {
             REQUIRE(display.initialize(app).has_value());
         }
@@ -705,10 +710,15 @@ struct SettingsMenuFixture : UiFixture {
         auto backend = std::make_unique<FakeGameUi>();
         game_ui = backend.get();
         REQUIRE(interface.initialize(app, renderer, std::move(backend)).has_value());
+        if (with_accessibility) {
+            REQUIRE(subtitles.initialize(app, interface).has_value());
+        }
         REQUIRE(menu.initialize(app, interface,
                                 {.audio = &audio,
                                  .display = with_display ? &display : nullptr,
                                  .text = &text,
+                                 .subtitles = with_accessibility ? &subtitles : nullptr,
+                                 .text_size = with_accessibility,
                                  .controls = with_display})
                     .has_value());
     }
@@ -724,6 +734,7 @@ struct SettingsMenuFixture : UiFixture {
     Audio audio;
     Localization text;
     UserInterface interface;
+    Subtitles subtitles;
     SettingsMenu menu;
     FakeGameUi* game_ui = nullptr;
 };
@@ -734,15 +745,24 @@ TEST_CASE("SettingsMenu reads and writes the player's preferences") {
     SettingsMenu::Preferences preferences;
     preferences.volumes[static_cast<std::size_t>(audio::Bus::Music)] = 0.25f;
     preferences.language = "es";
+    preferences.text_scale = 1.25f;
+    preferences.subtitles = false;
+    preferences.subtitle_size = SubtitleSize::Large;
     const auto read = SettingsMenu::parse(SettingsMenu::format(preferences));
     REQUIRE(read.has_value());
     CHECK(read.value().volumes[static_cast<std::size_t>(audio::Bus::Music)] ==
           doctest::Approx(0.25f));
     CHECK_FALSE(read.value().volumes[static_cast<std::size_t>(audio::Bus::Effects)].has_value());
     CHECK(read.value().language == "es");
+    CHECK(read.value().text_scale == doctest::Approx(1.25f));
+    CHECK(read.value().subtitles == false);
+    CHECK(read.value().subtitle_size == SubtitleSize::Large);
 
     CHECK_FALSE(SettingsMenu::parse("[audio]\nmusic = 2.0").has_value());
     CHECK_FALSE(SettingsMenu::parse("[localization]\nlanguage = 3").has_value());
+    CHECK_FALSE(SettingsMenu::parse("[accessibility]\ntext_scale = 30.0").has_value());
+    CHECK_FALSE(SettingsMenu::parse("[accessibility]\nsubtitles = \"yes\"").has_value());
+    CHECK_FALSE(SettingsMenu::parse("[accessibility]\nsubtitle_size = \"huge\"").has_value());
     CHECK(SettingsMenu::parse("").has_value());
 }
 
@@ -861,4 +881,109 @@ TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu on phones shows vsync but n
     CHECK_FALSE(game_ui->classes.contains("dream_vsync_row.dream_hidden"));
     send(ui::UiEvent::Kind::Click, "dream_display_mode");
     CHECK(display.settings().mode == platform::DisplayMode::Windowed);
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu sizes the text and the subtitles") {
+    start(false, true);
+    // Both documents use the engine's fonts, loaded once.
+    CHECK(game_ui->fonts.size() == 2);
+    CHECK(game_ui->text_scale == doctest::Approx(1.0f));
+    CHECK_FALSE(game_ui->classes.contains("dream_text_size_row.dream_hidden"));
+    CHECK_FALSE(game_ui->classes.contains("dream_subtitles_row.dream_hidden"));
+    CHECK(game_ui->texts["dream_text_size"] == "100%");
+    CHECK(game_ui->texts["dream_subtitle_size"] == "Medium");
+
+    menu.open();
+    send(ui::UiEvent::Kind::Click, "dream_text_size");
+    CHECK(game_ui->text_scale == doctest::Approx(1.25f));
+    CHECK(game_ui->texts["dream_text_size"] == "125%");
+    CHECK(game_ui->classes.contains("dream_panel.dream_large_text"));
+    CHECK(saved().find("text_scale = 1.25") != std::string::npos);
+    // Round to the first after the largest.
+    for (int click = 0; click < 3; ++click) {
+        send(ui::UiEvent::Kind::Click, "dream_text_size");
+    }
+    CHECK(interface.text_scale() == doctest::Approx(1.0f));
+    CHECK_FALSE(game_ui->classes.contains("dream_panel.dream_large_text"));
+
+    send(ui::UiEvent::Kind::Click, "dream_subtitle_size");
+    CHECK(subtitles.size() == SubtitleSize::Large);
+    CHECK(saved().find("subtitle_size = \"large\"") != std::string::npos);
+    send(ui::UiEvent::Kind::Change, "dream_show_subtitles", "");
+    CHECK_FALSE(subtitles.enabled());
+    CHECK(saved().find("subtitles = false") != std::string::npos);
+    // Their size means nothing while they are off.
+    CHECK(game_ui->classes.contains("dream_subtitle_size_row.dream_hidden"));
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu applies the accessibility choices it kept") {
+    const std::string kept = "[accessibility]\ntext_scale = 1.5\nsubtitles = false\n"
+                             "subtitle_size = \"small\"\n";
+    const auto bytes = std::as_bytes(std::span(kept));
+    platform.user_files["settings/preferences.toml"] =
+        std::vector<std::byte>(bytes.begin(), bytes.end());
+    start(false, true);
+    CHECK(game_ui->text_scale == doctest::Approx(1.5f));
+    CHECK_FALSE(subtitles.enabled());
+    CHECK(subtitles.size() == SubtitleSize::Small);
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture,
+                  "SettingsMenu offers neither text size nor subtitles unasked") {
+    start();
+    CHECK(game_ui->classes.contains("dream_text_size_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_subtitles_row.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_subtitle_size_row.dream_hidden"));
+    send(ui::UiEvent::Kind::Click, "dream_text_size");
+    send(ui::UiEvent::Kind::Click, "dream_subtitle_size");
+    CHECK(interface.text_scale() == doctest::Approx(1.0f));
+}
+
+TEST_CASE_FIXTURE(SettingsMenuFixture, "Subtitles show lines for a while, the newest last") {
+    start(false, true);
+    CHECK(game_ui->classes.contains("dream_subtitles.dream_hidden"));
+    subtitles.show("");
+    CHECK(subtitles.line_count() == 0);
+
+    subtitles.show("one", {.speaker = "Ana", .seconds = 1.0f});
+    subtitles.show("two", {.seconds = 3.0f});
+    CHECK_FALSE(game_ui->classes.contains("dream_subtitles.dream_hidden"));
+    CHECK(game_ui->texts["dream_speaker_1"] == "Ana:");
+    CHECK(game_ui->texts["dream_text_1"] == "one");
+    CHECK(game_ui->classes.contains("dream_speaker_2.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_line_3.dream_hidden"));
+
+    subtitles.update(1.5f);
+    CHECK(subtitles.line_count() == 1);
+    CHECK(game_ui->texts["dream_text_1"] == "two");
+    CHECK(game_ui->classes.contains("dream_speaker_1.dream_hidden"));
+    CHECK(game_ui->classes.contains("dream_line_2.dream_hidden"));
+
+    // A fourth takes the place of the oldest.
+    subtitles.show("three");
+    subtitles.show("four");
+    subtitles.show("five");
+    CHECK(subtitles.line_count() == Subtitles::k_lines);
+    CHECK(game_ui->texts["dream_text_1"] == "three");
+    CHECK(game_ui->texts["dream_text_3"] == "five");
+
+    // Turned off they hide but go on, so turning them on shows the current ones.
+    subtitles.set_enabled(false);
+    CHECK(game_ui->classes.contains("dream_subtitles.dream_hidden"));
+    subtitles.show("six");
+    subtitles.set_enabled(true);
+    CHECK_FALSE(game_ui->classes.contains("dream_subtitles.dream_hidden"));
+    CHECK(game_ui->texts["dream_text_3"] == "six");
+
+    subtitles.clear();
+    CHECK(subtitles.line_count() == 0);
+    CHECK(game_ui->classes.contains("dream_subtitles.dream_hidden"));
+}
+
+TEST_CASE("Subtitles stay long enough to read") {
+    CHECK(Subtitles::reading_seconds("Hi") == doctest::Approx(1.5f));
+    CHECK(Subtitles::reading_seconds(std::string(30, 'a')) == doctest::Approx(3.0f));
+    // Characters, not bytes.
+    CHECK(Subtitles::reading_seconds("ññññññññññññññññññññññññññññññ") == doctest::Approx(3.0f));
+    CHECK(Subtitles::reading_seconds(std::string(1000, 'a')) == doctest::Approx(8.0f));
 }

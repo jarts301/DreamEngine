@@ -340,7 +340,10 @@ private:
             const Rect inner{content_x, content_y, width, fixed_height.value_or(0.0f)};
             content_height = flow(element, content_x, content_y, width, inner);
         }
-        const float height = fixed_height.value_or(content_height);
+        float height = fixed_height.value_or(content_height);
+        if (!style.max_height.is_auto()) {
+            height = std::min(height, std::max(style.max_height.resolve(containing.height), 0.0f));
+        }
 
         element.box = Rect{
             x + e.margin[k_left], y + e.margin[k_top],
@@ -363,6 +366,14 @@ private:
                            height + e.padding[k_top] + e.padding[k_bottom]};
             for (Element* child : absolute) {
                 place_absolute(*child, padding_box);
+            }
+        }
+        element.scroll_range =
+            style.scrolls ? std::max(std::ceil(content_height - height), 0.0f) : 0.0f;
+        element.scroll = std::clamp(element.scroll, 0.0f, element.scroll_range);
+        if (element.scroll > 0.0f) {
+            for (const auto& child : element.children) {
+                translate(*child, 0.0f, -element.scroll);
             }
         }
         if (style.position == Position::Relative) {

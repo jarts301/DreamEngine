@@ -1,0 +1,14 @@
+<rml>
+<head>
+    <title>Title</title>
+    <link type="text/rcss" href="title.rcss"/>
+</head>
+<body>
+    <div id="panel">
+        <h1 data-text="title.heading">Accessibility</h1>
+        <button id="talk" data-text="title.talk">Listen to them</button>
+        <button id="settings" data-text="title.settings">Settings</button>
+        <button id="quit" data-text="title.quit">Quit</button>
+    </div>
+</body>
+</rml>

@@ -117,6 +117,16 @@ m_settings.initialize(app, m_interface, {.audio = &m_audio, .display = &m_displa
 m_settings.open();
 ```
 
+Players can make the text larger and read what is said in subtitles
+([ADR 0102](docs/adr/0102-text-size-and-subtitles.md)), both with rows in that menu. See the
+`accessibility` sample:
+
+```cpp
+m_subtitles.initialize(app, m_interface);
+m_settings.initialize(app, m_interface, {.subtitles = &m_subtitles, .text_size = true});
+m_subtitles.show(m_text.text("talk.1"), {.speaker = "Ana"});
+```
+
 Each preset but the Simulator's also has a `-release` version. Output goes to `build/<preset>/`.
 
 Every feature that can be seen has a small sample of its own, such as `samples/materials`,

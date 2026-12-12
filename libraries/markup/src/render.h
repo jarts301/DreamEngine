@@ -29,6 +29,9 @@ private:
                 std::uint32_t color);
     void text(const Element& owner, const TextRun& run, std::uint32_t color);
 
+    // `rect` as a clip, inside the one in use.
+    [[nodiscard]] ClipRect clipped(const Rect& rect) const;
+
     std::optional<ClipRect> m_clip;
 };
 

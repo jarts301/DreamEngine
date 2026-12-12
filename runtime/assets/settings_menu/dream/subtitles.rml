@@ -1,0 +1,15 @@
+<rml>
+<!-- The engine's subtitles (ADR 0102). runtime::Subtitles fills in and hides the lines, the newest
+     last. A game may pass its own copy to Subtitles::initialize, keeping the ids. -->
+<head>
+    <title>Subtitles</title>
+    <link type="text/rcss" href="subtitles.rcss"/>
+</head>
+<body>
+    <div id="dream_subtitles" class="dream_hidden">
+        <div class="dream_line" id="dream_line_1"><div class="dream_said"><span class="dream_speaker" id="dream_speaker_1"></span><span id="dream_text_1"></span></div></div>
+        <div class="dream_line" id="dream_line_2"><div class="dream_said"><span class="dream_speaker" id="dream_speaker_2"></span><span id="dream_text_2"></span></div></div>
+        <div class="dream_line" id="dream_line_3"><div class="dream_said"><span class="dream_speaker" id="dream_speaker_3"></span><span id="dream_text_3"></span></div></div>
+    </div>
+</body>
+</rml>

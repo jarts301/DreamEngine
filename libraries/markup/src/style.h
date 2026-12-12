@@ -10,7 +10,7 @@
 namespace markup::detail {
 
 // Computes the style of `element` and everything below it. `scale` is pixels per dp.
-void compute_styles(Element& element, const StyleSheet& sheet, float scale);
+void compute_styles(Element& element, const StyleSheet& sheet, float scale, float text_scale);
 
 [[nodiscard]] bool matches(const Element& element, const Selector& selector);
 

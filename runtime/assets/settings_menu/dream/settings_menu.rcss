@@ -1,5 +1,6 @@
 /* The engine's settings menu (ADR 0101), over a darkened game. Sizes use dp, which the engine
-   scales with the screen's density; the panel fits a phone held upright. */
+   scales with the screen's density; the panel fits a phone held upright. Text is sized in em, so
+   it grows with the player's text size (ADR 0102). */
 
 body {
     width: 100%;
@@ -15,7 +16,8 @@ div, h1 {
 }
 
 h1 {
-    font-size: 28dp;
+    font-size: 1.556em;
+    padding-top: 20dp;
     font-weight: bold;
     margin-bottom: 10dp;
     text-align: center;
@@ -28,9 +30,29 @@ h1 {
     width: 340dp;
     /* Centred whichever rows show. */
     transform: translate(-50%, -50%);
-    padding: 20dp;
+    padding: 0dp 20dp;
+    /* What doesn't fit scrolls, by the wheel, a finger or the focus. */
+    max-height: 96%;
+    overflow-x: hidden;
+    overflow-y: auto;
     background-color: #1b2333ee;
     border-radius: 12dp;
+}
+
+/* Room under the last button, which scrolls with the rest. */
+#dream_end {
+    height: 20dp;
+}
+
+scrollbarvertical {
+    width: 6dp;
+}
+
+scrollbarvertical sliderbar {
+    width: 4dp;
+    min-height: 24dp;
+    background-color: #ffffff66;
+    border-radius: 2dp;
 }
 
 /* Rows of what the game can't change here, such as the display mode on a phone. */
@@ -50,6 +72,20 @@ h1 {
 
 .dream_row label.dream_wide {
     width: auto;
+}
+
+/* Larger text goes above its control, and rows grow with it. */
+.dream_large_text .dream_row {
+    height: auto;
+}
+
+.dream_large_text .dream_row label {
+    display: block;
+    width: auto;
+}
+
+.dream_large_text .dream_row label.dream_wide {
+    display: inline;
 }
 
 button {
@@ -85,11 +121,19 @@ button.dream_choice {
     font-weight: normal;
 }
 
+.dream_large_text button.dream_choice {
+    width: 304dp;
+}
+
 .dream_amount {
     display: inline-block;
     width: 50dp;
     text-align: right;
     color: #ffd75e;
+}
+
+.dream_large_text .dream_amount {
+    width: 150dp;
 }
 
 input.range {
