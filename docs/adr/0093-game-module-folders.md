@@ -54,8 +54,6 @@ application ID in a `<meta-data>`, and often resources the entries point to.
 - The same folders hold any module a game wants of its own, not only store ones: a renderer, an
   input device, a texture decoder.
 - The Apple half of a game module, the frameworks it links, its Info.plist keys, entitlements and
-  Objective-C or Swift code, waits for Phase 14 to resume, as it needs a Mac and an iPhone to
-  check. A game module that links a framework can already do so with `LIBRARIES` in
-  `dream_add_module`, as engine modules do.
+  Objective-C or Swift code, came later, in [ADR 0106](0106-apple-game-modules.md).
 - An Android library brings its own manifest entries and permissions, which Gradle's manifest
   merger adds; a game module needs to declare only what its own code needs.

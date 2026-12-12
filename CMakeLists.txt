@@ -60,6 +60,12 @@ if(DREAM_BUILD_TESTS)
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/game_variables_test"
                 "-DGENERATOR=${CMAKE_GENERATOR}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
                 -P "${PROJECT_SOURCE_DIR}/cmake/tests/game_variables_test.cmake")
+        # Merging game modules' Info.plist and entitlements fragments, with plutil (ADR 0106).
+        if(CMAKE_HOST_APPLE)
+            add_test(NAME dream_apple_plist
+                COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/apple_plist_test"
+                    -P "${PROJECT_SOURCE_DIR}/cmake/tests/apple_plist_test.cmake")
+        endif()
     endif()
 endif()
 

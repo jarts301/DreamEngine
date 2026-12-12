@@ -755,8 +755,9 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     return settings;
 }
 
-// The project's settings lowered to `quality` (ADR 0105).
-Settings lowered(const Settings& project, const Quality& quality) {
+// The project's settings lowered to `quality` (ADR 0105). Unused by the sprites renderer, whose
+// set_quality changes nothing.
+[[maybe_unused]] Settings lowered(const Settings& project, const Quality& quality) {
     Settings settings = project;
     settings.shadow_resolution =
         std::min(project.shadow_resolution, quality.max_shadow_resolution);

@@ -4,6 +4,7 @@
 #         -DASSETS=<staged assets> -DIDENTIFIER=<bundle id> -DDISPLAY_NAME=<text>
 #         -DVERSION=<version> -DMINIMUM_MACOS=<version> [-DVULKAN_LOADER=<libvulkan.1.dylib>]
 #         [-DMOLTENVK=<libMoltenVK.dylib>] [-DSYMBOLS=<folder for the .dSYM>] [-DICON=<png>]
+#         [-DINFO_PLISTS=<fragment>|<fragment>...] [-DENTITLEMENTS=<fragment>|<fragment>...]
 #         -P DreamMacPackage.cmake
 #
 # The .app, made again from nothing each time:
@@ -20,6 +21,13 @@
 # and the program in the .app loses its debug map, which names the build's object files.
 # Everything is signed for this Mac alone ("ad hoc"), which Apple silicon needs to run it;
 # signing to hand it out, and notarizing, come with the release step of Phase 14.
+#
+# INFO_PLISTS and ENTITLEMENTS are game modules' fragments, from their macos folders (ADR 0106):
+# keys added to Info.plist, and the entitlements the app is signed with. Signed ad hoc, the app
+# can carry only entitlements that need no provisioning profile, such as the App Sandbox's; and
+# with no team, $(PRODUCT_BUNDLE_IDENTIFIER) is the one variable a fragment may use.
+
+include("${CMAKE_CURRENT_LIST_DIR}/DreamApplePlist.cmake")
 
 foreach(required IN ITEMS NAME APP EXECUTABLE PACK ASSETS IDENTIFIER DISPLAY_NAME VERSION
         MINIMUM_MACOS)
@@ -163,6 +171,8 @@ file(WRITE "${contents}/Info.plist" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 </dict>
 </plist>
 ")
+string(REPLACE "|" ";" info_plists "${INFO_PLISTS}")
+dream_apple_merge_plist("${contents}/Info.plist" add info_keys FRAGMENTS ${info_plists})
 
 if(DEFINED SYMBOLS AND NOT SYMBOLS STREQUAL "")
     file(REMOVE_RECURSE "${SYMBOLS}/${NAME}.dSYM")
@@ -178,15 +188,27 @@ if(DEFINED SYMBOLS AND NOT SYMBOLS STREQUAL "")
     endif()
 endif()
 
+# The modules' entitlements, for the app's own signature.
+set(entitlements_file "${APP}.entitlements")
+file(REMOVE "${entitlements_file}")
+string(REPLACE "|" ";" entitlement_fragments "${ENTITLEMENTS}")
+dream_apple_merge_plist("${entitlements_file}" add entitlement_keys
+    FRAGMENTS ${entitlement_fragments} SUBSTITUTE "PRODUCT_BUNDLE_IDENTIFIER=${identifier}")
+
 # The libraries first, then the app, whose signature covers them.
 file(GLOB frameworks "${contents}/Frameworks/*.dylib")
 foreach(signed IN LISTS frameworks ITEMS "${APP}")
-    execute_process(COMMAND codesign --force --sign - --timestamp=none "${signed}"
-        RESULT_VARIABLE result)
+    set(entitlement_arguments "")
+    if(signed STREQUAL APP AND EXISTS "${entitlements_file}")
+        set(entitlement_arguments --entitlements "${entitlements_file}")
+    endif()
+    execute_process(COMMAND codesign --force --sign - --timestamp=none ${entitlement_arguments}
+        "${signed}" RESULT_VARIABLE result)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Could not sign ${signed}")
     endif()
 endforeach()
+file(REMOVE "${entitlements_file}")
 execute_process(COMMAND codesign --verify --strict "${APP}" RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "${APP}'s signature doesn't hold")

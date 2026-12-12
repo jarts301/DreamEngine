@@ -663,7 +663,11 @@ the engine's `modules` folder, `<folder>/<interface>/<backend>/CMakeLists.txt`, 
 `MODULE_DIRS` in `dream_add_game`. Its `dream.toml` then lists them like the engine's; a name
 already used by an engine backend for the same interface is an error. On Android, a module can add
 libraries with `ANDROID_DEPENDENCIES` in `dream_add_module`, and Java code, resources and manifest
-elements in its `android` folder. See [ADR 0093](docs/adr/0093-game-module-folders.md), and
+elements in its `android` folder. On Macs and iPhones, it links system frameworks with
+`APPLE_FRAMEWORKS`, has Objective-C++ in `.mm` files and Swift once its `CMakeLists.txt` calls
+`enable_language(Swift)`, and adds Info.plist keys and entitlements in its `ios` and `macos`
+folders. See [ADR 0093](docs/adr/0093-game-module-folders.md) and
+[ADR 0106](docs/adr/0106-apple-game-modules.md), and
 [samples/hello_game/tests/modules](samples/hello_game/tests/modules) for an example.
 
 Graphics, physics, audio and the game interface each have two real backends, switched by

@@ -110,6 +110,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0103](0103-color-filters.md) | `renderer::Frame::color_filter`, a matrix over the finished frame, scene and interface, in a last pass that exists only with one; `Renderer::set_color_filter` with protanopia, deuteranopia and tritanopia, a strength, and `simulate` to see as these players do; `SettingsMenuParts::renderer`, kept in `preferences.toml`'s `[accessibility]` |
 | [0104](0104-on-screen-keyboards.md) | `Platform::set_text_input` takes the field typed in, so phones show the keys it needs and slide the picture to keep it in sight; `TextInputClosed`; `GameUi::text_field`, `focus` and `clear_focus`; `UserInterface::is_typing`; the engine's own `OnScreenKeyboard` for gamepads, or every field, from `[on_screen_keyboard]` |
 | [0105](0105-graphics-quality.md) | `SceneRenderer::set_quality` lowers shadows, bloom and the scene's size while a game runs; the runtime's `GraphicsQuality` with Low, Medium, High and Automatic, which measures the GPU on a first run with the new `benchmark` interface (`shading`, `null`); `App::set_frame_limit`; `rhi::Device::gpu_name`; their rows in the settings menu |
+| [0106](0106-apple-game-modules.md) | Game modules on Macs and iPhones: `APPLE_FRAMEWORKS`, Objective-C++ and Swift sources, and Info.plist and entitlements fragments in `ios` and `macos` folders, merged into packages and checked against the provisioning profile |
 
 ## Template
 

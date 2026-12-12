@@ -35,6 +35,25 @@ if(DREAM_BUILD_TESTS)
         set_tests_properties(dream_hello_game_module PROPERTIES
             PASS_REGULAR_EXPRESSION "The game's own module 'hello_log' is ready.*frames=3")
     endif()
+    # On a Mac, its .app also carries the module's Info.plist key and entitlement, and the module's
+    # Objective-C++ reads the key and calls its Swift (ADR 0106). CTest builds the package first.
+    if(APPLE AND NOT IOS)
+        add_test(NAME dream_hello_game_module_package_build
+            COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --config $<CONFIG>
+                --target dream_hello_game_module_package)
+        set_tests_properties(dream_hello_game_module_package_build PROPERTIES
+            FIXTURES_SETUP dream_hello_game_module_package)
+        add_test(NAME dream_hello_game_module_package
+            COMMAND ${CMAKE_COMMAND}
+                "-DAPP=${CMAKE_CURRENT_BINARY_DIR}/dream_hello_game_module_package/Dream Hello Module.app"
+                -DNAME=dream_hello_game_module -DKEY=DreamHelloLogGreeting
+                "-DVALUE=Hello from hello_log's macos/info.plist"
+                -DENTITLEMENT=com.apple.security.network.client
+                "-DLOG=DreamHelloLogGreeting is 'Hello from hello_log's macos/info.plist'; Swift answers 42"
+                -P "${DreamEngine_SOURCE_DIR}/cmake/tests/check_apple_package.cmake")
+        set_tests_properties(dream_hello_game_module_package PROPERTIES
+            FIXTURES_REQUIRED dream_hello_game_module_package)
+    endif()
 
     # The game with the timeline profiler. The check runs it, then reads the trace it saved for the
     # engine's zones, the game's own zone and value, the engine's frame, memory and heap values, and

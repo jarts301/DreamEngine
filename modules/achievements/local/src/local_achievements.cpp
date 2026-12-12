@@ -11,6 +11,7 @@
 #include "dream/achievements/achievements.h"
 #include "dream/core/config.h"
 #include "dream/core/module_registry.h"
+#include "dream/core/numbers.h"
 
 #include <algorithm>
 #include <charconv>
@@ -58,8 +59,9 @@ public:
             const std::string_view id = line.substr(0, space);
             const std::string_view number = line.substr(space + 1);
             double progress = 0.0;
+            // core's parse_number, as Apple's library reads floats only from macOS 26 (ADR 0084).
             const auto [last, error] =
-                std::from_chars(number.data(), number.data() + number.size(), progress);
+                core::parse_number(number.data(), number.data() + number.size(), progress);
             if (error == std::errc{} && listed(id)) {
                 m_progress[std::string(id)] = std::clamp(progress, 0.0, 1.0);
             }
