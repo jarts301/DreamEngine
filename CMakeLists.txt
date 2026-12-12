@@ -56,6 +56,10 @@ if(DREAM_BUILD_TESTS)
         add_test(NAME dream_asset_database
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/asset_database_test"
                 -P "${PROJECT_SOURCE_DIR}/cmake/tests/asset_database_test.cmake")
+        add_test(NAME dream_game_variables
+            COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/game_variables_test"
+                "-DGENERATOR=${CMAKE_GENERATOR}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/tests/game_variables_test.cmake")
     endif()
 endif()
 
