@@ -1,11 +1,17 @@
-# Tests DreamApplePlist.cmake, which merges game modules' Info.plist and entitlements fragments
-# into Mac and iPhone packages (ADR 0106). Run on a Mac with: cmake -DOUTPUT=<folder> -P
+# Tests DreamApplePlist.cmake, which merges modules' Info.plist, entitlements and privacy manifest
+# fragments into Mac and iPhone packages (ADR 0106, 0109). Run on a Mac with: cmake -DOUTPUT=<folder> -P
 # apple_plist_test.cmake
 #
 # A conflict stops CMake, so each rejected case runs this script again in a child process with
 # DREAM_TEST_MERGE set.
 
 include("${CMAKE_CURRENT_LIST_DIR}/../DreamApplePlist.cmake")
+
+if(DEFINED DREAM_TEST_PRIVACY)
+    string(REPLACE "|" ";" fragments "${DREAM_TEST_FRAGMENTS}")
+    dream_apple_privacy_manifest("${DREAM_TEST_PRIVACY}" FRAGMENTS ${fragments})
+    return()
+endif()
 
 if(DEFINED DREAM_TEST_MERGE)
     string(REPLACE "|" ";" fragments "${DREAM_TEST_FRAGMENTS}")
@@ -108,3 +114,84 @@ expect_rejected("A module changing a key the engine sets" "${OUTPUT}/merged.plis
     "${OUTPUT}/identifier.plist" "which the engine's packaging sets")
 expect_rejected("A variable the build doesn't know" "${OUTPUT}/merged.plist" add
     "${OUTPUT}/unknown.plist" "uses \\$\\(AppIdentifierPrefix\\)")
+
+# Privacy manifests (ADR 0109): entries for one API or data type become one, and tracking is on
+# if any fragment turns it on.
+write_plist(engine_privacy "    <key>NSPrivacyAccessedAPITypes</key>
+    <array>
+        <dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string></array></dict>
+    </array>")
+write_plist(ads_privacy "    <key>NSPrivacyTracking</key>
+    <true/>
+    <key>NSPrivacyTrackingDomains</key>
+    <array><string>ads.example.com</string></array>
+    <key>NSPrivacyAccessedAPITypes</key>
+    <array>
+        <dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key><array><string>3B52.1</string></array></dict>
+        <dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array></dict>
+    </array>
+    <key>NSPrivacyCollectedDataTypes</key>
+    <array>
+        <dict><key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeDeviceID</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key><false/>
+            <key>NSPrivacyCollectedDataTypeTracking</key><true/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array><string>NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising</string></array></dict>
+    </array>")
+write_plist(analytics_privacy "    <key>NSPrivacyTracking</key>
+    <false/>
+    <key>NSPrivacyCollectedDataTypes</key>
+    <array>
+        <dict><key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeDeviceID</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key><false/>
+            <key>NSPrivacyCollectedDataTypeTracking</key><false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array><string>NSPrivacyCollectedDataTypePurposeAnalytics</string></array></dict>
+    </array>")
+write_plist(misspelt_privacy "    <key>NSPrivacyTrackingDomain</key>
+    <array><string>ads.example.com</string></array>")
+
+dream_apple_privacy_manifest("${OUTPUT}/PrivacyInfo.xcprivacy" FRAGMENTS
+    "${OUTPUT}/engine_privacy.plist" "${OUTPUT}/ads_privacy.plist"
+    "${OUTPUT}/analytics_privacy.plist")
+set(manifest "${OUTPUT}/PrivacyInfo.xcprivacy")
+expect_value("${manifest}" NSPrivacyTracking "true")
+expect_value("${manifest}" NSPrivacyTrackingDomains.0 "ads.example.com")
+expect_value("${manifest}" NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPIType
+    "NSPrivacyAccessedAPICategoryFileTimestamp")
+expect_value("${manifest}" NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPITypeReasons.0 "C617.1")
+expect_value("${manifest}" NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPITypeReasons.1 "3B52.1")
+expect_value("${manifest}" NSPrivacyAccessedAPITypes.1.NSPrivacyAccessedAPIType
+    "NSPrivacyAccessedAPICategoryUserDefaults")
+expect_value("${manifest}" NSPrivacyCollectedDataTypes.0.NSPrivacyCollectedDataTypeTracking "true")
+expect_value("${manifest}" NSPrivacyCollectedDataTypes.0.NSPrivacyCollectedDataTypePurposes.1
+    "NSPrivacyCollectedDataTypePurposeAnalytics")
+execute_process(COMMAND plutil -extract NSPrivacyAccessedAPITypes.2 raw -o - "${manifest}"
+    RESULT_VARIABLE found OUTPUT_QUIET ERROR_QUIET)
+if(found EQUAL 0)
+    message(FATAL_ERROR "The privacy manifest has an API type twice")
+endif()
+execute_process(COMMAND plutil -extract NSPrivacyCollectedDataTypes.1 raw -o - "${manifest}"
+    RESULT_VARIABLE found OUTPUT_QUIET ERROR_QUIET)
+if(found EQUAL 0)
+    message(FATAL_ERROR "The privacy manifest has a data type twice")
+endif()
+
+# With no fragments, a manifest that declares nothing.
+dream_apple_privacy_manifest("${OUTPUT}/empty.xcprivacy")
+expect_value("${OUTPUT}/empty.xcprivacy" NSPrivacyTracking "false")
+execute_process(COMMAND plutil -extract NSPrivacyCollectedDataTypes raw -o -
+    "${OUTPUT}/empty.xcprivacy" OUTPUT_VARIABLE count OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT count STREQUAL "0")
+    message(FATAL_ERROR "An empty privacy manifest lists ${count} data types")
+endif()
+
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DDREAM_TEST_PRIVACY=${OUTPUT}/misspelt.xcprivacy"
+    "-DDREAM_TEST_FRAGMENTS=${OUTPUT}/misspelt_privacy.plist"
+    -P "${CMAKE_CURRENT_LIST_FILE}" RESULT_VARIABLE result ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "NSPrivacyTrackingDomain,")
+    message(FATAL_ERROR "A misspelt privacy key was accepted: ${error}")
+endif()

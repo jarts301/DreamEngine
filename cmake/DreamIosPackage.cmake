@@ -8,7 +8,7 @@
 #         [-DSYMBOLS=<folder for the .dSYM>] [-DIPA=<file>]
 #         [-DSIGNING_IDENTITY=<identity>] [-DPROVISIONING_PROFILE=<.mobileprovision>]
 #         [-DINFO_PLISTS=<fragment>|<fragment>...] [-DENTITLEMENTS=<fragment>|<fragment>...]
-#         -P DreamIosPackage.cmake
+#         [-DPRIVACY=<fragment>|<fragment>...] -P DreamIosPackage.cmake
 #
 # The .app, made again from nothing each time, flat as iOS wants it:
 #
@@ -17,6 +17,7 @@
 #   assets/                     The staged assets, as an APK carries them: dream_pack, which makes
 #                               assets.pak, runs only on the machine it is built for.
 #   Assets.car, AppIcon*.png    ICON, compiled by Xcode's actool.
+#   PrivacyInfo.xcprivacy       The privacy manifest, from PRIVACY (ADR 0109).
 #   embedded.mobileprovision    PROVISIONING_PROFILE, for an iPhone.
 #
 # Signing: for the Simulator, ad hoc. For an iPhone, with SIGNING_IDENTITY, a certificate in the
@@ -31,6 +32,8 @@
 # allows, which is what Apple's developer site grants the app's identifier. Fragments may use
 # $(AppIdentifierPrefix) and $(TeamIdentifierPrefix), the team's identifier and a period, and
 # $(PRODUCT_BUNDLE_IDENTIFIER). The Simulator enforces no entitlements, so its apps carry none.
+# PRIVACY are the engine's and the modules' privacy manifest fragments, merged into the app's
+# (ADR 0109).
 
 include("${CMAKE_CURRENT_LIST_DIR}/DreamApplePlist.cmake")
 
@@ -203,6 +206,8 @@ if(icon_plist)
 endif()
 string(REPLACE "|" ";" info_plists "${INFO_PLISTS}")
 dream_apple_merge_plist("${APP}/Info.plist" add info_keys FRAGMENTS ${info_plists})
+string(REPLACE "|" ";" privacy_fragments "${PRIVACY}")
+dream_apple_privacy_manifest("${APP}/PrivacyInfo.xcprivacy" FRAGMENTS ${privacy_fragments})
 string(REPLACE "|" ";" entitlement_fragments "${ENTITLEMENTS}")
 
 if(DEFINED SYMBOLS AND NOT SYMBOLS STREQUAL "")

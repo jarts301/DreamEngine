@@ -1,0 +1,60 @@
+# The sample with the services a released game sends to, PostHog and Sentry, at an address where
+# nothing answers. Packaged as a Mac app, it checks the app's privacy manifest, and that crash
+# reports are kept in the player's data folder when the app is started from / as Finder does
+# (ADR 0109).
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamPrivacyServices"
+title = "Dream Privacy Services"
+max_fps = 30
+orientation = "landscape"
+
+[privacy]
+quit_after_frames = 10
+agrees = true
+
+[consent]
+crash_reports = "opt_out"
+
+[analytics.posthog]
+key = "phc_test"
+host = "http://127.0.0.1:9"
+
+[crash_upload.sentry]
+dsn = "http://key@127.0.0.1:9/1"
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["posthog", "null"]
+crash_upload = ["sentry", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["posthog", "null"]
+crash_upload = ["sentry", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["posthog", "null"]
+crash_upload = ["sentry", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["posthog", "null"]
+crash_upload = ["sentry", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["posthog", "null"]
+crash_upload = ["sentry", "null"]

@@ -113,6 +113,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0106](0106-apple-game-modules.md) | Game modules on Macs and iPhones: `APPLE_FRAMEWORKS`, Objective-C++ and Swift sources, and Info.plist and entitlements fragments in `ios` and `macos` folders, merged into packages and checked against the provisioning profile |
 | [0107](0107-right-to-left-text-and-mac-displays.md) | Text running right to left in `rmlui`, with Unicode's order from SheenBidi and joined Arabic letters, and documents mirrored through the class `dream_rtl`; vsync on Metal; the Mac's own full screen followed and saved through `platform::DisplayModeChanged`; 120 Hz allowed on ProMotion iPhones |
 | [0108](0108-consent-and-analytics.md) | The player's consent for analytics, crash reports and personalized ads, asked first unless the project says `opt_out`; `consent` (`null`, `local`) for forms that aren't the game's; `analytics` (`null`, `local_log`, `posthog`) sent in batches under a random id; HTTP requests from Macs and iPhones; runtime `Consent` and `Analytics` |
+| [0109](0109-privacy-on-each-platform.md) | Apple privacy manifests merged from the engine's and modules' fragments; crash reports in the player's data folder in packaged Mac apps; HTTP requests on Linux through the system's libcurl, loaded when needed |
 
 ## Template
 
