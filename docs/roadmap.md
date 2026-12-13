@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-12. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-13. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -256,13 +256,17 @@ here, and a new sample goes in both places.
 
 ### At a glance
 
+**Next priority:** SDK releases made by every merge into `main`, numbered by the kind of change, as
+betas and stable releases on GitHub's Releases page, with the branching model and release strategy
+around them: [the plan](release-plan.md), Phase 13's first step.
+
 | Phase | State | Done | Missing |
 |---|---|---|---|
 | [0 to 11. Foundations](#phases-0-to-11-foundations) | Done | Layers, modules, renderer, physics, audio, interface, the first game, second backends, profiling and tests | Nothing |
 | [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
-| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database and the release pipeline | A binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
+| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database and the release pipeline | SDK releases from every merge, next ([plan](release-plan.md)); a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, waiting on test CI running again |
-| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, the store interfaces, saves, localization, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards and graphics quality | Store modules, the rest of the player-facing basics, consent and analytics, signed store builds, Linux |
+| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, the store interfaces, saves, localization, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards and graphics quality | Store modules, signed store builds, Linux |
 | [16. Online play](#phase-16-online-play) | Not started | Nothing | Everything |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
@@ -377,9 +381,10 @@ Vulkan and OpenGL ES.
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
-| 2 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
-| 3 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
+| 1 | SDK releases | Every merge into `main` makes a beta SDK release, numbered from its pull request's label; stable releases promoted from checked betas; release branches when a stable line needs fixes; `main` protected. The [plan](release-plan.md), accepted; its step 1, test CI on pull requests, comes first | ADR [0048](adr/0048-release-pipeline.md); test CI running on pull requests again |
+| 2 | SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
+| 3 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
+| 4 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
 
 **Notes**
 
