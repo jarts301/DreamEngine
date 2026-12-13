@@ -1,11 +1,12 @@
 #pragma once
 
+#include "dream/core/json_text.h"
+
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,46 +16,8 @@ namespace dream::crash_upload {
 
 // Pieces the crash_upload modules build their requests from (ADR 0043).
 
-// Text, quoted for JSON.
-[[nodiscard]] inline std::string json_string(std::string_view text) {
-    std::string quoted = "\"";
-    for (const char c : text) {
-        switch (c) {
-        case '"':
-            quoted += "\\\"";
-            break;
-        case '\\':
-            quoted += "\\\\";
-            break;
-        case '\n':
-            quoted += "\\n";
-            break;
-        case '\r':
-            quoted += "\\r";
-            break;
-        case '\t':
-            quoted += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(c) < 0x20) {
-                quoted += std::format("\\u{:04x}", static_cast<unsigned>(c));
-            } else {
-                quoted += c;
-            }
-        }
-    }
-    return quoted + "\"";
-}
-
-// 32 random hexadecimal digits, as Sentry's event ids, and Backtrace's with dashes.
-[[nodiscard]] inline std::string random_id() {
-    std::random_device device;
-    std::string id;
-    for (int index = 0; index < 4; ++index) {
-        id += std::format("{:08x}", device());
-    }
-    return id;
-}
+using core::json_string;
+using core::random_id;
 
 // Seconds since 1970, as both services take times.
 [[nodiscard]] inline std::int64_t unix_seconds() {

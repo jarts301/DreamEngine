@@ -2,6 +2,7 @@
 
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
+#include "dream/runtime/consent.h"
 
 #include <string>
 #include <utility>
@@ -44,6 +45,16 @@ void Ads::fail(std::string_view placement) {
     m_unanswered.push_back(ads::Event{.kind = ads::EventKind::Failed,
                                       .placement = std::string(placement),
                                       .message = "There are no ads"});
+}
+
+void Ads::use_consent(App& app, const Consent& consent) {
+    set_personalized(consent.allowed(consent::Purpose::PersonalizedAds));
+    m_consent_changed =
+        app.events().subscribe<ConsentChanged>([this](const ConsentChanged& change) {
+            if (change.purpose == consent::Purpose::PersonalizedAds) {
+                set_personalized(change.allowed);
+            }
+        });
 }
 
 void Ads::set_personalized(bool personalized) {

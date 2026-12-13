@@ -9,9 +9,11 @@ add_library(dream_runtime STATIC
     src/animation.cpp
     src/achievements.cpp
     src/ads.cpp
+    src/analytics.cpp
     src/audio.cpp
     src/billing.cpp
     src/cloud_saves.cpp
+    src/consent.cpp
     src/crash_reports.cpp
     src/crash_uploads.cpp
     src/debug_lines.cpp
@@ -37,6 +39,7 @@ add_library(dream_runtime STATIC
     src/presence.cpp
     src/profiling.cpp
     src/program.cpp
+    src/program_info.cpp
     src/renderer.cpp
     src/saves.cpp
     src/resource_monitor.cpp
@@ -65,7 +68,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_tile_map_format dream::interface_achievements dream::interface_billing
     dream::interface_cloud_saves dream::interface_leaderboards dream::interface_presence
     dream::interface_ads dream::interface_save_storage dream::interface_localization
-    dream::interface_benchmark
+    dream::interface_benchmark dream::interface_consent dream::interface_analytics
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -77,6 +80,7 @@ if(DREAM_BUILD_TESTS)
             tests/app_test.cpp
             tests/asset_manager_test.cpp
             tests/audio_test.cpp
+            tests/consent_test.cpp
             tests/color_filter_test.cpp
             tests/crash_reports_test.cpp
             tests/crash_uploads_test.cpp

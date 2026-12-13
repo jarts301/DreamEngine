@@ -7,6 +7,7 @@
 #include "dream/platform/platform.h"
 #include "dream/rhi/rhi.h"
 #include "dream/runtime/app.h"
+#include "dream/runtime/consent.h"
 #include "dream/runtime/crash_reports.h"
 #include "dream/runtime/crash_uploads.h"
 #include "dream/runtime/game.h"
@@ -19,45 +20,6 @@
 #include <vector>
 
 namespace dream::runtime {
-namespace {
-
-std::vector<std::string>& arguments() {
-    static std::vector<std::string> held;
-    return held;
-}
-
-} // namespace
-
-void set_program_arguments(int argc, const char* const* argv) {
-    arguments().clear();
-    for (int index = 1; index < argc; ++index) {
-        if (argv[index] != nullptr) {
-            arguments().emplace_back(argv[index]);
-        }
-    }
-}
-
-std::span<const std::string> program_arguments() noexcept {
-    return arguments();
-}
-
-namespace {
-
-std::string& version_text() {
-    static std::string held;
-    return held;
-}
-
-} // namespace
-
-void set_game_version(std::string_view version) {
-    version_text() = version;
-}
-
-std::string_view game_version() noexcept {
-    return version_text();
-}
-
 int run_program() {
     const core::Result<core::ModuleProject> project =
         core::ModuleProject::load(core::generated_module_project());
@@ -140,7 +102,11 @@ int run_program() {
 
     // Reports that earlier runs saved, uploaded in the background while the game runs (ADR 0043).
     // Destroyed before the game and the App, waiting for an upload under way.
+    // They wait for the player to allow it (ADR 0108): their answer is read once the window exists,
+    // which is when the player's files can be.
     std::unique_ptr<CrashUploads> crash_uploads;
+    Subscription uploads_start;
+    Subscription uploads_consent;
     if (project.value().is_configured<crash_upload::CrashUploader>()) {
         core::Result<CrashUploads::Settings> settings =
             CrashUploads::read_settings(project.value().config());
@@ -152,11 +118,23 @@ int run_program() {
         settings.value().application = std::string(
             project.value().config().get_string("app.title").value_or("Dream Engine"));
         settings.value().platform = std::string(project.value().platform());
+        settings.value().allowed = false;
         core::Result<core::CreatedModule<crash_upload::CrashUploader>> uploader =
             project.value().create<crash_upload::CrashUploader>();
         if (uploader.has_value()) {
             crash_uploads = std::make_unique<CrashUploads>(std::move(uploader.value().instance),
                                                            app.platform(), settings.value());
+            uploads_start = app.events().subscribe<AppStarting>(
+                [&app, uploads = crash_uploads.get()](const AppStarting&) {
+                    uploads->set_allowed(
+                        Consent::allowed_at_start(app, consent::Purpose::CrashReports));
+                });
+            uploads_consent = app.events().subscribe<ConsentChanged>(
+                [uploads = crash_uploads.get()](const ConsentChanged& change) {
+                    if (change.purpose == consent::Purpose::CrashReports) {
+                        uploads->set_allowed(change.allowed);
+                    }
+                });
         } else {
             // A game whose uploads can't be set up still runs.
             DREAM_LOG_WARNING("Crash reports won't be uploaded: {}", uploader.error().message);

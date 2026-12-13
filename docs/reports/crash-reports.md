@@ -175,7 +175,7 @@ If the folder can't be created, the game still runs, without crash reports, and 
 
 With a `crash_upload` module listed, the next start of the game uploads the reports earlier runs
 saved, in the background, and moves each into a `sent` folder once its service has it
-([ADR 0043](../adr/0043-crash-uploads-and-texture-cookers.md)). Windows and Android only.
+([ADR 0043](../adr/0043-crash-uploads-and-texture-cookers.md)). Not on Linux yet.
 
 ```toml
 [modules.windows]
@@ -201,8 +201,10 @@ url = "https://submit.backtrace.io/<universe>/<token>"   # The project's submiss
 - **Backtrace** gets minidumps the same way, and Android reports as JSON crashes, the report as an
   annotation.
 - A report that fails, usually for the network, stays, and is tried at the next start.
-- **Ask players first** where the law requires it: reports list the device's modules and memory,
-  and the log's last lines. List a module that sends only in builds where players agreed.
+- **Nothing is uploaded until the player agrees**, since reports list the device's modules and
+  memory, and the log's last lines. The game asks with the runtime's `Consent`, and the settings
+  menu offers it. `crash_reports = "opt_out"` in `[consent]` uploads them until the player refuses,
+  where the law allows that ([ADR 0108](../adr/0108-consent-and-analytics.md)).
 
 ## 5. How it works
 
@@ -260,8 +262,8 @@ opening one of their `.dmp` files in Visual Studio confirms the minidump.
   `addr2line` names them (section 3).
 - **A stack overflow on another thread** is reported on Windows, but not on Linux or Android,
   where only the main thread has a stack for the handler.
-- **Reports stay on the machine.** Nothing is uploaded. A game that wants reports from players
-  needs to send the files itself, or ask players for them.
+- **Reports stay on the machine** unless the game lists a `crash_upload` module that sends them and
+  the player agrees (section 4).
 - **A division by zero doesn't crash on ARM**, which returns 0 instead of trapping. The
   `divide_by_zero` simulation falls back to `abort()` there.
 - **Android reports stay in the app's storage**, which only a debug build lets `adb` read.

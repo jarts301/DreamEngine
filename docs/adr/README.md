@@ -112,6 +112,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0105](0105-graphics-quality.md) | `SceneRenderer::set_quality` lowers shadows, bloom and the scene's size while a game runs; the runtime's `GraphicsQuality` with Low, Medium, High and Automatic, which measures the GPU on a first run with the new `benchmark` interface (`shading`, `null`); `App::set_frame_limit`; `rhi::Device::gpu_name`; their rows in the settings menu |
 | [0106](0106-apple-game-modules.md) | Game modules on Macs and iPhones: `APPLE_FRAMEWORKS`, Objective-C++ and Swift sources, and Info.plist and entitlements fragments in `ios` and `macos` folders, merged into packages and checked against the provisioning profile |
 | [0107](0107-right-to-left-text-and-mac-displays.md) | Text running right to left in `rmlui`, with Unicode's order from SheenBidi and joined Arabic letters, and documents mirrored through the class `dream_rtl`; vsync on Metal; the Mac's own full screen followed and saved through `platform::DisplayModeChanged`; 120 Hz allowed on ProMotion iPhones |
+| [0108](0108-consent-and-analytics.md) | The player's consent for analytics, crash reports and personalized ads, asked first unless the project says `opt_out`; `consent` (`null`, `local`) for forms that aren't the game's; `analytics` (`null`, `local_log`, `posthog`) sent in batches under a random id; HTTP requests from Macs and iPhones; runtime `Consent` and `Analytics` |
 
 ## Template
 

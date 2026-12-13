@@ -28,8 +28,8 @@ namespace dream::runtime {
 //
 // Each report, with its minidump where there is one, moves into a "sent" folder beside it once its
 // service has it. One that fails stays, and is tried the next time; a network error stops the rest
-// until then. Reports describe the player's device, so a game should ask its players before
-// listing a module that sends, where the law asks for that. docs/reports/crash-reports.md explains
+// until then. Reports describe the player's device, so none is sent until the player agrees, unless
+// the project says otherwise: see Consent (ADR 0108). docs/reports/crash-reports.md explains
 // setting up each service.
 class CrashUploads {
 public:
@@ -40,11 +40,13 @@ public:
         std::filesystem::path directory;
         std::string application;
         std::string platform;
+        // Whether the player allows it now. See set_allowed.
+        bool allowed = true;
     };
 
     [[nodiscard]] static core::Result<Settings> read_settings(const core::Config& config);
 
-    // Starts uploading on a thread of its own. `platform` must outlive this.
+    // Starts uploading on a thread of its own, if it is allowed. `platform` must outlive this.
     CrashUploads(std::unique_ptr<crash_upload::CrashUploader> uploader, platform::Platform& platform,
                  Settings settings);
 
@@ -53,6 +55,10 @@ public:
 
     CrashUploads(const CrashUploads&) = delete;
     CrashUploads& operator=(const CrashUploads&) = delete;
+
+    // Starts uploading once the player allows it, and stops after the report under way when they
+    // no longer do.
+    void set_allowed(bool allowed);
 
     // Waits for every upload to end, for tests.
     void wait();
@@ -66,12 +72,14 @@ public:
     }
 
 private:
+    void start();
     void run();
 
     std::unique_ptr<crash_upload::CrashUploader> m_uploader;
     platform::Platform& m_platform;
     Settings m_settings;
     std::atomic<bool> m_stop{false};
+    std::atomic<bool> m_running{false};
     std::atomic<std::uint32_t> m_sent{0};
     std::atomic<std::uint32_t> m_failed{0};
     std::thread m_thread;

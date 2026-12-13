@@ -75,6 +75,14 @@ public:
             std::format("modules.{}.{}", m_platform, Interface::k_module_interface));
     }
 
+    // The configured list for `Interface` on this platform, empty without one.
+    template <ModuleInterface Interface>
+    [[nodiscard]] std::span<const std::string> backends() const {
+        return m_config
+            .get_string_list(std::format("modules.{}.{}", m_platform, Interface::k_module_interface))
+            .value_or(std::span<const std::string>{});
+    }
+
     [[nodiscard]] const ModuleRegistry& registry() const noexcept {
         return m_registry;
     }

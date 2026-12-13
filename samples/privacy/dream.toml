@@ -1,0 +1,57 @@
+# What the player agrees to about their data (ADR 0108), with the engine's `local` backends, which
+# log events and send nothing. A game lists a service, such as analytics = ["posthog"], and the
+# forms its platforms ask for, from its own module folders (ADR 0093).
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamPrivacy"
+title = "Dream Privacy"
+max_fps = 30
+orientation = "landscape"
+
+[privacy]
+quit_after_frames = 10
+agrees = true
+
+# A platform's or an ad network's form, played: its player's answer about personalized ads.
+[consent.local]
+purposes = ["personalized_ads"]
+answer = "granted"
+
+[ads.local.placements.level_end]
+format = "interstitial"
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]

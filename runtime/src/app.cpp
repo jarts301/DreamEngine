@@ -380,6 +380,7 @@ core::Result<void> App::run(Game& game) {
             }
         }
 
+        m_events.publish(AppStarting{});
         if (core::Result<void> started = game.on_start(*this); !started.has_value()) {
             return started;
         }

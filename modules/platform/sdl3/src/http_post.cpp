@@ -1,8 +1,10 @@
 // HTTPS POST requests for Platform::post_http (ADR 0043): WinHTTP on Windows, Java's
-// HttpURLConnection through JNI on Android, and nothing elsewhere yet. Both come with the system, so
-// the engine needs no HTTP library.
+// HttpURLConnection through JNI on Android, and nothing on Linux yet. Both come with the system, so
+// the engine needs no HTTP library. Macs and iPhones have http_post_apple.mm.
 
 #include "http_post.h"
+
+#if !defined(__APPLE__)
 
 #include <format>
 #include <string>
@@ -257,3 +259,5 @@ core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& requ
 }
 
 } // namespace dream::modules::sdl3
+
+#endif // !defined(__APPLE__)

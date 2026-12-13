@@ -5,6 +5,7 @@
 #include "dream/core/numbers.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
+#include "dream/runtime/consent.h"
 #include "dream/runtime/display.h"
 #include "dream/runtime/graphics_quality.h"
 #include "dream/runtime/localization.h"
@@ -34,6 +35,17 @@ constexpr std::array<BusRow, 3> k_buses{{
     {audio::Bus::Music, "dream_music", "music"},
     {audio::Bus::Effects, "dream_effects", "effects"},
     {audio::Bus::Interface, "dream_interface", "interface"},
+}};
+
+struct ConsentRow {
+    consent::Purpose purpose;
+    std::string_view id; // The checkbox's id; its row is "<id>_row".
+};
+
+constexpr std::array<ConsentRow, 3> k_consents{{
+    {consent::Purpose::Analytics, "dream_analytics"},
+    {consent::Purpose::CrashReports, "dream_crash_reports"},
+    {consent::Purpose::PersonalizedAds, "dream_personalized_ads"},
 }};
 
 // Languages' names in themselves, for the language row.
@@ -89,6 +101,7 @@ SettingsMenu::~SettingsMenu() {
     m_language_changed.reset();
     m_quality_changed.reset();
     m_mode_changed.reset();
+    m_consent_changed.reset();
 }
 
 core::Result<SettingsMenu::Preferences> SettingsMenu::parse(std::string_view text) {
@@ -258,6 +271,9 @@ core::Result<void> SettingsMenu::initialize(App& app, UserInterface& interface,
     // since before the menu was made, so it already has the new mode.
     m_mode_changed = app.events().subscribe<platform::DisplayModeChanged>(
         [this](const platform::DisplayModeChanged&) { refresh(); });
+    // A module's form answers later than the click that showed it (ADR 0108).
+    m_consent_changed =
+        app.events().subscribe<ConsentChanged>([this](const ConsentChanged&) { refresh(); });
     refresh();
     return {};
 }
@@ -370,6 +386,13 @@ void SettingsMenu::on_event(const ui::UiEvent& event) {
         }
         if (event.element_id == "dream_color_strength") {
             set_color_strength(event.value);
+        }
+        for (const ConsentRow& row : k_consents) {
+            if (event.element_id == row.id && m_parts.consent != nullptr) {
+                m_parts.consent->set(row.purpose, !event.value.empty());
+                // As it was, until a module's form answers.
+                refresh();
+            }
         }
         for (const BusRow& row : k_buses) {
             if (event.element_id == row.id) {
@@ -507,6 +530,14 @@ void SettingsMenu::refresh() {
         set_text("dream_frame_limit",
                  m_app->frame_limit() == 0 ? label("dream.settings.no_frame_limit", "No limit")
                                            : std::format("{} FPS", m_app->frame_limit()));
+    }
+    for (const ConsentRow& row : k_consents) {
+        const bool used = m_parts.consent != nullptr && m_parts.consent->uses(row.purpose);
+        show_row(std::format("{}_row", row.id), used);
+        if (used) {
+            (void)m_interface->ui().set_value(m_document, row.id,
+                                              m_parts.consent->allowed(row.purpose) ? "1" : "");
+        }
     }
     show_row("dream_controls", m_parts.controls);
 }

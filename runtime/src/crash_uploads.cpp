@@ -82,9 +82,29 @@ core::Result<CrashUploads::Settings> CrashUploads::read_settings(const core::Con
 CrashUploads::CrashUploads(std::unique_ptr<crash_upload::CrashUploader> uploader,
                            platform::Platform& platform, Settings settings)
     : m_uploader(std::move(uploader)), m_platform(platform), m_settings(std::move(settings)) {
-    if (m_uploader != nullptr && m_uploader->sends() && m_settings.enabled) {
-        m_thread = std::thread([this] { run(); });
+    if (m_settings.allowed) {
+        start();
     }
+}
+
+void CrashUploads::set_allowed(bool allowed) {
+    m_stop = !allowed;
+    if (allowed) {
+        start();
+    }
+}
+
+void CrashUploads::start() {
+    if (m_uploader == nullptr || !m_uploader->sends() || !m_settings.enabled || m_running) {
+        return;
+    }
+    // An earlier round, already over.
+    wait();
+    m_running = true;
+    m_thread = std::thread([this] {
+        run();
+        m_running = false;
+    });
 }
 
 CrashUploads::~CrashUploads() {
