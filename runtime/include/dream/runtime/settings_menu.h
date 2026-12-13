@@ -18,6 +18,7 @@ namespace dream::runtime {
 
 class App;
 class Audio;
+class Consent;
 class Display;
 class GraphicsQuality;
 class Localization;
@@ -41,6 +42,9 @@ struct SettingsMenuParts {
     // Whether to offer a limit on frames a second, which saves battery and heat: see
     // App::set_frame_limit.
     bool frame_limit = false;
+    // Offers the player's answers about their data, for what the game uses it for: analytics, crash
+    // reports and personalized ads (ADR 0108). It must be initialized before the menu.
+    Consent* consent = nullptr;
     // Whether to show a Controls button, which the game answers by showing its own controls
     // screen: clicking it publishes a ui::UiEvent with the element id "dream_controls".
     bool controls = false;
@@ -52,9 +56,9 @@ struct SettingsMenuClosed {};
 
 // A settings menu ready to use (ADR 0101): display mode, resolution and vsync, the music, effects
 // and interface volumes, the language, the text's size and subtitles (ADR 0102), filters for
-// color-blind players (ADR 0103), and the graphics quality and a frame limit (ADR 0105), each
-// applied as the player changes it. The engine ships its document, with English and Spanish text;
-// a game adds it to its assets
+// color-blind players (ADR 0103), the graphics quality and a frame limit (ADR 0105), and what the
+// player agrees to about their data (ADR 0108), each applied as the player changes it. The engine
+// ships its document, with English and Spanish text; a game adds it to its assets
 //
 //     dream_add_game(my_game ... ASSETS assets "${DREAM_SETTINGS_MENU_ASSETS}")
 //
@@ -67,9 +71,9 @@ struct SettingsMenuClosed {};
 // The menu brings its own font, Lato, with Latin letters only: a language in another script needs
 // its font in [localization.fonts] (ADR 0100). The volumes, the language, the text size, the
 // subtitles' settings, the color filter and the frame limit are kept in
-// user:/settings/preferences.toml, and applied again by initialize on the next run; Display and
-// GraphicsQuality keep their own settings. The document's look is the game's to change: a copy of it, with the same
-// element ids, can be passed to initialize.
+// user:/settings/preferences.toml, and applied again by initialize on the next run; Display,
+// GraphicsQuality and Consent keep their own settings. The document's look is the game's to
+// change: a copy of it, with the same element ids, can be passed to initialize.
 //
 //     [settings_menu]
 //     keep = false        # Not to read or keep the player's choices, as screenshot checks do.
@@ -148,6 +152,7 @@ private:
     std::optional<Subscription> m_language_changed;
     std::optional<Subscription> m_quality_changed;
     std::optional<Subscription> m_mode_changed;
+    std::optional<Subscription> m_consent_changed;
 };
 
 } // namespace dream::runtime

@@ -151,6 +151,26 @@ TEST_CASE("Crash uploads send the version that crashed, as its report says") {
     CHECK(versions == std::vector<std::string>{"1.4.2", "", ""});
 }
 
+TEST_CASE("Crash uploads wait until the player allows them") {
+    const Reports reports;
+    FakeState state;
+    FakePlatform platform(state);
+    CrashUploads::Settings settings = reports.settings(1);
+    settings.allowed = false;
+    CrashUploads uploads(std::make_unique<FakeUploader>(true), platform, settings);
+    uploads.wait();
+    CHECK(state.http_urls.empty());
+    uploads.set_allowed(false);
+    uploads.set_allowed(true);
+    uploads.wait();
+    CHECK(uploads.sent() == 1);
+    // Refused and allowed again: a round of its own.
+    uploads.set_allowed(false);
+    uploads.set_allowed(true);
+    uploads.wait();
+    CHECK(uploads.sent() == 2);
+}
+
 TEST_CASE("Crash upload settings are read and checked") {
     const auto read = [](std::string_view text) {
         return CrashUploads::read_settings(core::Config::parse(text).value());

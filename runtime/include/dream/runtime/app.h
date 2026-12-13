@@ -23,6 +23,8 @@
 #include <memory>
 #include <vector>
 #include <span>
+#include <string>
+#include <string_view>
 
 namespace dream::runtime {
 
@@ -37,6 +39,10 @@ struct FrameRecording {
 struct GpuFrameMeasured {
     double seconds = 0.0;
 };
+
+// Published once the window exists and before Game::on_start, for what runs beside the game and
+// needs the player's files, such as crash uploads (ADR 0108).
+struct AppStarting {};
 
 // Runs a game's main loop and gives it access to the engine.
 //
@@ -210,6 +216,22 @@ public:
     // subsystems a project may leave out.
     template <core::ModuleInterface Interface> [[nodiscard]] bool has_module() const {
         return m_modules != nullptr && m_modules->is_configured<Interface>();
+    }
+
+    // Whether the project lists a backend for `Interface` that does something: one is listed, and
+    // `null` isn't the first.
+    template <core::ModuleInterface Interface> [[nodiscard]] bool uses_module() const {
+        if (m_modules == nullptr) {
+            return false;
+        }
+        const std::span<const std::string> backends = m_modules->backends<Interface>();
+        return !backends.empty() && backends.front() != "null";
+    }
+
+    // The platform the project was built for, such as "windows" or "ios", or empty without a
+    // module project.
+    [[nodiscard]] std::string_view platform_name() const noexcept {
+        return m_modules != nullptr ? m_modules->platform() : std::string_view{};
     }
 
     // Creates the backend for `Interface` that the project configuration selects for this platform.

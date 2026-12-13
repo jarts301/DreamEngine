@@ -116,3 +116,12 @@ msgstr "Límite"
 
 msgid "dream.settings.no_frame_limit"
 msgstr "Sin límite"
+
+msgid "dream.settings.analytics"
+msgstr "Compartir cómo juego"
+
+msgid "dream.settings.crash_reports"
+msgstr "Enviar informes de fallos"
+
+msgid "dream.settings.personalized_ads"
+msgstr "Anuncios personalizados"

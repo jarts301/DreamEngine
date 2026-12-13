@@ -1,0 +1,55 @@
+# A player who refuses everything: no event is recorded, and ads aren't personalized.
+[app]
+window = "hidden"
+organization = "DreamEngine"
+name = "DreamPrivacyRefused"
+title = "Dream Privacy"
+max_fps = 30
+orientation = "landscape"
+
+[privacy]
+quit_after_frames = 10
+agrees = false
+
+# A platform's or an ad network's form, played: its player's answer about personalized ads.
+[consent.local]
+purposes = ["personalized_ads"]
+answer = "denied"
+
+[ads.local.placements.level_end]
+format = "interstitial"
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+consent = ["local", "null"]
+analytics = ["local_log", "null"]
+ads = ["local", "null"]

@@ -1,7 +1,9 @@
 #include "dream/runtime/ui.h"
 
+#include "dream/core/module_project.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
+#include "dream/runtime/consent.h"
 #include "dream/runtime/display.h"
 #include "dream/runtime/input_actions.h"
 #include "dream/runtime/localization.h"
@@ -48,9 +50,10 @@ struct UiFixture {
     App app;
     Renderer renderer;
 
-    explicit UiFixture(const core::Config& config = k_config)
+    explicit UiFixture(const core::Config& config = k_config,
+                       const core::ModuleProject* modules = nullptr)
         : app(std::make_unique<FakePlatform>(platform), config,
-              std::make_unique<FakeDevice>(device)) {
+              std::make_unique<FakeDevice>(device), modules) {
         platform.assets["shaders/fake_renderer.txt"] = std::vector<std::byte>(4);
         REQUIRE(renderer.initialize(app, std::make_unique<FakeRenderer>(drawn)).has_value());
     }
@@ -1066,6 +1069,40 @@ TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu changes and keeps volumes a
     send(ui::UiEvent::Kind::Click, "dream_back");
     CHECK_FALSE(menu.is_open());
     CHECK(closed == 1);
+}
+
+TEST_CASE("SettingsMenu offers the player's answers about the data the game uses") {
+    const core::ModuleProject project =
+        core::ModuleProject::load(
+            core::ModuleProjectDefinition{
+                "test", "[modules.test]\nanalytics = [\"fake\"]\ncrash_upload = [\"fake\"]\n",
+                [](core::ModuleRegistry&) { return core::Result<void>{}; }})
+            .value();
+    UiFixture fixture(project.config(), &project);
+    App& app = fixture.app;
+    Consent consent;
+    REQUIRE(consent.initialize(app, nullptr).has_value());
+    UserInterface interface;
+    auto backend = std::make_unique<FakeGameUi>();
+    FakeGameUi& game_ui = *backend;
+    REQUIRE(interface.initialize(app, fixture.renderer, std::move(backend)).has_value());
+    SettingsMenu menu;
+    REQUIRE(menu.initialize(app, interface, {.consent = &consent}).has_value());
+
+    CHECK_FALSE(game_ui.classes.contains("dream_analytics_row.dream_hidden"));
+    CHECK_FALSE(game_ui.classes.contains("dream_crash_reports_row.dream_hidden"));
+    // The game lists no ads.
+    CHECK(game_ui.classes.contains("dream_personalized_ads_row.dream_hidden"));
+    CHECK(game_ui.values["dream_analytics"].empty());
+    app.events().publish(UiEventPublished{ui::UiEvent{.kind = ui::UiEvent::Kind::Change,
+                                                      .document = menu.document(),
+                                                      .element_id = "dream_analytics",
+                                                      .value = "1"}});
+    CHECK(consent.allowed(consent::Purpose::Analytics));
+    CHECK(game_ui.values["dream_analytics"] == "1");
+    // An answer given elsewhere shows too.
+    consent.set(consent::Purpose::CrashReports, true);
+    CHECK(game_ui.values["dream_crash_reports"] == "1");
 }
 
 TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu applies the choices kept by an earlier run") {
