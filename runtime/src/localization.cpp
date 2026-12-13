@@ -7,6 +7,7 @@
 #include "dream/runtime/virtual_file_system.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <utility>
 
@@ -56,6 +57,26 @@ std::string Localization::choose(std::span<const std::string> available,
         }
     }
     return std::string(fallback);
+}
+
+bool Localization::is_right_to_left(std::string_view language) {
+    static constexpr std::array<std::string_view, 6> k_scripts{"adlm", "arab", "hebr",
+                                                               "nkoo", "syrc", "thaa"};
+    // "iw" and "ji" are older tags of Hebrew and Yiddish, which some systems still give.
+    static constexpr std::array<std::string_view, 14> k_languages{
+        "ar", "arc", "ckb", "dv", "fa", "he", "iw", "ji", "nqo", "ps", "sd", "ug", "ur", "yi"};
+    const std::string tag = normalized(language);
+    const std::string base = base_of(language);
+    // The script is the four-letter part after the language.
+    for (std::size_t start = base.size() + 1; start < tag.size();) {
+        const std::size_t end = std::min(tag.find('-', start), tag.size());
+        if (end - start == 4 && tag[start] >= 'a') {
+            return std::ranges::find(k_scripts, std::string_view(tag).substr(start, 4)) !=
+                   k_scripts.end();
+        }
+        start = end + 1;
+    }
+    return std::ranges::find(k_languages, std::string_view(base)) != k_languages.end();
 }
 
 core::Result<void> Localization::initialize(App& app) {

@@ -188,3 +188,28 @@ input.checkbox:focus-visible {
 input.checkbox:checked:focus-visible {
     background-color: #ffffff;
 }
+
+/* Languages written right to left (ADR 0107): each row's name comes first, on the right. */
+.dream_rtl .dream_row {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    text-align: right;
+}
+
+.dream_rtl .dream_row.dream_hidden {
+    display: none;
+}
+
+.dream_rtl input.checkbox {
+    margin-right: 0dp;
+    margin-left: 10dp;
+}
+
+.dream_rtl .dream_amount {
+    text-align: left;
+}
+
+.dream_rtl .dream_large_text .dream_row {
+    flex-wrap: wrap;
+}

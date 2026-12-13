@@ -80,6 +80,15 @@ public:
         return m_language;
     }
 
+    // Whether the language in use is written right to left, as the tag says (ADR 0107).
+    [[nodiscard]] bool is_right_to_left() const {
+        return is_right_to_left(m_language);
+    }
+
+    // Whether a language is, such as "ar", "he" and "fa-IR". A script in the tag decides first:
+    // "az-Arab" is, and "ur-Latn" isn't.
+    [[nodiscard]] static bool is_right_to_left(std::string_view language);
+
     [[nodiscard]] std::span<const std::string> languages() const noexcept {
         return m_languages;
     }

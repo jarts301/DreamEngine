@@ -388,6 +388,17 @@ public:
         return resolutions;
     }
 
+    std::optional<DisplayMode> display_mode() const override {
+        if (!supports_display_modes()) {
+            return std::nullopt;
+        }
+        if ((SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN) == 0) {
+            return DisplayMode::Windowed;
+        }
+        return SDL_GetWindowFullscreenMode(m_window) != nullptr ? DisplayMode::Fullscreen
+                                                                : DisplayMode::Borderless;
+    }
+
     core::Result<void> set_display_mode(DisplayMode mode, Resolution size) override {
         if (!supports_display_modes()) {
             return Platform::set_display_mode(mode, size);
@@ -812,6 +823,15 @@ private:
 
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             return SurfaceResized{surface_size()};
+
+#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS)
+        // Also from the system's controls, such as a Mac's green button (ADR 0107). Full screen
+        // without a mode of its own is Borderless: on a Mac, a space of its own.
+        case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+            return DisplayModeChanged{display_mode().value_or(DisplayMode::Borderless)};
+        case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+            return DisplayModeChanged{DisplayMode::Windowed};
+#endif
 
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: {

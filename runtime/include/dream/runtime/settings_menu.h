@@ -147,6 +147,7 @@ private:
     std::optional<Subscription> m_ui_events;
     std::optional<Subscription> m_language_changed;
     std::optional<Subscription> m_quality_changed;
+    std::optional<Subscription> m_mode_changed;
 };
 
 } // namespace dream::runtime

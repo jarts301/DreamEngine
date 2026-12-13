@@ -3,6 +3,7 @@
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
 #include "dream/ui/game_ui.h"
+#include "text_order.h"
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
@@ -383,6 +384,101 @@ platform::TextInput::Kind field_kind(bool password, std::string_view input_mode)
                                    : platform::TextInput::Kind::Text;
 }
 
+TextDirection direction_of(const Rml::TextShapingContext& context) noexcept {
+    switch (context.text_direction) {
+    case Rml::Style::Direction::Ltr:
+        return TextDirection::LeftToRight;
+    case Rml::Style::Direction::Rtl:
+        return TextDirection::RightToLeft;
+    case Rml::Style::Direction::Auto:
+        break;
+    }
+    return TextDirection::Auto;
+}
+
+// RmlUi's own font engine, which draws a line's characters one after another from left to right,
+// given each line in the order and with the letters it is shown with (ADR 0107). Widths are
+// measured the same way, as joined letters are narrower.
+class DirectedFontEngine final : public Rml::FontEngineInterface {
+public:
+    // Replaces RmlUi's once it has started. `base` is RmlUi's until it shuts down.
+    explicit DirectedFontEngine(Rml::FontEngineInterface& base) : m_base(base) {}
+
+    void Shutdown() override {
+        m_base.Shutdown();
+    }
+
+    bool LoadFontFace(const Rml::String& file_name, int face_index, bool fallback_face,
+                      Rml::Style::FontWeight weight) override {
+        return m_base.LoadFontFace(file_name, face_index, fallback_face, weight);
+    }
+
+    bool LoadFontFace(const Rml::String& file_name, int face_index, const Rml::String& family,
+                      Rml::Style::FontStyle style, Rml::Style::FontWeight weight,
+                      bool fallback_face) override {
+        return m_base.LoadFontFace(file_name, face_index, family, style, weight, fallback_face);
+    }
+
+    bool LoadFontFace(Rml::Span<const Rml::byte> data, int face_index, const Rml::String& family,
+                      Rml::Style::FontStyle style, Rml::Style::FontWeight weight,
+                      bool fallback_face) override {
+        return m_base.LoadFontFace(data, face_index, family, style, weight, fallback_face);
+    }
+
+    Rml::FontFaceHandle GetFontFaceHandle(const Rml::String& family, Rml::Style::FontStyle style,
+                                          Rml::Style::FontWeight weight, int size) override {
+        return m_base.GetFontFaceHandle(family, style, weight, size);
+    }
+
+    Rml::FontEffectsHandle PrepareFontEffects(Rml::FontFaceHandle handle,
+                                              const Rml::FontEffectList& effects) override {
+        return m_base.PrepareFontEffects(handle, effects);
+    }
+
+    const Rml::FontMetrics& GetFontMetrics(Rml::FontFaceHandle handle) override {
+        return m_base.GetFontMetrics(handle);
+    }
+
+    int GetStringWidth(Rml::FontFaceHandle handle, Rml::StringView string,
+                       const Rml::TextShapingContext& context,
+                       Rml::Character prior_character) override {
+        const std::string_view line(string.begin(), string.size());
+        const TextDirection direction = direction_of(context);
+        if (!needs_display_order(line, direction)) {
+            return m_base.GetStringWidth(handle, string, context, prior_character);
+        }
+        return m_base.GetStringWidth(handle, display_order(line, direction), context,
+                                     prior_character);
+    }
+
+    int GenerateString(Rml::RenderManager& render_manager, Rml::FontFaceHandle face_handle,
+                       Rml::FontEffectsHandle effects, Rml::StringView string,
+                       Rml::Vector2f position, Rml::ColourbPremultiplied colour, float opacity,
+                       const Rml::TextShapingContext& context,
+                       Rml::TexturedMeshList& mesh_list) override {
+        const std::string_view line(string.begin(), string.size());
+        const TextDirection direction = direction_of(context);
+        if (!needs_display_order(line, direction)) {
+            return m_base.GenerateString(render_manager, face_handle, effects, string, position,
+                                         colour, opacity, context, mesh_list);
+        }
+        return m_base.GenerateString(render_manager, face_handle, effects,
+                                     display_order(line, direction), position, colour, opacity,
+                                     context, mesh_list);
+    }
+
+    int GetVersion(Rml::FontFaceHandle handle) override {
+        return m_base.GetVersion(handle);
+    }
+
+    void ReleaseFontResources() override {
+        m_base.ReleaseFontResources();
+    }
+
+private:
+    Rml::FontEngineInterface& m_base;
+};
+
 // RmlUi's state is global, so one GameUi may exist at a time.
 bool g_in_use = false;
 
@@ -417,6 +513,8 @@ public:
             return core::Error{core::ErrorCode::Unknown, "RmlUi could not start"};
         }
         m_initialised = true;
+        m_font_engine = std::make_unique<DirectedFontEngine>(*Rml::GetFontEngineInterface());
+        Rml::SetFontEngineInterface(m_font_engine.get());
         m_context = Rml::CreateContext("main", Rml::Vector2i(1, 1));
         if (m_context == nullptr) {
             return core::Error{core::ErrorCode::Unknown, "RmlUi could not create a context"};
@@ -458,6 +556,13 @@ public:
         m_search_focus = true;
     }
 
+    void set_right_to_left(bool right_to_left) override {
+        m_right_to_left = right_to_left;
+        for (const auto& [element, handle] : m_by_element) {
+            direct(*element);
+        }
+    }
+
     core::Result<DocumentHandle> load_document(std::string_view path) override {
         Rml::ElementDocument* const element = m_context->LoadDocument(std::string(path));
         if (element == nullptr) {
@@ -467,6 +572,7 @@ public:
         if (m_translate) {
             translate(*element);
         }
+        direct(*element);
         prepare_navigation(*element);
         scale_text(*element);
         const auto handle = m_documents.create(Document{element});
@@ -1077,6 +1183,17 @@ private:
         return m_documents.get(handle_cast<Document>(document));
     }
 
+    // The way a document's lines run where neither an element's dir attribute nor, with Auto, the
+    // line itself says (ADR 0107).
+    void direct(Rml::ElementDocument& document) const {
+        document.SetClass("dream_rtl", m_right_to_left);
+        if (m_right_to_left) {
+            document.SetProperty("-rmlui-direction", "rtl");
+        } else {
+            document.RemoveProperty("-rmlui-direction");
+        }
+    }
+
     // Gives each data-text element below `element` its key's text (ADR 0100).
     void translate(Rml::Element& element) {
         const Rml::Variant* const key = element.GetAttribute("data-text");
@@ -1108,6 +1225,7 @@ private:
     }
 
     std::unique_ptr<Bridge> m_bridge;
+    std::unique_ptr<DirectedFontEngine> m_font_engine;
     Rml::Context* m_context = nullptr;
     Margins m_margins;
     core::HandlePool<Document> m_documents;
@@ -1133,6 +1251,7 @@ private:
     bool m_arrow_focused = false;
     bool m_initialised = false;
     bool m_has_font = false;
+    bool m_right_to_left = false;
 };
 
 core::Result<std::unique_ptr<GameUi>> create(const core::Config& /*config*/) {

@@ -80,6 +80,12 @@ public:
     // changed. Does nothing without a translator, which is the default.
     virtual void translate_documents() {}
 
+    // An optional capability (ADR 0107): whether the documents' language is written right to left,
+    // such as Arabic, in documents loaded already and from now on. Their lines then run that way,
+    // and their body gets the class dream_rtl, for style sheets to align and mirror what they lay
+    // out. Text in such a script is in the right order either way. Ignored by default.
+    virtual void set_right_to_left(bool /*right_to_left*/) {}
+
     // An optional capability (ADR 0102): multiplies the documents' own font size, their body's,
     // in documents loaded already and from now on. Text that inherits it or is sized in em grows,
     // with boxes sized in em, while sizes in dp stay. 1 is as the style sheets have it.

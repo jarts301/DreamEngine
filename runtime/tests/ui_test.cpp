@@ -141,6 +141,11 @@ public:
 
 class FakeGameUi final : public ui::GameUi {
 public:
+    void set_right_to_left(bool enabled) override {
+        right_to_left = enabled;
+    }
+    bool right_to_left = false;
+
     core::Result<void> initialize(ui::Host& given) override {
         host = &given;
         return {};
@@ -671,6 +676,26 @@ TEST_CASE_FIXTURE(LocalizedUiFixture,
     CHECK(game_ui.translator("missing.key") == "missing.key");
 }
 
+TEST_CASE_FIXTURE(UiFixture, "UserInterface turns its documents with the language's direction") {
+    platform.assets["localization/en.txt"] = {};
+    platform.assets["localization/ar.txt"] = {};
+    const core::Config config =
+        core::Config::parse("[localization]\nlanguages = [\"en\", \"ar\"]").value();
+    App arabic(std::make_unique<FakePlatform>(platform), config);
+    Localization text;
+    REQUIRE(text.initialize(arabic, std::make_unique<LinesFormat>()).has_value());
+    auto backend = std::make_unique<FakeGameUi>();
+    FakeGameUi& game_ui = *backend;
+    UserInterface interface;
+    REQUIRE(interface.initialize(arabic, renderer, std::move(backend)).has_value());
+    REQUIRE(interface.use_localization(arabic, text).has_value());
+    CHECK_FALSE(game_ui.right_to_left);
+    REQUIRE(text.set_language("ar").has_value());
+    CHECK(game_ui.right_to_left);
+    REQUIRE(text.set_language("en").has_value());
+    CHECK_FALSE(game_ui.right_to_left);
+}
+
 TEST_CASE_FIXTURE(UiFixture, "UserInterface keeps documents' own text without languages") {
     Localization text;
     REQUIRE(text.initialize(app).has_value());
@@ -1098,6 +1123,11 @@ TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu steps through display modes
     send(ui::UiEvent::Kind::Click, "dream_display_mode");
     CHECK(display.settings().mode == platform::DisplayMode::Windowed);
     CHECK(game_ui->classes.contains("dream_resolution_row.dream_hidden"));
+
+    // The system's own controls change the mode while the menu is open.
+    platform.display_mode = platform::DisplayMode::Borderless;
+    app.events().publish(platform::DisplayModeChanged{platform::DisplayMode::Borderless});
+    CHECK(game_ui->texts["dream_display_mode"] == "Borderless");
 
     send(ui::UiEvent::Kind::Change, "dream_vsync", "");
     CHECK_FALSE(display.settings().vsync);

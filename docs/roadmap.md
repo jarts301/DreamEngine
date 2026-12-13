@@ -143,7 +143,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
 | Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi; Dear ImGui for debug tools. |
 | Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept. |
-| Players' settings | Text in several languages; a settings menu with display modes, volumes and language; text size, subtitles and filters for color-blind players. |
+| Players' settings | Text in several languages, also those written right to left; a settings menu with display modes, volumes and language; text size, subtitles and filters for color-blind players. |
 | Data | Scenes as TOML; levels from the Tiled map editor; saves with checksums, upgraded from old formats, and settings, in the user folder. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
@@ -171,7 +171,6 @@ Not yet possible without writing engine code first:
 | Need | Why it matters | As a module |
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
-| Languages written right to left | Stores expect several languages (`po` files and translated documents exist, ADR 0098, 0100) | The `localization` and `ui` modules |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
@@ -465,16 +464,16 @@ Android, macOS and iOS.
 | On-screen keyboards | The system's on phones and tablets, with the keys each text field needs, the picture slid to keep the field in sight, and the field left once it is put away; the engine's own `OnScreenKeyboard` for gamepads where the system has none, or for every field, as a document a game can replace | ADR [0104](adr/0104-on-screen-keyboards.md), [Input](guides/input.md) | `text_fields` |
 | Graphics quality | Low, Medium and High presets that change while the game runs, with the 3D scene drawn smaller than the window, smaller shadows and no bloom; the engine's own choice for a first run, from a measurement of the GPU in the background with the `benchmark` modules `shading` and `null`; a limit on frames a second; their rows in the settings menu | ADR [0105](adr/0105-graphics-quality.md) | `quality` |
 | Game modules on Apple platforms | `APPLE_FRAMEWORKS` in `dream_add_module`; Objective-C++ in `.mm` sources and Swift in `.swift` ones, built for the game's platform; Info.plist keys and entitlements from a module's `ios` and `macos` folders, merged into packages, an iPhone's checked against its provisioning profile; checked with the hello game's module and Toppler Valley's on a Mac, an iPhone 11 and the Simulator | ADR [0106](adr/0106-apple-game-modules.md) | `hello_game` |
+| Right-to-left text and Apple displays | Arabic, Hebrew, Persian and Urdu in `rmlui`, in Unicode's order and with letters joined, and the engine's own menus mirrored for them; vsync on Metal; the Mac's own full screen followed and saved; 120 Hz allowed on ProMotion iPhones, not yet tried on one | ADR [0107](adr/0107-right-to-left-text-and-mac-displays.md) | `display`, `settings_menu` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 1 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS | ADR [0094](adr/0094-store-services.md), [0095](adr/0095-leaderboards-and-cloud-saves.md), [0096](adr/0096-presence-and-ads.md); the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there |
-| 2 | Player-facing basics | Text running right to left; the Mac's own full screen and vsync on Metal; and frame pacing on ProMotion displays | ADR [0098](adr/0098-localization.md), [0099](adr/0099-display-modes.md), [0101](adr/0101-settings-menu.md), [0102](adr/0102-text-size-and-subtitles.md); a Mac and an iPhone, for the last two |
-| 3 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0096](adr/0096-presence-and-ads.md) |
-| 4 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
-| 5 | Linux | Made a tested platform, for Steam Deck | It builds, untested |
+| 2 | Consent and analytics | A `consent` interface (`null`, and `ump` and App Tracking Transparency as game modules) and `analytics` (`null`, `local_log`, an open backend such as PostHog through HTTP); a player-facing consent setting for crash uploads, and uploads from Linux, macOS and iOS; a privacy manifest per game, listing what its modules collect | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0096](adr/0096-presence-and-ads.md) |
+| 3 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
+| 4 | Linux | Made a tested platform, for Steam Deck | It builds, untested |
 
 **Notes**
 
