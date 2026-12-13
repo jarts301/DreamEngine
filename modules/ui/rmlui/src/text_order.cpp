@@ -51,9 +51,9 @@ constexpr std::array k_arabic_letters = std::to_array<ArabicLetter>({
 static_assert(std::ranges::is_sorted(k_arabic_letters, {}, &ArabicLetter::letter));
 
 const ArabicLetter* find_letter(char32_t code) noexcept {
-    const auto* const found =
-        std::ranges::lower_bound(k_arabic_letters, code, {}, &ArabicLetter::letter);
-    return found != k_arabic_letters.end() && found->letter == code ? found : nullptr;
+    // An iterator, which only some standard libraries make a pointer.
+    const auto found = std::ranges::lower_bound(k_arabic_letters, code, {}, &ArabicLetter::letter);
+    return found != k_arabic_letters.end() && found->letter == code ? &*found : nullptr;
 }
 
 bool is_mark(char32_t code) noexcept {
