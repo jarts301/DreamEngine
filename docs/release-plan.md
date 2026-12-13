@@ -1,7 +1,8 @@
 # Plan: SDK releases from every merge
 
-**State:** Proposed, 2026-12-13. Nothing here is built yet. Once the decisions at the end are made,
-an ADR records them and the steps below are done in order, one pull request each.
+**State:** Accepted, 2026-12-13, with the recommended answer to each of the decisions at the end.
+Nothing here is built yet. The steps below are done in order, one pull request each, starting with
+test CI on pull requests; ADR 0110, in step 4, records the result.
 
 **Goal:** every pull request merged into `main` makes a new SDK version by itself, numbered by
 the kind of change it is, and published on the repository's
@@ -168,9 +169,11 @@ build.
 | 5 | **First releases**: `main` raised to `0.3.0`, since much has changed since 0.2.0; the first beta; checks on the phones and with Toppler Valley; promotion to `0.3.0`; Toppler Valley's runner uses the release | `engine-v0.3.0` is **Latest** on the Releases page with its files |
 | 6 | Later: macOS and Linux SDKs in releases, and `dream sdk install` | With Phases 14 and 15 |
 
-## 7. Decisions to make
+## 7. Decisions
 
-| # | Question | Recommended | Other choices |
+Made on 2026-12-13: the recommended answer to each.
+
+| # | Question | Decided | Other choices, rejected |
 |---|---|---|---|
 | 1 | Is a stable released by hand or by itself? | By hand: a Promote click on a checked beta | Every merge is stable, with no betas; or fixes promoted by themselves |
 | 2 | Tag names | Keep `engine-v0.3.0`, as ADR 0048 and the workflow have it | `v0.3.0`, GitHub's usual form; the game template keeps `v` for games either way |

@@ -381,7 +381,7 @@ Vulkan and OpenGL ES.
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | SDK releases | Every merge into `main` makes a beta SDK release, numbered from its pull request's label; stable releases promoted from checked betas; release branches when a stable line needs fixes; `main` protected. The [plan](release-plan.md), proposed, waiting on its decisions | ADR [0048](adr/0048-release-pipeline.md); test CI running on pull requests again |
+| 1 | SDK releases | Every merge into `main` makes a beta SDK release, numbered from its pull request's label; stable releases promoted from checked betas; release branches when a stable line needs fixes; `main` protected. The [plan](release-plan.md), accepted; its step 1, test CI on pull requests, comes first | ADR [0048](adr/0048-release-pipeline.md); test CI running on pull requests again |
 | 2 | SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
 | 3 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
 | 4 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
