@@ -129,8 +129,10 @@ TEST_CASE("A packaged Mac app keeps crash reports in the player's data folder") 
     CHECK_FALSE(CrashReportConfig::packaged_mac_folder(
                     "crash_reports", "/Users/player/Toppler/Contents/MacOS/toppler", home, named)
                     .has_value());
-    CHECK_FALSE(CrashReportConfig::packaged_mac_folder("/var/reports", in_app, home, named)
-                    .has_value());
+    // Absolute where the tests run: /var/reports isn't on Windows, which wants a drive.
+    const std::filesystem::path absolute = std::filesystem::current_path() / "reports";
+    CHECK_FALSE(
+        CrashReportConfig::packaged_mac_folder(absolute, in_app, home, named).has_value());
     CHECK_FALSE(
         CrashReportConfig::packaged_mac_folder("crash_reports", in_app, "", named).has_value());
 }
