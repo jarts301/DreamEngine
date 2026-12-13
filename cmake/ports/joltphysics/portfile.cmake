@@ -1,13 +1,18 @@
 # Jolt 5.7.0, ahead of vcpkg's registry at the engine's baseline, which has 5.6.0. Jolt 5.6.0 built
 # with MSVC Build Tools 14.52 (Jolt compiles itself with /fp:fast) gets quaternion products wrong,
 # which breaks joints and the rest of the simulation; 5.7.0 fixes it. Otherwise vcpkg's own port.
-# Remove this overlay once the baseline has 5.7.0 or later.
+# job-queue-drain.patch brings Jolt's fixes #2238 and #2244, made after 5.7.0: when the worker
+# threads were not scheduled (more threads than free cores, as when tests run in parallel), finished
+# jobs stayed queued until the pool ran out and the "No jobs available!" assert stopped the program.
+# Remove this overlay once the baseline has a Jolt release after 5.7.0.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO jrouwe/JoltPhysics
     REF "v${VERSION}"
     SHA512 bacc3bba8b91f63c5e18c2fb1eb9e56b3d301214cf465c30ceca8995aeb016a24e8fcfc9d3f52f6458e03727707b14438b40127acb348b22b3ebd780623ec5f2
     HEAD_REF master
+    PATCHES
+        job-queue-drain.patch
 )
 
 string(COMPARE EQUAL "${VCPKG_CRT_LINKAGE}" "static" USE_STATIC_CRT)
