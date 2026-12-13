@@ -14,6 +14,10 @@ Visual Studio opens at the crash. Every game gets this without any code. The des
 | The console | `[FATAL] The program crashed: <reason>` and the report's path |
 
 The folder is relative to where the game was started, and is set with `[crash_report] directory`.
+A packaged Mac app, which Finder starts in `/`, keeps it in the player's data folder instead,
+`~/Library/Application Support/<organization>/<name>/`, and iPhone and Android apps in their own
+data folders (ADR [0109](../adr/0109-privacy-on-each-platform.md)). The log says where, at the
+start.
 
 ## 1. Trying it
 
@@ -162,7 +166,7 @@ All optional, under `[crash_report]`:
 | Setting | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Turns crash reports off |
-| `directory` | `"crash_reports"` | Where reports go, relative to the folder the game is started from. Created if missing |
+| `directory` | `"crash_reports"` | Where reports go, relative to the folder the game is started from, or to the player's data folder in a packaged Mac app. Created if missing |
 | `minidump` | `true` | Windows: a minidump beside each report. About a megabyte, with the stacks and memory they point to |
 | `simulate` | `"none"` | Crashes the game on purpose, to try the reports (section 1) |
 | `simulate_after_frames` | `300` | The crash happens in the frame after this many |
@@ -175,7 +179,8 @@ If the folder can't be created, the game still runs, without crash reports, and 
 
 With a `crash_upload` module listed, the next start of the game uploads the reports earlier runs
 saved, in the background, and moves each into a `sent` folder once its service has it
-([ADR 0043](../adr/0043-crash-uploads-and-texture-cookers.md)). Not on Linux yet.
+([ADR 0043](../adr/0043-crash-uploads-and-texture-cookers.md)). On Linux, the system's libcurl
+sends them, and without it they stay on the device (ADR [0109](../adr/0109-privacy-on-each-platform.md)).
 
 ```toml
 [modules.windows]

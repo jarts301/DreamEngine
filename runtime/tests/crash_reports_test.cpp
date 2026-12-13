@@ -101,3 +101,44 @@ TEST_CASE("The App doesn't crash before the frame it was told to") {
     REQUIRE(app.run(game).has_value());
     CHECK(game.frames == 3);
 }
+
+TEST_CASE("A packaged Mac app keeps crash reports in the player's data folder") {
+    const core::Config named =
+        core::Config::parse("[app]\norganization = \"Studio\"\nname = \"Toppler\"\n").value();
+    const std::filesystem::path home = "/Users/player";
+    const std::filesystem::path in_app = "/Applications/Toppler Valley.app/Contents/MacOS/toppler";
+
+    CHECK(CrashReportConfig::packaged_mac_folder("crash_reports", in_app, home, named) ==
+          std::filesystem::path(
+              "/Users/player/Library/Application Support/Studio/Toppler/crash_reports"));
+    // The platform module's names when the game gives none, as SDL's folder uses them.
+    CHECK(CrashReportConfig::packaged_mac_folder("reports/crashes", in_app, home,
+                                                 core::Config::parse("").value()) ==
+          std::filesystem::path(
+              "/Users/player/Library/Application Support/DreamEngine/DreamGame/reports/crashes"));
+    // An empty organization is left out, as SDL leaves it out.
+    CHECK(CrashReportConfig::packaged_mac_folder(
+              "crash_reports", in_app, home,
+              core::Config::parse("[app]\norganization = \"\"\nname = \"Toppler\"\n").value()) ==
+          std::filesystem::path("/Users/player/Library/Application Support/Toppler/crash_reports"));
+
+    // Elsewhere, and for a folder the game names in full, the folder stays as it is.
+    CHECK_FALSE(CrashReportConfig::packaged_mac_folder(
+                    "crash_reports", "/Users/player/build/toppler", home, named)
+                    .has_value());
+    CHECK_FALSE(CrashReportConfig::packaged_mac_folder(
+                    "crash_reports", "/Users/player/Toppler/Contents/MacOS/toppler", home, named)
+                    .has_value());
+    CHECK_FALSE(CrashReportConfig::packaged_mac_folder("/var/reports", in_app, home, named)
+                    .has_value());
+    CHECK_FALSE(
+        CrashReportConfig::packaged_mac_folder("crash_reports", in_app, "", named).has_value());
+}
+
+TEST_CASE("Crash reports stay where the game says outside a packaged Mac app") {
+    const core::Result<CrashReportConfig> settings = read("[crash_report]\ndirectory = \"here\"\n");
+    REQUIRE(settings.has_value());
+    // The test program isn't inside an .app.
+    CHECK(settings.value().folder(core::Config::parse("").value()) ==
+          std::filesystem::path("here"));
+}

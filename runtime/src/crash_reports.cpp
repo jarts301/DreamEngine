@@ -1,8 +1,19 @@
 #include "dream/runtime/crash_reports.h"
 
+#include <cstdlib>
 #include <format>
 #include <string>
 #include <string_view>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if !TARGET_OS_IPHONE
+#include <mach-o/dyld.h>
+
+#include <cstdint>
+#include <vector>
+#endif
+#endif
 
 namespace dream::runtime {
 namespace {
@@ -12,7 +23,62 @@ core::Error setting_error(std::string_view key, std::string_view problem) {
                        std::format("Setting 'crash_report.{}' {}", key, problem)};
 }
 
+std::filesystem::path utf8_path(std::string_view text) {
+    std::u8string utf8;
+    for (const char c : text) {
+        utf8.push_back(static_cast<char8_t>(c));
+    }
+    return std::filesystem::path(utf8);
+}
+
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+std::filesystem::path executable_path() {
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::vector<char> buffer(size + 1, '\0');
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+        return {};
+    }
+    std::error_code error;
+    std::filesystem::path path = std::filesystem::weakly_canonical(buffer.data(), error);
+    return error ? std::filesystem::path(buffer.data()) : path;
+}
+#endif
+
 } // namespace
+
+std::optional<std::filesystem::path>
+CrashReportConfig::packaged_mac_folder(const std::filesystem::path& directory,
+                                       const std::filesystem::path& executable,
+                                       const std::filesystem::path& home,
+                                       const core::Config& config) {
+    // <name>.app/Contents/MacOS/<program>
+    const std::filesystem::path macos = executable.parent_path();
+    const std::filesystem::path contents = macos.parent_path();
+    if (directory.is_absolute() || home.empty() || macos.filename() != "MacOS" ||
+        contents.filename() != "Contents" || contents.parent_path().extension() != ".app") {
+        return std::nullopt;
+    }
+    // As SDL_GetPrefPath, which gives the platform's "user:/" folder, makes it.
+    std::filesystem::path folder = home / "Library" / "Application Support";
+    const std::string_view organization =
+        config.get_string("app.organization").value_or("DreamEngine");
+    if (!organization.empty()) {
+        folder /= utf8_path(organization);
+    }
+    return folder / utf8_path(config.get_string("app.name").value_or("DreamGame")) / directory;
+}
+
+std::filesystem::path CrashReportConfig::folder([[maybe_unused]] const core::Config& config) const {
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+    const char* const home = std::getenv("HOME");
+    if (std::optional<std::filesystem::path> packaged = packaged_mac_folder(
+            directory, executable_path(), home != nullptr ? home : "", config)) {
+        return *packaged;
+    }
+#endif
+    return directory;
+}
 
 core::Result<CrashReportConfig> CrashReportConfig::from_config(const core::Config& config) {
     CrashReportConfig settings;
@@ -36,11 +102,7 @@ core::Result<CrashReportConfig> CrashReportConfig::from_config(const core::Confi
             return setting_error("directory", "must be the path of a folder");
         }
         // Configuration text is UTF-8, which a char8_t string keeps on Windows.
-        std::u8string utf8;
-        for (const char c : *directory) {
-            utf8.push_back(static_cast<char8_t>(c));
-        }
-        settings.directory = std::filesystem::path(utf8);
+        settings.directory = utf8_path(*directory);
     }
 
     if (config.contains("crash_report.simulate")) {

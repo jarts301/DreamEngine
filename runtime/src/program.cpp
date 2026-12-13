@@ -36,11 +36,12 @@ int run_program() {
         DREAM_LOG_ERROR("{}", crash_config.error().message);
         return 1;
     }
+    const std::filesystem::path crash_folder = crash_config.value().folder(project.value().config());
     std::unique_ptr<core::CrashHandler> crash_handler;
     if (crash_config.value().enabled) {
         core::Result<std::unique_ptr<core::CrashHandler>> installed =
             core::CrashHandler::install(core::CrashReportSettings{
-                .directory = crash_config.value().directory,
+                .directory = crash_folder,
                 .application = std::string(
                     project.value().config().get_string("app.title").value_or("Dream Engine")),
                 .version = std::string(game_version()),
@@ -48,6 +49,8 @@ int run_program() {
             });
         if (installed.has_value()) {
             crash_handler = std::move(installed).value();
+            DREAM_LOG_INFO("Crash reports are kept in '{}'",
+                           crash_handler->directory().generic_string());
         } else {
             // A game without crash reports still runs.
             DREAM_LOG_WARNING("Crash reports are off: {}", installed.error().message);
@@ -114,7 +117,7 @@ int run_program() {
             DREAM_LOG_ERROR("{}", settings.error().message);
             return 1;
         }
-        settings.value().directory = crash_config.value().directory;
+        settings.value().directory = crash_folder;
         settings.value().application = std::string(
             project.value().config().get_string("app.title").value_or("Dream Engine"));
         settings.value().platform = std::string(project.value().platform());

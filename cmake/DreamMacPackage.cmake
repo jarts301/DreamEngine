@@ -5,7 +5,7 @@
 #         -DVERSION=<version> -DMINIMUM_MACOS=<version> [-DVULKAN_LOADER=<libvulkan.1.dylib>]
 #         [-DMOLTENVK=<libMoltenVK.dylib>] [-DSYMBOLS=<folder for the .dSYM>] [-DICON=<png>]
 #         [-DINFO_PLISTS=<fragment>|<fragment>...] [-DENTITLEMENTS=<fragment>|<fragment>...]
-#         -P DreamMacPackage.cmake
+#         [-DPRIVACY=<fragment>|<fragment>...] -P DreamMacPackage.cmake
 #
 # The .app, made again from nothing each time:
 #
@@ -13,6 +13,7 @@
 #   Contents/MacOS/<game>                           The program.
 #   Contents/Resources/assets.pak                   The assets, and each bundle's <bundle>.pak.
 #   Contents/Resources/AppIcon.icns                 ICON, at every size macOS shows (ADR 0086).
+#   Contents/Resources/PrivacyInfo.xcprivacy        The privacy manifest, from PRIVACY (ADR 0109).
 #   Contents/Frameworks/libvulkan.1.dylib           The Vulkan loader, which the vulkan module
 #   Contents/Frameworks/libMoltenVK.dylib           loads, and MoltenVK, the driver it finds
 #   Contents/Resources/vulkan/icd.d/MoltenVK_icd.json  through this file.
@@ -25,7 +26,8 @@
 # INFO_PLISTS and ENTITLEMENTS are game modules' fragments, from their macos folders (ADR 0106):
 # keys added to Info.plist, and the entitlements the app is signed with. Signed ad hoc, the app
 # can carry only entitlements that need no provisioning profile, such as the App Sandbox's; and
-# with no team, $(PRODUCT_BUNDLE_IDENTIFIER) is the one variable a fragment may use.
+# with no team, $(PRODUCT_BUNDLE_IDENTIFIER) is the one variable a fragment may use. PRIVACY are
+# the engine's and the modules' privacy manifest fragments, merged into the app's (ADR 0109).
 
 include("${CMAKE_CURRENT_LIST_DIR}/DreamApplePlist.cmake")
 
@@ -173,6 +175,9 @@ file(WRITE "${contents}/Info.plist" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 ")
 string(REPLACE "|" ";" info_plists "${INFO_PLISTS}")
 dream_apple_merge_plist("${contents}/Info.plist" add info_keys FRAGMENTS ${info_plists})
+string(REPLACE "|" ";" privacy_fragments "${PRIVACY}")
+dream_apple_privacy_manifest("${contents}/Resources/PrivacyInfo.xcprivacy"
+    FRAGMENTS ${privacy_fragments})
 
 if(DEFINED SYMBOLS AND NOT SYMBOLS STREQUAL "")
     file(REMOVE_RECURSE "${SYMBOLS}/${NAME}.dSYM")
