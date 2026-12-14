@@ -11,12 +11,13 @@ TEST_CASE("engine_version_text is the version CMake set, and starts with engine_
     const Version version = dream::core::engine_version();
     const std::string numbers = std::format("{}.{}.{}", version.major_number,
                                             version.minor_number, version.patch_number);
-    const std::string_view text = dream::core::engine_version_text();
+    // As a std::string, which doctest prints on failure; a std::string_view needs <ostream> there.
+    const std::string text(dream::core::engine_version_text());
 
     CHECK(text == DREAM_TEST_EXPECTED_VERSION);
-    CHECK(text.starts_with(numbers));
+    REQUIRE(text.starts_with(numbers));
     // The numbers alone, or a beta after them.
-    const std::string_view rest = text.substr(numbers.size());
+    const std::string rest = text.substr(numbers.size());
     CHECK((rest.empty() || rest.starts_with("-beta.")));
 }
 
