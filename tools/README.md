@@ -13,6 +13,8 @@ are not part of a shipped game.
 | `shader_relax/` | `dream_shader_relax`, which turns compiled SPIR-V shaders' 16-bit floats into 32-bit ones marked RelaxedPrecision at build time (ADR 0078). |
 | `check_layers.py` | Fails if code breaks the layer rules. Needs Python 3 and runs in CI. |
 | `test_check_layers.py` | Tests for `check_layers.py`. |
+| `check_release_label.py` | The **Release label** check: a pull request carries exactly one `release:` label, and a `release: breaking` one raises the version line in `CMakeLists.txt` (docs/release-plan.md). Runs in CI. |
+| `test_check_release_label.py` | Tests for `check_release_label.py`. |
 | `iphone_checks.py` | Runs the samples' Metal and MoltenVK checks on an iPhone over USB, compares each sample's two pictures, and reads its start times (ADR 0092). Needs Xcode and Pillow. |
 | `make_sample_models.py` | Generates the models in `samples/assets`, which the samples share. |
 | `make_sample_sounds.py` | Generates the sounds in `samples/assets`. |

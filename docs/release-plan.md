@@ -2,7 +2,9 @@
 
 **State:** Accepted, 2026-12-13, with the recommended answer to each of the decisions at the end.
 The steps below are done in order, one pull request each; ADR 0110, in step 4, records the result.
-Step 1, test CI on pull requests, is done; the others aren't started.
+Step 1, test CI on pull requests, is done. Step 2's labels, **Release label** check, release notes
+configuration and pull request template are done; its rulesets wait for the user's OK. The others
+aren't started.
 
 **Goal:** every pull request merged into `main` makes a new SDK version by itself, numbered by
 the kind of change it is, and published on the repository's
@@ -163,7 +165,7 @@ build.
 | # | Step | Done when |
 |---|---|---|
 | 1 | **Test CI on pull requests**, done: the layer rules, the Windows debug build and tests, and the Android debug build with the samples' APKs, with vcpkg's built libraries kept between runs; a newer push replaces a run still going | `ci.yml` runs on every pull request and push to `main`, and passes on `main` |
-| 2 | **Labels and rules**: the four labels, the **Release label** check, `.github/release.yml`, a pull request template that asks for the label; then the rulesets of section 3, which the user turns on in the repository's settings, or I do through GitHub's API with the user's OK | A pull request can't be merged without a label and green checks |
+| 2 | **Labels and rules**, done but for the rulesets: the four labels, the **Release label** check, `.github/release.yml`, a pull request template that asks for the label; then the rulesets of section 3, which the user turns on in the repository's settings, or I do through GitHub's API with the user's OK | A pull request can't be merged without a label and green checks |
 | 3 | **Version tool**: `tools/release_version.py`, with tests, works out the next version from the tags, the label and `CMakeLists.txt`; CMake takes the full version, `-beta.N` included, and stamps it into the installed SDK | The tool's tests pass, and an SDK installed at `0.3.0-beta.2` says so in `dream version` and `find_package` |
 | 4 | **Release workflows**: `release.yml` runs on merges to `main` and `release/*` and publishes betas; `promote.yml` makes stables and prunes betas. ADR 0110 records this plan, replacing the tag part of ADR 0048 | A test merge makes a beta with its files, and promoting it makes a stable |
 | 5 | **First releases**: `main` raised to `0.3.0`, since much has changed since 0.2.0; the first beta; checks on the phones and with Toppler Valley; promotion to `0.3.0`; Toppler Valley's runner uses the release | `engine-v0.3.0` is **Latest** on the Releases page with its files |
