@@ -1,6 +1,6 @@
 # 0111. The Apache License 2.0, and a contributor license agreement
 
-- Status: Accepted
+- Status: Replaced by [ADR 0112](0112-back-to-mit.md)
 - Date: 2026-12-14
 
 ## Context
