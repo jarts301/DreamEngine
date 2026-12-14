@@ -116,11 +116,17 @@ function(dream_add_game name)
         list(APPEND asset_dirs "${asset_dir}")
     endforeach()
     set(generated_assets "${CMAKE_CURRENT_BINARY_DIR}/${name}_generated_assets")
+    # Shaders used to be compiled into the game's own generated folder. A build folder made before
+    # they were shared still has them there, and they would win over the shared ones, so they go.
+    if(IS_DIRECTORY "${generated_assets}/shaders")
+        file(REMOVE_RECURSE "${generated_assets}/shaders")
+    endif()
+    set(shader_dirs "")
     if(ARG_SHADERS)
         dream_module_shader_formats(${name} shader_formats)
         if(shader_formats)
-            _dream_compile_shaders(${name} "${generated_assets}/shaders" "${shader_formats}"
-                ${ARG_SHADERS})
+            _dream_compile_shaders(${name} shader_set_dir "${shader_formats}" ${ARG_SHADERS})
+            list(APPEND shader_dirs "${shader_set_dir}")
         else()
             message(STATUS "${name} has shaders, but none of its modules loads compiled shaders, "
                            "so they are not compiled.")
@@ -135,7 +141,7 @@ function(dream_add_game name)
         _dream_cook_models(${name} "${generated_assets}" "${ARG_CONFIG}" ${asset_dirs})
     endif()
     _dream_cook_atlases(${name} "${generated_assets}" "${ARG_CONFIG}" packed_folders ${asset_dirs})
-    list(APPEND asset_dirs "${generated_assets}")
+    list(APPEND asset_dirs ${shader_dirs} "${generated_assets}")
 
     # A target of its own that runs on every build, so a changed asset is copied even when the
     # program itself is up to date. On PC it fills the assets folder next to the program, naming
@@ -789,8 +795,34 @@ endfunction()
 # Compiles Slang shaders on the build machine, so a game ships only the compiled result. `formats`
 # is the list from dream_module_shader_formats, and every shader is compiled once per format: its
 # vertex and fragment stages, or for a file whose name ends in _compute, its compute stage alone
-# (ADR 0064).
-function(_dream_compile_shaders target output_dir formats)
+# (ADR 0064). <out_dir_var> is set to the folder holding them as shaders/<stem>.<stage><suffix>,
+# which the game stages with its assets.
+#
+# Most games list the same shaders in the same formats, so each such set is compiled once, into a
+# folder of its own under the build folder, and every game using it shares it. Compiling it for
+# each game made a build of the samples run tens of thousands of identical compiles.
+function(_dream_compile_shaders target out_dir_var formats)
+    set(absolute_sources "")
+    foreach(source IN LISTS ARGN)
+        cmake_path(ABSOLUTE_PATH source NORMALIZE)
+        list(APPEND absolute_sources "${source}")
+    endforeach()
+    list(SORT absolute_sources)
+    string(SHA1 set_key "${formats}|${absolute_sources}|${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    string(SUBSTRING "${set_key}" 0 12 set_key)
+    set(set_dir "${CMAKE_BINARY_DIR}/dream_shader_sets/${set_key}")
+    set(${out_dir_var} "${set_dir}" PARENT_SCOPE)
+
+    # The set's target, made by the first game that uses it. Another game only waits for it.
+    set(set_target dream_shader_set_${set_key})
+    add_custom_target(${target}_shaders)
+    add_dependencies(${target} ${target}_shaders)
+    if(TARGET ${set_target})
+        add_dependencies(${target}_shaders ${set_target})
+        return()
+    endif()
+    set(output_dir "${set_dir}/shaders")
+
     # vcpkg installs this for the build machine, in a folder named after that machine's triplet.
     file(GLOB slang_dirs "${VCPKG_INSTALLED_DIR}/*/tools/shader-slang")
     find_program(DREAM_SLANGC slangc HINTS ${slang_dirs}
@@ -894,8 +926,8 @@ function(_dream_compile_shaders target output_dir formats)
         endforeach()
     endforeach()
 
-    add_custom_target(${target}_shaders DEPENDS ${outputs})
-    add_dependencies(${target} ${target}_shaders)
+    add_custom_target(${set_target} DEPENDS ${outputs})
+    add_dependencies(${target}_shaders ${set_target})
 endfunction()
 
 function(_dream_add_apk name native_dir asset_dirs application_id display_name)
