@@ -129,6 +129,12 @@ A ruleset for `main`, and the same one for `release/*`:
 | Required checks: **offline-web stays out of main**, **Release label**, and **CI passed**, which waits for CI's build and test jobs | Nothing untested or unlabeled is released |
 | No force pushes and no deletion | Tags point at commits that must stay |
 
+A second ruleset, **Outside pull requests need the owner's approval**, on the same branches: a pull
+request needs one approving review, given after its last push, which only the owner can give, since
+only they can write to the repository. The repository's admin may bypass it, on pull requests
+only, so the user merges their own by ticking GitHub's bypass box; being a separate ruleset, that
+bypass skips only the approval, never the first ruleset's checks.
+
 And a tag ruleset: stable `engine-v*` tags can't be moved or deleted, except by the repository's
 admin; beta tags, `engine-v*-beta.*`, are free, so Promote can delete them. Making tags is left to
 whoever can write to the repository, the owner and the workflows: GitHub doesn't let a personal
