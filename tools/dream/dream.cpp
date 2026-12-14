@@ -221,13 +221,15 @@ bool write_text(const fs::path& path, std::string_view text) {
 }
 
 // The game's vcpkg.json: the SDK's own, which lists the engine's libraries at the versions the
-// engine is tested with, named for the game, without the engine's test framework.
+// engine is tested with, named for the game, without the engine's license, which isn't the game's,
+// or its test framework.
 std::optional<std::string> game_manifest(const fs::path& sdk, std::string_view package) {
     std::optional<std::string> text = read_text(sdk / "vcpkg.json");
     if (!text.has_value()) {
         return std::nullopt;
     }
     const std::vector<std::pair<std::string_view, std::string>> edits{
+        {"  \"license\": \"MIT\",\n", ""},
         {"\"name\": \"dream-engine\"", std::format("\"name\": \"{}\"", package)},
         {"    \"doctest\",\n", ""},
     };

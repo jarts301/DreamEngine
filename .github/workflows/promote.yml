@@ -68,6 +68,9 @@ jobs:
           STABLE: ${{ steps.plan.outputs.stable }}
           PREVIOUS: ${{ steps.plan.outputs.previous }}
           COMMIT: ${{ steps.plan.outputs.commit }}
+        # The notes start from the previous stable. With none, as for 0.3.0, GitHub starts them
+        # from the newest release, one of this number's betas, so 0.3.0's were regenerated from
+        # the old 0.2.0 tag by hand; every later stable has a previous one.
         run: |
           notes=(--generate-notes)
           if [ -n "$PREVIOUS" ]; then notes+=(--notes-start-tag "$PREVIOUS"); fi

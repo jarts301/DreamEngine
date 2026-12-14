@@ -50,7 +50,8 @@ set(wanted "${CMAKE_MATCH_1}")
 file(READ "${project_dir}/vcpkg.json" manifest)
 string(JSON name GET "${manifest}" name)
 string(JSON version GET "${manifest}" version-semver)
-if(NOT name STREQUAL "space-crates" OR NOT version STREQUAL "0.1.0" OR manifest MATCHES "doctest")
+if(NOT name STREQUAL "space-crates" OR NOT version STREQUAL "0.1.0" OR manifest MATCHES "doctest"
+        OR manifest MATCHES "\"license\"")
     message(FATAL_ERROR "vcpkg.json wasn't made from the SDK's:\n${manifest}")
 endif()
 
