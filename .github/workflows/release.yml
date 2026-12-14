@@ -1,50 +1,112 @@
 name: Release
 
-# An engine release (ADR 0048): pushing a tag such as engine-v0.2.0 builds and tests the engine,
-# makes the SDK that games build with, and publishes it with the tools' symbols as a draft GitHub
-# release, which goes public when you publish it on GitHub. The tag's version must be the one in
-# CMakeLists.txt, which is raised first.
+# Engine releases (docs/release-plan.md, ADR 0110). Every merge into main or a release branch makes
+# a beta, such as engine-v0.3.0-beta.2, unless every pull request merged since the last release is
+# `release: none`. It builds and tests the Windows release at that version, makes the SDK, and only
+# then tags the merge and publishes a pre-release with the SDK, the tools' symbols, SHA256SUMS and
+# a build provenance attestation. promote.yml makes a checked beta stable.
 #
-# "Run workflow" on the Actions tab makes a dry run: the same build, at CMakeLists.txt's version,
+# Tags made with this workflow's own token start no other workflow, so this one does everything in
+# order, and a failed build leaves no tag. One release runs at a time for each branch; when several
+# merges arrive while one builds, GitHub keeps only the newest waiting run, whose beta holds them all.
+#
+# "Run workflow" on the Actions tab makes a dry run: the same build at the version a fix would get,
 # whose files are kept as the run's artifacts and published nowhere.
 on:
   push:
-    tags: ["engine-v*"]
+    branches: [main, "release/**"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   version:
-    name: Check the version
+    name: Work out the version
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
-      - name: Compare the tag with CMakeLists.txt
-        id: version
+      # Each merge since the newest engine-v tag this commit holds, which a newer run may cover
+      # for older ones; a dry run numbers itself as a fix. A commit already released, as when a
+      # run is started again, releases nothing.
+      - name: Read the merged pull requests' labels
+        id: labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
         run: |
-          declared=$(sed -n 's/^project(DreamEngine VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            tag="${GITHUB_REF_NAME#engine-v}"
-            if [ "$tag" != "$declared" ]; then
-              echo "::error::The tag says $tag, but CMakeLists.txt says $declared: raise the version there first"
-              exit 1
-            fi
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "A dry run: numbered as a fix."
+            echo "labels=release: fix" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "version=$declared" >> "$GITHUB_OUTPUT"
+          if git describe --tags --exact-match --match 'engine-v*' HEAD > /dev/null 2>&1; then
+            echo "This commit is already released as $(git describe --tags --exact-match --match 'engine-v*' HEAD)."
+            echo "labels=release: none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last=$(git describe --tags --abbrev=0 --match 'engine-v*' HEAD 2>/dev/null || true)
+          if [ -n "$last" ]; then
+            commits=$(git rev-list "$last..HEAD")
+            echo "Merges since $last:"
+          else
+            commits=$(git rev-parse HEAD)
+            echo "No release yet: this merge alone."
+          fi
+          labels=""
+          for sha in $commits; do
+            found=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" \
+              --jq '[.[] | select(.merged_at != null) | .labels[].name | select(startswith("release: "))] | first // empty')
+            echo "  $(git log -1 --format='%h %s' "$sha"): ${found:-no release label}"
+            labels="$labels|${found:-release: none}"
+          done
+          echo "labels=${labels#|}" >> "$GITHUB_OUTPUT"
+
+      - name: Number the release
+        id: version
+        env:
+          LABELS: ${{ steps.labels.outputs.labels }}
+        run: |
+          python3 tools/test_release_version.py
+          arguments=()
+          IFS='|' read -ra each <<< "$LABELS"
+          for label in "${each[@]}"; do arguments+=(--label "$label"); done
+          version=$(python3 tools/release_version.py "${arguments[@]}")
+          if [ -z "$version" ]; then
+            echo "Nothing merged since the last release gives games anything: no release."
+          else
+            echo "Releasing $version."
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   sdk:
     name: SDK (Windows)
     needs: version
+    if: needs.version.outputs.version != ''
     runs-on: windows-2025
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       # vcpkg's built libraries, kept between runs, so a release doesn't build them all again.
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+      # The runner has 4 cores; the tests run 4 at a time.
+      CTEST_PARALLEL_LEVEL: 4
     steps:
       - uses: actions/checkout@v5
 
@@ -81,8 +143,12 @@ jobs:
           & "$root/bootstrap-vcpkg.bat" -disableMetrics
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
 
+      # At the release's version, which the engine, `dream version` and the SDK report.
       - name: Configure, build and test
-        run: cmake --workflow --preset windows-release
+        run: |
+          cmake --preset windows-release "-DDREAM_RELEASE_VERSION=${{ env.VERSION }}"
+          cmake --build --preset windows-release
+          ctest --preset windows-release
 
       - name: Save vcpkg's built libraries
         if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
@@ -96,6 +162,8 @@ jobs:
         run: |
           $sdk = "$env:RUNNER_TEMP/DreamEngine-$env:VERSION"
           cmake --install build/windows-release --prefix $sdk
+          $reported = & "$sdk/bin/dream.exe" version
+          if ($reported -ne "DreamEngine $env:VERSION") { throw "The SDK says '$reported', not $env:VERSION" }
           New-Item -ItemType Directory -Force release | Out-Null
           Compress-Archive -Path "$sdk/*" -DestinationPath "release/DreamEngine-$env:VERSION-sdk-windows.zip"
           $symbols = "$env:RUNNER_TEMP/symbols"
@@ -104,18 +172,42 @@ jobs:
             Copy-Item -Destination $symbols
           Compress-Archive -Path "$symbols/*" -DestinationPath "release/DreamEngine-$env:VERSION-sdk-windows-symbols.zip"
 
+      # Lets anyone check, with `gh attestation verify`, that a file was built here from this commit.
+      - name: Attest where the files were built
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/*.zip
+
       - name: Keep the files with the run
         uses: actions/upload-artifact@v4
         with:
           name: DreamEngine-${{ env.VERSION }}-sdk-windows
           path: release/*
 
-      - name: Publish a draft release
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
+  publish:
+    name: Tag and publish the beta
+    needs: [version, sdk]
+    if: github.event_name == 'push' && needs.version.outputs.version != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DreamEngine-${{ env.VERSION }}-sdk-windows
+          path: release
+
+      - name: List the files' checksums
+        working-directory: release
+        run: sha256sum *.zip | tee SHA256SUMS
+
+      # The tag is made here, on the commit that was built, as the release is published.
+      - name: Publish the pre-release
         run: >
-          gh release create "${{ github.ref_name }}"
-          "release/DreamEngine-${{ env.VERSION }}-sdk-windows.zip"
-          "release/DreamEngine-${{ env.VERSION }}-sdk-windows-symbols.zip"
-          --draft --title "DreamEngine ${{ env.VERSION }}" --generate-notes
+          gh release create "engine-v$VERSION" release/*
+          --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+          --prerelease --latest=false --title "DreamEngine $VERSION" --generate-notes

@@ -1,0 +1,85 @@
+name: Promote
+
+# Makes a checked beta stable (docs/release-plan.md, ADR 0110): started on the Actions tab with a
+# beta's tag, such as engine-v0.3.0-beta.4, it tags the same commit engine-v0.3.0, publishes the
+# beta's own files under the stable's name, so what was checked is what ships, with the notes since
+# the previous stable, marks it Latest, and deletes that number's betas, releases and tags.
+#
+# The files keep the beta's build inside: the SDK's `dream version` says 0.3.0-beta.4, which names
+# exactly the build that was checked.
+#
+# Before promoting, check the beta as before a release:
+#   - every PC graphics backend: DirectX 11, DirectX 12, Vulkan and OpenGL;
+#   - both phones: the Android phone and the iPhone;
+#   - Toppler Valley, built with the beta's SDK.
+on:
+  workflow_dispatch:
+    inputs:
+      beta:
+        description: "The beta's tag, such as engine-v0.3.0-beta.4. Check it first: every PC backend, both phones, and Toppler Valley built with it."
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote ${{ inputs.beta }}
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BETA: ${{ inputs.beta }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Work out the stable release
+        id: plan
+        run: |
+          python3 tools/test_release_version.py
+          python3 tools/release_version.py --promote "$BETA" | tee -a "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-list -n 1 "$BETA")" >> "$GITHUB_OUTPUT"
+
+      - name: Take the beta's files under the stable's name
+        env:
+          STABLE: ${{ steps.plan.outputs.stable }}
+        run: |
+          beta_version="${BETA#engine-v}"
+          gh release download "$BETA" --repo "$GITHUB_REPOSITORY" --dir beta --pattern '*.zip'
+          mkdir release
+          for file in beta/*.zip; do
+            name=$(basename "$file")
+            cp "$file" "release/${name/$beta_version/$STABLE}"
+          done
+          ls release
+          (cd release && sha256sum *.zip | tee SHA256SUMS)
+
+      # The renamed files are the beta's bytes, so the beta's build provenance attestation still
+      # covers them: `gh attestation verify` finds it by their checksums.
+      - name: Publish the stable release
+        env:
+          STABLE: ${{ steps.plan.outputs.stable }}
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          notes=(--generate-notes)
+          if [ -n "$PREVIOUS" ]; then notes+=(--notes-start-tag "$PREVIOUS"); fi
+          gh release create "engine-v$STABLE" release/* \
+            --repo "$GITHUB_REPOSITORY" --target "$COMMIT" \
+            --title "DreamEngine $STABLE" --latest "${notes[@]}"
+
+      - name: Delete the number's betas
+        env:
+          BETAS: ${{ steps.plan.outputs.betas }}
+        run: |
+          for tag in $BETAS; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes ||
+              git push origin --delete "refs/tags/$tag"
+          done

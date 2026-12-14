@@ -572,9 +572,12 @@ bundle carries them for Play too. Release builds keep their symbols, apart from 
 
 Each project from `dream new` has a release workflow: pushing a tag such as `v1.4.2` builds the
 Windows and Android releases on a self-hosted runner and publishes them as a draft of the game's
-GitHub release, symbols included, to check and publish by hand, and uploads the symbols to Sentry when the repository sets that up. The
-engine publishes its SDK the same way, from a tag such as `engine-v0.2.0`. See
-[ADR 0048](docs/adr/0048-release-pipeline.md).
+GitHub release, symbols included, to check and publish by hand, and uploads the symbols to Sentry when the repository sets that up. See
+[ADR 0048](docs/adr/0048-release-pipeline.md). The engine publishes its SDK by itself instead: each
+merge that gives games something makes a beta on the
+[Releases page](https://github.com/jarts301/DreamEngine/releases), such as `engine-v0.3.0-beta.2`,
+and a checked beta is promoted to stable from the Actions tab. See
+[ADR 0110](docs/adr/0110-sdk-releases-from-every-merge.md).
 
 ## Asset database and bundles
 
