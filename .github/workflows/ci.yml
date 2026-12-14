@@ -135,6 +135,31 @@ jobs:
       - name: Install the Android SDK packages
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
+      # Gradle's plugins and libraries come from Maven Central, which turns
+      # away runners that ask too often (status 429). Keep them between runs.
+      - name: Restore Gradle's downloads
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('templates/android/**/*.gradle.kts', 'templates/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
+      # The first APK downloads what Gradle needs once; the other five then
+      # build in parallel from those downloads.
       - name: Package the samples as APKs
-        run: cmake --build --preset android-arm64-debug --target dream_hello_game_apk dream_cube_apk dream_render_demo_apk
-          dream_physics_demo_apk dream_arcade_demo_apk dream_toppler_apk
+        run: |
+          cmake --build --preset android-arm64-debug --target dream_hello_game_apk
+          cmake --build --preset android-arm64-debug --target dream_cube_apk dream_render_demo_apk \
+            dream_physics_demo_apk dream_arcade_demo_apk dream_toppler_apk
+
+      - name: Save Gradle's downloads
+        if: always() && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
