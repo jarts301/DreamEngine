@@ -1,14 +1,14 @@
 name: Never merge offline-web
 
 # The offline-web branch (ADR 0039) removes most of the engine and must never be merged into main.
-# This check fails on any pull request or push to main that brings it in: its marker file,
-# OFFLINE_WEB_BRANCH.md, or its first commit. Make it a required check of main's branch protection
-# so GitHub refuses such a merge, as tools/git-hooks/README.md describes.
+# This check fails on any pull request or push to main or a release branch that brings it in: its
+# marker file, OFFLINE_WEB_BRANCH.md, or its first commit. It is a required check of the ruleset for
+# main and release/* (docs/release-plan.md, section 3), so GitHub refuses such a merge.
 on:
   pull_request:
-    branches: [main, master]
+    branches: [main, master, "release/**"]
   push:
-    branches: [main, master]
+    branches: [main, master, "release/**"]
 
 jobs:
   guard:
