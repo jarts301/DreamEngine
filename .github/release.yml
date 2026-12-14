@@ -1,0 +1,17 @@
+# GitHub's release notes for the engine's releases (docs/release-plan.md, section 4): each merged
+# pull request is one line, its title, sorted by its release label. `release: none` changes give
+# games nothing, so they are left out.
+changelog:
+  exclude:
+    labels:
+      - "release: none"
+  categories:
+    - title: Breaking changes
+      labels:
+        - "release: breaking"
+    - title: Features
+      labels:
+        - "release: feature"
+    - title: Fixes
+      labels:
+        - "release: fix"

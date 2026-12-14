@@ -1,0 +1,37 @@
+name: Release label
+
+# Every pull request into main or a release branch carries exactly one release label, which says
+# what kind of version its merge makes (docs/release-plan.md, section 2). A `release: breaking`
+# one must also raise the version line in CMakeLists.txt. This is a required check of main's and
+# release/*'s rulesets. It reruns when a label is added or removed.
+on:
+  pull_request:
+    branches: [main, "release/**"]
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Release label
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Test the checker
+        run: python3 tools/test_check_release_label.py
+
+      # The base's CMakeLists.txt is compared with the head's for a breaking change.
+      - name: Fetch the base commit
+        if: "contains(github.event.pull_request.labels.*.name, 'release: breaking')"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+
+      - name: Check the label
+        run: python3 tools/check_release_label.py --event "$GITHUB_EVENT_PATH"
