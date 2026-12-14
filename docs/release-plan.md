@@ -129,6 +129,12 @@ A ruleset for `main`, and the same one for `release/*`:
 | Required checks: **offline-web stays out of main**, **Release label**, and **CI passed**, which waits for CI's build and test jobs | Nothing untested or unlabeled is released |
 | No force pushes and no deletion | Tags point at commits that must stay |
 
+A second ruleset, **Outside pull requests need the owner's approval**, on the same branches: a pull
+request needs one approving review, given after its last push, which only the owner can give, since
+only they can write to the repository. The repository's admin may bypass it, on pull requests
+only, so the user merges their own by ticking GitHub's bypass box; being a separate ruleset, that
+bypass skips only the approval, never the first ruleset's checks.
+
 And a tag ruleset: stable `engine-v*` tags can't be moved or deleted, except by the repository's
 admin; beta tags, `engine-v*-beta.*`, are free, so Promote can delete them. Making tags is left to
 whoever can write to the repository, the owner and the workflows: GitHub doesn't let a personal
@@ -178,7 +184,7 @@ build.
 | 2 | **Labels and rules**, done: the four labels, the **Release label** check, `.github/release.yml`, a pull request template that asks for the label; then the rulesets of section 3, which the user turns on in the repository's settings, or I do through GitHub's API with the user's OK | A pull request can't be merged without a label and green checks |
 | 3 | **Version tool**, done: `tools/release_version.py`, with tests, works out the next version from the tags, the label and `CMakeLists.txt`; CMake takes the full version, `-beta.N` included, and stamps it into the installed SDK | The tool's tests pass, and an SDK installed at `0.3.0-beta.2` says so in `dream version` and `find_package` |
 | 4 | **Release workflows**, done: `release.yml` runs on merges to `main` and `release/*` and publishes betas; `promote.yml` makes stables and prunes betas. ADR 0110 records this plan, replacing the tag part of ADR 0048 | A test merge makes a beta with its files, and promoting it makes a stable |
-| 5 | **First releases**: `main` raised to `0.3.0`, since much has changed since 0.2.0; the first beta; checks on the phones and with Toppler Valley; promotion to `0.3.0` of `0.3.0-beta.2` or later, the first under Apache 2.0 (ADR 0111); Toppler Valley's runner uses the release | `engine-v0.3.0` is **Latest** on the Releases page with its files |
+| 5 | **First releases**: `main` raised to `0.3.0`, since much has changed since 0.2.0; the first beta; checks on the phones and with Toppler Valley; promotion to `0.3.0` of `0.3.0-beta.3` or later, back under MIT (ADR 0112); Toppler Valley's runner uses the release | `engine-v0.3.0` is **Latest** on the Releases page with its files |
 | 6 | Later: macOS and Linux SDKs in releases, and `dream sdk install` | With Phases 14 and 15 |
 
 ## 7. Decisions

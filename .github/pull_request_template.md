@@ -1,8 +1,3 @@
-<!--
-The first time you contribute, the CLA check asks you to sign the contributor license agreement
-(CLA.md) by commenting on this pull request.
--->
-
 <!-- The title is the squash commit's subject and the release notes' line: a plain sentence saying what changes. -->
 
 ## What changes
