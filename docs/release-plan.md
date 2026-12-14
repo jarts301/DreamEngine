@@ -2,9 +2,9 @@
 
 **State:** Accepted, 2026-12-13, with the recommended answer to each of the decisions at the end.
 The steps below are done in order, one pull request each; ADR 0110, in step 4, records the result.
-Step 1, test CI on pull requests, is done. Step 2's labels, **Release label** check, release notes
-configuration and pull request template are done; its rulesets wait for the user's OK. The others
-aren't started.
+Steps 1 and 2 are done: CI runs on every pull request, and since 2026-12-14 the rulesets of
+section 3 are on, so nothing reaches `main` without a pull request, a release label and green
+checks. The others aren't started.
 
 **Goal:** every pull request merged into `main` makes a new SDK version by itself, numbered by
 the kind of change it is, and published on the repository's
@@ -20,7 +20,7 @@ release branch.
 | Release workflow | [release.yml](../.github/workflows/release.yml): a tag `engine-v<version>` builds and tests the Windows release, installs the SDK, and makes a **draft** release with `DreamEngine-<version>-sdk-windows.zip` and the tools' symbols. Run by hand, it is a dry run (ADR [0048](adr/0048-release-pipeline.md)) | Started by a tag pushed by hand. It takes 45 to 75 minutes on GitHub's Windows machines |
 | Releases page | One release, `0.2.0`, made by hand on 2026-12-10 with a tag `0.2.0` and **no files** | Its tag doesn't match the workflow's `engine-v` names, so the workflow never built it |
 | Test CI | [ci.yml](../.github/workflows/ci.yml) builds and tests Windows and Android, but only when started by hand. Since step 1, it runs on every pull request and every push to `main` | Merges weren't tested on GitHub at all |
-| Branches | Short-lived branches, one per pull request, merged with squash, so each pull request is one commit whose subject is its title. `offline-web` is a separate line that must never be merged (its own check guards that) | `main` has a ruleset that refuses deletion and force pushes, wants pull requests and requires the offline-web check, but allows any merge method, and requires no build or test |
+| Branches | Short-lived branches, one per pull request, merged with squash, so each pull request is one commit whose subject is its title. `offline-web` is a separate line that must never be merged (its own check guards that) | `main` had a ruleset that refused deletion and force pushes, wanted pull requests and required the offline-web check, but allowed any merge method, and required no build or test. Since step 2 it is section 3's |
 | SDK refresh | By hand: an SDK built on this PC and installed into `DevTools`, which Toppler Valley and its runner use | Games can't name the SDK version they were built with, or download it |
 
 ## 2. Versions
@@ -126,8 +126,10 @@ A ruleset for `main`, and the same one for `release/*`:
 | Required checks: **offline-web stays out of main**, **Release label**, and **CI passed**, which waits for CI's build and test jobs | Nothing untested or unlabeled is released |
 | No force pushes and no deletion | Tags point at commits that must stay |
 
-And a tag ruleset: `engine-v*` tags can only be made, moved or deleted by the release workflows
-and the repository's owner.
+And a tag ruleset: `engine-v*` tags can only be made, moved or deleted by the repository's owner
+for now. GitHub doesn't let a personal repository's ruleset make an exception for GitHub Actions,
+so step 4's workflows tag through a GitHub App of the owner's, which the ruleset lets through, or a
+deploy key.
 
 ## 4. CI
 
@@ -169,9 +171,9 @@ build.
 | # | Step | Done when |
 |---|---|---|
 | 1 | **Test CI on pull requests**, done: the layer rules, the Windows debug build and tests, and the Android debug build with the samples' APKs, with vcpkg's built libraries kept between runs; a newer push replaces a run still going | `ci.yml` runs on every pull request and push to `main`, and passes on `main` |
-| 2 | **Labels and rules**, done but for the rulesets: the four labels, the **Release label** check, `.github/release.yml`, a pull request template that asks for the label; then the rulesets of section 3, which the user turns on in the repository's settings, or I do through GitHub's API with the user's OK | A pull request can't be merged without a label and green checks |
+| 2 | **Labels and rules**, done: the four labels, the **Release label** check, `.github/release.yml`, a pull request template that asks for the label; then the rulesets of section 3, which the user turns on in the repository's settings, or I do through GitHub's API with the user's OK | A pull request can't be merged without a label and green checks |
 | 3 | **Version tool**: `tools/release_version.py`, with tests, works out the next version from the tags, the label and `CMakeLists.txt`; CMake takes the full version, `-beta.N` included, and stamps it into the installed SDK | The tool's tests pass, and an SDK installed at `0.3.0-beta.2` says so in `dream version` and `find_package` |
-| 4 | **Release workflows**: `release.yml` runs on merges to `main` and `release/*` and publishes betas; `promote.yml` makes stables and prunes betas. ADR 0110 records this plan, replacing the tag part of ADR 0048 | A test merge makes a beta with its files, and promoting it makes a stable |
+| 4 | **Release workflows**: `release.yml` runs on merges to `main` and `release/*` and publishes betas, tagging through a GitHub App or deploy key that the tag ruleset lets through; `promote.yml` makes stables and prunes betas. ADR 0110 records this plan, replacing the tag part of ADR 0048 | A test merge makes a beta with its files, and promoting it makes a stable |
 | 5 | **First releases**: `main` raised to `0.3.0`, since much has changed since 0.2.0; the first beta; checks on the phones and with Toppler Valley; promotion to `0.3.0`; Toppler Valley's runner uses the release | `engine-v0.3.0` is **Latest** on the Releases page with its files |
 | 6 | Later: macOS and Linux SDKs in releases, and `dream sdk install` | With Phases 14 and 15 |
 
