@@ -4,6 +4,10 @@ name: CI
 # branches, checks the layer rules, builds and tests the engine on Windows, and builds it and the
 # samples' APKs for Android. Debug builds only: the release build, the slower one, runs when
 # releasing (release.yml). It can also be run by hand from the Actions tab.
+#
+# A pull request that only changes documentation skips the Windows and Android builds. The one
+# check the rulesets require from here is "CI passed", which waits for the others and fails if
+# any of them failed, so job names can change without touching the rulesets.
 on:
   pull_request:
     branches: [main, "release/**"]
@@ -23,6 +27,38 @@ env:
   NDK_VERSION: r30
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.files.outputs.build }}
+    steps:
+      # A pull request is checked out as its merge into the base, whose first parent is the base.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Decide whether the engine needs building
+        id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "Not a pull request: build everything."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          cat "$RUNNER_TEMP/changed.txt"
+          # Documentation only: Markdown files, and GitHub's release notes and pull request
+          # template. Anything else, workflows included, builds.
+          if grep -Ev '\.md$|^\.github/release\.yml$' "$RUNNER_TEMP/changed.txt" > /dev/null; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only documentation changed: the builds are skipped."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   layers:
     name: Layer rules
     runs-on: ubuntu-24.04
@@ -37,8 +73,12 @@ jobs:
 
   windows:
     name: Windows (windows-debug)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: windows-2025
     env:
+      # The runner has 4 cores; the tests run 4 at a time.
+      CTEST_PARALLEL_LEVEL: 4
       # vcpkg's built libraries, kept between runs, so a run doesn't build them all again.
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
     steps:
@@ -87,6 +127,8 @@ jobs:
 
   android:
     name: Android (android-arm64-debug)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
     env:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
@@ -163,3 +205,21 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+
+  passed:
+    name: CI passed
+    needs: [changes, layers, windows, android]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check every job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::A CI job ended with '$result'."
+              exit 1
+            fi
+          done

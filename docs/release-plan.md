@@ -18,7 +18,7 @@ release branch.
 | Release workflow | [release.yml](../.github/workflows/release.yml): a tag `engine-v<version>` builds and tests the Windows release, installs the SDK, and makes a **draft** release with `DreamEngine-<version>-sdk-windows.zip` and the tools' symbols. Run by hand, it is a dry run (ADR [0048](adr/0048-release-pipeline.md)) | Started by a tag pushed by hand. It takes 45 to 75 minutes on GitHub's Windows machines |
 | Releases page | One release, `0.2.0`, made by hand on 2026-12-10 with a tag `0.2.0` and **no files** | Its tag doesn't match the workflow's `engine-v` names, so the workflow never built it |
 | Test CI | [ci.yml](../.github/workflows/ci.yml) builds and tests Windows and Android, but only when started by hand. Since step 1, it runs on every pull request and every push to `main` | Merges weren't tested on GitHub at all |
-| Branches | Short-lived branches, one per pull request, merged with squash, so each pull request is one commit whose subject is its title. `offline-web` is a separate line that must never be merged (its own check guards that) | `main` has no protection: any merge method, direct pushes and force pushes are allowed, and no check is required |
+| Branches | Short-lived branches, one per pull request, merged with squash, so each pull request is one commit whose subject is its title. `offline-web` is a separate line that must never be merged (its own check guards that) | `main` has a ruleset that refuses deletion and force pushes, wants pull requests and requires the offline-web check, but allows any merge method, and requires no build or test |
 | SDK refresh | By hand: an SDK built on this PC and installed into `DevTools`, which Toppler Valley and its runner use | Games can't name the SDK version they were built with, or download it |
 
 ## 2. Versions
@@ -121,7 +121,7 @@ A ruleset for `main`, and the same one for `release/*`:
 |---|---|
 | Pull requests required, with no approvals required | The user merges their own pull requests; GitHub doesn't let authors approve them |
 | Squash only | One commit, one line in the notes |
-| Required checks: **offline-web stays out of main**, **Release label**, and the build and tests from CI | Nothing untested or unlabeled is released |
+| Required checks: **offline-web stays out of main**, **Release label**, and **CI passed**, which waits for CI's build and test jobs | Nothing untested or unlabeled is released |
 | No force pushes and no deletion | Tags point at commits that must stay |
 
 And a tag ruleset: `engine-v*` tags can only be made, moved or deleted by the release workflows
@@ -133,6 +133,10 @@ and the repository's owner.
   build of each change on GitHub. The repository is public, so GitHub's standard machines cost
   nothing. Pull requests run the layer check, the Windows debug build and tests, and the Android
   build; the release build, the slower one, runs only when releasing.
+- CI stays fast enough to wait for: games that use the same shaders in the same formats share one
+  compiled set instead of compiling it each (about 17,000 identical compiles on Windows before),
+  Windows runs its tests 4 at a time, and a pull request that only changes Markdown files skips the
+  builds. One job, **CI passed**, sums up the others for the rulesets.
 - Tags made with the workflow's own token don't start other workflows, so one workflow builds,
   tests, tags and publishes, in that order; a failed build leaves no tag.
 - Each release carries `SHA256SUMS`, and a build provenance attestation from
