@@ -15,6 +15,8 @@ are not part of a shipped game.
 | `test_check_layers.py` | Tests for `check_layers.py`. |
 | `check_release_label.py` | The **Release label** check: a pull request carries exactly one `release:` label, and a `release: breaking` one raises the version line in `CMakeLists.txt` (docs/release-plan.md). Runs in CI. |
 | `test_check_release_label.py` | Tests for `check_release_label.py`. |
+| `release_version.py` | Works out the version a merge releases, such as `0.3.0-beta.2`, from the `engine-v*` tags, the release label and the line in `CMakeLists.txt`; the release workflow passes it to CMake as `DREAM_RELEASE_VERSION` (docs/release-plan.md). |
+| `test_release_version.py` | Tests for `release_version.py`. Run in CI. |
 | `iphone_checks.py` | Runs the samples' Metal and MoltenVK checks on an iPhone over USB, compares each sample's two pictures, and reads its start times (ADR 0092). Needs Xcode and Pillow. |
 | `make_sample_models.py` | Generates the models in `samples/assets`, which the samples share. |
 | `make_sample_sounds.py` | Generates the sounds in `samples/assets`. |

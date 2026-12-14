@@ -181,7 +181,9 @@ cmake --install build/windows-release --prefix C:/DreamEngineSDK
 ```
 
 The SDK is the engine's sources, which each game builds with its own module choices, and the
-`dream` tool in its `bin` folder. Make a game with it:
+`dream` tool in its `bin` folder. It records its version: `dream version` prints it, games log it,
+and `find_package` reports it. A local build's is the line in `CMakeLists.txt`, such as `0.2.0`; a
+release's says which beta it is, such as `0.3.0-beta.2` (docs/release-plan.md). Make a game with it:
 
 ```powershell
 C:/DreamEngineSDK/bin/dream.exe new space_crates --id com.studio.spacecrates

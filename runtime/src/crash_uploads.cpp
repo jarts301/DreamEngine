@@ -123,7 +123,6 @@ void CrashUploads::run() {
     if (reports.empty()) {
         return;
     }
-    const core::Version version = core::engine_version();
     const crash_upload::Sender send = [this](const platform::HttpRequest& request) {
         return m_platform.post_http(request);
     };
@@ -153,8 +152,7 @@ void CrashUploads::run() {
             .minidump = read_file(minidump_path).value_or(std::vector<std::byte>{}),
             .application = m_settings.application,
             .platform = m_settings.platform,
-            .engine_version = std::format("{}.{}.{}", version.major_number,
-                                          version.minor_number, version.patch_number),
+            .engine_version = std::string(core::engine_version_text()),
             .application_version = std::move(application_version)};
         const core::Result<void> uploaded = m_uploader->upload(report, send);
         if (!uploaded.has_value()) {

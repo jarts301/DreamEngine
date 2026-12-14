@@ -57,13 +57,10 @@ int run_program() {
         }
     }
     core::set_crash_detail("Module lists", std::format("[modules.{}]", project.value().platform()));
-    {
-        const core::Version engine = core::engine_version();
-        DREAM_LOG_INFO("{} {}, on DreamEngine {}.{}.{}",
-                       project.value().config().get_string("app.title").value_or("Dream Engine"),
-                       game_version().empty() ? std::string_view("(no version)") : game_version(),
-                       engine.major_number, engine.minor_number, engine.patch_number);
-    }
+    DREAM_LOG_INFO("{} {}, on DreamEngine {}",
+                   project.value().config().get_string("app.title").value_or("Dream Engine"),
+                   game_version().empty() ? std::string_view("(no version)") : game_version(),
+                   core::engine_version_text());
 
     // Started before everything else and ended after it, so it sees every zone, including those of
     // threads that other systems start and stop. Ending it saves the profile.

@@ -15,6 +15,35 @@ endif()
 unset(_dream_manifest)
 unset(_dream_manifest_version)
 
+# The full version, which the engine reports and the SDK records: a release's, such as 0.3.0-beta.2,
+# which tools/release_version.py works out and the release workflow passes in; an installed SDK's,
+# from the file the install wrote; or the line above, for any other build (docs/release-plan.md).
+set(DREAM_RELEASE_VERSION "" CACHE STRING
+    "The release's full version, such as 0.3.0-beta.2; empty for the version in project()")
+set(_dream_version_file "${PROJECT_SOURCE_DIR}/cmake/DreamEngineVersion.txt")
+if(NOT DREAM_RELEASE_VERSION STREQUAL "")
+    set(DREAM_FULL_VERSION "${DREAM_RELEASE_VERSION}")
+elseif(EXISTS "${_dream_version_file}")
+    file(STRINGS "${_dream_version_file}" DREAM_FULL_VERSION LIMIT_COUNT 1)
+else()
+    set(DREAM_FULL_VERSION "${PROJECT_VERSION}")
+endif()
+unset(_dream_version_file)
+if(NOT DREAM_FULL_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-beta\\.[0-9]+)?$")
+    message(FATAL_ERROR "The engine's version, '${DREAM_FULL_VERSION}', isn't one: it is x.y.z or "
+                        "x.y.z-beta.n.")
+endif()
+set(DREAM_VERSION_MAJOR ${CMAKE_MATCH_1})
+set(DREAM_VERSION_MINOR ${CMAKE_MATCH_2})
+set(DREAM_VERSION_PATCH ${CMAKE_MATCH_3})
+# A release in this line: the same major and minor, at the line's patch or later.
+if(NOT DREAM_VERSION_MAJOR EQUAL PROJECT_VERSION_MAJOR OR
+   NOT DREAM_VERSION_MINOR EQUAL PROJECT_VERSION_MINOR OR
+   DREAM_VERSION_PATCH LESS PROJECT_VERSION_PATCH)
+    message(FATAL_ERROR "The engine's version, ${DREAM_FULL_VERSION}, isn't in the line "
+                        "${PROJECT_VERSION} that CMakeLists.txt names.")
+endif()
+
 option(DREAM_BUILD_TESTS "Build the engine's tests" ${PROJECT_IS_TOP_LEVEL})
 option(DREAM_BUILD_SAMPLES "Build the sample programs" ${PROJECT_IS_TOP_LEVEL})
 option(DREAM_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
@@ -60,6 +89,10 @@ if(DREAM_BUILD_TESTS)
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/game_variables_test"
                 "-DGENERATOR=${CMAKE_GENERATOR}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
                 -P "${PROJECT_SOURCE_DIR}/cmake/tests/game_variables_test.cmake")
+        # The full version find_package sees in an installed SDK (docs/release-plan.md).
+        add_test(NAME dream_sdk_version
+            COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/sdk_version_test"
+                -P "${PROJECT_SOURCE_DIR}/cmake/tests/sdk_version_test.cmake")
         # Merging game modules' Info.plist and entitlements fragments, with plutil (ADR 0106).
         if(CMAKE_HOST_APPLE)
             add_test(NAME dream_apple_plist
@@ -101,6 +134,9 @@ endif()
 # and build folders don't come.
 if(DREAM_INSTALL_SDK)
     install(FILES CMakeLists.txt vcpkg.json LICENSE README.md DESTINATION .)
+    # The SDK's full version, which a game's build of it, find_package and `dream version` report.
+    file(WRITE "${PROJECT_BINARY_DIR}/DreamEngineVersion.txt" "${DREAM_FULL_VERSION}\n")
+    install(FILES "${PROJECT_BINARY_DIR}/DreamEngineVersion.txt" DESTINATION cmake)
     install(DIRECTORY cmake core docs interfaces libraries modules runtime templates tools
         DESTINATION .
         PATTERN "__pycache__" EXCLUDE
