@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from release_version import VersionError, cmake_line, main, next_version, parse_tag
+from release_version import (VersionError, cmake_line, main, next_version, parse_tag, promotion,
+                             strongest_label)
 
 FIX = "release: fix"
 
@@ -63,6 +64,50 @@ class NextVersionTest(unittest.TestCase):
             next_version((1, 0, 0), [], FIX)
 
 
+class StrongestLabelTest(unittest.TestCase):
+    def test_strongest_wins(self):
+        self.assertEqual(strongest_label(["release: none", FIX, "release: feature"]), "release: feature")
+        self.assertEqual(strongest_label([FIX, "release: breaking", "release: none"]), "release: breaking")
+        self.assertEqual(strongest_label(["release: none", "release: none"]), "release: none")
+
+    def test_refuses_others_and_nothing(self):
+        with self.assertRaisesRegex(VersionError, "isn't a release label"):
+            strongest_label([FIX, "bug"])
+        with self.assertRaisesRegex(VersionError, "No release label"):
+            strongest_label([])
+
+
+class PromotionTest(unittest.TestCase):
+    TAGS = ["engine-v0.2.0", "engine-v0.2.1", "engine-v0.3.0-beta.1", "engine-v0.3.0-beta.10",
+            "engine-v0.3.0-beta.2", "engine-v0.3.1-beta.1", "0.2.0"]
+
+    def test_promotes_a_beta(self):
+        self.assertEqual(promotion("engine-v0.3.0-beta.2", self.TAGS),
+                         ("0.3.0", "engine-v0.2.1",
+                          ["engine-v0.3.0-beta.1", "engine-v0.3.0-beta.2", "engine-v0.3.0-beta.10"]))
+
+    def test_the_first_stable_has_no_previous(self):
+        self.assertEqual(promotion("engine-v0.3.0-beta.1", ["engine-v0.3.0-beta.1"]),
+                         ("0.3.0", None, ["engine-v0.3.0-beta.1"]))
+
+    def test_the_previous_is_the_newest_lower_stable(self):
+        tags = ["engine-v0.3.0", "engine-v0.3.1-beta.1", "engine-v0.4.0", "engine-v0.2.9"]
+        self.assertEqual(promotion("engine-v0.3.1-beta.1", tags)[1], "engine-v0.3.0")
+
+    def test_refuses_what_isnt_a_beta(self):
+        for tag in ("engine-v0.3.0", "0.3.0-beta.1", "engine-v0.3.0-rc.1"):
+            with self.assertRaisesRegex(VersionError, "isn't a beta tag"):
+                promotion(tag, [tag])
+
+    def test_refuses_a_missing_beta(self):
+        with self.assertRaisesRegex(VersionError, "There is no tag"):
+            promotion("engine-v0.3.0-beta.3", self.TAGS)
+
+    def test_refuses_a_stable_already_released(self):
+        with self.assertRaisesRegex(VersionError, "already released"):
+            promotion("engine-v0.3.0-beta.1", ["engine-v0.3.0-beta.1", "engine-v0.3.0"])
+
+
 class ParsingTest(unittest.TestCase):
     def test_cmake_line(self):
         text = "cmake_minimum_required(VERSION 3.25)\n\nproject(DreamEngine VERSION 0.12.3 LANGUAGES CXX)\n"
@@ -93,6 +138,15 @@ class CommandTest(unittest.TestCase):
 
     def test_prints_nothing_for_none(self):
         self.assertEqual(self.run_main("--label", "release: none", "--tags"), (0, "", ""))
+
+    def test_several_labels_take_the_strongest(self):
+        self.assertEqual(self.run_main("--label", "release: none", "--label", FIX, "--tags"),
+                         (0, "0.3.0-beta.1\n", ""))
+
+    def test_prints_a_promotion(self):
+        self.assertEqual(self.run_main("--promote", "engine-v0.3.0-beta.1", "--tags",
+                                       "engine-v0.3.0-beta.1", "engine-v0.2.0"),
+                         (0, "stable=0.3.0\nprevious=engine-v0.2.0\nbetas=engine-v0.3.0-beta.1\n", ""))
 
     def test_fails_on_a_bad_label(self):
         code, out, err = self.run_main("--label", "fix", "--tags")

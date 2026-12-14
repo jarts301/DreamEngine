@@ -64,7 +64,10 @@ whose library is 6 MB stripped and 75 MB with symbols.
 
 ### The engine's release workflow
 
-`.github/workflows/release.yml` runs on a tag `engine-v<version>`, on GitHub's machines, which a
+Replaced by [ADR 0110](0110-sdk-releases-from-every-merge.md): every merge makes a beta, and a
+stable is promoted by hand. What follows is how it was.
+
+`.github/workflows/release.yml` ran on a tag `engine-v<version>`, on GitHub's machines, which a
 public repository uses for free. It checks the tag's version, builds and tests the release build on
 Windows with vcpkg's built libraries cached between runs, installs the SDK, and publishes
 `DreamEngine-<version>-sdk-windows.zip` and its tools' symbols as a draft GitHub release, which goes
