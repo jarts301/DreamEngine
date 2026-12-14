@@ -133,7 +133,7 @@ endif()
 # into its bin folder. The engine's own tests come along but stay off in a game's build; the samples
 # and build folders don't come.
 if(DREAM_INSTALL_SDK)
-    install(FILES CMakeLists.txt vcpkg.json LICENSE README.md DESTINATION .)
+    install(FILES CMakeLists.txt vcpkg.json LICENSE NOTICE README.md DESTINATION .)
     # The SDK's full version, which a game's build of it, find_package and `dream version` report.
     file(WRITE "${PROJECT_BINARY_DIR}/DreamEngineVersion.txt" "${DREAM_FULL_VERSION}\n")
     install(FILES "${PROJECT_BINARY_DIR}/DreamEngineVersion.txt" DESTINATION cmake)

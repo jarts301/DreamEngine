@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "license": "Apache-2.0",
   "name": "dream-engine",
   "version-semver": "0.3.0",
   "builtin-baseline": "5d4a3dc90c0b3773f3bac81bf41297b54328f471",
