@@ -21,10 +21,6 @@
 #include "dream/runtime/ui.h"
 #include "dream/runtime/world.h"
 
-#if defined(__APPLE__)
-#include <TargetConditionals.h>
-#endif
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -215,7 +211,7 @@ public:
         app.scenes().register_component("target", &read_target);
         app.scenes().register_component("level", &read_level);
 
-        if (core::Result<void> loaded = load_interface(); !loaded.has_value()) {
+        if (core::Result<void> loaded = load_interface(app); !loaded.has_value()) {
             return loaded;
         }
         if (core::Result<void> loaded = load_sounds(app); !loaded.has_value()) {
@@ -316,7 +312,7 @@ public:
     }
 
 private:
-    core::Result<void> load_interface() {
+    core::Result<void> load_interface(const runtime::App& app) {
         ui::GameUi& ui = m_interface.ui();
         for (const char* font : {"assets:/fonts/LatoLatin-Regular.ttf",
                                  "assets:/fonts/LatoLatin-Bold.ttf"}) {
@@ -335,10 +331,10 @@ private:
             }
             *document = loaded.value();
         }
-#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
         // Phone apps are left with Back or Home rather than quit.
-        (void)ui.set_class(m_title, "quit", "hidden", true);
-#endif
+        if (app.platform_name() == "android" || app.platform_name() == "ios") {
+            (void)ui.set_class(m_title, "quit", "hidden", true);
+        }
         return {};
     }
 

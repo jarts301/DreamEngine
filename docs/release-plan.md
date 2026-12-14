@@ -1,8 +1,8 @@
 # Plan: SDK releases from every merge
 
 **State:** Accepted, 2026-12-13, with the recommended answer to each of the decisions at the end.
-Nothing here is built yet. The steps below are done in order, one pull request each, starting with
-test CI on pull requests; ADR 0110, in step 4, records the result.
+The steps below are done in order, one pull request each; ADR 0110, in step 4, records the result.
+Step 1, test CI on pull requests, is done; the others aren't started.
 
 **Goal:** every pull request merged into `main` makes a new SDK version by itself, numbered by
 the kind of change it is, and published on the repository's
@@ -17,7 +17,7 @@ release branch.
 | Version | `0.2.0` in `CMakeLists.txt`, repeated in `vcpkg.json`, raised by hand. While 0.x, a change that can break games raises the minor version, and `find_package` only accepts the same minor (ADR [0045](adr/0045-installable-sdk.md)) | Nothing says what kind of change a pull request is, so nothing can number it |
 | Release workflow | [release.yml](../.github/workflows/release.yml): a tag `engine-v<version>` builds and tests the Windows release, installs the SDK, and makes a **draft** release with `DreamEngine-<version>-sdk-windows.zip` and the tools' symbols. Run by hand, it is a dry run (ADR [0048](adr/0048-release-pipeline.md)) | Started by a tag pushed by hand. It takes 45 to 75 minutes on GitHub's Windows machines |
 | Releases page | One release, `0.2.0`, made by hand on 2026-12-10 with a tag `0.2.0` and **no files** | Its tag doesn't match the workflow's `engine-v` names, so the workflow never built it |
-| Test CI | [ci.yml](../.github/workflows/ci.yml) builds and tests Windows and Android, but only when started by hand | Merges aren't tested on GitHub at all |
+| Test CI | [ci.yml](../.github/workflows/ci.yml) builds and tests Windows and Android, but only when started by hand. Since step 1, it runs on every pull request and every push to `main` | Merges weren't tested on GitHub at all |
 | Branches | Short-lived branches, one per pull request, merged with squash, so each pull request is one commit whose subject is its title. `offline-web` is a separate line that must never be merged (its own check guards that) | `main` has no protection: any merge method, direct pushes and force pushes are allowed, and no check is required |
 | SDK refresh | By hand: an SDK built on this PC and installed into `DevTools`, which Toppler Valley and its runner use | Games can't name the SDK version they were built with, or download it |
 
@@ -162,7 +162,7 @@ build.
 
 | # | Step | Done when |
 |---|---|---|
-| 1 | **Test CI on pull requests** | `ci.yml` runs on every pull request and push to `main`, and passes on `main` |
+| 1 | **Test CI on pull requests**, done: the layer rules, the Windows debug build and tests, and the Android debug build with the samples' APKs, with vcpkg's built libraries kept between runs; a newer push replaces a run still going | `ci.yml` runs on every pull request and push to `main`, and passes on `main` |
 | 2 | **Labels and rules**: the four labels, the **Release label** check, `.github/release.yml`, a pull request template that asks for the label; then the rulesets of section 3, which the user turns on in the repository's settings, or I do through GitHub's API with the user's OK | A pull request can't be merged without a label and green checks |
 | 3 | **Version tool**: `tools/release_version.py`, with tests, works out the next version from the tags, the label and `CMakeLists.txt`; CMake takes the full version, `-beta.N` included, and stamps it into the installed SDK | The tool's tests pass, and an SDK installed at `0.3.0-beta.2` says so in `dream version` and `find_package` |
 | 4 | **Release workflows**: `release.yml` runs on merges to `main` and `release/*` and publishes betas; `promote.yml` makes stables and prunes betas. ADR 0110 records this plan, replacing the tag part of ADR 0048 | A test merge makes a beta with its files, and promoting it makes a stable |
