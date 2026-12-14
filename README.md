@@ -827,3 +827,16 @@ ninja -C build/windows-debug -t deps | grep "#deps 0,"
 ```
 
 Without the language pack, rebuild the project after editing a header.
+
+## License
+
+DreamEngine is licensed under the [Apache License 2.0](LICENSE) from 0.3.0-beta.2 on; earlier
+versions, up to 0.3.0-beta.1, were released under the MIT License. A game that ships the engine
+keeps the copyright notices in [`NOTICE`](NOTICE), for example on its credits or licenses screen,
+beside those of the third-party libraries it uses (ADR 0022). The license gives no right to use
+the DreamEngine name for another product.
+
+Contributions need the [DreamEngine Contributor License Agreement](CLA.md), signed once by
+commenting on your first pull request, as the CLA check asks: you keep the copyright in your work,
+and the agreement lets the engine be offered under other terms later
+([ADR 0111](docs/adr/0111-apache-license-and-a-cla.md)).

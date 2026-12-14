@@ -115,6 +115,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0108](0108-consent-and-analytics.md) | The player's consent for analytics, crash reports and personalized ads, asked first unless the project says `opt_out`; `consent` (`null`, `local`) for forms that aren't the game's; `analytics` (`null`, `local_log`, `posthog`) sent in batches under a random id; HTTP requests from Macs and iPhones; runtime `Consent` and `Analytics` |
 | [0109](0109-privacy-on-each-platform.md) | Apple privacy manifests merged from the engine's and modules' fragments; crash reports in the player's data folder in packaged Mac apps; HTTP requests on Linux through the system's libcurl, loaded when needed |
 | [0110](0110-sdk-releases-from-every-merge.md) | Every merge into `main` makes an SDK beta, numbered by its pull requests' release labels and published with its files; a checked beta is promoted to stable by hand |
+| [0111](0111-apache-license-and-a-cla.md) | The engine is licensed under the Apache License 2.0 from 0.3.0-beta.2, with a `NOTICE`; every contributor signs a CLA once, which a check asks for on their pull request |
 
 ## Template
 
