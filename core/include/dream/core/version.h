@@ -2,6 +2,7 @@
 
 #include <compare>
 #include <cstdint>
+#include <string_view>
 
 namespace dream::core {
 
@@ -16,5 +17,9 @@ struct Version {
 };
 
 [[nodiscard]] Version engine_version() noexcept;
+
+// The engine's full version as text: the three numbers, and a release's beta after them, such as
+// "0.3.0-beta.2". The numbers are engine_version()'s. See docs/release-plan.md.
+[[nodiscard]] std::string_view engine_version_text() noexcept;
 
 } // namespace dream::core

@@ -39,9 +39,10 @@ elseif(WIN32)
     target_link_libraries(dream_core PRIVATE psapi dbghelp)
 endif()
 target_compile_definitions(dream_core PRIVATE
-    DREAM_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
-    DREAM_VERSION_MINOR=${PROJECT_VERSION_MINOR}
-    DREAM_VERSION_PATCH=${PROJECT_VERSION_PATCH}
+    DREAM_VERSION_MAJOR=${DREAM_VERSION_MAJOR}
+    DREAM_VERSION_MINOR=${DREAM_VERSION_MINOR}
+    DREAM_VERSION_PATCH=${DREAM_VERSION_PATCH}
+    "DREAM_VERSION_TEXT=\"${DREAM_FULL_VERSION}\""
 )
 dream_configure_target(dream_core)
 if(NOT DREAM_PROFILING)
@@ -75,7 +76,7 @@ if(DREAM_BUILD_TESTS)
             dream::core
     )
     target_compile_definitions(dream_core_tests PRIVATE
-        DREAM_TEST_EXPECTED_VERSION="${PROJECT_VERSION}"
+        DREAM_TEST_EXPECTED_VERSION="${DREAM_FULL_VERSION}"
     )
     # The crash handler's internals are tested directly, because a crash can't happen in a test.
     target_include_directories(dream_core_tests PRIVATE src)

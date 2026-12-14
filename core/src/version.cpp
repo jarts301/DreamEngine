@@ -10,4 +10,8 @@ Version engine_version() noexcept {
     };
 }
 
+std::string_view engine_version_text() noexcept {
+    return DREAM_VERSION_TEXT;
+}
+
 } // namespace dream::core

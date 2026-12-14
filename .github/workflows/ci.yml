@@ -71,6 +71,9 @@ jobs:
       - name: Check the repository
         run: python3 tools/check_layers.py
 
+      - name: Test the release version tool
+        run: python3 tools/test_release_version.py
+
   windows:
     name: Windows (windows-debug)
     needs: changes

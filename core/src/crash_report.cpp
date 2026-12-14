@@ -228,7 +228,6 @@ std::size_t report_stem(char* out, std::size_t size, std::int64_t seconds,
 
 void write_header(ReportWriter& writer, std::string_view reason, std::uint64_t process,
                   std::uint64_t thread, std::int64_t seconds) noexcept {
-    const Version version = engine_version();
     const DateTime time = to_date_time(seconds);
     writer.text("=== Dream Engine crash report ===\nApplication: ");
     writer.text(g_state.application, sizeof(g_state.application));
@@ -237,11 +236,7 @@ void write_header(ReportWriter& writer, std::string_view reason, std::uint64_t p
         writer.text(g_state.version, sizeof(g_state.version));
     }
     writer.text("\nEngine: ");
-    writer.number(version.major_number);
-    writer.text(".");
-    writer.number(version.minor_number);
-    writer.text(".");
-    writer.number(version.patch_number);
+    writer.text(engine_version_text());
     writer.text("\nTime: ");
     writer.number(static_cast<std::uint64_t>(time.year), 4);
     writer.text("-");

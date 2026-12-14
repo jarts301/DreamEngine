@@ -7,12 +7,17 @@
 
 using dream::core::Version;
 
-TEST_CASE("engine_version matches the CMake project version") {
+TEST_CASE("engine_version_text is the version CMake set, and starts with engine_version") {
     const Version version = dream::core::engine_version();
-    const std::string text = std::format("{}.{}.{}", version.major_number, version.minor_number,
-                                         version.patch_number);
+    const std::string numbers = std::format("{}.{}.{}", version.major_number,
+                                            version.minor_number, version.patch_number);
+    const std::string_view text = dream::core::engine_version_text();
 
     CHECK(text == DREAM_TEST_EXPECTED_VERSION);
+    CHECK(text.starts_with(numbers));
+    // The numbers alone, or a beta after them.
+    const std::string_view rest = text.substr(numbers.size());
+    CHECK((rest.empty() || rest.starts_with("-beta.")));
 }
 
 TEST_CASE("versions order by major, then minor, then patch") {

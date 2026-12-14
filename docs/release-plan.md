@@ -2,9 +2,10 @@
 
 **State:** Accepted, 2026-12-13, with the recommended answer to each of the decisions at the end.
 The steps below are done in order, one pull request each; ADR 0110, in step 4, records the result.
-Steps 1 and 2 are done: CI runs on every pull request, and since 2026-12-14 the rulesets of
-section 3 are on, so nothing reaches `main` without a pull request, a release label and green
-checks. The others aren't started.
+Steps 1 to 3 are done: CI runs on every pull request; since 2026-12-14 the rulesets of section 3
+are on, so nothing reaches `main` without a pull request, a release label and green checks; and
+`tools/release_version.py` numbers a release, which CMake takes as `DREAM_RELEASE_VERSION` and
+stamps into the engine and the installed SDK. The others aren't started.
 
 **Goal:** every pull request merged into `main` makes a new SDK version by itself, numbered by
 the kind of change it is, and published on the repository's
@@ -172,7 +173,7 @@ build.
 |---|---|---|
 | 1 | **Test CI on pull requests**, done: the layer rules, the Windows debug build and tests, and the Android debug build with the samples' APKs, with vcpkg's built libraries kept between runs; a newer push replaces a run still going | `ci.yml` runs on every pull request and push to `main`, and passes on `main` |
 | 2 | **Labels and rules**, done: the four labels, the **Release label** check, `.github/release.yml`, a pull request template that asks for the label; then the rulesets of section 3, which the user turns on in the repository's settings, or I do through GitHub's API with the user's OK | A pull request can't be merged without a label and green checks |
-| 3 | **Version tool**: `tools/release_version.py`, with tests, works out the next version from the tags, the label and `CMakeLists.txt`; CMake takes the full version, `-beta.N` included, and stamps it into the installed SDK | The tool's tests pass, and an SDK installed at `0.3.0-beta.2` says so in `dream version` and `find_package` |
+| 3 | **Version tool**, done: `tools/release_version.py`, with tests, works out the next version from the tags, the label and `CMakeLists.txt`; CMake takes the full version, `-beta.N` included, and stamps it into the installed SDK | The tool's tests pass, and an SDK installed at `0.3.0-beta.2` says so in `dream version` and `find_package` |
 | 4 | **Release workflows**: `release.yml` runs on merges to `main` and `release/*` and publishes betas, tagging through a GitHub App or deploy key that the tag ruleset lets through; `promote.yml` makes stables and prunes betas. ADR 0110 records this plan, replacing the tag part of ADR 0048 | A test merge makes a beta with its files, and promoting it makes a stable |
 | 5 | **First releases**: `main` raised to `0.3.0`, since much has changed since 0.2.0; the first beta; checks on the phones and with Toppler Valley; promotion to `0.3.0`; Toppler Valley's runner uses the release | `engine-v0.3.0` is **Latest** on the Releases page with its files |
 | 6 | Later: macOS and Linux SDKs in releases, and `dream sdk install` | With Phases 14 and 15 |

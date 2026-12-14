@@ -58,7 +58,7 @@ target_link_libraries(dream_model_cook PRIVATE
     Threads::Threads meshoptimizer::meshoptimizer mikktspace::mikktspace
     ozz::animation_offline ozz::animation ozz::base)
 target_compile_definitions(dream_model_cook PRIVATE
-    DREAM_VERSION_MAJOR=0 DREAM_VERSION_MINOR=0 DREAM_VERSION_PATCH=0)
+    DREAM_VERSION_MAJOR=0 DREAM_VERSION_MINOR=0 DREAM_VERSION_PATCH=0 "DREAM_VERSION_TEXT=\"0.0.0\"")
 if(WIN32)
     target_link_libraries(dream_model_cook PRIVATE psapi dbghelp)
 endif()

@@ -104,13 +104,11 @@ core::Result<void> Analytics::initialize(App& app, const Consent& consent,
     if (!m_backend->available()) {
         return {};
     }
-    const core::Version version = core::engine_version();
     m_context = analytics::Context{
         .application = std::string(app.config().get_string("app.title").value_or("Dream Engine")),
         .application_version = std::string(game_version()),
         .platform = std::string(app.platform_name()),
-        .engine_version = std::format("{}.{}.{}", version.major_number, version.minor_number,
-                                      version.patch_number),
+        .engine_version = std::string(core::engine_version_text()),
         .player = {},
         .session = core::random_id()};
     m_last_sent = core::now();

@@ -374,9 +374,7 @@ int main(int argc, char** argv) {
         return arguments.empty() ? 2 : 0;
     }
     if (arguments[0] == "version" || arguments[0] == "--version") {
-        const core::Version version = core::engine_version();
-        print(std::format("DreamEngine {}.{}.{}\n", version.major_number, version.minor_number,
-                          version.patch_number));
+        print(std::format("DreamEngine {}\n", core::engine_version_text()));
         return 0;
     }
     if (arguments[0] == "new") {
