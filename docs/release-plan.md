@@ -2,12 +2,14 @@
 
 **State:** Accepted, 2026-12-13, with the recommended answer to each of the decisions at the end.
 The steps below are done in order, one pull request each; ADR 0110, in step 4, records the result.
-Steps 1 to 4 are done: CI runs on every pull request; since 2026-12-14 the rulesets of section 3
+Steps 1 to 5 are done: CI runs on every pull request; since 2026-12-14 the rulesets of section 3
 are on, so nothing reaches `main` without a pull request, a release label and green checks;
 `tools/release_version.py` numbers a release, which CMake stamps into the engine and the SDK; and
 `release.yml` and `promote.yml` publish betas and stables, as
-[ADR 0110](adr/0110-sdk-releases-from-every-merge.md) records. Step 5 has begun: the line is now
-`0.3.0`, so the next merge that releases publishes `0.3.0-beta.1`.
+[ADR 0110](adr/0110-sdk-releases-from-every-merge.md) records. On 2026-12-14, step 5 published the
+first betas and promoted `0.3.0-beta.3` to [`0.3.0`](https://github.com/jarts301/DreamEngine/releases/tag/engine-v0.3.0),
+the first stable with an SDK; Toppler Valley's release workflow downloads it (TopplerValley#6).
+Only step 6 is left, with Phases 14 and 15.
 
 **Goal:** every pull request merged into `main` makes a new SDK version by itself, numbered by
 the kind of change it is, and published on the repository's
@@ -184,7 +186,7 @@ build.
 | 2 | **Labels and rules**, done: the four labels, the **Release label** check, `.github/release.yml`, a pull request template that asks for the label; then the rulesets of section 3, which the user turns on in the repository's settings, or I do through GitHub's API with the user's OK | A pull request can't be merged without a label and green checks |
 | 3 | **Version tool**, done: `tools/release_version.py`, with tests, works out the next version from the tags, the label and `CMakeLists.txt`; CMake takes the full version, `-beta.N` included, and stamps it into the installed SDK | The tool's tests pass, and an SDK installed at `0.3.0-beta.2` says so in `dream version` and `find_package` |
 | 4 | **Release workflows**, done: `release.yml` runs on merges to `main` and `release/*` and publishes betas; `promote.yml` makes stables and prunes betas. ADR 0110 records this plan, replacing the tag part of ADR 0048 | A test merge makes a beta with its files, and promoting it makes a stable |
-| 5 | **First releases**: `main` raised to `0.3.0`, since much has changed since 0.2.0; the first beta; checks on the phones and with Toppler Valley; promotion to `0.3.0` of `0.3.0-beta.3` or later, back under MIT (ADR 0112); Toppler Valley's runner uses the release | `engine-v0.3.0` is **Latest** on the Releases page with its files |
+| 5 | **First releases**, done: `main` raised to `0.3.0`, since much has changed since 0.2.0; the first beta; checks on the phones and with Toppler Valley; promotion to `0.3.0` of `0.3.0-beta.3` or later, back under MIT (ADR 0112); Toppler Valley's runner uses the release | `engine-v0.3.0` is **Latest** on the Releases page with its files |
 | 6 | Later: macOS and Linux SDKs in releases, and `dream sdk install` | With Phases 14 and 15 |
 
 ## 7. Decisions
@@ -195,7 +197,7 @@ Made on 2026-12-13: the recommended answer to each.
 |---|---|---|---|
 | 1 | Is a stable released by hand or by itself? | By hand: a Promote click on a checked beta | Every merge is stable, with no betas; or fixes promoted by themselves |
 | 2 | Tag names | Keep `engine-v0.3.0`, as ADR 0048 and the workflow have it | `v0.3.0`, GitHub's usual form; the game template keeps `v` for games either way |
-| 3 | The existing `0.2.0` release, which has no files | Keep it as history, and say in its notes that 0.3.0 is the first with an SDK | Delete it, or build its files from `2a5570a` |
+| 3 | The existing `0.2.0` release, which has no files | Keep it as history, and say in its notes that 0.3.0 is the first with an SDK. It was deleted before 0.3.0 came out; its tag `0.2.0` stays, and 0.3.0's notes start from it | Delete it, or build its files from `2a5570a` |
 | 4 | The kind of change | Labels | Conventional Commits prefixes in titles |
 | 5 | Old betas | Deleted once their stable is out | Kept |
 | 6 | Branch protection | Turned on as section 3 says | Left off, with the checks only reporting |
