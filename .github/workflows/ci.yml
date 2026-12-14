@@ -1,8 +1,23 @@
 name: CI
 
-# Pushes don't start it for now; run it by hand from the Actions tab when wanted.
+# Test CI (release plan, step 1): every pull request, and every push to main and to release
+# branches, checks the layer rules, builds and tests the engine on Windows, and builds it and the
+# samples' APKs for Android. Debug builds only: the release build, the slower one, runs when
+# releasing (release.yml). It can also be run by hand from the Actions tab.
 on:
+  pull_request:
+    branches: [main, "release/**"]
+  push:
+    branches: [main, "release/**"]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request or branch replaces a run still going.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   NDK_VERSION: r30
@@ -21,12 +36,11 @@ jobs:
         run: python3 tools/check_layers.py
 
   windows:
-    name: Windows (${{ matrix.preset }})
+    name: Windows (windows-debug)
     runs-on: windows-2025
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [windows-debug, windows-release]
+    env:
+      # vcpkg's built libraries, kept between runs, so a run doesn't build them all again.
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
     steps:
       - uses: actions/checkout@v5
 
@@ -37,9 +51,23 @@ jobs:
       - name: Install Ninja
         run: choco install ninja --no-progress -y
 
+      # Restored here and saved below even when a later step fails, so a run after a failure
+      # doesn't build every library again. Pull requests read what runs on main saved, the
+      # release's included, whose libraries are the same.
+      - name: Restore vcpkg's built libraries
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-windows-debug-${{ hashFiles('vcpkg.json', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: |
+            vcpkg-windows-debug-
+            vcpkg-windows-release-
+
       - name: Set up vcpkg at the pinned baseline
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
           $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
           $root = "$env:RUNNER_TEMP/vcpkg"
           git clone https://github.com/microsoft/vcpkg $root
@@ -48,15 +76,20 @@ jobs:
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
 
       - name: Configure, build and test
-        run: cmake --workflow --preset ${{ matrix.preset }}
+        run: cmake --workflow --preset windows-debug
+
+      - name: Save vcpkg's built libraries
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
   android:
-    name: Android (${{ matrix.preset }})
+    name: Android (android-arm64-debug)
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [android-arm64-debug, android-arm64-release]
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
     steps:
       - uses: actions/checkout@v5
 
@@ -70,8 +103,17 @@ jobs:
           unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
           echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-${NDK_VERSION}" >> "$GITHUB_ENV"
 
+      - name: Restore vcpkg's built libraries
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-android-debug-${{ env.NDK_VERSION }}-${{ hashFiles('vcpkg.json', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: vcpkg-android-debug-${{ env.NDK_VERSION }}-
+
       - name: Set up vcpkg at the pinned baseline
         run: |
+          mkdir -p vcpkg-cache
           baseline=$(jq -r '."builtin-baseline"' vcpkg.json)
           root="$RUNNER_TEMP/vcpkg"
           git clone https://github.com/microsoft/vcpkg "$root"
@@ -80,12 +122,19 @@ jobs:
           echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
 
       - name: Configure and build
-        run: cmake --workflow --preset ${{ matrix.preset }}
+        run: cmake --workflow --preset android-arm64-debug
+
+      - name: Save vcpkg's built libraries
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
       # GitHub's Ubuntu images come with the Android SDK and a JDK.
       - name: Install the Android SDK packages
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Package the samples as APKs
-        run: cmake --build --preset ${{ matrix.preset }} --target dream_hello_game_apk dream_cube_apk dream_render_demo_apk
+        run: cmake --build --preset android-arm64-debug --target dream_hello_game_apk dream_cube_apk dream_render_demo_apk
           dream_physics_demo_apk dream_arcade_demo_apk dream_toppler_apk
