@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DreamEngine VERSION 0.2.0 LANGUAGES CXX)
+project(DreamEngine VERSION 0.3.0 LANGUAGES CXX)
 
 # The engine's version is the one above (ADR 0045, 0048); vcpkg.json repeats it, and games made
 # with `dream new` get their manifest from it, so the two must agree. While the engine is 0.x,

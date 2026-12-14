@@ -6,7 +6,8 @@ Steps 1 to 4 are done: CI runs on every pull request; since 2026-12-14 the rules
 are on, so nothing reaches `main` without a pull request, a release label and green checks;
 `tools/release_version.py` numbers a release, which CMake stamps into the engine and the SDK; and
 `release.yml` and `promote.yml` publish betas and stables, as
-[ADR 0110](adr/0110-sdk-releases-from-every-merge.md) records. Step 5 is next.
+[ADR 0110](adr/0110-sdk-releases-from-every-merge.md) records. Step 5 has begun: the line is now
+`0.3.0`, so the next merge that releases publishes `0.3.0-beta.1`.
 
 **Goal:** every pull request merged into `main` makes a new SDK version by itself, numbered by
 the kind of change it is, and published on the repository's
@@ -18,7 +19,7 @@ release branch.
 
 | Part | Today | Gap |
 |---|---|---|
-| Version | `0.2.0` in `CMakeLists.txt`, repeated in `vcpkg.json`, raised by hand. While 0.x, a change that can break games raises the minor version, and `find_package` only accepts the same minor (ADR [0045](adr/0045-installable-sdk.md)) | Nothing says what kind of change a pull request is, so nothing can number it |
+| Version | `0.3.0` (`0.2.0` until step 5) in `CMakeLists.txt`, repeated in `vcpkg.json`, raised by hand. While 0.x, a change that can break games raises the minor version, and `find_package` only accepts the same minor (ADR [0045](adr/0045-installable-sdk.md)) | Nothing says what kind of change a pull request is, so nothing can number it |
 | Release workflow | [release.yml](../.github/workflows/release.yml): a tag `engine-v<version>` builds and tests the Windows release, installs the SDK, and makes a **draft** release with `DreamEngine-<version>-sdk-windows.zip` and the tools' symbols. Run by hand, it is a dry run (ADR [0048](adr/0048-release-pipeline.md)) | Started by a tag pushed by hand. It takes 45 to 75 minutes on GitHub's Windows machines |
 | Releases page | One release, `0.2.0`, made by hand on 2026-12-10 with a tag `0.2.0` and **no files** | Its tag doesn't match the workflow's `engine-v` names, so the workflow never built it |
 | Test CI | [ci.yml](../.github/workflows/ci.yml) builds and tests Windows and Android, but only when started by hand. Since step 1, it runs on every pull request and every push to `main` | Merges weren't tested on GitHub at all |
