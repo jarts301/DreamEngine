@@ -152,22 +152,26 @@
     {
       "name": "windows-debug",
       "configurePreset": "windows-debug",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 600 }
     },
     {
       "name": "windows-release",
       "configurePreset": "windows-release",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 600 }
     },
     {
       "name": "macos-debug",
       "configurePreset": "macos-debug",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 600 }
     },
     {
       "name": "macos-release",
       "configurePreset": "macos-release",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 600 }
     }
   ],
   "workflowPresets": [
