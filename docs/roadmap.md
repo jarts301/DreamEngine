@@ -268,7 +268,7 @@ Phases 14 and 15.
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, now that test CI runs on every pull request |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, the store interfaces, saves, localization, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards and graphics quality | Store modules, signed store builds, Linux |
-| [16. Online play](#phase-16-online-play) | Not started | Nothing | Everything |
+| [16. Online play](#phase-16-online-play) | In progress | Moving packets, on local networks | Keeping worlds in sync, dedicated servers, online services, rollback and Steam, security |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
 ### Phases 0 to 11: foundations
@@ -497,23 +497,24 @@ Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
-**State:** Not started.
+**State:** In progress: step 1 is done.
 
 **Goal:** players in the same match over a network, through interfaces a game takes only as it
 needs them.
 
-**Done:** nothing yet.
+**Done:**
+
+- Moving packets: `net_transport` with `enet`, `loopback` and `null`, searches for hosts on the local network, and the runtime's `Network`, which makes any transport a worse network for tests with `[network.simulate]` (ADR [0113](adr/0113-net-transport.md)). The `arcade_duo` sample is the arcade for two players: one hosts, running the physics, and the other joins.
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | Moving packets | `net_transport` with `enet` and `loopback`; a two-player version of the arcade sample, over a LAN | The `arcade_demo` sample |
-| 2 | Keeping worlds in sync | `net_replication: snapshot`: entities and components marked for replication, prediction and reconciliation, and lag and loss simulation in the transport for testing | Step 1 |
+| 2 | Keeping worlds in sync | `net_replication: snapshot`: entities and components marked for replication, interpolation, prediction and reconciliation; `arcade_duo` moves to it | Step 1 |
 | 3 | Dedicated servers | A server preset, a Linux server container, and documentation for hosting | The `null` platform, graphics and audio modules, which already make a headless build possible |
-| 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind NAT | Step 1 |
+| 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind NAT | Step 1; the encrypted transport, from step 6, since this is the first step that leaves the local network |
 | 5 | Rollback and Steam | `net_replication: rollback` for games that need it, and `steam_networking` as a game module | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
-| 6 | Security | Encrypted transport, with libsodium (ISC) where the transport has none; server authority, so the client is never trusted; rate limits and basic cheat detection | Steps 1 to 4 |
+| 6 | Security | Encrypted transport, with libsodium (ISC) where the transport has none, done before step 4; server authority, so the client is never trusted; rate limits and basic cheat detection | Steps 1 to 4 |
 
 **Notes**
 
@@ -525,6 +526,8 @@ Online play splits into four interfaces, so each part can be replaced:
 | `net_replication` | Keeping the world in sync | `snapshot` (server-authoritative state with interpolation and client prediction), `rollback` (deterministic inputs, for fighting and action games), `null` |
 | `online_services` | Accounts, friends, presence, lobbies, matchmaking, leaderboards | `nakama` (Apache 2.0, self-hostable), `local` for tests, `null`; as game modules: `steam`, `epic`, `google_play`, `game_center` |
 | `voice_chat` (later) | Voice between players | `opus` (BSD), `null` |
+
+In step 1 one player hosts; step 3 runs the same host code as a dedicated server.
 
 **Pass condition:** two phones and a PC play the same match through a dedicated server, at 150 ms
 of simulated latency and 5% packet loss, and the match stays in sync.
@@ -589,6 +592,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 15 | [color_vision](../samples/color_vision) | Filters for color-blind players | |
 | 15 | [text_fields](../samples/text_fields) | Text fields with the system's keyboard or the engine's | |
 | 15 | [quality](../samples/quality) | Quality presets, the choice made for the GPU, and a frame limit | Lights, shadows and bloom (12) |
+| 16 | [arcade_duo](../samples/arcade_duo) | Two players on one network, and a simulated worse network | The arcade's physics, sounds and screens (8) |
 
 ## 5. Decisions to make before these phases
 

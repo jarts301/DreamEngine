@@ -1,0 +1,89 @@
+# Both ends in one program, over enet, under a simulated network: the guest's crates must
+# end where the host's are.
+[app]
+window = "hidden"
+max_fps = 120
+fixed_rate = 120
+orientation = "landscape"
+
+[duo]
+role = "both"
+scripted = true
+bind = "127.0.0.1"
+port = 27110
+
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.05
+
+[audio.miniaudio]
+device = false
+
+[input.actions]
+throw = ["key:space"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]

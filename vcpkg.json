@@ -10,6 +10,7 @@
     "chipmunk",
     "doctest",
     "drlibs",
+    "enet",
     "entt",
     "fast-float",
     "imgui",

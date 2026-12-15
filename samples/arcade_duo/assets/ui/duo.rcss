@@ -1,0 +1,25 @@
+/* What the two-player screens add to the arcade sample's style.rcss. */
+
+#other {
+    font-weight: bold;
+    color: #7ec8ff;
+}
+
+#restart {
+    position: absolute;
+    right: 16dp;
+    top: 16dp;
+    margin: 0dp;
+}
+
+#status {
+    margin-top: 12dp;
+    font-size: 15dp;
+    color: #ffffffcc;
+    text-align: center;
+}
+
+/* Lower than the arcade's menu, which has a button fewer. */
+.panel {
+    margin-top: -170dp;
+}
