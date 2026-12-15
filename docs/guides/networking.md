@@ -1,8 +1,9 @@
 # Networking: players on one network
 
 This guide explains how a game connects players, sends them messages and finds a match on the same
-network, and how to test it under a bad network. The design is in
-[ADR 0114](../adr/0114-net-transport.md); `samples/arcade_duo` is a whole game built this way.
+network, how to keep their worlds in step, and how to test it under a bad network. The design is
+in ADRs [0114](../adr/0114-net-transport.md) and [0115](../adr/0115-net-replication.md);
+`samples/arcade_duo` is a whole game built this way.
 
 ## In short
 
@@ -15,6 +16,9 @@ network, and how to test it under a bad network. The design is in
   what is replaced a moment later, such as where things are, unreliably.
 - Call `update()` once a frame, then read `events()`: players connecting and leaving, messages, and
   hosts found.
+- The runtime's `Replication`, with a `net_replication` module, keeps the guests' worlds in step
+  with the host's: entities with a `Replicated` component are sent, others' are shown smoothly a
+  little behind, and what a player controls moves at once.
 - `[network.simulate]` adds latency, jitter and loss to any transport, to try the game on a worse
   network than the one at hand.
 - Nothing is encrypted yet, so keep play to local networks until online play's later steps.
@@ -24,10 +28,12 @@ network, and how to test it under a bad network. The design is in
 ```toml
 [modules.windows]
 net_transport = ["enet", "null"]
+net_replication = ["snapshot", "null"]
 # ...the rest of the project's modules.
 
 [modules.android]
 net_transport = ["enet", "null"]
+net_replication = ["snapshot", "null"]
 ```
 
 A game made by `dream new`, or brought up to date by `dream update`, has `"enet"` in its
@@ -101,16 +107,72 @@ Two channels are open unless `HostDesc` and `ConnectDesc` ask for more. Messages
 never hold up another's. Keep unreliable messages under about 1,200 bytes, so no network splits
 them, and number them, so the receiver can drop one older than the last it used.
 
-How the bytes are laid out is the game's: `arcade_duo` writes numbers one after another, with a
-message type first.
+How the bytes are laid out is the game's: `runtime::NetWriter` and `NetReader` write numbers one
+after another and read them back, as `arcade_duo`'s messages do, with a message type first.
 
 ## Who decides
 
-In `arcade_duo` the host runs the physics and decides what happened, and the other player sends
-only what they did, a throw. The host sends where everything is twenty times a second, and the
-guest shows the latest. That keeps both in agreement, at the price of the guest seeing everything
-a round trip late. Smoothing between those pictures, and showing a player's own actions before the
-host answers, is what `net_replication` will do, in the next step of online play.
+The host runs the game and decides what happened; the other players send only what they do. That
+keeps everyone in agreement. `Replication` hides the price, a round trip, in two ways: others'
+things are shown a moment in the past, moving smoothly between the host's states, and a player's
+own actions are predicted.
+
+## Keeping worlds in step
+
+```cpp
+#include "dream/runtime/replication.h"
+
+runtime::Replication m_replication;
+
+m_network.initialize(app);
+m_replication.initialize(app, m_network);
+```
+
+Mark what is sent with `Replicated`. Entities a scene makes on both ends are numbered alike by
+name; the host numbers those made later:
+
+```cpp
+registry.emplace<runtime::Replicated>(crate);
+runtime::Replication::number_by_name(world);
+```
+
+`Transform` is sent already. A game's own components need a codec, the same on every end:
+
+```cpp
+m_replication.add_component<Flight>(runtime::Replication::k_first_game_type,
+    {.write = [](const Flight& f, runtime::NetWriter& w) { w.put(f.velocity); },
+     .read = [](runtime::NetReader& r, Flight& f) { f.velocity = r.vec3(); return r.ok(); }});
+```
+
+`start_host(tick_rate)` on the host and `start_guest(host_peer)` on a guest, once connected. Then:
+
+| Where | The host | A guest |
+|---|---|---|
+| Each frame, after `Network::update` | `update(world, seconds)` | `update(world, seconds)`: moves and makes entities to match the host's |
+| Each fixed step | `host_apply_inputs(world)`, simulate, `host_send_state(world)` | `guest_step(world, input_bytes)` |
+
+On the host, `on_input(world, peer, bytes)` gets each guest's inputs, one a step. On a guest,
+`on_predict(world, bytes, replaying)` applies its own input at once to what it controls
+(`controls(world, entity)`), and again, with `replaying` true, after each state from the host, for
+the inputs the host hasn't used yet. To make something at once, such as a thrown ball, a guest's
+input carries a key from `reserve_spawn_key()`, and `on_predict` calls `predict_spawn` with it
+when not replaying; the host makes its own with `Replicated{.owner = peer, .spawn_key = key}`, and
+that takes the guest's place. `on_spawn(world, entity, kind)` lets a guest add what the host
+doesn't send, such as meshes, to entities it sees for the first time.
+
+`host_restart()` starts a new round: guests jump to the new world rather than see it move there.
+
+```toml
+[replication]
+send_rate = 30       # States a second.
+delay_ms = 100       # How far behind others' entities are shown.
+smoothing_ms = 100   # How long a correction to a player's own entities takes to fade.
+snap_distance = 4    # Corrections farther than this, in meters, jump.
+```
+
+Keep what a guest predicts and what the host does the same code where possible. What the guest
+can't foresee, such as a ball hitting a crate it doesn't simulate, is corrected and smoothed;
+`stats()` counts corrections and gives the largest.
 
 ## Testing under a bad network
 
@@ -125,6 +187,6 @@ Only one end needs it: its round trips grow by the latency both ways. Reliable m
 arrive in order, as over a real network that resends them. `stats(peer)` reports the round trip
 and loss with the simulation included.
 
-For automatic tests, a game can play both ends in one program, a host and a guest `Network` each,
-over `loopback` or over `enet` on `127.0.0.1`, as `arcade_duo`'s checks do with
+For automatic tests, a game can play both ends in one program, a host and a guest `Network` and
+`Replication` each, over `loopback` or over `enet` on `127.0.0.1`, as `arcade_duo`'s checks do with
 `[duo] role = "both"`.

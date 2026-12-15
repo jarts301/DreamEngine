@@ -509,11 +509,15 @@ with a stick, through an on-screen cursor ([ADR 0075](docs/adr/0075-aiming-curso
 
 Players on the same network can play one match: list `net_transport = ["enet", "null"]`, and the
 runtime's `Network` hosts, searches the network for hosts and connects, and sends messages that
-must arrive or that are better lost than late. `samples/arcade_duo` is the arcade for two players:
+must arrive or that are better lost than late. With `net_replication = ["snapshot", "null"]` too,
+the runtime's `Replication` keeps guests' worlds in step with the host's: it sends what changed,
+shows others' things moving smoothly a little behind, and shows a player's own actions at once,
+correcting them when the host's answer comes. `samples/arcade_duo` is the arcade for two players:
 one hosts and runs the physics, the other finds the match and joins, and both throw at the same
 towers. `[network.simulate]` adds latency, jitter and loss to try a game on a worse network.
 Nothing is encrypted yet, so play stays on local networks. [Networking](docs/guides/networking.md)
-explains it, and [ADR 0114](docs/adr/0114-net-transport.md) records the design.
+explains it, and ADRs [0114](docs/adr/0114-net-transport.md) and
+[0115](docs/adr/0115-net-replication.md) record the design.
 
 ## Screenshot tests
 
@@ -732,6 +736,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `save_storage` | `local_files`, `null` | all | all | Where saves are kept: `local_files` keeps two copies of each slot with checksums, so a write cut short never loses the last good one. The runtime's `Saves` upgrades old save formats and copies saves to `cloud_saves`. See the `saves` sample and [ADR 0097](docs/adr/0097-saves.md). |
 | `benchmark` | `shading`, `null` | all | all | Measures how fast the GPU is while the game runs, for the runtime's `GraphicsQuality` to choose a preset: `shading` times lit, textured pixels drawn off screen. Optional; without it the choice goes by the machine's memory ([ADR 0105](docs/adr/0105-graphics-quality.md)). |
 | `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`. Not encrypted yet, so for local networks only. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
+| `net_replication` | `snapshot`, `null` | all | all | Turns states of the world and players' inputs into messages: `snapshot` sends each guest what changed since the state it confirmed, and every input with the ones before, so a lost one arrives with the next. The runtime's `Replication` sends a game's `Replicated` entities, interpolates others' and predicts a player's own. See the `arcade_duo` sample and [ADR 0115](docs/adr/0115-net-replication.md). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). Languages written right to left, such as Arabic, need the `rmlui` module, and style sheets mirror their layout under the class `dream_rtl` ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start, once the player agrees. Optional; see [crash reports](docs/reports/crash-reports.md). |
 | `consent` | `local`, `null` | all | all | Consent forms that aren't the game's own, such as Apple's tracking prompt; `local` plays one's answers. Platforms' and ad networks' forms are game modules. The runtime's `Consent` keeps the player's answers about analytics, crash reports and personalized ads, and nothing is sent until they agree. Optional. See the `privacy` sample and [ADR 0108](docs/adr/0108-consent-and-analytics.md). |
