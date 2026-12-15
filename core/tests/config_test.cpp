@@ -183,3 +183,68 @@ TEST_CASE("Config rejects values it cannot represent") {
     REQUIRE_FALSE(mixed.has_value());
     CHECK(mixed.error().message.find("list") != std::string::npos);
 }
+
+TEST_CASE("Config reads a setting given as key=value") {
+    const Result<Config> port = Config::parse_setting("duo.port=27016");
+    REQUIRE(port.has_value());
+    CHECK(port.value().get_int("duo.port") == 27016);
+
+    const Result<Config> on = Config::parse_setting("app.vsync=false");
+    REQUIRE(on.has_value());
+    CHECK(on.value().get_bool("app.vsync") == false);
+
+    const Result<Config> list = Config::parse_setting("modules.server.net_transport=[\"enet\"]");
+    REQUIRE(list.has_value());
+    REQUIRE(list.value().get_string_list("modules.server.net_transport").has_value());
+    CHECK(list.value().get_string_list("modules.server.net_transport")->front() == "enet");
+
+    // What isn't TOML is text, quotes and all.
+    const Result<Config> address = Config::parse_setting("duo.address=127.0.0.1");
+    REQUIRE(address.has_value());
+    CHECK(address.value().get_string("duo.address") == "127.0.0.1");
+    const Result<Config> title = Config::parse_setting("app.title=Bob's \"server\" \\ 2");
+    REQUIRE(title.has_value());
+    CHECK(title.value().get_string("app.title") == "Bob's \"server\" \\ 2");
+    const Result<Config> empty = Config::parse_setting("duo.role=");
+    REQUIRE(empty.has_value());
+    CHECK(empty.value().get_string("duo.role") == "");
+    const Result<Config> date = Config::parse_setting("save.when=2026-11-09");
+    REQUIRE(date.has_value());
+    CHECK(date.value().get_string("save.when") == "2026-11-09");
+
+    for (const char* const wrong : {"duo.port", "=1", ".port=1", "duo..port=1", "duo port=1",
+                                     "C:/games/level.toml"}) {
+        CAPTURE(wrong);
+        const Result<Config> refused = Config::parse_setting(wrong);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().code == ErrorCode::InvalidArgument);
+    }
+}
+
+TEST_CASE("Config puts another config's values over its own") {
+    Result<Config> config = Config::parse(R"(
+[app]
+title = "Duo"
+max_fps = 0
+
+[server.app]
+max_fps = 60
+
+[server.duo]
+role = "server"
+)");
+    REQUIRE(config.has_value());
+    const Config copy = config.value();
+    config.value().merge(copy, "server");
+    CHECK(config.value().get_string("app.title") == "Duo");
+    CHECK(config.value().get_int("app.max_fps") == 60);
+    CHECK(config.value().get_string("duo.role") == "server");
+    CHECK(config.value().tables_in("").size() == 3);
+    CHECK(config.value().keys_in("duo").size() == 1);
+
+    const Result<Config> setting = Config::parse_setting("app.title=Other");
+    REQUIRE(setting.has_value());
+    config.value().merge(setting.value());
+    CHECK(config.value().get_string("app.title") == "Other");
+    CHECK(config.value().get_int("app.max_fps") == 60);
+}

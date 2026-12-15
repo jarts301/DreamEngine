@@ -26,6 +26,19 @@ class Config {
 public:
     [[nodiscard]] static Result<Config> parse(std::string_view text);
 
+    // One setting given as `key=value`, as on a program's command line (ADR 0117), such as
+    // `duo.port=27016` or `app.title=My server`. The value is read as TOML, so `27016` is an
+    // integer, `true` a boolean and `["enet"]` a list, and as text when it isn't TOML, so
+    // `127.0.0.1` needs no quotes. Fails when there is no `=` or the key isn't a dotted path of
+    // letters, digits, `_` and `-`.
+    [[nodiscard]] static Result<Config> parse_setting(std::string_view assignment);
+
+    // Puts `other`'s values over these: each replaces the value at the same key, and the rest
+    // stay. With `from_table`, only the values inside that table of `other`, with its name taken
+    // off their keys, so merging a config's own "server" table puts `server.app.max_fps` at
+    // `app.max_fps`.
+    void merge(const Config& other, std::string_view from_table = {});
+
     [[nodiscard]] bool contains(std::string_view key) const;
 
     // The names of the values directly inside a table, sorted. Nested tables are not included. The

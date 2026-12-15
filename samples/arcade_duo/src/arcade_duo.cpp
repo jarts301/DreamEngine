@@ -1,13 +1,17 @@
-// Dream Arcade for two players on one network (ADR 0114, 0115). One player hosts: their game runs
-// the physics, and replication sends the guest the crates and balls thirty times a second. The
-// other joins, found by a search of the local network or at the address in dream.toml. The guest
-// shows the others' things a little in the past, moving smoothly between states, and its own ball
-// at once: a throw is an input, which the guest's game flies on its own until the host's ball
-// takes its place. Scores, hits and restarts are the game's own messages. Each player scores the
-// crates their own balls knock first.
+// Dream Arcade for two players over a network (ADR 0114, 0115, 0117). The host's game runs the
+// physics, and replication sends the guests the crates and balls thirty times a second. Either one
+// player hosts and the other joins, found by a search of the local network or at an address, or
+// both join a dedicated server, dream_arcade_duo_server, which hosts without a player of its own.
+// A guest shows the others' things a little in the past, moving smoothly between states, and its
+// own ball at once: a throw is an input, which the guest's game flies on its own until the host's
+// ball takes its place. Scores, hits and restarts are the game's own messages. Each player has a
+// seat, 0 or 1, and scores the crates their own balls knock first.
 //
-// [duo] role = "both" plays both ends in one program, for checks: the host's world is drawn, and
-// the guest's is compared with it at the end.
+// [duo] role chooses what a program does at the start: "host", "join", or "server", as the server
+// build's [server.duo] has it. For checks, scripted, a program can also play more than one end:
+// "both" is a host and a guest, "server_and_guests" a server and two guests, each compared with
+// the server's world at the end, and "guests" two guests that join the server at [duo] address,
+// compared with each other.
 
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
@@ -22,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -32,9 +37,9 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -59,10 +64,13 @@ constexpr float k_ball_radius = 0.3f;
 constexpr float k_throw_speed = 20.0f;
 constexpr Vec3 k_throw_lift{0.0f, 1.5f, 0.0f};
 constexpr Vec3 k_gravity{0.0f, -9.81f, 0.0f};
+constexpr std::size_t k_seats = 2;
 
 enum class Message : std::uint8_t { Scores = 1, Restart, Hit };
 
-enum class Role : std::uint8_t { Alone, Host, Guest, Both };
+// What this program is: practising alone, a host that plays too, a guest, or a server without a
+// player of its own; and for checks, several of those in one program.
+enum class Role : std::uint8_t { Alone, Host, Guest, Server, Both, ServerAndGuests, Guests };
 
 using Writer = runtime::NetWriter;
 using Reader = runtime::NetReader;
@@ -72,9 +80,9 @@ struct Target {
     bool hit = false;
 };
 
-// A thrown ball, and whose: 0 for the host, 1 for the guest.
+// A thrown ball, and whose seat scores its hits.
 struct Thrown {
-    int owner = 0;
+    int seat = 0;
 };
 
 // A ball's velocity, which the host sends so a guest can fly its own ball on.
@@ -123,6 +131,10 @@ Vec3 throw_velocity(Vec3 direction) {
     return direction * k_throw_speed + k_throw_lift;
 }
 
+Vec3 normalized(Vec3 v) {
+    return v * (1.0f / std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+}
+
 core::Result<void> read_target(runtime::ComponentContext& context) {
     if (core::Result<void> known = context.data.check_keys({}); !known.has_value()) {
         return known;
@@ -131,9 +143,45 @@ core::Result<void> read_target(runtime::ComponentContext& context) {
     return {};
 }
 
+// "host", "host:port" or "[v6 address]:port", and the port given or `port`.
+std::pair<std::string, std::uint16_t> split_address(std::string_view text, std::uint16_t port) {
+    const std::size_t colon = text.rfind(':');
+    const bool bracketed = !text.empty() && text.front() == '[';
+    if (colon == std::string_view::npos ||
+        (!bracketed && text.find(':') != colon) ||
+        (bracketed && (colon == 0 || text[colon - 1] != ']'))) {
+        return {std::string(text), port};
+    }
+    std::uint16_t given = 0;
+    const std::string_view number = text.substr(colon + 1);
+    const auto parsed = std::from_chars(number.data(), number.data() + number.size(), given);
+    if (parsed.ec != std::errc{} || parsed.ptr != number.data() + number.size() || given == 0) {
+        return {std::string(text), port};
+    }
+    std::string_view host = text.substr(0, colon);
+    if (bracketed) {
+        host = host.substr(1, host.size() - 2);
+    }
+    return {std::string(host), given};
+}
+
 // One end's world.
 struct Side {
     std::unique_ptr<runtime::World> world;
+};
+
+// A guest: its connection, its replication and its world. A program has two, though it plays both
+// only in checks.
+struct GuestEnd {
+    runtime::Network network;
+    runtime::Replication replication;
+    Side side;
+    net_transport::PeerId host = 0;
+    std::optional<ThrowInput> next_throw;
+    // Its seat, as the host's scores tell it.
+    int seat = 1;
+    // The others' balls it has seen.
+    int balls = 0;
 };
 
 class ArcadeDuo final : public runtime::Game {
@@ -148,9 +196,11 @@ public:
 
         for (core::Result<void> ready :
              {m_renderer.initialize(app), m_physics.initialize(app), m_audio.initialize(app),
-              m_host_network.initialize(app), m_guest_network.initialize(app),
+              m_host_network.initialize(app), m_guests[0].network.initialize(app),
+              m_guests[1].network.initialize(app),
               m_host_replication.initialize(app, m_host_network),
-              m_guest_replication.initialize(app, m_guest_network)}) {
+              m_guests[0].replication.initialize(app, m_guests[0].network),
+              m_guests[1].replication.initialize(app, m_guests[1].network)}) {
             if (!ready.has_value()) {
                 return ready;
             }
@@ -176,26 +226,49 @@ public:
             return restarted;
         }
 
+        const std::string local = m_bind.empty() ? std::string("127.0.0.1") : m_bind;
         if (!m_host_network.available()) {
             set_status("This build has no network: throw on your own");
+            if (role == "server") {
+                return core::Error{core::ErrorCode::InvalidArgument,
+                                   "A server needs a net_transport module"};
+            }
         } else if (role == "host") {
-            start_hosting();
+            start_hosting(Role::Host);
         } else if (role == "join") {
-            start_joining();
+            start_joining(m_address);
+        } else if (role == "server") {
+            start_hosting(Role::Server);
         } else if (role == "both") {
-            start_hosting();
+            start_hosting(Role::Host);
             m_role = Role::Both;
-            connect_guest(m_bind.empty() ? "127.0.0.1" : m_bind, m_host_network.port());
+            connect_guest(m_guests[0], local, m_host_network.port());
+        } else if (role == "server_and_guests") {
+            start_hosting(Role::Server);
+            m_role = Role::ServerAndGuests;
+            for (GuestEnd& guest : m_guests) {
+                connect_guest(guest, local, m_host_network.port());
+            }
+        } else if (role == "guests") {
+            m_role = Role::Guests;
+            m_physics.attach(nullptr);
+            const auto [address, port] = split_address(m_address.empty() ? "127.0.0.1" : m_address,
+                                                       m_port);
+            for (GuestEnd& guest : m_guests) {
+                connect_guest(guest, address, port);
+            }
         } else if (!role.empty()) {
             return core::Error{core::ErrorCode::InvalidArgument,
-                               std::format("[duo] role must be host, join or both, not '{}'", role)};
+                               std::format("[duo] role must be host, join, server, both, "
+                                           "server_and_guests or guests, not '{}'",
+                                           role)};
         }
         return {};
     }
 
     void on_fixed_update(runtime::App& /*app*/, double step_seconds) override {
         m_simulated_seconds += step_seconds;
-        if (m_role != Role::Guest) {
+        if (runs_host_world()) {
             runtime::World& world = *m_host.world;
             m_host_replication.host_apply_inputs(world);
             m_physics.step(static_cast<float>(step_seconds));
@@ -208,11 +281,15 @@ public:
             }
             m_host_replication.host_send_state(world);
         }
-        if (m_guest.world != nullptr && m_guest_replication.role() == runtime::Replication::Role::Guest) {
-            const std::vector<std::byte> input =
-                m_guest_throw.has_value() ? write_throw(*m_guest_throw) : std::vector<std::byte>{};
-            m_guest_throw.reset();
-            m_guest_replication.guest_step(*m_guest.world, input);
+        for (GuestEnd& guest : m_guests) {
+            if (guest.side.world != nullptr &&
+                guest.replication.role() == runtime::Replication::Role::Guest) {
+                const std::vector<std::byte> input =
+                    guest.next_throw.has_value() ? write_throw(*guest.next_throw)
+                                                 : std::vector<std::byte>{};
+                guest.next_throw.reset();
+                guest.replication.guest_step(*guest.side.world, input);
+            }
         }
     }
 
@@ -223,35 +300,43 @@ public:
         m_interface.update(app, delta);
 
         m_host_network.update();
-        m_guest_network.update();
+        for (GuestEnd& guest : m_guests) {
+            guest.network.update();
+        }
         if (m_host.world != nullptr) {
             m_host_replication.update(*m_host.world, time.delta_seconds);
         }
-        if (m_guest.world != nullptr) {
-            m_guest_replication.update(*m_guest.world, time.delta_seconds);
+        for (GuestEnd& guest : m_guests) {
+            if (guest.side.world != nullptr) {
+                guest.replication.update(*guest.side.world, time.delta_seconds);
+            }
         }
         for (const Event& event : m_host_network.events()) {
             on_host_event(app, event);
         }
-        for (const Event& event : m_guest_network.events()) {
-            on_guest_event(app, event);
+        for (GuestEnd& guest : m_guests) {
+            for (const Event& event : guest.network.events()) {
+                on_guest_event(app, guest, event);
+            }
         }
         search_again(delta);
 
         if (m_scripted) {
             run_script(app);
         } else if (app.input().was_pressed("throw") && !m_interface.wants_pointer() &&
-                   !m_lobby_shown) {
+                   !m_lobby_shown && m_role != Role::Server) {
             const auto pointer = app.input().pointer_position();
             throw_from(app, pointer.x, pointer.y);
         }
 
-        if (m_role != Role::Guest) {
+        if (runs_host_world()) {
             m_physics.update_transforms(static_cast<float>(app.fixed_step_alpha()));
             m_host.world->update_transforms();
         }
-        if (m_guest.world != nullptr) {
-            m_guest.world->update_transforms();
+        for (GuestEnd& guest : m_guests) {
+            if (guest.side.world != nullptr) {
+                guest.side.world->update_transforms();
+            }
         }
         show_scores();
         m_audio.update(&shown());
@@ -266,79 +351,111 @@ public:
 
     void on_stop(runtime::App& /*app*/) override {
         m_physics.attach(nullptr);
-        const net_transport::PeerId peer =
-            m_guest_network.peers().empty() ? 0 : m_guest_network.peers().front();
+        GuestEnd& first = m_guests[0];
         const runtime::Replication::Stats host = m_host_replication.stats();
-        const runtime::Replication::Stats guest = m_guest_replication.stats();
+        runtime::Replication::Stats guests = first.replication.stats();
+        const runtime::Replication::Stats second = m_guests[1].replication.stats();
+        guests.adopted += second.adopted;
+        guests.refused += second.refused;
+        guests.corrections += second.corrections;
+        guests.largest_correction = std::max(guests.largest_correction, second.largest_correction);
+        // Those connected to the host, or for guests alone, the guests connected.
+        const std::size_t peers =
+            m_role == Role::Guests
+                ? static_cast<std::size_t>(std::ranges::count_if(
+                      m_guests, [](const GuestEnd& guest) { return guest.host != 0; }))
+                : m_host_network.peers().size();
+        const int balls = m_role == Role::ServerAndGuests || m_role == Role::Guests
+                              ? std::min(first.balls, m_guests[1].balls)
+                              : first.balls;
         const std::string report = std::format(
             "duo: peers={} states={} crates_match={} scores={}:{} balls={} adopted={} refused={} "
             "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f}",
-            m_host_network.peers().size(), guest.backend.states_received,
-            m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], m_guest_balls, guest.adopted,
-            guest.refused, guest.corrections, guest.largest_correction,
+            peers, first.replication.stats().backend.states_received,
+            m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], balls, guests.adopted,
+            guests.refused, guests.corrections, guests.largest_correction,
             m_simulated_seconds > 0.0
                 ? static_cast<double>(host.backend.state_bytes_sent) / m_simulated_seconds
                 : 0.0,
-            m_guest_network.stats(peer).round_trip_ms);
+            first.network.stats(first.host).round_trip_ms);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
+        std::fflush(stdout);
         m_host_replication.stop();
-        m_guest_replication.stop();
         m_host_network.close();
-        m_guest_network.close();
+        for (GuestEnd& guest : m_guests) {
+            guest.replication.stop();
+            guest.network.close();
+        }
     }
 
 private:
+    // Whether this program runs the host's world: hosting, or practising alone.
+    [[nodiscard]] bool runs_host_world() const {
+        return m_role != Role::Guest && m_role != Role::Guests;
+    }
+
+    [[nodiscard]] bool serves() const {
+        return m_role == Role::Server || m_role == Role::ServerAndGuests;
+    }
+
     void set_up_replication() {
-        for (runtime::Replication* replication : {&m_host_replication, &m_guest_replication}) {
-            replication->add_component<Flight>(
-                k_flight_type, runtime::Replication::ComponentCodec<Flight>{.write = &write_flight,
-                                                                            .read = &read_flight});
-        }
         // The host makes a guest's ball from its throw.
+        m_host_replication.add_component<Flight>(
+            k_flight_type, runtime::Replication::ComponentCodec<Flight>{.write = &write_flight,
+                                                                        .read = &read_flight});
         m_host_replication.on_input = [this](runtime::World& /*world*/, net_transport::PeerId peer,
                                              std::span<const std::byte> bytes) {
             if (const std::optional<ThrowInput> input = read_throw(bytes)) {
-                spawn_ball(input->origin, input->direction, 1, peer, input->key);
+                spawn_ball(input->origin, input->direction, seat_of(peer), peer, input->key);
             }
         };
-        // The guest makes its ball at once, and flies the balls it threw until the host's arrive,
-        // and after, from where the host had them.
-        m_guest_replication.on_predict = [this](runtime::World& world,
-                                                std::span<const std::byte> bytes, bool replaying) {
-            const std::optional<ThrowInput> input = read_throw(bytes);
-            if (input.has_value() && !replaying) {
-                const runtime::Entity ball = make_ball(world);
-                world.registry().get<runtime::Transform>(ball).position =
-                    input->origin + input->direction * 1.5f;
-                world.registry().emplace<Flight>(ball, Flight{throw_velocity(input->direction)});
-                m_guest_replication.predict_spawn(world, ball, input->key, k_ball_kind);
-                if (m_role == Role::Guest) {
-                    m_audio.play(m_throw_sound, audio::PlayDesc{.volume = 0.7f});
+        for (GuestEnd& guest : m_guests) {
+            guest.replication.add_component<Flight>(
+                k_flight_type, runtime::Replication::ComponentCodec<Flight>{
+                                   .write = &write_flight, .read = &read_flight});
+            // The guest makes its ball at once, and flies the balls it threw until the host's
+            // arrive, and after, from where the host had them.
+            guest.replication.on_predict = [this, &guest](runtime::World& world,
+                                                          std::span<const std::byte> bytes,
+                                                          bool replaying) {
+                const std::optional<ThrowInput> input = read_throw(bytes);
+                if (input.has_value() && !replaying) {
+                    const runtime::Entity ball = make_ball(world);
+                    world.registry().get<runtime::Transform>(ball).position =
+                        input->origin + input->direction * 1.5f;
+                    world.registry().emplace<Flight>(ball,
+                                                     Flight{throw_velocity(input->direction)});
+                    guest.replication.predict_spawn(world, ball, input->key, k_ball_kind);
+                    if (m_role == Role::Guest) {
+                        m_audio.play(m_throw_sound, audio::PlayDesc{.volume = 0.7f});
+                    }
                 }
-            }
-            fly_own_balls(world, static_cast<float>(m_step_seconds));
-        };
-        // Balls the guest sees for the first time, thrown by the host.
-        m_guest_replication.on_spawn = [this](runtime::World& world, runtime::Entity entity,
-                                              std::uint16_t kind) {
-            if (kind == k_ball_kind) {
-                world.registry().emplace_or_replace<runtime::MeshRenderer>(
-                    entity, m_ball, Vec4{1.0f, 0.5f, 0.1f, 1.0f});
-                ++m_guest_balls;
-            }
-        };
+                fly_own_balls(guest, world, static_cast<float>(m_step_seconds));
+            };
+            // Balls the guest sees for the first time, thrown by others.
+            guest.replication.on_spawn = [this, &guest](runtime::World& world,
+                                                        runtime::Entity entity,
+                                                        std::uint16_t kind) {
+                if (kind == k_ball_kind) {
+                    world.registry().emplace_or_replace<runtime::MeshRenderer>(
+                        entity, m_ball, Vec4{1.0f, 0.5f, 0.1f, 1.0f});
+                    ++guest.balls;
+                }
+            };
+        }
     }
 
     // A thrown ball's flight, as the physics would fly it, but for what it hits: it bounces off
     // the ground, stops when it has stopped, and the host's own state corrects the rest.
-    void fly_own_balls(runtime::World& world, float step) {
+    void fly_own_balls(GuestEnd& guest, runtime::World& world, float step) {
         runtime::Registry& registry = world.registry();
         for (const auto [entity, flight, transform] :
              registry.view<Flight, runtime::Transform>().each()) {
             // A ball that has stopped is resting on something the flight doesn't know of.
             const Vec3 v = flight.velocity;
-            if (!m_guest_replication.controls(world, entity) || v.x * v.x + v.y * v.y + v.z * v.z < 1.0f) {
+            if (!guest.replication.controls(world, entity) ||
+                v.x * v.x + v.y * v.y + v.z * v.z < 1.0f) {
                 continue;
             }
             flight.velocity = (flight.velocity + k_gravity * step) * (1.0f / (1.0f + 0.05f * step));
@@ -381,6 +498,7 @@ private:
         m_lobby = lobby.value();
         ui.show(m_hud);
         show_lobby(!m_scripted);
+        (void)ui.set_value(m_lobby, "address", m_address);
 
         for (auto [name, sound] : {std::pair{"throw", &m_throw_sound}, std::pair{"hit", &m_hit_sound},
                                    std::pair{"click", &m_click_sound}}) {
@@ -401,7 +519,14 @@ private:
     }
 
     runtime::World& shown() {
-        return m_role == Role::Guest ? *m_guest.world : *m_host.world;
+        if (m_role == Role::Guest || m_role == Role::Guests) {
+            for (GuestEnd& guest : m_guests) {
+                if (guest.side.world != nullptr) {
+                    return *guest.side.world;
+                }
+            }
+        }
+        return *m_host.world;
     }
 
     void show_lobby(bool shown) {
@@ -436,38 +561,46 @@ private:
         if (core::Result<void> loaded = load(app, m_host); !loaded.has_value()) {
             return loaded;
         }
-        m_physics.attach(m_host.world.get());
+        if (runs_host_world()) {
+            m_physics.attach(m_host.world.get());
+        }
         m_thrown.clear();
         m_scores = {0, 0};
         DREAM_LOG_INFO("A new round");
         // Guests jump to the new world, rather than see the crates fly back.
         m_host_replication.host_restart();
-        if (!m_host_network.peers().empty()) {
-            send_scores();
-        }
+        send_scores();
         return {};
     }
 
-    void start_hosting() {
+    // Hosting, as a player (Role::Host) or as a server without one (Role::Server).
+    void start_hosting(Role role) {
+        const bool server = role == Role::Server;
         const core::Result<void> hosting = m_host_network.host(net_transport::HostDesc{
-            .address = m_bind, .port = m_port, .max_peers = 1, .game = k_game});
+            .address = m_bind,
+            .port = m_port,
+            .max_peers = server ? static_cast<std::uint32_t>(k_seats) : 1,
+            .game = k_game});
         if (!hosting.has_value()) {
             set_status(std::format("Couldn't host: {}", hosting.error().message));
             return;
         }
-        m_role = Role::Host;
+        m_role = role;
         m_host_replication.start_host(
             static_cast<std::uint16_t>(std::lround(1.0 / m_step_seconds)));
         show_lobby(false);
-        set_status(std::format("Waiting for a player on port {}", m_host_network.port()));
+        set_status(server ? std::format("Serving on port {}: waiting for two players",
+                                        m_host_network.port())
+                          : std::format("Waiting for a player on port {}", m_host_network.port()));
     }
 
-    void start_joining() {
+    // Joins the host at `address`, or without one, searches the local network until one answers.
+    void start_joining(const std::string& address) {
         m_role = Role::Alone;
-        // Without an address, it searches until a host answers.
-        m_joining = m_address.empty();
-        if (!m_address.empty()) {
-            connect_guest(m_address, m_port);
+        m_joining = address.empty();
+        if (!address.empty()) {
+            const auto [host, port] = split_address(address, m_port);
+            connect_guest(m_guests[0], host, port);
             return;
         }
         set_status("Looking for a match on this network");
@@ -475,14 +608,14 @@ private:
     }
 
     void search_again(float delta) {
-        if (!m_joining || m_guest_peer != 0) {
+        if (!m_joining || m_guests[0].host != 0) {
             return;
         }
         m_search_wait -= delta;
         if (m_search_wait <= 0.0f) {
             m_search_wait = 1.0f;
-            if (const core::Result<void> searched =
-                    m_guest_network.search(net_transport::SearchDesc{.port = m_port, .game = k_game});
+            if (const core::Result<void> searched = m_guests[0].network.search(
+                    net_transport::SearchDesc{.port = m_port, .game = k_game});
                 !searched.has_value()) {
                 set_status(std::format("Couldn't search: {}", searched.error().message));
                 m_joining = false;
@@ -490,25 +623,55 @@ private:
         }
     }
 
-    void connect_guest(const std::string& address, std::uint16_t port) {
-        const core::Result<net_transport::PeerId> peer = m_guest_network.connect(
+    void connect_guest(GuestEnd& guest, const std::string& address, std::uint16_t port) {
+        const core::Result<net_transport::PeerId> peer = guest.network.connect(
             net_transport::ConnectDesc{.address = address, .port = port});
         if (!peer.has_value()) {
             set_status(std::format("Couldn't join: {}", peer.error().message));
             return;
         }
-        m_guest_peer = peer.value();
-        set_status(std::format("Joining {}", address));
+        guest.host = peer.value();
+        set_status(std::format("Joining {} on port {}", address, port));
+    }
+
+    // The seat a guest of the host has: on a server, the first free one; on a player's host, 1.
+    int seat_of(net_transport::PeerId peer) const {
+        const auto seat = m_seats.find(peer);
+        return seat != m_seats.end() ? seat->second : 1;
     }
 
     void on_host_event(runtime::App& app, const Event& event) {
         switch (event.kind) {
-        case Event::Kind::Connected:
-            set_status("Two players: knock the crates down first");
+        case Event::Kind::Connected: {
+            int seat = 1;
+            if (serves()) {
+                seat = 0;
+                while (std::ranges::any_of(m_seats,
+                                           [seat](const auto& taken) { return taken.second == seat; })) {
+                    ++seat;
+                }
+            }
+            m_seats[event.peer] = seat;
+            DREAM_LOG_INFO("Player {} joined{}", seat + 1,
+                           event.address.empty() ? std::string()
+                                                 : std::format(" from {}", event.address));
+            set_status(m_seats.size() < (serves() ? k_seats : 1)
+                           ? "One player here: waiting for another"
+                           : "Two players: knock the crates down first");
             send_scores();
             break;
+        }
         case Event::Kind::Disconnected:
-            set_status("The other player left");
+            DREAM_LOG_INFO("Player {} left", seat_of(event.peer) + 1);
+            m_seats.erase(event.peer);
+            set_status(serves() ? std::format("{} players here", m_seats.size())
+                                : std::string("The other player left"));
+            // A server's next players get a fresh round.
+            if (serves() && m_seats.empty()) {
+                if (core::Result<void> restarted = restart_host(app); !restarted.has_value()) {
+                    DREAM_LOG_ERROR("{}", restarted.error().message);
+                }
+            }
             break;
         case Event::Kind::Received: {
             if (event.channel != k_game_channel) {
@@ -527,21 +690,23 @@ private:
         }
     }
 
-    void on_guest_event(runtime::App& app, const Event& event) {
+    void on_guest_event(runtime::App& app, GuestEnd& guest, const Event& event) {
+        const bool playing_one = m_role != Role::Both && m_role != Role::ServerAndGuests &&
+                                 m_role != Role::Guests;
         switch (event.kind) {
         case Event::Kind::Found:
-            if (m_joining && m_guest_peer == 0) {
-                connect_guest(event.address, event.port);
+            if (m_joining && guest.host == 0) {
+                connect_guest(guest, event.address, event.port);
             }
             break;
         case Event::Kind::Connected:
             m_joining = false;
-            if (core::Result<void> loaded = load(app, m_guest); !loaded.has_value()) {
+            if (core::Result<void> loaded = load(app, guest.side); !loaded.has_value()) {
                 DREAM_LOG_ERROR("{}", loaded.error().message);
                 return;
             }
-            m_guest_replication.start_guest(event.peer);
-            if (m_role != Role::Both) {
+            guest.replication.start_guest(event.peer);
+            if (playing_one) {
                 m_role = Role::Guest;
                 m_physics.attach(nullptr);
                 show_lobby(false);
@@ -549,38 +714,42 @@ private:
             }
             break;
         case Event::Kind::Disconnected:
-            m_guest_peer = 0;
-            m_guest_replication.stop();
+            guest.host = 0;
+            guest.replication.stop();
             if (m_role == Role::Guest) {
                 m_role = Role::Alone;
-                m_guest.world.reset();
+                guest.side.world.reset();
                 // A fresh round of the player's own.
                 if (core::Result<void> restarted = restart_host(app); !restarted.has_value()) {
                     DREAM_LOG_ERROR("{}", restarted.error().message);
                 }
                 show_lobby(true);
                 set_status("The host left");
-            } else if (m_role != Role::Both) {
-                set_status(m_address.empty() ? "Looking for a match on this network"
-                                             : "No host answered there");
+            } else if (playing_one) {
+                set_status(m_joining ? "Looking for a match on this network"
+                                     : "No host answered there");
             }
             break;
         case Event::Kind::Received:
             if (event.channel == k_game_channel) {
-                on_guest_message(event);
+                on_guest_message(guest, event);
             }
             break;
         }
     }
 
-    void on_guest_message(const Event& event) {
+    void on_guest_message(GuestEnd& guest, const Event& event) {
         Reader reader(event.data);
         switch (reader.get<Message>()) {
         case Message::Scores: {
-            const auto host = reader.get<std::int32_t>();
-            const auto guest = reader.get<std::int32_t>();
-            if (reader.ok() && m_role == Role::Guest) {
-                m_scores = {host, guest};
+            const auto first = reader.get<std::int32_t>();
+            const auto second = reader.get<std::int32_t>();
+            const auto seat = reader.get<std::uint8_t>();
+            if (reader.ok() && seat < k_seats) {
+                guest.seat = seat;
+                if (!runs_host_world()) {
+                    m_scores = {first, second};
+                }
             }
             break;
         }
@@ -604,37 +773,37 @@ private:
         return ball;
     }
 
-    // A throw where the player aimed: the host's own, or the guest's, sent to the host.
+    // A throw where the player aimed: the host's own, or a guest's, sent to the host.
     void throw_from(runtime::App& app, float x, float y) {
         const bool guest = m_role == Role::Guest;
         const std::optional<runtime::CameraRay> ray =
-            runtime::camera_ray(guest ? *m_guest.world : *m_host.world, app.surface_size(), {x, y});
+            runtime::camera_ray(shown(), app.surface_size(), {x, y});
         if (!ray.has_value()) {
             return;
         }
         if (guest) {
-            guest_throw(ray->origin, ray->direction);
+            guest_throw(m_guests[0], ray->origin, ray->direction);
         } else {
             spawn_ball(ray->origin, ray->direction, 0, 0, 0);
         }
     }
 
     // A guest's throw, made on the next fixed step and sent with that step's input.
-    void guest_throw(Vec3 origin, Vec3 direction) {
-        if (m_guest_replication.role() != runtime::Replication::Role::Guest) {
+    static void guest_throw(GuestEnd& guest, Vec3 origin, Vec3 direction) {
+        if (guest.replication.role() != runtime::Replication::Role::Guest) {
             return;
         }
-        m_guest_throw = ThrowInput{origin, direction, m_guest_replication.reserve_spawn_key()};
+        guest.next_throw = ThrowInput{origin, direction, guest.replication.reserve_spawn_key()};
     }
 
-    // A ball in the host's world: `scorer` is whose score its hits count for, 0 for the host and
-    // 1 for the guest, and `owner` and `key` the guest it came from, and its number for it.
-    void spawn_ball(Vec3 origin, Vec3 direction, int scorer, net_transport::PeerId owner,
+    // A ball in the host's world: `seat` is whose score its hits count for, and `owner` and `key`
+    // the guest it came from, and its number for it; 0 for the host's own.
+    void spawn_ball(Vec3 origin, Vec3 direction, int seat, net_transport::PeerId owner,
                     std::uint32_t key) {
         runtime::Registry& registry = m_host.world->registry();
         const runtime::Entity ball = make_ball(*m_host.world);
         registry.get<runtime::Transform>(ball).position = origin + direction * 1.5f;
-        registry.emplace<Thrown>(ball, Thrown{scorer});
+        registry.emplace<Thrown>(ball, Thrown{seat});
         registry.emplace<runtime::Replicated>(
             ball, runtime::Replicated{.owner = owner, .spawn_key = key, .kind = k_ball_kind});
         registry.emplace<Flight>(ball, Flight{throw_velocity(direction)});
@@ -646,7 +815,7 @@ private:
         body.desc.linear_velocity = throw_velocity(direction);
         body.desc.continuous_collision = true;
         registry.emplace<runtime::RigidBody3D>(ball, body);
-        if (m_role != Role::Both || scorer == 0) {
+        if (m_role == Role::Host || m_role == Role::Alone || (m_role == Role::Both && owner == 0)) {
             m_audio.play(m_throw_sound, audio::PlayDesc{.volume = 0.7f});
         }
         // Keeps the newest few, so throwing forever doesn't slow the game.
@@ -659,7 +828,7 @@ private:
 
     void on_contact(const runtime::Contact3D& contact) {
         if (contact.kind != physics3d::ContactEvent::Kind::Began || m_host.world == nullptr ||
-            m_role == Role::Guest) {
+            !runs_host_world()) {
             return;
         }
         runtime::Registry& registry = m_host.world->registry();
@@ -676,14 +845,17 @@ private:
             if (Target* const target = registry.try_get<Target>(other);
                 target != nullptr && !target->hit) {
                 target->hit = true;
-                ++m_scores[static_cast<std::size_t>(thrown->owner)];
+                ++m_scores[static_cast<std::size_t>(thrown->seat)];
                 send_scores();
             }
         }
         if (m_sound_cooldown <= 0.0f) {
-            play_hit(contact.point);
+            if (!serves()) {
+                play_hit(contact.point);
+            }
             m_host_network.send_to_all(k_game_channel, Delivery::Unreliable,
                                        Writer().put(Message::Hit).put(contact.point).bytes());
+            m_sound_cooldown = 0.06f;
         }
     }
 
@@ -694,14 +866,22 @@ private:
         m_sound_cooldown = 0.06f;
     }
 
+    // Each guest gets both seats' scores and which seat is theirs.
     void send_scores() {
-        m_host_network.send_to_all(
-            k_game_channel, Delivery::Reliable,
-            Writer().put(Message::Scores).put(m_scores[0]).put(m_scores[1]).bytes());
+        for (const auto& [peer, seat] : m_seats) {
+            (void)m_host_network.send(peer, k_game_channel, Delivery::Reliable,
+                                      Writer()
+                                          .put(Message::Scores)
+                                          .put(m_scores[0])
+                                          .put(m_scores[1])
+                                          .put(static_cast<std::uint8_t>(seat))
+                                          .bytes());
+        }
     }
 
     void show_scores() {
-        const std::size_t mine = m_role == Role::Guest ? 1 : 0;
+        const std::size_t mine =
+            m_role == Role::Guest ? static_cast<std::size_t>(m_guests[0].seat) : 0;
         const std::array<std::int32_t, 2> shown_scores{m_scores[mine], m_scores[1 - mine]};
         if (shown_scores != m_shown_scores) {
             m_shown_scores = shown_scores;
@@ -716,16 +896,25 @@ private:
         }
         m_audio.play(m_click_sound, audio::PlayDesc{.bus = audio::Bus::Interface});
         if (event.element_id == "host") {
-            start_hosting();
+            start_hosting(Role::Host);
         } else if (event.element_id == "join") {
-            start_joining();
+            start_joining({});
+        } else if (event.element_id == "join_address") {
+            const std::string address =
+                m_interface.ui().value(m_lobby, "address").value_or(std::string());
+            if (address.empty()) {
+                set_status("Type the address of a host or a server first");
+            } else {
+                start_joining(address);
+            }
         } else if (event.element_id == "alone") {
             show_lobby(false);
         } else if (event.element_id == "restart") {
             if (m_role == Role::Guest) {
-                if (m_guest_peer != 0) {
-                    (void)m_guest_network.send(m_guest_peer, k_game_channel, Delivery::Reliable,
-                                               Writer().put(Message::Restart).bytes());
+                if (m_guests[0].host != 0) {
+                    (void)m_guests[0].network.send(m_guests[0].host, k_game_channel,
+                                                   Delivery::Reliable,
+                                                   Writer().put(Message::Restart).bytes());
                 }
             } else if (core::Result<void> restarted = restart_host(app); !restarted.has_value()) {
                 DREAM_LOG_ERROR("{}", restarted.error().message);
@@ -733,59 +922,109 @@ private:
         }
     }
 
-    // Both ends throw at fixed times, and the guest's crates are compared with the host's once
-    // they have settled.
+    // Whether every end this check plays has joined, so its throws can start.
+    [[nodiscard]] bool all_joined() const {
+        const auto joined = [](const GuestEnd& guest) {
+            return guest.replication.role() == runtime::Replication::Role::Guest &&
+                   guest.replication.stats().backend.states_received > 0;
+        };
+        switch (m_role) {
+        case Role::Both:
+            return joined(m_guests[0]);
+        case Role::ServerAndGuests:
+        case Role::Guests:
+            return joined(m_guests[0]) && joined(m_guests[1]);
+        default:
+            return false;
+        }
+    }
+
+    // The ends throw at fixed times once all have joined, and the guests' crates are compared
+    // once they have settled: with the host's, or for guests alone, with each other's.
     void run_script(runtime::App& app) {
-        const auto at = [this](double seconds) {
-            return m_script_seconds < seconds && m_simulated_seconds >= seconds;
+        if (!m_script_started) {
+            if (!all_joined()) {
+                // A server that never answers ends the check, failing it.
+                if (m_simulated_seconds > 20.0) {
+                    DREAM_LOG_ERROR("Not every end joined within 20 seconds");
+                    m_script_done = true;
+                }
+                return;
+            }
+            m_script_started = true;
+            m_script_start = m_simulated_seconds;
+            m_script_seconds = 0.0;
+        }
+        const double now = m_simulated_seconds - m_script_start;
+        const auto at = [this, now](double seconds) {
+            return m_script_seconds < seconds && now >= seconds;
         };
         const platform::SurfaceSize size = app.surface_size();
         const float middle_x = 0.5f * static_cast<float>(size.width);
         const float aim_y = 0.6f * static_cast<float>(size.height);
-        if (m_guest.world != nullptr && (at(0.8) || at(1.6))) {
+        // At the middle, from the first guest.
+        if (at(0.8) || at(1.6)) {
             if (const std::optional<runtime::CameraRay> ray = runtime::camera_ray(
-                    *m_guest.world, size, {middle_x, aim_y});
+                    *m_guests[0].side.world, size, {middle_x, aim_y});
                 ray.has_value()) {
-                guest_throw(ray->origin, ray->direction);
+                guest_throw(m_guests[0], ray->origin, ray->direction);
             }
         }
         if (at(1.2)) {
-            // The host's at the left tower, aimed high, since the ball drops on the way.
+            // At the left tower, aimed high, since the ball drops on the way: the host's own, or
+            // with no player on the host, the second guest's.
             const Vec3 camera{0.0f, 3.5f, 12.0f};
-            const Vec3 to = Vec3{-3.0f, 2.8f, -1.0f} - camera;
-            spawn_ball(camera, to * (1.0f / std::sqrt(to.x * to.x + to.y * to.y + to.z * to.z)), 0,
-                       0, 0);
+            const Vec3 to = normalized(Vec3{-3.0f, 2.8f, -1.0f} - camera);
+            if (m_role == Role::Both) {
+                spawn_ball(camera, to, 0, 0, 0);
+            } else {
+                guest_throw(m_guests[1], camera, to);
+            }
         }
         if (at(7.0)) {
-            m_crates_match = crates_match();
+            switch (m_role) {
+            case Role::Both:
+                m_crates_match = crates_match(*m_host.world, m_guests[0]);
+                break;
+            case Role::ServerAndGuests:
+                m_crates_match = crates_match(*m_host.world, m_guests[0]) &&
+                                 crates_match(*m_host.world, m_guests[1]);
+                break;
+            default:
+                m_crates_match = crates_match(*m_guests[0].side.world, m_guests[1]);
+                break;
+            }
             m_script_done = true;
         }
-        m_script_seconds = m_simulated_seconds;
+        m_script_seconds = now;
     }
 
-    // Whether the guest sees every crate where the host has it.
-    bool crates_match() {
-        if (m_guest.world == nullptr) {
+    // Whether `guest` sees every crate where `world` has it.
+    static bool crates_match(runtime::World& world, GuestEnd& guest) {
+        if (guest.side.world == nullptr) {
             return false;
         }
         int crates = 0;
-        for (const auto [host_entity, replicated, target, transform] :
-             m_host.world->registry()
-                 .view<runtime::Replicated, Target, runtime::Transform>()
-                 .each()) {
+        for (const auto [entity, target, transform] :
+             world.registry().view<Target, runtime::Transform>().each()) {
+            const runtime::Replicated* const replicated =
+                world.registry().try_get<runtime::Replicated>(entity);
+            if (replicated == nullptr) {
+                continue;
+            }
             ++crates;
-            const std::uint32_t id = replicated.id;
-            const runtime::Entity guest = m_guest_replication.find(id);
-            if (!m_guest.world->registry().valid(guest)) {
+            const std::uint32_t id = replicated->id;
+            const runtime::Entity other = guest.replication.find(id);
+            if (!guest.side.world->registry().valid(other)) {
                 DREAM_LOG_ERROR("The guest has no crate {}", id);
                 return false;
             }
             const Vec3 a = transform.position;
-            const Vec3 b = m_guest.world->registry().get<runtime::Transform>(guest).position;
+            const Vec3 b = guest.side.world->registry().get<runtime::Transform>(other).position;
             const Vec3 apart = a - b;
             if (apart.x * apart.x + apart.y * apart.y + apart.z * apart.z > 0.05f * 0.05f) {
-                DREAM_LOG_ERROR("Crate {} is at ({}, {}, {}) for the host, but ({}, {}, {}) for "
-                                "the guest",
+                DREAM_LOG_ERROR("Crate {} is at ({}, {}, {}) on one end, but ({}, {}, {}) on the "
+                                "other",
                                 id, a.x, a.y, a.z, b.x, b.y, b.z);
                 return false;
             }
@@ -798,14 +1037,12 @@ private:
     runtime::Physics3D m_physics;
     runtime::Audio m_audio;
     runtime::UserInterface m_interface;
-    // One end each; a program uses both only with [duo] role = "both".
+    // The host's end, and two guests' ends: a program plays both guests only in checks.
     runtime::Network m_host_network;
-    runtime::Network m_guest_network;
     runtime::Replication m_host_replication;
-    runtime::Replication m_guest_replication;
+    std::array<GuestEnd, k_seats> m_guests;
 
     Side m_host;
-    Side m_guest;
     runtime::AssetRef<runtime::ModelAsset> m_ball;
     runtime::AssetRef<runtime::SoundAsset> m_throw_sound;
     runtime::AssetRef<runtime::SoundAsset> m_hit_sound;
@@ -815,18 +1052,18 @@ private:
     ui::DocumentHandle m_hud;
     ui::DocumentHandle m_lobby;
     std::deque<runtime::Entity> m_thrown;
+    // The host's guests, and their seats.
+    std::map<net_transport::PeerId, int> m_seats;
 
     std::string m_address;
     std::string m_bind;
     std::uint16_t m_port = k_default_port;
     Role m_role = Role::Alone;
-    net_transport::PeerId m_guest_peer = 0;
-    std::array<std::int32_t, 2> m_scores{0, 0};
-    std::array<std::int32_t, 2> m_shown_scores{-1, -1};
-    std::optional<ThrowInput> m_guest_throw;
-    int m_guest_balls = 0;
+    std::array<std::int32_t, k_seats> m_scores{0, 0};
+    std::array<std::int32_t, k_seats> m_shown_scores{-1, -1};
     double m_step_seconds = 1.0 / 60.0;
     double m_simulated_seconds = 0.0;
+    double m_script_start = 0.0;
     double m_script_seconds = 0.0;
     std::int64_t m_frames = 0;
     float m_search_wait = 0.0f;
@@ -834,6 +1071,7 @@ private:
     bool m_joining = false;
     bool m_lobby_shown = false;
     bool m_scripted = false;
+    bool m_script_started = false;
     bool m_script_done = false;
     bool m_crates_match = false;
 };

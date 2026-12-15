@@ -1,0 +1,10 @@
+# What a server's container build (tools/server/Dockerfile, ADR 0117) leaves out of its context.
+.git
+build/
+build-*/
+cmake-build-*/
+**/vcpkg_installed/
+.vs/
+.idea/
+.cache/
+Testing/

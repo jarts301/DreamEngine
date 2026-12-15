@@ -282,3 +282,38 @@ TEST_CASE_FIXTURE(QuietConsole, "ModuleProject reports problems loading or selec
         CHECK(created.error().message.find("modules.pc.widget") != std::string::npos);
     }
 }
+
+TEST_CASE_FIXTURE(QuietConsole, "A server's project puts its [server] table over the rest") {
+    constexpr const char* k_config = R"(
+[app]
+max_fps = 0
+title = "Duo"
+
+[server.app]
+max_fps = 30
+
+[modules.pc]
+widget = ["two"]
+
+[modules.server]
+widget = ["one"]
+)";
+    Result<ModuleProject> server = ModuleProject::load({"server", k_config, &register_two_widgets});
+    REQUIRE(server.has_value());
+    CHECK(server.value().config().get_int("app.max_fps") == 30);
+    CHECK(server.value().config().get_string("app.title") == "Duo");
+    const auto created = server.value().create<Widget>();
+    REQUIRE(created.has_value());
+    CHECK(created.value().name == "one");
+
+    // Only a server's.
+    const Result<ModuleProject> pc = ModuleProject::load({"pc", k_config, &register_two_widgets});
+    REQUIRE(pc.has_value());
+    CHECK(pc.value().config().get_int("app.max_fps") == 0);
+
+    // Settings given at the start win over both.
+    const Result<Config> setting = Config::parse_setting("app.max_fps=20");
+    REQUIRE(setting.has_value());
+    server.value().override_settings(setting.value());
+    CHECK(server.value().config().get_int("app.max_fps") == 20);
+}

@@ -1,8 +1,9 @@
 name: CI
 
 # Test CI (release plan, step 1): every pull request, and every push to main and to release
-# branches, checks the layer rules, builds and tests the engine on Windows, and builds it and the
-# samples' APKs for Android. Debug builds only: the release build, the slower one, runs when
+# branches, checks the layer rules, builds and tests the engine on Windows, builds it and the
+# samples' APKs for Android, and builds a dedicated server's Linux container and plays a match
+# against it. Debug builds only: the release build, the slower one, runs when
 # releasing (release.yml). It can also be run by hand from the Actions tab.
 #
 # A pull request that only changes documentation skips the Windows and Android builds. The one
@@ -209,9 +210,42 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
+  # A game's dedicated server in its Linux container (ADR 0117), built as games build theirs, and
+  # a match against it from a second container of the same image, as two scripted guests.
+  server:
+    name: Dedicated server (Linux container)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the arcade's server image
+        run: |
+          docker build -f tools/server/Dockerfile --build-context engine=. \
+            --build-arg TARGET=dream_arcade_duo_server -t arcade-duo-server:ci .
+
+      - name: Play a match against it
+        run: |
+          docker network create duo
+          docker run -d --name server --network duo arcade-duo-server:ci
+          docker run --name guests --network duo arcade-duo-server:ci \
+            duo.role=guests duo.address=server duo.scripted=true \
+            network.simulate.latency_ms=75 network.simulate.jitter_ms=10 \
+            network.simulate.loss=0.05 | tee "$RUNNER_TEMP/guests.log"
+          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9]" \
+            "$RUNNER_TEMP/guests.log"
+
+      - name: Stop the server, which must shut down cleanly
+        if: always()
+        run: |
+          docker stop server
+          docker logs server
+          test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
+
   passed:
     name: CI passed
-    needs: [changes, layers, windows, android]
+    needs: [changes, layers, windows, android, server]
     if: always()
     runs-on: ubuntu-24.04
     steps:

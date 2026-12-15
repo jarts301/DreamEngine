@@ -13,18 +13,92 @@
 #include "dream/runtime/game.h"
 #include "dream/runtime/profiling.h"
 
+#include <cstddef>
+#include <cstdlib>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace dream::runtime {
+namespace {
+
+// An environment variable's value, or nothing when it isn't set.
+std::optional<std::string> environment_variable(const char* name) {
+#if defined(_MSC_VER)
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, name) != 0 || value == nullptr) {
+        return std::nullopt;
+    }
+    std::string text(value);
+    std::free(value);
+    return text;
+#else
+    const char* const value = std::getenv(name);
+    return value == nullptr ? std::nullopt : std::optional<std::string>(value);
+#endif
+}
+
+// Settings given when the program starts (ADR 0117), put over its configuration: those in the
+// DREAM_SETTINGS environment variable, separated by semicolons or new lines, then those on the
+// command line, which win. An argument without `=` is the program's own, such as the editor's
+// project folder; one with `=` that isn't a setting stops the program, rather than leave a
+// misspelt setting unseen.
+core::Result<void> apply_startup_settings(core::ModuleProject& project) {
+    std::vector<std::string> settings;
+    const std::optional<std::string> variable = environment_variable("DREAM_SETTINGS");
+    if (variable.has_value()) {
+        std::string_view rest(*variable);
+        while (!rest.empty()) {
+            const std::size_t end = rest.find_first_of(";\n");
+            std::string_view one = rest.substr(0, end);
+            while (!one.empty() && (one.back() == '\r' || one.back() == ' ')) {
+                one.remove_suffix(1);
+            }
+            while (!one.empty() && one.front() == ' ') {
+                one.remove_prefix(1);
+            }
+            if (!one.empty()) {
+                settings.emplace_back(one);
+            }
+            rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+        }
+    }
+    for (const std::string& argument : program_arguments()) {
+        // The editor's project folder may have an = in it, but never starts like a setting.
+        const std::size_t equals = argument.find('=');
+        if (equals != std::string::npos &&
+            argument.substr(0, equals).find_first_of("/\\:") == std::string::npos) {
+            settings.push_back(argument);
+        }
+    }
+    for (const std::string& setting : settings) {
+        const core::Result<core::Config> parsed = core::Config::parse_setting(setting);
+        if (!parsed.has_value()) {
+            return parsed.error();
+        }
+        project.override_settings(parsed.value());
+        DREAM_LOG_INFO("Setting {}", setting);
+    }
+    return {};
+}
+
+} // namespace
+
 int run_program() {
-    const core::Result<core::ModuleProject> project =
+    core::Result<core::ModuleProject> project =
         core::ModuleProject::load(core::generated_module_project());
     if (!project.has_value()) {
         DREAM_LOG_ERROR("{}", project.error().message);
+        return 1;
+    }
+    if (const core::Result<void> applied = apply_startup_settings(project.value());
+        !applied.has_value()) {
+        DREAM_LOG_ERROR("{}", applied.error().message);
         return 1;
     }
 

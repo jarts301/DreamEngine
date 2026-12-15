@@ -14,6 +14,12 @@ Result<ModuleProject> ModuleProject::load(const ModuleProjectDefinition& definit
                      std::format("Invalid project configuration: {}", config.error().message)};
     }
 
+    // A server's own values win over the game's (ADR 0117).
+    if (definition.platform == "server") {
+        const Config own = config.value();
+        config.value().merge(own, "server");
+    }
+
     ModuleRegistry registry;
     if (definition.register_modules != nullptr) {
         Result<void> registered = definition.register_modules(registry);

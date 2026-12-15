@@ -323,7 +323,8 @@ private:
     std::vector<renderer::TrailBatch> m_trails;
     std::vector<renderer::SpriteQuad> m_sprite_quads;
     std::vector<renderer::SpriteBatch> m_sprite_batches;
-    std::unique_ptr<SpriteScratch> m_sprite_scratch = std::make_unique<SpriteScratch>();
+    // Made in the constructor, where SpriteScratch is complete, as GCC requires.
+    std::unique_ptr<SpriteScratch> m_sprite_scratch;
     renderer::FrameStats m_last_stats;
     ColorFilter m_color_filter;
 };

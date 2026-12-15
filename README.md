@@ -515,9 +515,13 @@ shows others' things moving smoothly a little behind, and shows a player's own a
 correcting them when the host's answer comes. `samples/arcade_duo` is the arcade for two players:
 one hosts and runs the physics, the other finds the match and joins, and both throw at the same
 towers. `[network.simulate]` adds latency, jitter and loss to try a game on a worse network.
-Nothing is encrypted yet, so play stays on local networks. [Networking](docs/guides/networking.md)
-explains it, and ADRs [0114](docs/adr/0114-net-transport.md) and
-[0115](docs/adr/0115-net-replication.md) record the design.
+A game's host can also be a dedicated server: `dream_add_game(... SERVER)` builds `<game>_server`
+with the modules in `[modules.server]`, such as the `headless` platform, and
+`tools/server/Dockerfile` puts it in a Linux container; `dream_arcade_duo_server` is the arcade's.
+Nothing is encrypted yet, so play stays on networks you trust. [Networking](docs/guides/networking.md)
+and [Dedicated servers](docs/guides/dedicated-servers.md) explain it, and ADRs
+[0114](docs/adr/0114-net-transport.md), [0115](docs/adr/0115-net-replication.md) and
+[0117](docs/adr/0117-dedicated-servers.md) record the design.
 
 ## Screenshot tests
 
@@ -723,7 +727,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library. |
 | `debug_ui` | `imgui`, `null` | all | all | |
 | `editor_panel` | `hierarchy`, `inspector` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
-| `platform` | `sdl3`, `null` | all | all | |
+| `platform` | `sdl3`, `headless`, `null` | all | all | `headless` is for dedicated servers: no window, real files, and it runs until stopped; see [Dedicated servers](docs/guides/dedicated-servers.md). |
 | `profiler` | `timeline`, `null` | all | all | `timeline` saves a trace to open in Perfetto; see [Profiling](#profiling). |
 | `asset_source` | `bundles`, `files` | all | all | Where assets are read from: `bundles` ships a project's bundles apart and reads them while mounted. Optional; without it the platform reads them. See [Asset database and bundles](#asset-database-and-bundles). |
 | `tile_map_format` | `tiled`, `null` | all | all | Reads maps made in a map editor: `tiled` reads Tiled's JSON maps and tilesets. Optional; see [2D games](docs/guides/sprites.md). |

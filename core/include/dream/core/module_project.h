@@ -31,6 +31,10 @@ struct ModuleProjectDefinition {
 //
 //     [modules.windows]
 //     physics = ["jolt", "bullet"]
+//
+// A dedicated server's build (ADR 0117) uses `[modules.server]`, and the values in the
+// configuration's `[server]` table are put over the others, so `[server.app] max_fps = 30` is the
+// server's `app.max_fps`.
 class ModuleProject {
 public:
     [[nodiscard]] static Result<ModuleProject> load(const ModuleProjectDefinition& definition);
@@ -89,6 +93,12 @@ public:
 
     [[nodiscard]] const Config& config() const noexcept {
         return m_config;
+    }
+
+    // Puts settings given when the program starts, such as on its command line, over the
+    // configuration's (ADR 0117).
+    void override_settings(const Config& settings) {
+        m_config.merge(settings);
     }
 
     [[nodiscard]] std::string_view platform() const noexcept {

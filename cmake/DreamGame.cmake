@@ -2,7 +2,15 @@
 #
 # Usage: dream_add_game(<name> SOURCES <files...> CONFIG <toml-file> [ASSETS <directories...>]
 #                       [SHADERS <slang-files...>] [APPLICATION_ID <id> DISPLAY_NAME <text>]
-#                       [VERSION <major.minor.patch>] [ICON <png>] [MODULE_DIRS <folders...>])
+#                       [VERSION <major.minor.patch>] [ICON <png>] [MODULE_DIRS <folders...>]
+#                       [SERVER])
+#
+# SERVER also builds the game's dedicated server, <name>_server (ADR 0117), on Windows, macOS and
+# Linux: the same sources with the modules in CONFIG's [modules.server] table, such as the
+# headless platform and null graphics, and the values in its [server] table put over the rest.
+# Its textures aren't cooked, since a server never draws them. <name>_server_package is the server
+# ready to hand out: a folder with the program and assets.pak. With DREAM_SERVERS_ONLY on, as in
+# the linux-server preset, a build makes the servers of the games that have one, and nothing else.
 #
 # MODULE_DIRS are the game's own module folders, laid out as the engine's `modules` folder:
 # <folder>/<interface>/<backend>/CMakeLists.txt. The backends that CONFIG lists are looked for in
@@ -57,8 +65,36 @@ set(DREAM_COOK_TEXTURE_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/DreamCookTexture.cmake"
     "The script that runs one texture cook")
 
 function(dream_add_game name)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION;ICON"
-        "SOURCES;SHADERS;ASSETS;MODULE_DIRS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "SERVER;_SERVER_BUILD"
+        "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION;ICON" "SOURCES;SHADERS;ASSETS;MODULE_DIRS")
+    # The dedicated server (ADR 0117), from the same sources, on desktops only.
+    if(ARG_SERVER AND NOT ANDROID AND NOT IOS)
+        set(server_arguments SOURCES ${ARG_SOURCES} CONFIG "${ARG_CONFIG}" _SERVER_BUILD)
+        foreach(list_option IN ITEMS SHADERS ASSETS MODULE_DIRS)
+            if(ARG_${list_option})
+                list(APPEND server_arguments ${list_option} ${ARG_${list_option}})
+            endif()
+        endforeach()
+        if(ARG_VERSION)
+            list(APPEND server_arguments VERSION "${ARG_VERSION}")
+        endif()
+        if(ARG_DISPLAY_NAME)
+            list(APPEND server_arguments DISPLAY_NAME "${ARG_DISPLAY_NAME} server")
+        endif()
+        dream_add_game(${name}_server ${server_arguments})
+    endif()
+    if(DREAM_SERVERS_ONLY AND NOT ARG__SERVER_BUILD)
+        return()
+    endif()
+    if(ARG__SERVER_BUILD)
+        # For this function and those it calls: the [modules.server] table, and no cooked
+        # textures.
+        set(DREAM_PLATFORM server)
+        set(DREAM_COOK_TEXTURES OFF)
+        set(server_build ON)
+    else()
+        set(server_build OFF)
+    endif()
     # An empty folder would mean the project's own, with its build folder.
     foreach(asset_dir IN LISTS ARG_ASSETS)
         if(asset_dir STREQUAL "")
@@ -234,7 +270,7 @@ function(dream_add_game name)
             _dream_read_orientation("${config_path}" orientation)
             _dream_add_ios_package(${name} "${staged_dir}" "${ARG_APPLICATION_ID}"
                 "${ARG_DISPLAY_NAME}" "${icon}" "${orientation}")
-        elseif(TARGET dream_pack AND APPLE)
+        elseif(TARGET dream_pack AND APPLE AND NOT server_build)
             _dream_add_mac_package(${name} "${staged_dir}" "${ARG_APPLICATION_ID}"
                 "${ARG_DISPLAY_NAME}" "${icon}")
         elseif(TARGET dream_pack)
