@@ -14,6 +14,7 @@ Architecture rules and conventions are in [docs/adr](docs/adr/README.md).
 | [vcpkg](https://github.com/microsoft/vcpkg) | Any; `VCPKG_ROOT` must point to it | All builds |
 | Visual Studio C++ tools | 2022 or newer | Windows builds |
 | Xcode command-line tools | 16 or newer | macOS builds |
+| autoconf, autoconf-archive, automake, libtool | Any; `brew install` or `apt install` them | macOS and Linux builds, where vcpkg builds libsodium with them; on Windows vcpkg brings its own |
 | Metal Toolchain | Installed with `xcodebuild -downloadComponent MetalToolchain` | Compiling Metal shaders at build time; without it, games compile them when they first start |
 | [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#mac) | 1.4 or newer, installed system-wide; it brings MoltenVK | Running on macOS |
 | [Android NDK](https://developer.android.com/ndk/downloads) | r30; `ANDROID_NDK_HOME` must point to it | Android builds |
@@ -518,7 +519,8 @@ towers. `[network.simulate]` adds latency, jitter and loss to try a game on a wo
 A game's host can also be a dedicated server: `dream_add_game(... SERVER)` builds `<game>_server`
 with the modules in `[modules.server]`, such as the `headless` platform, and
 `tools/server/Dockerfile` puts it in a Linux container; `dream_arcade_duo_server` is the arcade's.
-Nothing is encrypted yet, so play stays on networks you trust. [Networking](docs/guides/networking.md)
+With `net_crypto = ["sodium"]` every message is encrypted, and players can insist on a server's key
+(ADR [0118](docs/adr/0118-encrypted-transport.md)). [Networking](docs/guides/networking.md)
 and [Dedicated servers](docs/guides/dedicated-servers.md) explain it, and ADRs
 [0114](docs/adr/0114-net-transport.md), [0115](docs/adr/0115-net-replication.md) and
 [0117](docs/adr/0117-dedicated-servers.md) record the design.
@@ -739,7 +741,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `ads` | `local`, `null` | all | all | Banners, full-screen and rewarded ads by placement, as events once a frame, not personalized until the game says so; `local` plays an ad's events without showing one. Ad networks' backends are game modules (ADR 0096). |
 | `save_storage` | `local_files`, `null` | all | all | Where saves are kept: `local_files` keeps two copies of each slot with checksums, so a write cut short never loses the last good one. The runtime's `Saves` upgrades old save formats and copies saves to `cloud_saves`. See the `saves` sample and [ADR 0097](docs/adr/0097-saves.md). |
 | `benchmark` | `shading`, `null` | all | all | Measures how fast the GPU is while the game runs, for the runtime's `GraphicsQuality` to choose a preset: `shading` times lit, textured pixels drawn off screen. Optional; without it the choice goes by the machine's memory ([ADR 0105](docs/adr/0105-graphics-quality.md)). |
-| `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`. Not encrypted yet, so for local networks only. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
+| `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`, and encrypts them with a `net_crypto` module. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
+| `net_crypto` | `sodium`, `null` | all | all | Encrypts every message the `Network` sends: `sodium` uses libsodium for keys agreed for each connection, a host's identity that players can insist on, and sealed messages. See [ADR 0118](docs/adr/0118-encrypted-transport.md). |
 | `net_replication` | `snapshot`, `null` | all | all | Turns states of the world and players' inputs into messages: `snapshot` sends each guest what changed since the state it confirmed, and every input with the ones before, so a lost one arrives with the next. The runtime's `Replication` sends a game's `Replicated` entities, interpolates others' and predicts a player's own. See the `arcade_duo` sample and [ADR 0115](docs/adr/0115-net-replication.md). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). Languages written right to left, such as Arabic, need the `rmlui` module, and style sheets mirror their layout under the class `dream_rtl` ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start, once the player agrees. Optional; see [crash reports](docs/reports/crash-reports.md). |

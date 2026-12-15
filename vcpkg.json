@@ -15,6 +15,7 @@
     "fast-float",
     "imgui",
     "joltphysics",
+    "libsodium",
     "ktx",
     {
       "name": "ktx",

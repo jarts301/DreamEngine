@@ -8,6 +8,7 @@
     "entt",
     "fast-float",
     "joltphysics",
+    "libsodium",
     "stb",
     "tomlplusplus"
   ]

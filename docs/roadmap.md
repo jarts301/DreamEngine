@@ -145,7 +145,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept. |
 | Players' settings | Text in several languages, also those written right to left; a settings menu with display modes, graphics quality, volumes and language; text size, subtitles and filters for color-blind players; on-screen keyboards for text fields; the player's consent, asked before analytics, crash reports or personalized ads are sent. |
 | Data | Scenes as TOML; levels from the Tiled map editor; saves with checksums, upgraded from old formats, and settings, in the user folder. |
-| Networking | Players on one local network: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with. One player hosts; the game writes its own messages, since nothing keeps worlds in sync for it yet, and nothing is encrypted. |
+| Networking | Players on one local network or a dedicated server: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with; worlds kept in sync, with interpolation and prediction; servers in a Linux container; every message encrypted, and a server's identity checked. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; analytics, once the player agrees; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
 | Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the debug key until release signing comes (Phase 15). |
@@ -163,9 +163,9 @@ Not yet possible without writing engine code first:
   streaming or spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
-- **Online:** play over the internet, which needs encryption, matchmaking and relays (matches on
-  one local network, kept in sync with interpolation and prediction, and dedicated servers in a
-  Linux container, exist).
+- **Online:** play over the internet, which needs accounts, matchmaking and relays (matches on one
+  local network, kept in sync with interpolation and prediction, dedicated servers in a Linux
+  container, and encrypted traffic, exist).
 
 ## 3. What is missing for a professional, published game
 
@@ -175,7 +175,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
-| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, and dedicated servers exist: ADRs 0114, 0115 and 0117) | `online_services` and an encrypted transport (Phase 16) |
+| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers and encrypted traffic exist: ADRs 0114, 0115, 0117 and 0118) | `online_services` (Phase 16) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
@@ -266,8 +266,8 @@ GitHub's Releases page ([the plan](release-plan.md), ADR [0110](adr/0110-sdk-rel
 Phases 14 and 15.
 
 **Current priority:** online play (Phase 16). Steps 1 to 3, players on one local network, their
-worlds kept in sync, and dedicated servers, are done; step 4, online services, is next, after the
-encrypted transport from step 6.
+worlds kept in sync, and dedicated servers, are done, and so is step 6's encrypted transport; step 4,
+online services, is next.
 
 | Phase | State | Done | Missing |
 |---|---|---|---|
@@ -276,7 +276,7 @@ encrypted transport from step 6.
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, now that test CI runs on every pull request |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics and privacy manifests | Store modules, signed store builds, Linux |
-| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container | Online services, next, after the encrypted transport; rollback and Steam; the rest of security |
+| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic | Online services, next; rollback and Steam; the rest of security |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
 ### Phases 0 to 11: foundations
@@ -507,8 +507,8 @@ Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
-**State:** In progress. Steps 1 to 3 are done; step 4, online services, comes next, with step 6's
-encrypted transport first.
+**State:** In progress. Steps 1 to 3 are done, and step 6's encrypted transport; step 4, online
+services, comes next.
 
 **Goal:** players in the same match over a network, through interfaces a game takes only as it
 needs them.
@@ -520,14 +520,15 @@ needs them.
 | Moving packets | `net_transport` with `enet`, UDP through ENet, `loopback`, within one program for tests, and `null`; reliable and unreliable messages on channels; hosts on the local network found by a search; the runtime's `Network`, which makes any transport a worse network with `[network.simulate]`'s latency, jitter and loss; a match between two phones over Wi-Fi, each hosting in turn | ADR [0114](adr/0114-net-transport.md), [Networking](guides/networking.md) | `arcade_duo` |
 | Keeping worlds in sync | `net_replication` with `snapshot`, deltas from the state each guest confirmed and inputs sent with the ones before, and `null`; the runtime's `Replication`: `Replicated` entities and the game's own components with codecs, others' entities shown smoothly 100 ms behind, a player's own predicted, replayed after each state and corrected smoothly, and entities a guest makes at once taken over by the host's; checked at 150 ms round trips and 5% loss, about 7 KB a second for `arcade_duo` | ADR [0115](adr/0115-net-replication.md), [Networking](guides/networking.md) | `arcade_duo` |
 | Dedicated servers | `platform: headless`, with real files, which runs until Ctrl+C or SIGTERM; `dream_add_game(... SERVER)`, which builds `<game>_server` from `[modules.server]` with `[server]`'s settings over the game's; settings given when a program starts, on its command line or in `DREAM_SETTINGS`; the `linux-server` preset and `tools/server/Dockerfile`, a Linux container with only the seven libraries servers use; CI builds it and plays a match against it | ADR [0117](adr/0117-dedicated-servers.md), [Dedicated servers](guides/dedicated-servers.md) | `arcade_duo` |
+| Encrypted traffic | `net_crypto` with `sodium` (libsodium) and `null`; the runtime's `EncryptedTransport`, around any transport: keys agreed for each connection, a host's lasting identity, which players can insist on with `network.encryption.server_key` and a server keeps in `key_file`, and every message sealed, so changed, repeated or unencrypted ones are dropped; 25 bytes a message; CI checks a container server's key and refuses another | ADR [0118](adr/0118-encrypted-transport.md), [Networking](guides/networking.md), [Dedicated servers](guides/dedicated-servers.md) | `arcade_duo` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind NAT | Step 1; the encrypted transport, from step 6, since this is the first step that leaves the local network |
+| 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking that hands out servers' keys with their addresses, and a relay for players behind NAT | Step 1; the encrypted transport (done) |
 | 5 | Rollback and Steam | `net_replication: rollback` for games that need it, and `steam_networking` as a game module | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
-| 6 | Security | Encrypted transport, with libsodium (ISC) where the transport has none, done before step 4; server authority, so the client is never trusted; rate limits and basic cheat detection | Steps 1 to 4 |
+| 6 | Security | Server authority, so the client is never trusted; rate limits and basic cheat detection (the encrypted transport is done) | Steps 1 to 4 |
 
 **Notes**
 
@@ -535,7 +536,7 @@ Online play splits into four interfaces, so each part can be replaced:
 
 | Interface | Job | Backends |
 |---|---|---|
-| `net_transport` | Moving packets: reliable and unreliable channels, connections | Done: `enet` (MIT), `loopback` and `null`. Planned: `gns` (Valve's GameNetworkingSockets, BSD-3), `websocket` for browsers and restrictive networks; as game modules: `steam_networking` |
+| `net_transport` | Moving packets: reliable and unreliable channels, connections; encrypted by the runtime with a `net_crypto` backend, `sodium` (ISC) or `null` | Done: `enet` (MIT), `loopback` and `null`. Planned: `gns` (Valve's GameNetworkingSockets, BSD-3), `websocket` for browsers and restrictive networks; as game modules: `steam_networking` |
 | `net_replication` | Keeping the world in sync | Done: `snapshot` (server-authoritative state with interpolation and client prediction) and `null`. Planned: `rollback` (deterministic inputs, for fighting and action games) |
 | `online_services` | Accounts, friends, presence, lobbies, matchmaking, leaderboards | `nakama` (Apache 2.0, self-hostable), `local` for tests, `null`; as game modules: `steam`, `epic`, `google_play`, `game_center` |
 | `voice_chat` (later) | Voice between players | `opus` (BSD), `null` |
@@ -651,8 +652,8 @@ commercial release on Steam, Google Play or the App Store, it most needs:
 - reflection probes (Phase 12);
 - an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
 
-Online, games already play on one local network, with their worlds kept in sync; play over the
-internet needs encryption, servers and matchmaking (Phase 16).
+Online, games already play on one local network or a dedicated server, with their worlds kept in
+sync and their traffic encrypted; play over the internet needs accounts and matchmaking (Phase 16).
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

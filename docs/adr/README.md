@@ -122,6 +122,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0115](0115-net-replication.md) | Online play's second interface, `net_replication`: deltas from the state each guest confirmed, others' entities shown smoothly a little behind, and a player's own predicted and corrected, through the runtime's `Replication` |
 | [0116](0116-texture-cook-hang.md) | Texture cooks that hung forever: Basis Universal's job pool lost the wake-up that ends its workers, fixed by a patch in a `ktx` overlay port; a cook that runs past a timeout is run again and then fails |
 | [0117](0117-dedicated-servers.md) | Dedicated servers: a `headless` platform, `<game>_server` builds from `[modules.server]` and `[server]`, settings given when a program starts, and a Linux container from `tools/server/Dockerfile` |
+| [0118](0118-encrypted-transport.md) | Encrypted transport: a `net_crypto` interface with libsodium, and the runtime's `EncryptedTransport`, which agrees on keys for each connection, checks a server's identity and seals every message |
 
 ## Template
 
