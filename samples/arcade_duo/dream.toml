@@ -32,6 +32,12 @@ max_fps = 60
 [server.duo]
 role = "server"
 
+# The server keeps its key in its data folder, so it is the same each time it starts and players
+# can check they reached it: it logs the key, and a player's network.encryption.server_key setting
+# refuses any server without it (ADR 0118).
+[server.network.encryption]
+key_file = "server_key.txt"
+
 [input.actions]
 throw = ["key:space", "mouse:left", "touch", "gamepad:south"]
 
@@ -47,6 +53,7 @@ audio = ["miniaudio", "null"]
 ui = ["rmlui"]
 texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 
 [modules.android]
@@ -61,6 +68,7 @@ audio = ["miniaudio", "null"]
 ui = ["rmlui"]
 texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 
 [modules.linux]
@@ -75,6 +83,7 @@ audio = ["miniaudio", "null"]
 ui = ["rmlui"]
 texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 
 [modules.macos]
@@ -89,6 +98,7 @@ audio = ["miniaudio", "null"]
 ui = ["rmlui"]
 texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 
 [modules.ios]
@@ -103,6 +113,7 @@ audio = ["miniaudio", "null"]
 ui = ["rmlui"]
 texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 
 # The server's modules: no window, drawing, sound or input, but the game's physics and network.
@@ -118,4 +129,5 @@ audio = ["null"]
 ui = ["null"]
 texture_decoder = ["null"]
 net_transport = ["enet"]
+net_crypto = ["sodium"]
 net_replication = ["snapshot"]

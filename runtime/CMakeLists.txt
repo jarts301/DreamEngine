@@ -33,6 +33,7 @@ add_library(dream_runtime STATIC
     src/memory_guard.cpp
     src/model_loader.cpp
     src/model_parse.cpp
+    src/encrypted_transport.cpp
     src/network.cpp
     src/replication.cpp
     src/particles.cpp
@@ -71,6 +72,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_cloud_saves dream::interface_leaderboards dream::interface_presence
     dream::interface_ads dream::interface_save_storage dream::interface_localization
     dream::interface_benchmark dream::interface_consent dream::interface_analytics
+    dream::interface_net_crypto
     dream::interface_net_transport
     dream::interface_net_replication
     EnTT::EnTT)
@@ -99,6 +101,7 @@ if(DREAM_BUILD_TESTS)
             tests/sprite_atlas_test.cpp
             tests/memory_budget_test.cpp
             tests/model_loader_test.cpp
+            tests/encrypted_transport_test.cpp
             tests/network_test.cpp
             tests/replication_test.cpp
             tests/physics_test.cpp

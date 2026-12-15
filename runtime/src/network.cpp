@@ -2,11 +2,13 @@
 
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
+#include "dream/runtime/virtual_file_system.h"
 
 #include <algorithm>
 #include <chrono>
 #include <format>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <tuple>
 
@@ -249,6 +251,77 @@ core::Result<NetworkConditions> Network::read_conditions(const core::Config& con
     return conditions;
 }
 
+core::Result<EncryptionSettings> Network::read_encryption(const core::Config& config) {
+    EncryptionSettings settings;
+    if (config.contains("network.encryption.key_file")) {
+        const std::optional<std::string_view> file =
+            config.get_string("network.encryption.key_file");
+        if (!file.has_value() || file->empty()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'network.encryption.key_file' must name a user file"};
+        }
+        settings.key_file = std::string(*file);
+    }
+    if (config.contains("network.encryption.server_key")) {
+        const std::optional<std::string_view> text =
+            config.get_string("network.encryption.server_key");
+        if (text.has_value() && text->empty()) {
+            return settings;
+        }
+        const std::optional<net_crypto::Key> key =
+            text.has_value() ? parse_key(*text) : std::nullopt;
+        if (!key.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'network.encryption.server_key' must be 64 hexadecimal "
+                               "digits, as the server shows its key"};
+        }
+        settings.server_key = key;
+    }
+    return settings;
+}
+
+namespace {
+
+// This end's identity: kept in `settings.key_file` when it names one, and made new otherwise.
+core::Result<net_crypto::KeyPair> identity(net_crypto::CryptoBackend& crypto,
+                                           const EncryptionSettings& settings,
+                                           const core::UserFiles* files) {
+    if (settings.key_file.empty() || files == nullptr) {
+        return crypto.generate_key_pair();
+    }
+    const core::Result<std::string> kept = files->read(settings.key_file);
+    if (kept.has_value()) {
+        std::string_view text = kept.value();
+        while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) {
+            text.remove_suffix(1);
+        }
+        const std::optional<net_crypto::Key> secret = parse_key(text);
+        if (!secret.has_value()) {
+            return core::Error{core::ErrorCode::ParseError,
+                               std::format("The network key in user file '{}' isn't 64 "
+                                           "hexadecimal digits",
+                                           settings.key_file)};
+        }
+        return crypto.key_pair(*secret);
+    }
+    if (kept.error().code != core::ErrorCode::NotFound) {
+        return kept.error();
+    }
+    core::Result<net_crypto::KeyPair> made = crypto.generate_key_pair();
+    if (!made.has_value()) {
+        return made;
+    }
+    if (core::Result<void> written =
+            files->write(settings.key_file, key_text(made.value().secret_key) + "\n");
+        !written.has_value()) {
+        return written.error();
+    }
+    DREAM_LOG_INFO("Made a network key, kept in user file '{}'", settings.key_file);
+    return made;
+}
+
+} // namespace
+
 core::Result<void> Network::initialize(App& app) {
     if (!app.has_module<TransportBackend>()) {
         DREAM_LOG_INFO("The project lists no net_transport module, so it has no network");
@@ -258,11 +331,23 @@ core::Result<void> Network::initialize(App& app) {
     if (!backend.has_value()) {
         return backend.error();
     }
-    return initialize(app.config(), std::move(backend).value());
+    std::unique_ptr<net_crypto::CryptoBackend> crypto;
+    if (app.has_module<net_crypto::CryptoBackend>()) {
+        core::Result<std::unique_ptr<net_crypto::CryptoBackend>> created =
+            app.create_module<net_crypto::CryptoBackend>();
+        if (!created.has_value()) {
+            return created.error();
+        }
+        crypto = std::move(created).value();
+    }
+    const core::UserFiles files = app.files().user_files();
+    return initialize(app.config(), std::move(backend).value(), std::move(crypto), &files);
 }
 
 core::Result<void> Network::initialize(const core::Config& config,
-                                       std::unique_ptr<TransportBackend> backend) {
+                                       std::unique_ptr<TransportBackend> backend,
+                                       std::unique_ptr<net_crypto::CryptoBackend> crypto,
+                                       const core::UserFiles* files) {
     if (backend == nullptr) {
         return core::Error{core::ErrorCode::InvalidArgument, "The network needs a backend"};
     }
@@ -270,7 +355,12 @@ core::Result<void> Network::initialize(const core::Config& config,
     if (!conditions.has_value()) {
         return conditions.error();
     }
+    const core::Result<EncryptionSettings> encryption = read_encryption(config);
+    if (!encryption.has_value()) {
+        return encryption.error();
+    }
     close();
+    m_encryption = nullptr;
     m_backend = std::move(backend);
     if (conditions.value().any()) {
         const NetworkConditions& simulated = conditions.value();
@@ -281,7 +371,26 @@ core::Result<void> Network::initialize(const core::Config& config,
             std::chrono::steady_clock::now().time_since_epoch().count());
         m_backend = std::make_unique<SimulatedTransport>(std::move(m_backend), simulated, seed);
     }
+    // Outside the simulation, so what it loses and reorders is what encryption must handle.
+    if (crypto == nullptr || !crypto->available()) {
+        DREAM_LOG_WARNING("The network's messages aren't encrypted: list net_crypto = "
+                          "[\"sodium\"] to encrypt them");
+        return {};
+    }
+    core::Result<net_crypto::KeyPair> own = identity(*crypto, encryption.value(), files);
+    if (!own.has_value()) {
+        return own.error();
+    }
+    auto encrypted = std::make_unique<EncryptedTransport>(
+        std::move(m_backend), std::move(crypto), own.value(), encryption.value().server_key);
+    m_encryption = encrypted.get();
+    m_backend = std::move(encrypted);
+    DREAM_LOG_INFO("Encrypting the network's messages");
     return {};
+}
+
+std::string Network::key() const {
+    return m_encryption != nullptr ? key_text(m_encryption->public_key()) : std::string{};
 }
 
 core::Result<void> Network::ready() const {
@@ -298,7 +407,11 @@ core::Result<void> Network::host(const HostDesc& desc) {
     if (core::Result<void> hosting = m_backend->host(desc); !hosting.has_value()) {
         return hosting;
     }
-    DREAM_LOG_INFO("Hosting on port {}", m_backend->port());
+    if (m_encryption != nullptr) {
+        DREAM_LOG_INFO("Hosting on port {}; this host's key is {}", m_backend->port(), key());
+    } else {
+        DREAM_LOG_INFO("Hosting on port {}", m_backend->port());
+    }
     return {};
 }
 

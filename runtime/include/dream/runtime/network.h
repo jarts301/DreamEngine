@@ -2,15 +2,20 @@
 
 #include "dream/core/config.h"
 #include "dream/core/result.h"
+#include "dream/core/user_files.h"
+#include "dream/net_crypto/net_crypto.h"
 #include "dream/net_transport/net_transport.h"
+#include "dream/runtime/encrypted_transport.h"
 
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -108,15 +113,29 @@ private:
     std::uint64_t m_dropped = 0;
 };
 
-// The project's network transport (ADR 0114):
+// [network.encryption]'s settings (ADR 0118).
+struct EncryptionSettings {
+    // A user file keeping this end's identity between runs, such as "network_key.txt"; a new
+    // identity each run without one. A dedicated server keeps one, so its players can check it.
+    std::string key_file;
+    // The identity a host must have, as 64 hexadecimal digits: connections to any other fail.
+    std::optional<net_crypto::Key> server_key;
+};
+
+// The project's network transport (ADR 0114), encrypted (ADR 0118):
 //
 //     [modules.windows]
 //     net_transport = ["enet", "null"]    # Or "loopback", within one program.
+//     net_crypto = ["sodium", "null"]     # Encrypts every message; "null" sends them as they are.
 //
 //     [network.simulate]                  # Optional: see NetworkConditions.
 //     latency_ms = 150
 //     jitter_ms = 20
 //     loss = 0.05
+//
+//     [network.encryption]                # Optional: see EncryptionSettings.
+//     key_file = "network_key.txt"
+//     server_key = "3f9c...e1"
 //
 //     m_network.initialize(app);
 //     m_network.host({.port = 27015, .game = "arcade"});
@@ -135,12 +154,17 @@ public:
     Network& operator=(const Network&) = delete;
 
     [[nodiscard]] static core::Result<NetworkConditions> read_conditions(const core::Config& config);
+    [[nodiscard]] static core::Result<EncryptionSettings>
+    read_encryption(const core::Config& config);
 
     [[nodiscard]] core::Result<void> initialize(App& app);
-    // With a backend of the caller's, under the conditions of `config`'s [network.simulate].
+    // With a backend of the caller's, under the conditions of `config`'s [network.simulate], and
+    // encrypted when `crypto` is available, keeping the identity in `files` if it says to.
     [[nodiscard]] core::Result<void>
     initialize(const core::Config& config,
-               std::unique_ptr<net_transport::TransportBackend> backend);
+               std::unique_ptr<net_transport::TransportBackend> backend,
+               std::unique_ptr<net_crypto::CryptoBackend> crypto = nullptr,
+               const core::UserFiles* files = nullptr);
 
     [[nodiscard]] bool available() const {
         return m_backend != nullptr && m_backend->available();
@@ -176,10 +200,23 @@ public:
         return m_backend.get();
     }
 
+    // Whether every message is encrypted.
+    [[nodiscard]] bool encrypted() const {
+        return m_encryption != nullptr;
+    }
+    // The encryption, part of backend(); null when messages aren't encrypted.
+    [[nodiscard]] EncryptedTransport* encryption() {
+        return m_encryption;
+    }
+    // This end's identity as 64 hexadecimal digits, which players check a server by; empty when
+    // messages aren't encrypted.
+    [[nodiscard]] std::string key() const;
+
 private:
     [[nodiscard]] core::Result<void> ready() const;
 
     std::unique_ptr<net_transport::TransportBackend> m_backend;
+    EncryptedTransport* m_encryption = nullptr;
     std::vector<net_transport::Event> m_events;
     std::vector<net_transport::PeerId> m_peers;
 };

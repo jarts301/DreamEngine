@@ -2,7 +2,8 @@
 
 This guide explains how a game connects players, sends them messages and finds a match on the same
 network, how to keep their worlds in step, and how to test it under a bad network. The design is
-in ADRs [0114](../adr/0114-net-transport.md) and [0115](../adr/0115-net-replication.md);
+in ADRs [0114](../adr/0114-net-transport.md), [0115](../adr/0115-net-replication.md) and
+[0118](../adr/0118-encrypted-transport.md);
 `samples/arcade_duo` is a whole game built this way.
 
 ## In short
@@ -23,18 +24,21 @@ in ADRs [0114](../adr/0114-net-transport.md) and [0115](../adr/0115-net-replicat
   network than the one at hand.
 - A game's host can also be a **dedicated server** without a player, built with `SERVER` and run
   in a container: see [Dedicated servers](dedicated-servers.md).
-- Nothing is encrypted yet, so keep play to local networks until online play's later steps.
+- A `net_crypto` module, `sodium`, encrypts every message, and lets a player check a server is the
+  one they meant: see [Encryption](#encryption).
 
 ## Setting up
 
 ```toml
 [modules.windows]
 net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 # ...the rest of the project's modules.
 
 [modules.android]
 net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 ```
 
@@ -175,6 +179,34 @@ snap_distance = 4    # Corrections farther than this, in meters, jump.
 Keep what a guest predicts and what the host does the same code where possible. What the guest
 can't foresee, such as a ball hitting a crate it doesn't simulate, is corrected and smoothed;
 `stats()` counts corrections and gives the largest.
+
+## Encryption
+
+With a `net_crypto` module that encrypts, `sodium`, the `Network` encrypts every message the game
+sends, and the game sees nothing different (ADR [0118](../adr/0118-encrypted-transport.md)):
+
+- When a player connects, the two ends agree on keys for this connection alone, and `Connected`
+  comes once they have. A message that was changed, repeated or sent by another connection is
+  dropped, and `encryption()->refused()` counts it.
+- Every host has an **identity**, a key it shows players. `key()` gives it as 64 hexadecimal digits,
+  and hosting logs it.
+- A player that knows the identity of the host it wants refuses any other:
+
+  ```toml
+  [network.encryption]
+  server_key = "3f9c...e1"          # The 64 digits the server logs.
+  key_file = "network_key.txt"     # Keep this end's identity between runs, in a user file.
+  ```
+
+  Without `server_key`, a player accepts any host and logs its key. That suits a local network,
+  where players find each other by a search.
+- Each message gains 25 bytes. Searches of the local network aren't encrypted: they say only which
+  game a host runs, and its port.
+- Both ends must list the same `net_crypto`: a host that encrypts disconnects a player that
+  doesn't. A project without one is warned at start that its messages aren't encrypted.
+
+Encryption keeps others from reading or changing a match. It doesn't say who a player is, so anyone
+can still join a server; accounts come with online services.
 
 ## Testing under a bad network
 

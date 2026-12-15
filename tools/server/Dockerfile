@@ -20,12 +20,13 @@
 ARG UBUNTU=ubuntu:24.04
 
 # The compilers and vcpkg, a stage of its own so that building against a changed project reuses it.
+# vcpkg builds libsodium with autoconf, autoconf-archive, automake and libtool.
 FROM ${UBUNTU} AS toolchain
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential ca-certificates cmake curl git ninja-build pkg-config python3 tar unzip \
-        zip \
+        autoconf autoconf-archive automake build-essential ca-certificates cmake curl git libtool \
+        ninja-build pkg-config python3 tar unzip zip \
     && rm -rf /var/lib/apt/lists/*
 
 # vcpkg at the commit the servers' vcpkg.json names as its baseline, fetched alone.

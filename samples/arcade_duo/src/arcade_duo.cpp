@@ -370,14 +370,16 @@ public:
                               : first.balls;
         const std::string report = std::format(
             "duo: peers={} states={} crates_match={} scores={}:{} balls={} adopted={} refused={} "
-            "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f}",
+            "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f} "
+            "encrypted={} refused_messages={}",
             peers, first.replication.stats().backend.states_received,
             m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], balls, guests.adopted,
             guests.refused, guests.corrections, guests.largest_correction,
             m_simulated_seconds > 0.0
                 ? static_cast<double>(host.backend.state_bytes_sent) / m_simulated_seconds
                 : 0.0,
-            first.network.stats(first.host).round_trip_ms);
+            first.network.stats(first.host).round_trip_ms,
+            first.network.encrypted() ? "yes" : "no", refused_messages());
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -390,6 +392,20 @@ public:
     }
 
 private:
+    // Messages the encryption dropped, on every end this program has: changed, repeated or sent
+    // by a peer that doesn't encrypt.
+    [[nodiscard]] std::uint64_t refused_messages() {
+        std::uint64_t refused = 0;
+        for (runtime::Network* network :
+             {&m_host_network, &m_guests[0].network, &m_guests[1].network}) {
+            if (runtime::EncryptedTransport* encryption = network->encryption();
+                encryption != nullptr) {
+                refused += encryption->refused();
+            }
+        }
+        return refused;
+    }
+
     // Whether this program runs the host's world: hosting, or practising alone.
     [[nodiscard]] bool runs_host_world() const {
         return m_role != Role::Guest && m_role != Role::Guests;

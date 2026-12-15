@@ -6,10 +6,10 @@ at an address players can reach, usually a Linux server in a container. This gui
 one, running it on your computer and in Docker, and hosting it. The design is in ADR
 [0117](../adr/0117-dedicated-servers.md).
 
-> **Not for the open internet yet.** The engine doesn't encrypt game traffic yet, and has no
-> accounts or matchmaking: a public server takes any connection that speaks the game's protocol.
-> Run servers on networks you trust, or for tests, until the encrypted transport (Phase 16, step 6)
-> and online services (step 4) arrive.
+> **What the internet needs.** Game traffic is encrypted, and players can check they reached your
+> server by its key (ADR [0118](../adr/0118-encrypted-transport.md)). There are no accounts or
+> matchmaking yet (Phase 16, step 4): a public server takes any player who has the game, and
+> anything they send is checked only by the game's own code.
 
 ## In short
 
@@ -98,7 +98,7 @@ network finds it too.
 ## In a container
 
 `tools/server/Dockerfile` builds a server for Linux in Ubuntu 24.04 and puts it, alone, into a
-small image. The build needs only the seven libraries in `tools/server/vcpkg.json`, at the
+small image. The build needs only the eight libraries in `tools/server/vcpkg.json`, at the
 engine's vcpkg baseline, so it doesn't build SDL, graphics or sound libraries. With Docker and its
 BuildKit, from a game's folder:
 
@@ -133,6 +133,26 @@ a volume there to keep its files: `-v my-game-data:/server/data`.
 
 Searches of the local network don't reach a server in Docker on a desktop, so join it by address:
 your computer's, and the published port.
+
+### The server's key
+
+A server with encryption logs its identity when it starts:
+
+```text
+Hosting on port 27015; this host's key is 3f9c...e1
+```
+
+With `[server.network.encryption] key_file = "server_key.txt"`, as `arcade_duo` has, it keeps the
+key in its data folder and has the same one each start, as long as the volume is kept. Give the key
+to players with the address: a player whose `network.encryption.server_key` is set to it refuses
+any other server, so no one between them can pose as yours.
+
+```sh
+docker run --rm my-game-server duo.role=guests duo.address=203.0.113.5 \
+    network.encryption.server_key=3f9c...e1
+```
+
+Back up the key file: a new key means players must be given the new one.
 
 A game whose own modules need more libraries adds them to a copy of `tools/server/vcpkg.json`
 and points the build at it, with `-DVCPKG_MANIFEST_DIR` in the Dockerfile's configure step.

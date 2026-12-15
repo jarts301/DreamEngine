@@ -139,8 +139,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      # vcpkg builds libsodium with autotools (ADR 0118).
+      - name: Install Ninja and autotools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build autoconf autoconf-archive automake libtool
 
       - name: Install the Android NDK
         run: |
@@ -229,12 +232,27 @@ jobs:
         run: |
           docker network create duo
           docker run -d --name server --network duo arcade-duo-server:ci
+          # The key the server logs when it starts, which the guests then insist on (ADR 0118).
+          for attempt in $(seq 30); do
+            key=$(docker logs server 2>&1 | grep -oE "this host's key is [0-9a-f]{64}" | grep -oE "[0-9a-f]{64}" || true)
+            [ -n "$key" ] && break
+            sleep 1
+          done
+          test -n "$key"
           docker run --name guests --network duo arcade-duo-server:ci \
             duo.role=guests duo.address=server duo.scripted=true \
+            network.encryption.server_key=$key \
             network.simulate.latency_ms=75 network.simulate.jitter_ms=10 \
             network.simulate.loss=0.05 | tee "$RUNNER_TEMP/guests.log"
-          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9]" \
+          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes" \
             "$RUNNER_TEMP/guests.log"
+
+      - name: Refuse a server with another key
+        run: |
+          docker run --rm --network duo arcade-duo-server:ci \
+            duo.role=guests duo.address=server duo.scripted=true \
+            network.encryption.server_key=$(printf '0%.0s' $(seq 64)) 2>&1 | tee "$RUNNER_TEMP/wrong_key.log" || true
+          grep "The host isn't the one expected" "$RUNNER_TEMP/wrong_key.log"
 
       - name: Stop the server, which must shut down cleanly
         if: always()
