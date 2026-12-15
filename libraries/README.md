@@ -14,6 +14,7 @@ features go to the first backend of each interface: Jolt, RmlUi and miniaudio.
 | [impulse](impulse) | 3D rigid-body physics: boxes, spheres and capsules, joints, queries, sleeping | `physics3d/impulse` |
 | [markup](markup) | Game interfaces from RML documents and RCSS style sheets, as RmlUi reads them | `ui/markup` |
 | [mixer](mixer) | Mixing voices of decoded or streamed audio into stereo | `audio/portaudio` |
+| [system_http](system_http) | HTTP POST requests through the system's own client: WinHTTP, libcurl or NSURLSession. Shared plumbing rather than a feature, so not frozen | `platform/sdl3`, `platform/headless` |
 | [timeline](timeline) | Recording timed events from many threads, saved as a Chrome trace | `profiler/timeline` |
 
 A library's CMakeLists.txt calls `dream_add_library`, which builds it with the engine's settings as

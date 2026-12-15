@@ -123,6 +123,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0116](0116-texture-cook-hang.md) | Texture cooks that hung forever: Basis Universal's job pool lost the wake-up that ends its workers, fixed by a patch in a `ktx` overlay port; a cook that runs past a timeout is run again and then fails |
 | [0117](0117-dedicated-servers.md) | Dedicated servers: a `headless` platform, `<game>_server` builds from `[modules.server]` and `[server]`, settings given when a program starts, and a Linux container from `tools/server/Dockerfile` |
 | [0118](0118-encrypted-transport.md) | Encrypted transport: a `net_crypto` interface with libsodium, and the runtime's `EncryptedTransport`, which agrees on keys for each connection, checks a server's identity and seals every message |
+| [0119](0119-online-services.md) | Online services: an `online_services` interface with Nakama over HTTP, a `local` backend for tests, and matchmaking in a Lua module for Nakama that puts two players on a free dedicated server with its key |
 
 ## Template
 

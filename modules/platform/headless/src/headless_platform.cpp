@@ -14,6 +14,7 @@
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
 #include "dream/platform/platform.h"
+#include "system_http/system_http.h"
 
 #include <atomic>
 #include <chrono>
@@ -169,6 +170,20 @@ public:
           m_archive_path(std::move(archive)), m_data(std::move(data)),
           m_frames_left(frame_limit) {
         listen_for_stop();
+    }
+
+    // With the system's HTTP client, so a server can reach online services (ADR 0119).
+    core::Result<HttpResponse> post_http(const HttpRequest& request) override {
+        system_http::Response response;
+        std::string error;
+        if (!system_http::post(system_http::Request{.url = request.url,
+                                                    .headers = request.headers,
+                                                    .body = request.body,
+                                                    .timeout_seconds = request.timeout_seconds},
+                               response, error)) {
+            return core::Error{core::ErrorCode::IoError, std::move(error)};
+        }
+        return HttpResponse{.status = response.status, .body = std::move(response.body)};
     }
 
     ~HeadlessPlatform() override {

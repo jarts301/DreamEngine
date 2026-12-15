@@ -1,7 +1,7 @@
-// HTTPS POST requests for Platform::post_http on Macs and iPhones (ADR 0108), with the system's
+// HTTP and HTTPS POST requests on Macs and iPhones (ADRs 0108 and 0119), with the system's
 // NSURLSession.
 
-#include "http_post.h"
+#include "system_http/system_http.h"
 
 #import <Foundation/Foundation.h>
 
@@ -9,10 +9,10 @@
 #include <format>
 #include <string>
 
-namespace dream::modules::sdl3 {
+namespace system_http {
 namespace {
 
-NSString* to_ns(const std::string& text) {
+NSString* to_ns(std::string_view text) {
     return [[NSString alloc] initWithBytes:text.data()
                                     length:text.size()
                                   encoding:NSUTF8StringEncoding];
@@ -20,25 +20,25 @@ NSString* to_ns(const std::string& text) {
 
 } // namespace
 
-core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& request) {
+bool post(const Request& request, Response& response, std::string& error) {
     @autoreleasepool {
         NSString* const text = to_ns(request.url);
         NSURL* const url = text != nil ? [NSURL URLWithString:text] : nil;
         if (url == nil || url.host == nil) {
-            return core::Error{core::ErrorCode::IoError,
-                               std::format("'{}' isn't a URL", request.url)};
+            error = std::format("'{}' isn't a URL", request.url);
+            return false;
         }
-        NSMutableURLRequest* const post = [NSMutableURLRequest requestWithURL:url];
-        post.HTTPMethod = @"POST";
-        post.timeoutInterval = request.timeout_seconds;
-        post.HTTPBody = [NSData dataWithBytes:request.body.data() length:request.body.size()];
+        NSMutableURLRequest* const sent = [NSMutableURLRequest requestWithURL:url];
+        sent.HTTPMethod = @"POST";
+        sent.timeoutInterval = request.timeout_seconds;
+        sent.HTTPBody = [NSData dataWithBytes:request.body.data() length:request.body.size()];
         // In place of the system's, which tell its version and the player's languages.
-        [post setValue:@"DreamEngine" forHTTPHeaderField:@"User-Agent"];
-        [post setValue:@"*" forHTTPHeaderField:@"Accept-Language"];
+        [sent setValue:@"DreamEngine" forHTTPHeaderField:@"User-Agent"];
+        [sent setValue:@"*" forHTTPHeaderField:@"Accept-Language"];
         for (const auto& [name, value] : request.headers) {
             NSString* const field = to_ns(name);
             if (field != nil) {
-                [post setValue:to_ns(value) forHTTPHeaderField:field];
+                [sent setValue:to_ns(value) forHTTPHeaderField:field];
             }
         }
 
@@ -51,7 +51,7 @@ core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& requ
         const dispatch_semaphore_t answered = dispatch_semaphore_create(0);
         // Answered on the session's own queue, so this may wait on any thread.
         NSURLSessionDataTask* const task =
-            [session dataTaskWithRequest:post
+            [session dataTaskWithRequest:sent
                        completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
                          body = data;
                          failure = error;
@@ -64,18 +64,18 @@ core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& requ
         dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
         [session finishTasksAndInvalidate];
         if (failure != nil) {
-            return core::Error{core::ErrorCode::IoError,
-                               std::format("Sending to '{}': {}", request.url,
-                                           failure.localizedDescription.UTF8String)};
+            error = std::format("Sending to '{}': {}", request.url,
+                                failure.localizedDescription.UTF8String);
+            return false;
         }
         // The answer, up to 64 KB, which is all an upload's reply needs.
-        platform::HttpResponse answer{.status = static_cast<int>(status), .body = {}};
+        response = Response{.status = static_cast<int>(status), .body = {}};
         if (body.length > 0) {
-            answer.body.assign(static_cast<const char*>(body.bytes),
-                               std::min<std::size_t>(body.length, 65536));
+            response.body.assign(static_cast<const char*>(body.bytes),
+                                 std::min<std::size_t>(body.length, 65536));
         }
-        return answer;
+        return true;
     }
 }
 
-} // namespace dream::modules::sdl3
+} // namespace system_http

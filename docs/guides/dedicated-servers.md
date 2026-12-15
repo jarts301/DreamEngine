@@ -7,9 +7,9 @@ one, running it on your computer and in Docker, and hosting it. The design is in
 [0117](../adr/0117-dedicated-servers.md).
 
 > **What the internet needs.** Game traffic is encrypted, and players can check they reached your
-> server by its key (ADR [0118](../adr/0118-encrypted-transport.md)). There are no accounts or
-> matchmaking yet (Phase 16, step 4): a public server takes any player who has the game, and
-> anything they send is checked only by the game's own code.
+> server by its key (ADR [0118](../adr/0118-encrypted-transport.md)). Matchmaking can hand players
+> your servers, with their keys ([Online services](online-services.md)), but a public server still
+> takes any player who has the game, and anything they send is checked only by the game's own code.
 
 ## In short
 
@@ -98,7 +98,7 @@ network finds it too.
 ## In a container
 
 `tools/server/Dockerfile` builds a server for Linux in Ubuntu 24.04 and puts it, alone, into a
-small image. The build needs only the eight libraries in `tools/server/vcpkg.json`, at the
+small image. The build needs only the nine libraries in `tools/server/vcpkg.json`, at the
 engine's vcpkg baseline, so it doesn't build SDL, graphics or sound libraries. With Docker and its
 BuildKit, from a game's folder:
 
@@ -166,8 +166,8 @@ choice. On it:
    file (`docker save my-game-server | gzip > server.tar.gz`, then `docker load`).
 2. Open the game's UDP port in the machine's firewall and the provider's.
 3. Run it as above, with `--restart unless-stopped`, so it comes back after a crash or a reboot.
-4. Give players its address: typed in the game, or built into it with `duo.address`'s
-   equivalent.
+4. Give players its address: typed in the game, built into it with `duo.address`'s
+   equivalent, or handed out by matchmaking ([Online services](online-services.md)).
 
 To update, build and copy the new image, then `docker stop`, `docker rm` and `docker run` again.
 Players in a match at that moment lose it: update between matches.

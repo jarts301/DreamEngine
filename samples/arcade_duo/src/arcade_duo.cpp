@@ -12,12 +12,19 @@
 // "both" is a host and a guest, "server_and_guests" a server and two guests, each compared with
 // the server's world at the end, and "guests" two guests that join the server at [duo] address,
 // compared with each other.
+//
+// Online (ADR 0119), "Play online" asks the project's online services for a match, and joins the
+// dedicated server matchmaking gives, checking it by the key matchmaking gives with it. A server
+// offers itself to matchmaking, at [duo] public_address, as players reach it. [duo] online = true
+// has the checks' guests find their server that way too.
 
+#include "dream/core/json_text.h"
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
 #include "dream/runtime/game.h"
 #include "dream/runtime/network.h"
+#include "dream/runtime/online_services.h"
 #include "dream/runtime/physics_3d.h"
 #include "dream/runtime/replication.h"
 #include "dream/runtime/renderer.h"
@@ -54,6 +61,8 @@ namespace {
 
 constexpr std::uint16_t k_default_port = 27015;
 constexpr const char* k_game = "dream_arcade_duo";
+// What matchmaking calls this game's matches.
+constexpr std::string_view k_mode = "duo";
 // The game's own messages; replication has its channel.
 constexpr std::uint8_t k_game_channel = 0;
 static_assert(k_game_channel != runtime::Replication::k_channel);
@@ -193,6 +202,9 @@ public:
         m_bind = std::string(config.get_string("duo.bind").value_or(""));
         m_port = static_cast<std::uint16_t>(config.get_int("duo.port").value_or(k_default_port));
         m_scripted = config.get_bool("duo.scripted").value_or(false);
+        m_online_play = config.get_bool("duo.online").value_or(false);
+        m_public_address = std::string(config.get_string("duo.public_address").value_or(""));
+        m_server_id = std::string(config.get_string("duo.server_id").value_or(""));
 
         for (core::Result<void> ready :
              {m_renderer.initialize(app), m_physics.initialize(app), m_audio.initialize(app),
@@ -208,6 +220,15 @@ public:
         if (core::Result<void> ready = m_interface.initialize(app, m_renderer);
             !ready.has_value()) {
             return ready;
+        }
+        // Each end of the program is a player of its own, with a device id of its own.
+        for (core::Result<void> ready :
+             {m_server_online.initialize(app, "online_device_server.txt"),
+              m_online[0].initialize(app, "online_device.txt"),
+              m_online[1].initialize(app, "online_device_2.txt")}) {
+            if (!ready.has_value()) {
+                return ready;
+            }
         }
         app.scenes().register_component("target", &read_target);
         m_step_seconds = app.fixed_step_seconds();
@@ -239,6 +260,7 @@ public:
             start_joining(m_address);
         } else if (role == "server") {
             start_hosting(Role::Server);
+            offer_server();
         } else if (role == "both") {
             start_hosting(Role::Host);
             m_role = Role::Both;
@@ -246,16 +268,25 @@ public:
         } else if (role == "server_and_guests") {
             start_hosting(Role::Server);
             m_role = Role::ServerAndGuests;
-            for (GuestEnd& guest : m_guests) {
-                connect_guest(guest, local, m_host_network.port());
+            if (m_online_play) {
+                offer_server();
+                find_online_matches();
+            } else {
+                for (GuestEnd& guest : m_guests) {
+                    connect_guest(guest, local, m_host_network.port());
+                }
             }
         } else if (role == "guests") {
             m_role = Role::Guests;
             m_physics.attach(nullptr);
-            const auto [address, port] = split_address(m_address.empty() ? "127.0.0.1" : m_address,
-                                                       m_port);
-            for (GuestEnd& guest : m_guests) {
-                connect_guest(guest, address, port);
+            if (m_online_play) {
+                find_online_matches();
+            } else {
+                const auto [address, port] =
+                    split_address(m_address.empty() ? "127.0.0.1" : m_address, m_port);
+                for (GuestEnd& guest : m_guests) {
+                    connect_guest(guest, address, port);
+                }
             }
         } else if (!role.empty()) {
             return core::Error{core::ErrorCode::InvalidArgument,
@@ -320,6 +351,7 @@ public:
             }
         }
         search_again(delta);
+        update_online();
 
         if (m_scripted) {
             run_script(app);
@@ -371,7 +403,7 @@ public:
         const std::string report = std::format(
             "duo: peers={} states={} crates_match={} scores={}:{} balls={} adopted={} refused={} "
             "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f} "
-            "encrypted={} refused_messages={}",
+            "encrypted={} refused_messages={} online_matches={}",
             peers, first.replication.stats().backend.states_received,
             m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], balls, guests.adopted,
             guests.refused, guests.corrections, guests.largest_correction,
@@ -379,7 +411,7 @@ public:
                 ? static_cast<double>(host.backend.state_bytes_sent) / m_simulated_seconds
                 : 0.0,
             first.network.stats(first.host).round_trip_ms,
-            first.network.encrypted() ? "yes" : "no", refused_messages());
+            first.network.encrypted() ? "yes" : "no", refused_messages(), m_online_matches);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -515,6 +547,8 @@ private:
         ui.show(m_hud);
         show_lobby(!m_scripted);
         (void)ui.set_value(m_lobby, "address", m_address);
+        // Without online services, as a build whose project lists none, the button isn't there.
+        (void)ui.set_class(m_lobby, "online", "offline", !m_online[0].available());
 
         for (auto [name, sound] : {std::pair{"throw", &m_throw_sound}, std::pair{"hit", &m_hit_sound},
                                    std::pair{"click", &m_click_sound}}) {
@@ -650,6 +684,89 @@ private:
         set_status(std::format("Joining {} on port {}", address, port));
     }
 
+    // A server offers itself to matchmaking, which hands it to players while it has none.
+    void offer_server() {
+        if (!m_server_online.available() || !serves()) {
+            return;
+        }
+        const std::string address = !m_public_address.empty() ? m_public_address
+                                     : !m_bind.empty()          ? m_bind
+                                                                : std::string("127.0.0.1");
+        if (m_server_id.empty()) {
+            m_server_id = "duo-" + core::random_id().substr(0, 12);
+        }
+        m_server_online.offer_server(online_services::Server{.id = m_server_id,
+                                                             .address = address,
+                                                             .port = m_host_network.port(),
+                                                             .server_key = m_host_network.key(),
+                                                             .mode = std::string(k_mode)});
+        DREAM_LOG_INFO("Offering this server to matchmaking as '{}' at {}:{}", m_server_id, address,
+                       m_host_network.port());
+    }
+
+    // Each guest this program plays asks for a match.
+    void find_online_matches() {
+        const std::size_t ends = m_role == Role::ServerAndGuests || m_role == Role::Guests ? 2 : 1;
+        for (std::size_t i = 0; i < ends; ++i) {
+            m_online[i].find_match(k_mode);
+        }
+        set_status("Looking for a match online");
+    }
+
+    // A player's "Play online".
+    void play_online() {
+        if (m_guests[0].host != 0) {
+            return;
+        }
+        m_role = Role::Alone;
+        m_joining = false;
+        m_online[0].find_match(k_mode);
+        set_status("Signing in");
+    }
+
+    void update_online() {
+        m_server_online.update();
+        for (const online_services::Event& event : m_server_online.events()) {
+            if (event.kind == online_services::EventKind::Failed) {
+                DREAM_LOG_WARNING("{}", event.message);
+            }
+        }
+        for (std::size_t i = 0; i < m_online.size(); ++i) {
+            m_online[i].update();
+            for (const online_services::Event& event : m_online[i].events()) {
+                on_online_event(m_guests[i], event);
+            }
+        }
+    }
+
+    void on_online_event(GuestEnd& guest, const online_services::Event& event) {
+        using online_services::EventKind;
+        switch (event.kind) {
+        case EventKind::SignedIn:
+            DREAM_LOG_INFO("Signed in as {}", event.player);
+            set_status("Looking for a match online");
+            break;
+        case EventKind::MatchFound: {
+            ++m_online_matches;
+            DREAM_LOG_INFO("Matchmaking gave the server at {}:{}", event.match.address,
+                           event.match.port);
+            if (const core::Result<void> pinned = guest.network.set_server_key(event.match.server_key);
+                !pinned.has_value()) {
+                set_status(std::format("Couldn't join: {}", pinned.error().message));
+                break;
+            }
+            connect_guest(guest, event.match.address, event.match.port);
+            break;
+        }
+        case EventKind::Failed:
+            set_status(event.message);
+            break;
+        case EventKind::Cancelled:
+            set_status("Stopped looking for a match");
+            break;
+        }
+    }
+
     // The seat a guest of the host has: on a server, the first free one; on a player's host, 1.
     int seat_of(net_transport::PeerId peer) const {
         const auto seat = m_seats.find(peer);
@@ -668,6 +785,7 @@ private:
                 }
             }
             m_seats[event.peer] = seat;
+            m_server_online.set_server_players(static_cast<std::uint32_t>(m_seats.size()));
             DREAM_LOG_INFO("Player {} joined{}", seat + 1,
                            event.address.empty() ? std::string()
                                                  : std::format(" from {}", event.address));
@@ -680,6 +798,7 @@ private:
         case Event::Kind::Disconnected:
             DREAM_LOG_INFO("Player {} left", seat_of(event.peer) + 1);
             m_seats.erase(event.peer);
+            m_server_online.set_server_players(static_cast<std::uint32_t>(m_seats.size()));
             set_status(serves() ? std::format("{} players here", m_seats.size())
                                 : std::string("The other player left"));
             // A server's next players get a fresh round.
@@ -923,6 +1042,8 @@ private:
             } else {
                 start_joining(address);
             }
+        } else if (event.element_id == "online") {
+            play_online();
         } else if (event.element_id == "alone") {
             show_lobby(false);
         } else if (event.element_id == "restart") {
@@ -1057,6 +1178,9 @@ private:
     runtime::Network m_host_network;
     runtime::Replication m_host_replication;
     std::array<GuestEnd, k_seats> m_guests;
+    // The server's online services, and each guest's: a program plays both guests only in checks.
+    runtime::OnlineServices m_server_online;
+    std::array<runtime::OnlineServices, k_seats> m_online;
 
     Side m_host;
     runtime::AssetRef<runtime::ModelAsset> m_ball;
@@ -1073,6 +1197,8 @@ private:
 
     std::string m_address;
     std::string m_bind;
+    std::string m_public_address;
+    std::string m_server_id;
     std::uint16_t m_port = k_default_port;
     Role m_role = Role::Alone;
     std::array<std::int32_t, k_seats> m_scores{0, 0};
@@ -1087,6 +1213,8 @@ private:
     bool m_joining = false;
     bool m_lobby_shown = false;
     bool m_scripted = false;
+    bool m_online_play = false;
+    int m_online_matches = 0;
     bool m_script_started = false;
     bool m_script_done = false;
     bool m_crates_match = false;

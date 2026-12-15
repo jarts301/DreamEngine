@@ -70,6 +70,12 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg \
 
 FROM ${UBUNTU}
 
+# libcurl, which the server loads to reach online services over HTTPS (ADR 0119), and the
+# certificates that check them.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libcurl4t64 \
+    && rm -rf /var/lib/apt/lists/*
+
 # A user of its own, which can write only to the server's data folder.
 RUN useradd --system --no-create-home --home-dir /server --shell /usr/sbin/nologin dream
 COPY --from=build /out/ /server/

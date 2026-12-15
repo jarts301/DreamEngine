@@ -1,9 +1,10 @@
-// HTTPS POST requests for Platform::post_http on Linux (ADR 0109), with the libcurl the system
-// has. It is loaded when the first request is sent, rather than linked, so that games build without
+// HTTP and HTTPS POST requests on Linux (ADRs 0109 and 0119), with the libcurl the system has. It is loaded when the first request is sent, rather than linked, so that games build without
 // it and still run where it is missing, only without sending anything. SteamOS and the desktop
 // distributions have it, as libcurl.so.4.
 
-#include "http_post.h"
+#include "system_http/system_http.h"
+
+#if defined(__linux__) && !defined(__ANDROID__)
 
 #include <dlfcn.h>
 
@@ -14,12 +15,8 @@
 #include <mutex>
 #include <string>
 
-namespace dream::modules::sdl3 {
+namespace system_http {
 namespace {
-
-core::Error http_error(std::string message) {
-    return core::Error{core::ErrorCode::IoError, std::move(message)};
-}
 
 // The parts of libcurl's API that are used, declared here because its headers aren't installed with
 // it. The numbers are libcurl's and never change, which is what keeps its ABI stable.
@@ -110,14 +107,16 @@ std::size_t keep_answer(char* data, std::size_t size, std::size_t count, void* u
 
 } // namespace
 
-core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& request) {
+bool post(const Request& request, Response& response, std::string& error) {
     const CurlApi& api = curl();
     if (!api.missing.empty()) {
-        return http_error(api.missing);
+        error = api.missing;
+        return false;
     }
     Curl* const handle = api.init();
     if (handle == nullptr) {
-        return http_error("libcurl couldn't start a request");
+        error = "libcurl couldn't start a request";
+        return false;
     }
     CurlList* headers = nullptr;
     // No Accept header unless the request has one: libcurl's "*/*" says nothing.
@@ -126,9 +125,10 @@ core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& requ
         headers = api.list_append(headers, std::format("{}: {}", name, value).c_str());
     }
 
-    platform::HttpResponse response;
+    response = {};
+    const std::string url(request.url);
     const long timeout = static_cast<long>(std::max<std::uint32_t>(request.timeout_seconds, 1));
-    api.setopt(handle, k_url, request.url.c_str());
+    api.setopt(handle, k_url, url.c_str());
     api.setopt(handle, k_protocols, k_http_and_https);
     api.setopt(handle, k_redirect_protocols, k_http_and_https);
     // Signals would interrupt the game's other threads, and are only needed for timeouts while
@@ -155,10 +155,13 @@ core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& requ
     api.list_free(headers);
     api.cleanup(handle);
     if (sent != 0) {
-        return http_error(std::format("Sending to '{}': {}", request.url, api.strerror(sent)));
+        error = std::format("Sending to '{}': {}", request.url, api.strerror(sent));
+        return false;
     }
     response.status = static_cast<int>(status);
-    return response;
+    return true;
 }
 
-} // namespace dream::modules::sdl3
+} // namespace system_http
+
+#endif // Linux

@@ -1,22 +1,20 @@
-// HTTPS POST requests for Platform::post_http (ADR 0043): WinHTTP on Windows and Java's
-// HttpURLConnection through JNI on Android. Both come with the system, so the engine needs no HTTP
-// library. Macs and iPhones have http_post_apple.mm, and Linux http_post_linux.cpp.
+// HTTP and HTTPS POST requests for Platform::post_http (ADRs 0043 and 0119): Java's
+// HttpURLConnection through JNI on Android, and elsewhere the system's own client through the
+// system_http library: WinHTTP, libcurl on Linux or NSURLSession on Apple's systems. All come with
+// the system, so the engine needs no HTTP library.
 
 #include "http_post.h"
-
-#if !defined(__APPLE__) && !(defined(__linux__) && !defined(__ANDROID__))
 
 #include <format>
 #include <string>
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
-#include <windows.h>
-#include <winhttp.h>
-#elif defined(__ANDROID__)
+#if defined(__ANDROID__)
 #include <SDL3/SDL_system.h>
 #include <jni.h>
+#else
+#include <system_http/system_http.h>
 #endif
 
 namespace dream::modules::sdl3 {
@@ -26,106 +24,7 @@ core::Error http_error(std::string message) {
     return core::Error{core::ErrorCode::IoError, std::move(message)};
 }
 
-#if defined(_WIN32)
-
-std::wstring widen(std::string_view text) {
-    if (text.empty()) {
-        return {};
-    }
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
-                                         nullptr, 0);
-    std::wstring wide(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
-    return wide;
-}
-
-class Handle {
-public:
-    explicit Handle(HINTERNET handle) : m_handle(handle) {}
-    ~Handle() {
-        if (m_handle != nullptr) {
-            WinHttpCloseHandle(m_handle);
-        }
-    }
-    Handle(const Handle&) = delete;
-    Handle& operator=(const Handle&) = delete;
-    [[nodiscard]] HINTERNET get() const {
-        return m_handle;
-    }
-
-private:
-    HINTERNET m_handle;
-};
-
-core::Error last_error(std::string_view what) {
-    return http_error(std::format("{}: Windows error {}", what, GetLastError()));
-}
-
-core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) {
-    std::wstring url = widen(request.url);
-    URL_COMPONENTS parts{};
-    parts.dwStructSize = sizeof(parts);
-    parts.dwHostNameLength = static_cast<DWORD>(-1);
-    parts.dwUrlPathLength = static_cast<DWORD>(-1);
-    parts.dwExtraInfoLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts)) {
-        return last_error(std::format("'{}' isn't a URL", request.url));
-    }
-    const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
-    std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
-    path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-
-    const Handle session(WinHttpOpen(L"DreamEngine", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-    if (session.get() == nullptr) {
-        return last_error("Opening WinHTTP");
-    }
-    const int timeout = static_cast<int>(request.timeout_seconds * 1000);
-    WinHttpSetTimeouts(session.get(), timeout, timeout, timeout, timeout);
-    const Handle connection(WinHttpConnect(session.get(), host.c_str(), parts.nPort, 0));
-    if (connection.get() == nullptr) {
-        return last_error(std::format("Connecting to '{}'", request.url));
-    }
-    const DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
-    const Handle sent(WinHttpOpenRequest(connection.get(), L"POST", path.c_str(), nullptr,
-                                         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags));
-    if (sent.get() == nullptr) {
-        return last_error("Opening the request");
-    }
-    std::wstring headers;
-    for (const auto& [name, value] : request.headers) {
-        headers += widen(name) + L": " + widen(value) + L"\r\n";
-    }
-    void* const body = const_cast<std::byte*>(request.body.data());
-    const auto size = static_cast<DWORD>(request.body.size());
-    if (!WinHttpSendRequest(sent.get(), headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
-                            static_cast<DWORD>(-1), body, size, size, 0) ||
-        !WinHttpReceiveResponse(sent.get(), nullptr)) {
-        return last_error(std::format("Sending to '{}'", request.url));
-    }
-    DWORD status = 0;
-    DWORD status_size = sizeof(status);
-    WinHttpQueryHeaders(sent.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
-                        WINHTTP_NO_HEADER_INDEX);
-    platform::HttpResponse response{.status = static_cast<int>(status), .body = {}};
-    // The answer, up to 64 KB, which is all an upload's reply needs.
-    while (response.body.size() < 65536) {
-        DWORD available = 0;
-        if (!WinHttpQueryDataAvailable(sent.get(), &available) || available == 0) {
-            break;
-        }
-        std::string chunk(available, '\0');
-        DWORD read = 0;
-        if (!WinHttpReadData(sent.get(), chunk.data(), available, &read) || read == 0) {
-            break;
-        }
-        response.body.append(chunk.data(), read);
-    }
-    return response;
-}
-
-#elif defined(__ANDROID__)
+#if defined(__ANDROID__)
 
 // Takes a pending Java exception, as an error naming what was being done.
 bool failed(JNIEnv* env, std::string_view what, core::Error& error) {
@@ -246,8 +145,17 @@ core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) 
 
 #else
 
-core::Result<platform::HttpResponse> post(const platform::HttpRequest& /*request*/) {
-    return http_error("HTTP requests aren't supported on this platform yet");
+core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) {
+    system_http::Response response;
+    std::string error;
+    if (!system_http::post(system_http::Request{.url = request.url,
+                                                .headers = request.headers,
+                                                .body = request.body,
+                                                .timeout_seconds = request.timeout_seconds},
+                           response, error)) {
+        return http_error(std::move(error));
+    }
+    return platform::HttpResponse{.status = response.status, .body = std::move(response.body)};
 }
 
 #endif
@@ -259,5 +167,3 @@ core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& requ
 }
 
 } // namespace dream::modules::sdl3
-
-#endif // Neither Apple's nor Linux's

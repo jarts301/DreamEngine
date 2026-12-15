@@ -520,10 +520,14 @@ A game's host can also be a dedicated server: `dream_add_game(... SERVER)` build
 with the modules in `[modules.server]`, such as the `headless` platform, and
 `tools/server/Dockerfile` puts it in a Linux container; `dream_arcade_duo_server` is the arcade's.
 With `net_crypto = ["sodium"]` every message is encrypted, and players can insist on a server's key
-(ADR [0118](docs/adr/0118-encrypted-transport.md)). [Networking](docs/guides/networking.md)
-and [Dedicated servers](docs/guides/dedicated-servers.md) explain it, and ADRs
-[0114](docs/adr/0114-net-transport.md), [0115](docs/adr/0115-net-replication.md) and
-[0117](docs/adr/0117-dedicated-servers.md) record the design.
+(ADR [0118](docs/adr/0118-encrypted-transport.md)). Over the internet, `online_services = ["nakama",
+"null"]` signs players in and puts them on a free dedicated server through Nakama, with the
+engine's matchmaking module in `tools/online/` ([Online services](docs/guides/online-services.md),
+ADR [0119](docs/adr/0119-online-services.md)): `arcade_duo`'s "Play online".
+[Networking](docs/guides/networking.md) and [Dedicated servers](docs/guides/dedicated-servers.md)
+explain the rest, and ADRs [0114](docs/adr/0114-net-transport.md),
+[0115](docs/adr/0115-net-replication.md) and [0117](docs/adr/0117-dedicated-servers.md) record the
+design.
 
 ## Screenshot tests
 
@@ -743,6 +747,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `benchmark` | `shading`, `null` | all | all | Measures how fast the GPU is while the game runs, for the runtime's `GraphicsQuality` to choose a preset: `shading` times lit, textured pixels drawn off screen. Optional; without it the choice goes by the machine's memory ([ADR 0105](docs/adr/0105-graphics-quality.md)). |
 | `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`, and encrypts them with a `net_crypto` module. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
 | `net_crypto` | `sodium`, `null` | all | all | Encrypts every message the `Network` sends: `sodium` uses libsodium for keys agreed for each connection, a host's identity that players can insist on, and sealed messages. See [ADR 0118](docs/adr/0118-encrypted-transport.md). |
+| `online_services` | `nakama`, `local`, `null` | all | all | Signs players in and finds them matches: `nakama` through a Nakama server over HTTP, whose matchmaking module puts two players on a free dedicated server with its address and key; `local` within one program, for tests. Servers offer themselves to it. See [Online services](docs/guides/online-services.md) and [ADR 0119](docs/adr/0119-online-services.md). |
 | `net_replication` | `snapshot`, `null` | all | all | Turns states of the world and players' inputs into messages: `snapshot` sends each guest what changed since the state it confirmed, and every input with the ones before, so a lost one arrives with the next. The runtime's `Replication` sends a game's `Replicated` entities, interpolates others' and predicts a player's own. See the `arcade_duo` sample and [ADR 0115](docs/adr/0115-net-replication.md). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). Languages written right to left, such as Arabic, need the `rmlui` module, and style sheets mirror their layout under the class `dream_rtl` ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start, once the player agrees. Optional; see [crash reports](docs/reports/crash-reports.md). |

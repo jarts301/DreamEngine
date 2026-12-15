@@ -393,6 +393,23 @@ std::string Network::key() const {
     return m_encryption != nullptr ? key_text(m_encryption->public_key()) : std::string{};
 }
 
+core::Result<void> Network::set_server_key(std::string_view key) {
+    if (key.empty()) {
+        return {};
+    }
+    const std::optional<net_crypto::Key> parsed = parse_key(key);
+    if (!parsed.has_value()) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "A server's key is 64 hexadecimal digits"};
+    }
+    if (m_encryption == nullptr) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "This network doesn't encrypt, so it can't check a server's key"};
+    }
+    m_encryption->set_server_key(parsed);
+    return {};
+}
+
 core::Result<void> Network::ready() const {
     if (m_backend == nullptr) {
         return core::Error{core::ErrorCode::NotFound, "This project has no network module"};
