@@ -32,7 +32,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}
-        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '{pull_request: .}' > "$RUNNER_TEMP/pull.json"
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '{pull_request: .}' > "$RUNNER_TEMP/pull.json"
 
       # The base's CMakeLists.txt is compared with the head's for a breaking change.
       - name: Fetch the base commit
