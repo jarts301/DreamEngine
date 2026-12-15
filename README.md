@@ -208,17 +208,31 @@ Every feature that can be seen has a small sample of its own, such as `samples/m
 
 ## Make a game
 
-A game lives in a repository of its own and uses the engine as an SDK. Install the SDK from any
-Windows build, to a folder with a short path:
+A game lives in a repository of its own and uses the engine as an SDK: the engine's sources, which
+each game builds with its own module choices, and the `dream` tool in its `bin` folder. Get one of
+these, in a folder with a short path:
 
-```powershell
-cmake --install build/windows-release --prefix C:/DreamEngineSDK
-```
+- **A release**, from the [Releases page](https://github.com/jarts301/DreamEngine/releases): the
+  latest stable one, or a beta, made from every merge that gives games something. Download
+  `DreamEngine-<version>-sdk-windows.zip` and `SHA256SUMS`, check the zip's checksum, and unzip it
+  so that its `bin` folder is `C:/DreamEngineSDK/bin`, for example. Without a tag, `gh release
+  download` takes the latest stable release:
 
-The SDK is the engine's sources, which each game builds with its own module choices, and the
-`dream` tool in its `bin` folder. It records its version: `dream version` prints it, games log it,
-and `find_package` reports it. A local build's is the line in `CMakeLists.txt`, such as `0.3.0`; a
-release's says which beta it is, such as `0.3.0-beta.2` (docs/release-plan.md). Make a game with it:
+  ```powershell
+  gh release download --repo jarts301/DreamEngine --pattern "*-sdk-windows.zip" --pattern SHA256SUMS
+  (Get-FileHash DreamEngine-*-sdk-windows.zip -Algorithm SHA256).Hash   # compare with SHA256SUMS
+  ```
+
+- **Your own build**, installed from any Windows build:
+
+  ```powershell
+  cmake --install build/windows-release --prefix C:/DreamEngineSDK
+  ```
+
+The SDK records its version: `dream version` prints it, games log it, and `find_package` reports
+it. A release's is its tag's, such as `0.3.1`, or a beta's, such as `0.3.2-beta.6`; a local
+build's is the line in `CMakeLists.txt` ([the release plan](docs/release-plan.md)). Make a game
+with it:
 
 ```powershell
 C:/DreamEngineSDK/bin/dream.exe new space_crates --id com.studio.spacecrates
@@ -252,6 +266,19 @@ game's own name, version, license and libraries; and makes `find_package` ask fo
 line, such as `0.3`. It says what it changed, and what it kept that the SDK doesn't list.
 `dream update --check` changes nothing and fails if anything would, for a game's CI
 ([ADR 0113](docs/adr/0113-dream-update.md)).
+
+As the game grows, it adds to what the template has:
+
+- **Engine modules**, by listing them in its `dream.toml`, such as `particles` or `net_transport`;
+  each list is per platform ([Choosing modules](#choosing-modules)).
+- **Modules of its own**, such as one that calls a store's SDK, in folders named with `MODULE_DIRS`
+  in `dream_add_game` (also in [Choosing modules](#choosing-modules)).
+- **A dedicated server**, with `SERVER` in `dream_add_game`, a `[modules.server]` list and a
+  `[server]` table, built for Linux with `tools/server/Dockerfile`
+  ([Dedicated servers](docs/guides/dedicated-servers.md)).
+- **Online play**, with the network modules and online services, and Nakama run from
+  `tools/online/` ([Online play](#online-play)).
+- **Releases**, from the release workflow the template brings ([Releases](#releases)).
 
 ## Edit scenes
 
@@ -664,7 +691,7 @@ Windows and Android releases on a self-hosted runner and publishes them as a dra
 GitHub release, symbols included, to check and publish by hand, and uploads the symbols to Sentry when the repository sets that up. See
 [ADR 0048](docs/adr/0048-release-pipeline.md). The engine publishes its SDK by itself instead: each
 merge that gives games something makes a beta on the
-[Releases page](https://github.com/jarts301/DreamEngine/releases), such as `engine-v0.3.0-beta.2`,
+[Releases page](https://github.com/jarts301/DreamEngine/releases), such as `engine-v0.3.2-beta.6`,
 and a checked beta is promoted to stable from the Actions tab. See
 [ADR 0110](docs/adr/0110-sdk-releases-from-every-merge.md).
 
