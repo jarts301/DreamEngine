@@ -493,6 +493,16 @@ Players can rebind actions in a controls screen, kept for the next run
 ([ADR 0074](docs/adr/0074-rebinding-actions.md)), and games that aim with the pointer can be aimed
 with a stick, through an on-screen cursor ([ADR 0075](docs/adr/0075-aiming-cursor.md)).
 
+## Playing on one network
+
+Players on the same network can play one match: list `net_transport = ["enet", "null"]`, and the
+runtime's `Network` hosts, searches the network for hosts and connects, and sends messages that
+must arrive or that are better lost than late. `samples/arcade_duo` is the arcade for two players:
+one hosts and runs the physics, the other finds the match and joins, and both throw at the same
+towers. `[network.simulate]` adds latency, jitter and loss to try a game on a worse network.
+Nothing is encrypted yet, so play stays on local networks. [Networking](docs/guides/networking.md)
+explains it, and [ADR 0113](docs/adr/0113-net-transport.md) records the design.
+
 ## Screenshot tests
 
 A `[screenshot]` table in a game's `dream.toml` captures one frame, saves it next to the program,
