@@ -119,6 +119,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0112](0112-back-to-mit.md) | Back to the MIT License, without a CLA: the engine is for the maintainer's own games and for anyone to use freely, with paid add-ons as separate code |
 | [0113](0113-dream-update.md) | `dream update` makes a game's `vcpkg.json` again from its SDK's, keeping the game's own fields and libraries, and makes its `find_package` ask for the SDK's line; `--check` only reports |
 | [0114](0114-net-transport.md) | Online play's first interface, `net_transport`: connections and reliable and unreliable channels through ENet, a `loopback` for tests, searches of the local network, and a simulated worse network for any backend |
+| [0115](0115-net-replication.md) | Online play's second interface, `net_replication`: deltas from the state each guest confirmed, others' entities shown smoothly a little behind, and a player's own predicted and corrected, through the runtime's `Replication` |
 
 ## Template
 

@@ -175,7 +175,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
-| Online play beyond the local network | Most multiplayer games are played over the internet (local matches exist, ADR 0114) | `net_replication`, `online_services` and an encrypted transport (Phase 16) |
+| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, exist: ADRs 0114 and 0115) | Dedicated servers, `online_services` and an encrypted transport (Phase 16) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
@@ -265,8 +265,8 @@ GitHub's Releases page ([the plan](release-plan.md), ADR [0110](adr/0110-sdk-rel
 `engine-v0.3.0` is the first stable release with an SDK. Only the plan's last step is left, with
 Phases 14 and 15.
 
-**Current priority:** online play (Phase 16). Step 1, players on one local network, is done; step
-2, keeping worlds in sync, is next.
+**Current priority:** online play (Phase 16). Steps 1 and 2, players on one local network and
+their worlds kept in sync, are done; step 3, dedicated servers, is next.
 
 | Phase | State | Done | Missing |
 |---|---|---|---|
@@ -275,7 +275,7 @@ Phases 14 and 15.
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, now that test CI runs on every pull request |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics and privacy manifests | Store modules, signed store builds, Linux |
-| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network | Keeping worlds in sync, next; dedicated servers, online services, rollback and Steam, security |
+| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction | Dedicated servers, next; online services, rollback and Steam, security |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
 ### Phases 0 to 11: foundations
@@ -506,7 +506,7 @@ Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
-**State:** In progress. Step 1 is done; step 2, keeping worlds in sync, comes next.
+**State:** In progress. Steps 1 and 2 are done; step 3, dedicated servers, comes next.
 
 **Goal:** players in the same match over a network, through interfaces a game takes only as it
 needs them.
@@ -516,12 +516,12 @@ needs them.
 | Area | What works now | Design and guides | Samples |
 |---|---|---|---|
 | Moving packets | `net_transport` with `enet`, UDP through ENet, `loopback`, within one program for tests, and `null`; reliable and unreliable messages on channels; hosts on the local network found by a search; the runtime's `Network`, which makes any transport a worse network with `[network.simulate]`'s latency, jitter and loss; a match between two phones over Wi-Fi, each hosting in turn | ADR [0114](adr/0114-net-transport.md), [Networking](guides/networking.md) | `arcade_duo` |
+| Keeping worlds in sync | `net_replication` with `snapshot`, deltas from the state each guest confirmed and inputs sent with the ones before, and `null`; the runtime's `Replication`: `Replicated` entities and the game's own components with codecs, others' entities shown smoothly 100 ms behind, a player's own predicted, replayed after each state and corrected smoothly, and entities a guest makes at once taken over by the host's; checked at 150 ms round trips and 5% loss, about 7 KB a second for `arcade_duo` | ADR [0115](adr/0115-net-replication.md), [Networking](guides/networking.md) | `arcade_duo` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 2 | Keeping worlds in sync | `net_replication: snapshot`: entities and components marked for replication, interpolation, prediction and reconciliation; `arcade_duo` moves to it | Step 1 |
 | 3 | Dedicated servers | A server preset, a Linux server container, and documentation for hosting | The `null` platform, graphics and audio modules, which already make a headless build possible |
 | 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind NAT | Step 1; the encrypted transport, from step 6, since this is the first step that leaves the local network |
 | 5 | Rollback and Steam | `net_replication: rollback` for games that need it, and `steam_networking` as a game module | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
@@ -534,7 +534,7 @@ Online play splits into four interfaces, so each part can be replaced:
 | Interface | Job | Backends |
 |---|---|---|
 | `net_transport` | Moving packets: reliable and unreliable channels, connections | Done: `enet` (MIT), `loopback` and `null`. Planned: `gns` (Valve's GameNetworkingSockets, BSD-3), `websocket` for browsers and restrictive networks; as game modules: `steam_networking` |
-| `net_replication` | Keeping the world in sync | `snapshot` (server-authoritative state with interpolation and client prediction), `rollback` (deterministic inputs, for fighting and action games), `null` |
+| `net_replication` | Keeping the world in sync | Done: `snapshot` (server-authoritative state with interpolation and client prediction) and `null`. Planned: `rollback` (deterministic inputs, for fighting and action games) |
 | `online_services` | Accounts, friends, presence, lobbies, matchmaking, leaderboards | `nakama` (Apache 2.0, self-hostable), `local` for tests, `null`; as game modules: `steam`, `epic`, `google_play`, `game_center` |
 | `voice_chat` (later) | Voice between players | `opus` (BSD), `null` |
 
@@ -609,7 +609,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 15 | [color_vision](../samples/color_vision) | Filters for color-blind players | |
 | 15 | [text_fields](../samples/text_fields) | Text fields with the system's keyboard or the engine's | |
 | 15 | [quality](../samples/quality) | Quality presets, the choice made for the GPU, and a frame limit | Lights, shadows and bloom (12) |
-| 16 | [arcade_duo](../samples/arcade_duo) | Two players on one network, and a simulated worse network | The arcade's physics, sounds and screens (8) |
+| 16 | [arcade_duo](../samples/arcade_duo) | Two players on one network, their worlds kept in sync, and a simulated worse network | The arcade's physics, sounds and screens (8) |
 
 ## 5. Decisions to make before these phases
 
@@ -649,8 +649,8 @@ commercial release on Steam, Google Play or the App Store, it most needs:
 - reflection probes (Phase 12);
 - an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
 
-Online, games already play on one local network; play over the internet needs worlds kept in
-sync, encryption, servers and matchmaking (Phase 16).
+Online, games already play on one local network, with their worlds kept in sync; play over the
+internet needs encryption, servers and matchmaking (Phase 16).
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.
