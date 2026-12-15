@@ -256,15 +256,16 @@ here, and a new sample goes in both places.
 
 ### At a glance
 
-**Next priority:** SDK releases made by every merge into `main`, numbered by the kind of change, as
-betas and stable releases on GitHub's Releases page, with the branching model and release strategy
-around them: [the plan](release-plan.md), Phase 13's first step.
+**Last priority, done:** SDK releases from every merge into `main`, as betas and stable releases on
+GitHub's Releases page ([the plan](release-plan.md), ADR [0110](adr/0110-sdk-releases-from-every-merge.md)).
+`engine-v0.3.0` is the first stable release with an SDK. Only the plan's last step is left, with
+Phases 14 and 15.
 
 | Phase | State | Done | Missing |
 |---|---|---|---|
 | [0 to 11. Foundations](#phases-0-to-11-foundations) | Done | Layers, modules, renderer, physics, audio, interface, the first game, second backends, profiling and tests | Nothing |
 | [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
-| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database and the release pipeline | SDK releases from every merge, next ([plan](release-plan.md)); a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
+| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, now that test CI runs on every pull request |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, the store interfaces, saves, localization, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards and graphics quality | Store modules, signed store builds, Linux |
 | [16. Online play](#phase-16-online-play) | Not started | Nothing | Everything |
@@ -375,13 +376,13 @@ Vulkan and OpenGL ES.
 | Texture cookers | A cooker for each format, chosen per platform: KTX2 with UASTC or ETC1S, or none; reading them is the `texture_decoder` module | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0044](adr/0044-code-health-review.md) | `materials`, `render_demo` |
 | Versions | The engine's from each merge, numbered by its release label (ADR [0110](adr/0110-sdk-releases-from-every-merge.md)); before that, from `engine-v<version>` tags checked against `CMakeLists.txt`; each game's from `v<version>`, in the game, its log, its crash reports, its Windows file properties and its Android `versionName` and `versionCode` | ADR [0048](adr/0048-release-pipeline.md) | — |
 | Release builds | `<game>_release`, the package or APK and bundle, with its symbols in an archive apart, uploaded to Sentry when a game sets it up and in the Android bundle for Google Play; `<game>_aab` | ADR [0048](adr/0048-release-pipeline.md) | — |
-| Release workflows | The engine's, which publishes the SDK, and one in each game from `dream new`, on a self-hosted runner | ADR [0048](adr/0048-release-pipeline.md) | — |
+| Release workflows | The engine's, which publishes an SDK beta from every merge that gives games something, and a stable release when a checked beta is promoted; and one in each game from `dream new`, on a self-hosted runner, with the SDK the runner has; Toppler Valley's downloads a release's | ADR [0048](adr/0048-release-pipeline.md), [0110](adr/0110-sdk-releases-from-every-merge.md); the [plan](release-plan.md) | — |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | SDK releases | Every merge into `main` makes a beta SDK release, numbered from its pull request's label; stable releases promoted from checked betas; release branches when a stable line needs fixes; `main` protected. The [plan](release-plan.md), accepted; its step 1, test CI on pull requests, comes first | ADR [0048](adr/0048-release-pipeline.md); test CI running on pull requests again |
+| 1 | SDK releases | The release plan's last step: macOS and Linux SDKs in releases, and `dream sdk install`, which downloads one | The [plan](release-plan.md); Apple builds in CI (Phase 14) and Linux (Phase 15) |
 | 2 | SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
 | 3 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
 | 4 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
