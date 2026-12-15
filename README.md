@@ -1,9 +1,33 @@
 # DreamEngine
 
-A modular C++20 game engine for PC, Mac and Android, designed so platforms and subsystems can be swapped
-through configuration.
+A modular C++20 game engine for Windows, Macs, Android and iPhones, with dedicated servers for
+Linux, designed so platforms and subsystems can be swapped through configuration.
 
-Architecture rules and conventions are in [docs/adr](docs/adr/README.md).
+Architecture rules and conventions are in [docs/adr](docs/adr/README.md), and what is done and
+planned is in the [roadmap](docs/roadmap.md).
+
+**Guides**, for making games with it:
+
+| Guide | What it covers |
+|---|---|
+| [Materials](docs/guides/materials.md) | Making models that look right: metallic-roughness textures, normal maps and transparency |
+| [Lighting](docs/guides/lighting.md) | The sun, point lights and spot lights: placing them, their shadows, and how bright to make them |
+| [Environment lighting and bloom](docs/guides/environment.md) | Light from the surroundings, from environment images, and bloom |
+| [Particles](docs/guides/particles.md) | Emitters and their settings, flipbooks, trails and effect files, on the CPU or the GPU, and how to make common effects |
+| [Compute shaders](docs/guides/compute.md) | Work on the GPU that isn't drawing: storage buffers, dispatches, reading results in a draw |
+| [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
+| [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, root motion, events, and making animated models |
+| [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
+| [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, and testing under a bad network |
+| [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker, and hosting it |
+| [Online services](docs/guides/online-services.md) | Sign-in and matchmaking through Nakama, and hosting them |
+
+**Reports**, on how the engine was checked: [backends](docs/reports/backends.md),
+[Android performance and heat](docs/reports/android-performance.md),
+[memory budgets](docs/reports/memory-budgets.md),
+[reading profiles](docs/reports/reading-profiles.md),
+[crash reports](docs/reports/crash-reports.md) and
+[PortAudio on Windows](docs/reports/portaudio-on-windows.md).
 
 ## Requirements
 
@@ -20,6 +44,7 @@ Architecture rules and conventions are in [docs/adr](docs/adr/README.md).
 | [Android NDK](https://developer.android.com/ndk/downloads) | r30; `ANDROID_NDK_HOME` must point to it | Android builds |
 | [Android SDK](https://developer.android.com/tools/releases/cmdline-tools) | Platform 35, build-tools 35.0.0; `ANDROID_HOME` must point to it | Android APKs |
 | JDK | 17 or newer; `JAVA_HOME` must point to it | Android APKs |
+| [Docker](https://docs.docker.com/get-started/get-docker/) | Any recent, with Compose | Optional: dedicated servers in Linux containers, and Nakama for online services |
 
 ## Build
 
@@ -45,6 +70,15 @@ Build for Android (tests are compiled but not run):
 
 ```bash
 cmake --workflow --preset android-arm64-debug
+```
+
+Build a game's dedicated server for Linux in a container, from any machine with Docker
+([Dedicated servers](docs/guides/dedicated-servers.md)); on a Linux machine, the `linux-server`
+configure and build presets build only servers:
+
+```bash
+docker build -f tools/server/Dockerfile --build-context engine=. \
+    --build-arg TARGET=dream_arcade_duo_server -t arcade-duo-server .
 ```
 
 Build for iOS on a Mac, for the Simulator or for iPhones (`ios-arm64-debug`), which needs the Vulkan
@@ -96,8 +130,8 @@ orientation = "landscape"   # "any" (the default), "landscape" or "portrait".
 
 On desktops, the runtime's `Display` puts the game in a window, a borderless window covering the
 screen, or exclusive full screen, and turns vsync on or off while it runs. A first run uses the
-project's `[display]` table, and later runs use the player's last choice
-([ADR 0099](docs/adr/0099-display-modes.md)):
+project's `[display]` table, and later runs use the player's last choice; `samples/display`
+tries each ([ADR 0099](docs/adr/0099-display-modes.md)):
 
 ```toml
 [display]
@@ -411,9 +445,18 @@ end_alpha = 0.0
 ```
 
 The render demo's yard has a campfire of flames, sparks and textured smoke, and `samples/particles`
-adds a fountain, sparkles, snow and explosions set off from code.
+adds a fountain, sparkles, snow and explosions set off from code. The `gpu` module moves particles
+in compute shaders, tens of thousands at once: `samples/gpu_particles` has about 40,000.
 [Particles](docs/guides/particles.md) explains every setting and how to make common effects, and
 [ADR 0038](docs/adr/0038-particles.md) records the design.
+
+## Compute shaders
+
+Every graphics backend runs compute shaders, written in Slang like the others: they fill storage
+buffers that later dispatches and draws read, for work such as moving particles or sorting lights.
+`samples/compute` fills a grid of cells with one and draws them, through the graphics interface
+alone. [Compute shaders](docs/guides/compute.md) explains writing and dispatching them, and
+[ADR 0064](docs/adr/0064-compute-shaders.md) records the design.
 
 ## 2D games
 
@@ -506,28 +549,38 @@ Players can rebind actions in a controls screen, kept for the next run
 ([ADR 0074](docs/adr/0074-rebinding-actions.md)), and games that aim with the pointer can be aimed
 with a stick, through an on-screen cursor ([ADR 0075](docs/adr/0075-aiming-cursor.md)).
 
-## Playing on one network
+## Online play
 
-Players on the same network can play one match: list `net_transport = ["enet", "null"]`, and the
-runtime's `Network` hosts, searches the network for hosts and connects, and sends messages that
-must arrive or that are better lost than late. With `net_replication = ["snapshot", "null"]` too,
-the runtime's `Replication` keeps guests' worlds in step with the host's: it sends what changed,
-shows others' things moving smoothly a little behind, and shows a player's own actions at once,
-correcting them when the host's answer comes. `samples/arcade_duo` is the arcade for two players:
-one hosts and runs the physics, the other finds the match and joins, and both throw at the same
-towers. `[network.simulate]` adds latency, jitter and loss to try a game on a worse network.
-A game's host can also be a dedicated server: `dream_add_game(... SERVER)` builds `<game>_server`
-with the modules in `[modules.server]`, such as the `headless` platform, and
-`tools/server/Dockerfile` puts it in a Linux container; `dream_arcade_duo_server` is the arcade's.
-With `net_crypto = ["sodium"]` every message is encrypted, and players can insist on a server's key
-(ADR [0118](docs/adr/0118-encrypted-transport.md)). Over the internet, `online_services = ["nakama",
-"null"]` signs players in and puts them on a free dedicated server through Nakama, with the
-engine's matchmaking module in `tools/online/` ([Online services](docs/guides/online-services.md),
-ADR [0119](docs/adr/0119-online-services.md)): `arcade_duo`'s "Play online".
-[Networking](docs/guides/networking.md) and [Dedicated servers](docs/guides/dedicated-servers.md)
-explain the rest, and ADRs [0114](docs/adr/0114-net-transport.md),
-[0115](docs/adr/0115-net-replication.md) and [0117](docs/adr/0117-dedicated-servers.md) record the
-design.
+Games play over a network through four modules, each listed only by the games that need it
+([Networking](docs/guides/networking.md)):
+
+- **Connections**: with `net_transport = ["enet", "null"]`, the runtime's `Network` hosts, searches
+  the local network for hosts and connects, and sends messages that must arrive or that are better
+  lost than late. `[network.simulate]` adds latency, jitter and loss, to try a game on a worse
+  network ([ADR 0114](docs/adr/0114-net-transport.md)).
+- **Worlds kept in step**: with `net_replication = ["snapshot", "null"]`, the runtime's
+  `Replication` sends guests what changed in the host's world, shows others' things moving smoothly
+  a little behind, and shows a player's own actions at once, correcting them when the host's answer
+  comes ([ADR 0115](docs/adr/0115-net-replication.md)).
+- **Encryption**: with `net_crypto = ["sodium", "null"]`, every message is encrypted, and players
+  can insist on a server's key ([ADR 0118](docs/adr/0118-encrypted-transport.md)).
+- **Online services**: with `online_services = ["nakama", "null"]`, players sign in and matchmaking
+  puts them on a free dedicated server through Nakama, a game server you run yourself, with the
+  engine's matchmaking module and a Docker Compose file in `tools/online/`
+  ([Online services](docs/guides/online-services.md),
+  [ADR 0119](docs/adr/0119-online-services.md)).
+
+A game's host can be one of the players or a dedicated server: `dream_add_game(... SERVER)` builds
+`<game>_server` with the modules in `[modules.server]`, such as the `headless` platform, and
+`tools/server/Dockerfile` puts it in a Linux container
+([Dedicated servers](docs/guides/dedicated-servers.md),
+[ADR 0117](docs/adr/0117-dedicated-servers.md)).
+
+`samples/arcade_duo` is the arcade for two players and uses all of it: "Play online" finds a match
+on a server, "Host a match" and "Join a match" play on the local network, and an address joins a
+server directly. `dream_arcade_duo_server` is its dedicated server. Its checks play whole matches
+under a simulated network, and CI plays one against its server in a container and another found
+through Nakama.
 
 ## Screenshot tests
 
@@ -733,7 +786,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library. |
 | `debug_ui` | `imgui`, `null` | all | all | |
 | `editor_panel` | `hierarchy`, `inspector` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
-| `platform` | `sdl3`, `headless`, `null` | all | all | `headless` is for dedicated servers: no window, real files, and it runs until stopped; see [Dedicated servers](docs/guides/dedicated-servers.md). |
+| `platform` | `sdl3`, `headless`, `null` | all | all | `headless` is for dedicated servers: no window, real files, HTTP requests through the system's client, and it runs until stopped; see [Dedicated servers](docs/guides/dedicated-servers.md). |
 | `profiler` | `timeline`, `null` | all | all | `timeline` saves a trace to open in Perfetto; see [Profiling](#profiling). |
 | `asset_source` | `bundles`, `files` | all | all | Where assets are read from: `bundles` ships a project's bundles apart and reads them while mounted. Optional; without it the platform reads them. See [Asset database and bundles](#asset-database-and-bundles). |
 | `tile_map_format` | `tiled`, `null` | all | all | Reads maps made in a map editor: `tiled` reads Tiled's JSON maps and tilesets. Optional; see [2D games](docs/guides/sprites.md). |
