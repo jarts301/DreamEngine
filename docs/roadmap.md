@@ -368,7 +368,7 @@ Vulkan and OpenGL ES.
 
 | Area | What works now | Design and guides | Samples |
 |---|---|---|---|
-| Installable SDK | The engine's sources, installed with `cmake --install`; `find_package(DreamEngine)`; `dream new <name>` with a project template; games in their own repositories | ADR [0045](adr/0045-installable-sdk.md) | `template` |
+| Installable SDK | The engine's sources, installed with `cmake --install`; `find_package(DreamEngine)`; `dream new <name>` with a project template; games in their own repositories; `dream update`, which keeps a game's `vcpkg.json` and `find_package` in step with its SDK | ADR [0045](adr/0045-installable-sdk.md), [0113](adr/0113-dream-update.md) | `template` |
 | Editor: scenes | `dream_editor`, a program built on the engine with its interface in Dear ImGui: a scene view from a camera of its own, where a click selects; an entity tree; an inspector, with components describing their fields through a reflection registry, and a game's own components edited by their values' types; saving to TOML, keeping its order, with undo | ADR [0046](adr/0046-editor-v1.md) | — |
 | Editor: play and panels | Play, which builds and starts the game and sends it each save through hot reload; panels as `editor_panel` modules over `debug_ui`, so a project can add its own | ADR [0046](adr/0046-editor-v1.md) | — |
 | Asset database | The build records every asset, what it needs, its bundle, and the platform and cooker it was built for, and fails for a file that names a missing one | ADR [0047](adr/0047-asset-database-and-bundles.md) | All with assets |
@@ -383,7 +383,7 @@ Vulkan and OpenGL ES.
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 1 | SDK releases | The release plan's last step: macOS and Linux SDKs in releases, and `dream sdk install`, which downloads one | The [plan](release-plan.md); Apple builds in CI (Phase 14) and Linux (Phase 15) |
-| 2 | SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
+| 2 | SDK | A binary SDK, if first builds get too slow; a `dream` command that adds modules; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
 | 3 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
 | 4 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
 

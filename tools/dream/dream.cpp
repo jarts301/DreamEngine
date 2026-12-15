@@ -1,10 +1,14 @@
-// The engine's command-line tool (ADR 0045). For now it makes new game projects:
+// The engine's command-line tool (ADR 0045, ADR 0113):
 //
 //     dream new <name> [--path <folder>] [--id <application id>] [--title <title>]
+//     dream update [--path <folder>] [--check]
 //     dream version
 //
 // `new` copies the SDK's project template, templates/game, into a folder of the game's own, which
 // becomes its repository: it builds with find_package(DreamEngine), from wherever the SDK is.
+// `update` brings a game made that way in step with this tool's SDK: its vcpkg.json lists the SDK's
+// libraries at the SDK's baseline, keeping the game's own, and its find_package asks for the SDK's
+// version line.
 
 #include "dream/core/version.h"
 
@@ -16,12 +20,17 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
+#include <regex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include <yyjson.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -39,6 +48,7 @@ void print(std::string_view text) {
 }
 
 int fail(std::string_view message) {
+    std::fflush(stdout);
     std::fprintf(stderr, "dream: %.*s\n", static_cast<int>(message.size()), message.data());
     return 1;
 }
@@ -49,6 +59,10 @@ constexpr std::string_view k_usage =
     "      Makes a game project in <folder>, ./<name> by default. <name> is lowercase letters,\n"
     "      digits and underscores, starting with a letter. The application ID, which Android\n"
     "      and the stores use, is com.example.<name> unless given.\n"
+    "  dream update [--path <folder>] [--check]\n"
+    "      Brings the game in <folder>, . by default, in step with this SDK: its vcpkg.json gets\n"
+    "      the SDK's libraries and baseline, keeping the game's own, and its CMakeLists.txt asks\n"
+    "      for the SDK's version line. --check changes nothing, and fails if anything would.\n"
     "  dream version\n"
     "      Prints the engine's version.\n";
 
@@ -220,35 +234,191 @@ bool write_text(const fs::path& path, std::string_view text) {
     return static_cast<bool>(out);
 }
 
-// The game's vcpkg.json: the SDK's own, which lists the engine's libraries at the versions the
-// engine is tested with, named for the game, without the engine's license, which isn't the game's,
-// or its test framework.
-std::optional<std::string> game_manifest(const fs::path& sdk, std::string_view package) {
-    std::optional<std::string> text = read_text(sdk / "vcpkg.json");
+using JsonDoc = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>;
+using MutableJsonDoc = std::unique_ptr<yyjson_mut_doc, decltype(&yyjson_mut_doc_free)>;
+
+// A JSON file, or why it can't be read.
+std::optional<JsonDoc> read_json(const fs::path& path, std::string& problem) {
+    const std::optional<std::string> text = read_text(path);
     if (!text.has_value()) {
+        problem = std::format("Could not read '{}'", path.string());
         return std::nullopt;
     }
-    const std::vector<std::pair<std::string_view, std::string>> edits{
-        {"  \"license\": \"MIT\",\n", ""},
-        {"\"name\": \"dream-engine\"", std::format("\"name\": \"{}\"", package)},
-        {"    \"doctest\",\n", ""},
+    yyjson_read_err error{};
+    JsonDoc doc(yyjson_read_opts(const_cast<char*>(text->data()), text->size(), 0, nullptr, &error),
+                &yyjson_doc_free);
+    if (doc == nullptr || !yyjson_is_obj(yyjson_doc_get_root(doc.get()))) {
+        problem = std::format("'{}' isn't a JSON object: {} at byte {}", path.string(),
+                              error.msg != nullptr ? error.msg : "not an object", error.pos);
+        return std::nullopt;
+    }
+    return doc;
+}
+
+std::string_view json_text(yyjson_val* value) {
+    const char* const text = yyjson_get_str(value);
+    return text != nullptr ? std::string_view(text, yyjson_get_len(value)) : std::string_view();
+}
+
+// A vcpkg dependency's or override's name: the entry itself, or its "name".
+std::string_view entry_name(yyjson_val* entry) {
+    return yyjson_is_str(entry) ? json_text(entry) : json_text(yyjson_obj_get(entry, "name"));
+}
+
+bool is_version_key(std::string_view key) {
+    return key == "version" || key == "version-semver" || key == "version-string" ||
+           key == "version-date";
+}
+
+// Entries of a vcpkg array, such as dependencies or overrides, by name.
+std::set<std::string, std::less<>> entry_names(yyjson_val* array) {
+    std::set<std::string, std::less<>> names;
+    std::size_t index = 0;
+    std::size_t count = 0;
+    yyjson_val* entry = nullptr;
+    yyjson_arr_foreach(array, index, count, entry) {
+        names.emplace(entry_name(entry));
+    }
+    return names;
+}
+
+// A game's vcpkg.json, made from the SDK's (ADR 0113). The SDK's lists the engine's libraries at
+// the versions the engine is tested with; the game's gets them all, at the SDK's baseline, but the
+// engine's test framework, unless the game lists it itself, and without the engine's license,
+// which isn't the game's. From the game's existing manifest, when there is one, it keeps its name,
+// version and other fields of its own, and dependencies, overrides and features that the SDK
+// doesn't have, which `kept` lists; with none, the game is `package` at version 0.1.0.
+struct GameManifest {
+    std::string text;
+    std::vector<std::string> added;
+    std::vector<std::string> kept;
+};
+
+std::optional<GameManifest> game_manifest(yyjson_val* sdk, yyjson_val* game,
+                                          std::string_view package) {
+    constexpr std::string_view k_test_framework = "doctest";
+    MutableJsonDoc doc(yyjson_mut_doc_new(nullptr), &yyjson_mut_doc_free);
+    yyjson_mut_doc* const out = doc.get();
+    yyjson_mut_val* const root = yyjson_mut_obj(out);
+    yyjson_mut_doc_set_root(out, root);
+    GameManifest result;
+
+    const auto add = [&](std::string_view key, yyjson_mut_val* value) {
+        yyjson_mut_obj_add(root, yyjson_mut_strncpy(out, key.data(), key.size()), value);
     };
-    std::string& manifest = *text;
-    std::erase(manifest, '\r');
-    for (const auto& [from, to] : edits) {
-        const std::size_t at = manifest.find(from);
-        if (at == std::string::npos) {
-            return std::nullopt;
+    // Entries of the SDK's array, then the game's that it doesn't name.
+    const auto merged_array = [&](yyjson_val* from_sdk, yyjson_val* from_game, bool keep_tests) {
+        yyjson_mut_val* const array = yyjson_mut_arr(out);
+        std::size_t index = 0;
+        std::size_t count = 0;
+        yyjson_val* entry = nullptr;
+        yyjson_arr_foreach(from_sdk, index, count, entry) {
+            if (keep_tests || entry_name(entry) != k_test_framework) {
+                yyjson_mut_arr_append(array, yyjson_val_mut_copy(out, entry));
+            }
         }
-        manifest.replace(at, from.size(), to);
+        const auto sdk_names = entry_names(from_sdk);
+        yyjson_arr_foreach(from_game, index, count, entry) {
+            if (!sdk_names.contains(entry_name(entry))) {
+                yyjson_mut_arr_append(array, yyjson_val_mut_copy(out, entry));
+                result.kept.emplace_back(entry_name(entry));
+            }
+        }
+        return array;
+    };
+
+    bool version_written = false;
+    std::size_t index = 0;
+    std::size_t count = 0;
+    yyjson_val* key = nullptr;
+    yyjson_val* value = nullptr;
+    yyjson_obj_foreach(sdk, index, count, key, value) {
+        const std::string_view name = json_text(key);
+        if (name == "license") {
+            continue;
+        }
+        if (name == "name") {
+            const std::string_view game_name = json_text(yyjson_obj_get(game, "name"));
+            const std::string_view chosen = game_name.empty() ? package : game_name;
+            add(name, yyjson_mut_strncpy(out, chosen.data(), chosen.size()));
+        } else if (is_version_key(name)) {
+            if (version_written) {
+                continue;
+            }
+            version_written = true;
+            std::size_t game_index = 0;
+            std::size_t game_count = 0;
+            yyjson_val* game_key = nullptr;
+            yyjson_val* game_value = nullptr;
+            bool game_has_version = false;
+            yyjson_obj_foreach(game, game_index, game_count, game_key, game_value) {
+                if (is_version_key(json_text(game_key))) {
+                    add(json_text(game_key), yyjson_val_mut_copy(out, game_value));
+                    game_has_version = true;
+                }
+            }
+            if (!game_has_version) {
+                add("version-semver", yyjson_mut_str(out, "0.1.0"));
+            }
+        } else if (name == "dependencies") {
+            yyjson_val* const game_dependencies = yyjson_obj_get(game, "dependencies");
+            add(name, merged_array(value, game_dependencies,
+                                   entry_names(game_dependencies).contains(k_test_framework)));
+            const auto before = entry_names(game_dependencies);
+            std::size_t dependency_index = 0;
+            std::size_t dependency_count = 0;
+            yyjson_val* dependency = nullptr;
+            yyjson_arr_foreach(value, dependency_index, dependency_count, dependency) {
+                const std::string_view dependency_name = entry_name(dependency);
+                if (game != nullptr && dependency_name != k_test_framework &&
+                    !before.contains(dependency_name)) {
+                    result.added.emplace_back(dependency_name);
+                }
+            }
+        } else if (name == "overrides") {
+            add(name, merged_array(value, yyjson_obj_get(game, "overrides"), true));
+        } else if (name == "features" && yyjson_is_obj(value)) {
+            yyjson_mut_val* const features = yyjson_val_mut_copy(out, value);
+            std::size_t feature_index = 0;
+            std::size_t feature_count = 0;
+            yyjson_val* feature = nullptr;
+            yyjson_val* description = nullptr;
+            yyjson_obj_foreach(yyjson_obj_get(game, "features"), feature_index, feature_count,
+                               feature, description) {
+                if (yyjson_obj_get(value, yyjson_get_str(feature)) == nullptr) {
+                    yyjson_mut_obj_add(features, yyjson_val_mut_copy(out, feature),
+                                       yyjson_val_mut_copy(out, description));
+                    result.kept.push_back(std::format("feature {}", json_text(feature)));
+                }
+            }
+            add(name, features);
+        } else {
+            add(name, yyjson_val_mut_copy(out, value));
+        }
     }
-    const std::size_t version = manifest.find("\"version-semver\": \"");
-    if (version == std::string::npos) {
+    // The game's own fields, such as its license or description, and any the SDK lacks.
+    yyjson_obj_foreach(game, index, count, key, value) {
+        const std::string_view name = json_text(key);
+        if (yyjson_mut_obj_getn(root, name.data(), name.size()) == nullptr &&
+            !(is_version_key(name) && version_written)) {
+            add(name, yyjson_val_mut_copy(out, value));
+        }
+    }
+
+    std::size_t length = 0;
+    char* const written = yyjson_mut_write(
+        out, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, &length);
+    if (written == nullptr) {
         return std::nullopt;
     }
-    const std::size_t start = version + std::string_view("\"version-semver\": \"").size();
-    manifest.replace(start, manifest.find('"', start) - start, "0.1.0");
-    return manifest;
+    result.text.assign(written, length);
+    std::free(written);
+    return result;
+}
+
+// The SDK's vcpkg.json, or why it can't be read.
+std::optional<JsonDoc> sdk_manifest(const fs::path& sdk, std::string& problem) {
+    return read_json(sdk / "vcpkg.json", problem);
 }
 
 int make_project(const std::vector<std::string_view>& arguments) {
@@ -343,8 +513,14 @@ int make_project(const std::vector<std::string_view>& arguments) {
     // vcpkg names are lowercase letters, digits and dashes.
     std::string package = name;
     std::ranges::replace(package, '_', '-');
-    const std::optional<std::string> manifest = game_manifest(*sdk, package);
-    if (!manifest.has_value() || !write_text(folder / "vcpkg.json", *manifest)) {
+    std::string problem;
+    const std::optional<JsonDoc> sdk_json = sdk_manifest(*sdk, problem);
+    if (!sdk_json.has_value()) {
+        return fail(problem);
+    }
+    const std::optional<GameManifest> manifest =
+        game_manifest(yyjson_doc_get_root(sdk_json->get()), nullptr, package);
+    if (!manifest.has_value() || !write_text(folder / "vcpkg.json", manifest->text)) {
         return fail(std::format("Could not make vcpkg.json from '{}'",
                                 (*sdk / "vcpkg.json").string()));
     }
@@ -366,6 +542,141 @@ int make_project(const std::vector<std::string_view>& arguments) {
     return 0;
 }
 
+
+// The version line in a game's find_package(DreamEngine <major>.<minor>[.<patch>] ...).
+const std::regex& find_package_pattern() {
+    static const std::regex pattern(R"(find_package\(\s*DreamEngine\s+(\d+)\.(\d+)(\.\d+)?)");
+    return pattern;
+}
+
+int update_project(const std::vector<std::string_view>& arguments) {
+    fs::path folder = ".";
+    bool check = false;
+    for (std::size_t index = 0; index < arguments.size(); ++index) {
+        const std::string_view option = arguments[index];
+        if (option == "--check") {
+            check = true;
+        } else if (option == "--path") {
+            if (index + 1 >= arguments.size()) {
+                return fail("'--path' needs a value");
+            }
+            folder = fs::path(std::string(arguments[++index]));
+        } else {
+            return fail(std::format("Unknown option '{}'. Run `dream help`.", option));
+        }
+    }
+    const fs::path lists_path = folder / "CMakeLists.txt";
+    const fs::path manifest_path = folder / "vcpkg.json";
+    std::error_code error;
+    if (!fs::exists(lists_path, error) || !fs::exists(manifest_path, error)) {
+        return fail(std::format("'{}' isn't a game made with `dream new`: it needs a "
+                                "CMakeLists.txt and a vcpkg.json",
+                                folder.string()));
+    }
+    const std::optional<fs::path> sdk = find_sdk();
+    if (!sdk.has_value()) {
+        return fail("The SDK can't be found. Run the `dream` in an SDK's bin folder, or set "
+                    "DREAM_ENGINE_SDK to the SDK's folder.");
+    }
+
+    // find_package asks for the SDK's line: its major and minor version.
+    const core::Version version = core::engine_version();
+    std::optional<std::string> lists = read_text(lists_path);
+    if (!lists.has_value()) {
+        return fail(std::format("Could not read '{}'", lists_path.string()));
+    }
+    std::smatch match;
+    if (!std::regex_search(*lists, match, find_package_pattern())) {
+        return fail(std::format("'{}' has no find_package(DreamEngine <version> ...)",
+                                lists_path.string()));
+    }
+    const int wanted_major = std::stoi(match[1].str());
+    const int wanted_minor = std::stoi(match[2].str());
+    const int sdk_major = static_cast<int>(version.major_number);
+    const int sdk_minor = static_cast<int>(version.minor_number);
+    if (std::pair(wanted_major, wanted_minor) > std::pair(sdk_major, sdk_minor)) {
+        return fail(std::format("The game asks for DreamEngine {}.{}, newer than this SDK's {}: "
+                                "run a newer SDK's `dream`",
+                                wanted_major, wanted_minor, core::engine_version_text()));
+    }
+    std::vector<std::string> changes;
+    std::string new_lists = *lists;
+    const std::string line = std::format("{}.{}", sdk_major, sdk_minor);
+    if (wanted_major != sdk_major || wanted_minor != sdk_minor) {
+        new_lists.replace(static_cast<std::size_t>(match.position(0)),
+                          static_cast<std::size_t>(match.length(0)),
+                          std::format("find_package(DreamEngine {}", line));
+        changes.push_back(
+            std::format("CMakeLists.txt: find_package(DreamEngine {}), instead of {}.{}", line,
+                        wanted_major, wanted_minor));
+    }
+
+    std::string problem;
+    const std::optional<JsonDoc> sdk_json = sdk_manifest(*sdk, problem);
+    if (!sdk_json.has_value()) {
+        return fail(problem);
+    }
+    const std::optional<JsonDoc> game_json = read_json(manifest_path, problem);
+    if (!game_json.has_value()) {
+        return fail(problem);
+    }
+    yyjson_val* const sdk_root = yyjson_doc_get_root(sdk_json->get());
+    yyjson_val* const game_root = yyjson_doc_get_root(game_json->get());
+    const std::optional<GameManifest> manifest = game_manifest(sdk_root, game_root, "");
+    if (!manifest.has_value()) {
+        return fail("Could not write the new vcpkg.json");
+    }
+    std::string old_manifest = read_text(manifest_path).value_or("");
+    std::erase(old_manifest, '\r');
+    const bool manifest_changes = old_manifest != manifest->text;
+    if (manifest_changes) {
+        const std::string_view old_baseline =
+            json_text(yyjson_obj_get(game_root, "builtin-baseline"));
+        const std::string_view new_baseline =
+            json_text(yyjson_obj_get(sdk_root, "builtin-baseline"));
+        std::string summary = "vcpkg.json: the SDK's libraries";
+        if (manifest->added.empty() && old_baseline == new_baseline) {
+            summary = "vcpkg.json: the same libraries, in the SDK's order and layout";
+        }
+        if (!manifest->added.empty()) {
+            summary += ", adding";
+            for (const std::string& name : manifest->added) {
+                summary += " " + name;
+            }
+        }
+        if (old_baseline != new_baseline) {
+            summary += std::format(", at baseline {}", new_baseline.substr(0, 12));
+        }
+        changes.push_back(summary);
+    }
+
+    print(std::format("DreamEngine {}, from the SDK in {}\n", core::engine_version_text(),
+                      fs::absolute(*sdk, error).lexically_normal().string()));
+    if (!manifest->kept.empty()) {
+        std::string kept = "Kept from the game's vcpkg.json, which the SDK doesn't list:";
+        for (const std::string& name : manifest->kept) {
+            kept += " " + name;
+        }
+        print(kept + ". Remove any that only an older engine needed.\n");
+    }
+    if (changes.empty()) {
+        print(std::format("'{}' is up to date.\n", folder.string()));
+        return 0;
+    }
+    for (const std::string& change : changes) {
+        print(std::format("{} {}\n", check ? "Would change" : "Changed", change));
+    }
+    if (check) {
+        return fail("The game isn't up to date with this SDK: run `dream update`.");
+    }
+    if ((new_lists != *lists && !write_text(lists_path, new_lists)) ||
+        (manifest_changes && !write_text(manifest_path, manifest->text))) {
+        return fail(std::format("Could not write to '{}'", folder.string()));
+    }
+    print("Reconfigure the game's build to use them.\n");
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -381,6 +692,9 @@ int main(int argc, char** argv) {
     }
     if (arguments[0] == "new") {
         return make_project({arguments.begin() + 1, arguments.end()});
+    }
+    if (arguments[0] == "update") {
+        return update_project({arguments.begin() + 1, arguments.end()});
     }
     return fail(std::format("Unknown command '{}'. Run `dream help`.", arguments[0]));
 }

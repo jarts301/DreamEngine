@@ -206,6 +206,18 @@ built in it, `build/<preset>/tools/dream/dream.exe`. Keep games at short paths o
 engine builds deep inside the game's build folder. See
 [ADR 0045](docs/adr/0045-installable-sdk.md) and the project's own `README.md`.
 
+To move a game to another SDK, run that SDK's `dream` in the game's folder:
+
+```powershell
+C:/DreamEngineSDK/bin/dream.exe update
+```
+
+It lists the SDK's libraries in the game's `vcpkg.json`, at the SDK's vcpkg baseline, and keeps the
+game's own name, version, license and libraries; and makes `find_package` ask for the SDK's version
+line, such as `0.3`. It says what it changed, and what it kept that the SDK doesn't list.
+`dream update --check` changes nothing and fails if anything would, for a game's CI
+([ADR 0113](docs/adr/0113-dream-update.md)).
+
 ## Edit scenes
 
 The editor opens a project's scene file, shows it, and saves it back:
