@@ -1,0 +1,22 @@
+diff --git a/external/basisu/encoder/basisu_enc.cpp b/external/basisu/encoder/basisu_enc.cpp
+index 662d36e..9422e2b 100644
+--- a/external/basisu/encoder/basisu_enc.cpp
++++ b/external/basisu/encoder/basisu_enc.cpp
+@@ -1533,9 +1533,14 @@ namespace basisu
+ 	{
+ 		debug_printf("job_pool::~job_pool\n");
+ 		
+-		// Notify all workers that they need to die right now.
+-		m_kill_flag = true;
+-		
++		// Notify all workers that they need to die right now. The flag is set while holding the
++		// mutex: a worker that has just found it false, and is about to sleep, holds the mutex until
++		// it sleeps, so the notification can't fall between its check and its sleep and be lost.
++		{
++			std::lock_guard<std::mutex> lock(m_mutex);
++			m_kill_flag = true;
++		}
++
+ 		m_has_work.notify_all();
+ 
+ 		// Wait for all workers to die.

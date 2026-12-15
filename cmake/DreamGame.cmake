@@ -47,6 +47,15 @@ set(DREAM_GAME_VERSION "" CACHE STRING "Every game's version, as a release sets 
 set(DREAM_TEXTURE_COOKER_DIRS "${CMAKE_CURRENT_LIST_DIR}/cookers/textures" CACHE STRING
     "Folders of texture cookers, searched in order")
 
+# How long one texture cook may run before it is stopped and run again, three times in all, so a
+# cook that hangs fails its build step instead of leaving the build waiting forever (ADR 0116).
+# 0 waits for as long as it takes.
+set(DREAM_TEXTURE_COOK_TIMEOUT 300 CACHE STRING
+    "Seconds one texture cook may run before it is stopped and run again, or 0 for no limit")
+# In the cache, as a game whose build adds the engine as a subdirectory runs the cooks.
+set(DREAM_COOK_TEXTURE_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/DreamCookTexture.cmake" CACHE INTERNAL
+    "The script that runs one texture cook")
+
 function(dream_add_game name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION;ICON"
         "SOURCES;SHADERS;ASSETS;MODULE_DIRS")
@@ -577,12 +586,13 @@ function(_dream_cook_textures target output_dir config out_cooked)
             endforeach()
             cmake_language(CALL dream_texture_cooker_${cooker} ${kind} arguments)
             set(output "${output_dir}/${relative}")
-            cmake_path(GET output PARENT_PATH output_parent)
+            # Joined with |, as a ; in a command's argument would split it.
+            string(JOIN "|" cook "${DREAM_KTX}" create ${arguments} "${source}" "${output}")
             add_custom_command(
                 OUTPUT "${output}"
-                COMMAND ${CMAKE_COMMAND} -E make_directory "${output_parent}"
-                COMMAND "${DREAM_KTX}" create ${arguments} "${source}" "${output}"
-                DEPENDS "${source}" "${cooker_file}" "${config}"
+                COMMAND ${CMAKE_COMMAND} "-DCOOK=${cook}" "-DOUTPUT=${output}"
+                    "-DTIMEOUT=${DREAM_TEXTURE_COOK_TIMEOUT}" -P "${DREAM_COOK_TEXTURE_SCRIPT}"
+                DEPENDS "${source}" "${cooker_file}" "${config}" "${DREAM_COOK_TEXTURE_SCRIPT}"
                 COMMENT "Cooking ${relative} (${cooker})"
                 VERBATIM)
             list(APPEND outputs "${output}")

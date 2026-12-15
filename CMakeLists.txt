@@ -89,6 +89,10 @@ if(DREAM_BUILD_TESTS)
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/game_variables_test"
                 "-DGENERATOR=${CMAKE_GENERATOR}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
                 -P "${PROJECT_SOURCE_DIR}/cmake/tests/game_variables_test.cmake")
+        # The script that runs one texture cook, with its timeout (ADR 0116).
+        add_test(NAME dream_cook_texture
+            COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/cook_texture_test"
+                -P "${PROJECT_SOURCE_DIR}/cmake/tests/cook_texture_test.cmake")
         # The full version find_package sees in an installed SDK (docs/release-plan.md).
         add_test(NAME dream_sdk_version
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/sdk_version_test"
