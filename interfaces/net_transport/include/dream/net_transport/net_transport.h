@@ -11,7 +11,7 @@
 
 namespace dream::net_transport {
 
-// Moving packets between players (ADR 0113). A backend is one player's end of the network: it
+// Moving packets between players (ADR 0114). A backend is one player's end of the network: it
 // hosts, so others connect to it; connects to hosts; searches the local network for hosts of the
 // same game; and sends bytes to its peers. Everything that happens comes from poll, which never
 // waits. Games use it through the runtime's Network.

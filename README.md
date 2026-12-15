@@ -206,6 +206,18 @@ built in it, `build/<preset>/tools/dream/dream.exe`. Keep games at short paths o
 engine builds deep inside the game's build folder. See
 [ADR 0045](docs/adr/0045-installable-sdk.md) and the project's own `README.md`.
 
+To move a game to another SDK, run that SDK's `dream` in the game's folder:
+
+```powershell
+C:/DreamEngineSDK/bin/dream.exe update
+```
+
+It lists the SDK's libraries in the game's `vcpkg.json`, at the SDK's vcpkg baseline, and keeps the
+game's own name, version, license and libraries; and makes `find_package` ask for the SDK's version
+line, such as `0.3`. It says what it changed, and what it kept that the SDK doesn't list.
+`dream update --check` changes nothing and fails if anything would, for a game's CI
+([ADR 0113](docs/adr/0113-dream-update.md)).
+
 ## Edit scenes
 
 The editor opens a project's scene file, shows it, and saves it back:
@@ -501,7 +513,7 @@ must arrive or that are better lost than late. `samples/arcade_duo` is the arcad
 one hosts and runs the physics, the other finds the match and joins, and both throw at the same
 towers. `[network.simulate]` adds latency, jitter and loss to try a game on a worse network.
 Nothing is encrypted yet, so play stays on local networks. [Networking](docs/guides/networking.md)
-explains it, and [ADR 0113](docs/adr/0113-net-transport.md) records the design.
+explains it, and [ADR 0114](docs/adr/0114-net-transport.md) records the design.
 
 ## Screenshot tests
 
@@ -719,7 +731,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `ads` | `local`, `null` | all | all | Banners, full-screen and rewarded ads by placement, as events once a frame, not personalized until the game says so; `local` plays an ad's events without showing one. Ad networks' backends are game modules (ADR 0096). |
 | `save_storage` | `local_files`, `null` | all | all | Where saves are kept: `local_files` keeps two copies of each slot with checksums, so a write cut short never loses the last good one. The runtime's `Saves` upgrades old save formats and copies saves to `cloud_saves`. See the `saves` sample and [ADR 0097](docs/adr/0097-saves.md). |
 | `benchmark` | `shading`, `null` | all | all | Measures how fast the GPU is while the game runs, for the runtime's `GraphicsQuality` to choose a preset: `shading` times lit, textured pixels drawn off screen. Optional; without it the choice goes by the machine's memory ([ADR 0105](docs/adr/0105-graphics-quality.md)). |
-| `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`. Not encrypted yet, so for local networks only. See the `arcade_duo` sample and [ADR 0113](docs/adr/0113-net-transport.md). |
+| `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`. Not encrypted yet, so for local networks only. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). Languages written right to left, such as Arabic, need the `rmlui` module, and style sheets mirror their layout under the class `dream_rtl` ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start, once the player agrees. Optional; see [crash reports](docs/reports/crash-reports.md). |
 | `consent` | `local`, `null` | all | all | Consent forms that aren't the game's own, such as Apple's tracking prompt; `local` plays one's answers. Platforms' and ad networks' forms are game modules. The runtime's `Consent` keeps the player's answers about analytics, crash reports and personalized ads, and nothing is sent until they agree. Optional. See the `privacy` sample and [ADR 0108](docs/adr/0108-consent-and-analytics.md). |

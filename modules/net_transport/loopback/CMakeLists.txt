@@ -1,4 +1,4 @@
-# Every transport in the same program, connected through memory by port (ADR 0113): for tests, and
+# Every transport in the same program, connected through memory by port (ADR 0114): for tests, and
 # for games' own checks. Nothing is lost or late, unless [network.simulate] says so.
 dream_add_module(net_transport loopback SOURCES src/loopback_transport.cpp)
 

@@ -1,4 +1,4 @@
-// Every transport in the same program, connected through memory by port (ADR 0113). What one sends
+// Every transport in the same program, connected through memory by port (ADR 0114). What one sends
 // is in the other's next poll, in order, and nothing is lost: [network.simulate] makes it worse.
 
 #include "dream/core/module_registry.h"

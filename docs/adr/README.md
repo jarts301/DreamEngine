@@ -117,7 +117,8 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0110](0110-sdk-releases-from-every-merge.md) | Every merge into `main` makes an SDK beta, numbered by its pull requests' release labels and published with its files; a checked beta is promoted to stable by hand |
 | [0111](0111-apache-license-and-a-cla.md) | The engine is licensed under the Apache License 2.0 from 0.3.0-beta.2, with a `NOTICE`; every contributor signs a CLA once, which a check asks for on their pull request |
 | [0112](0112-back-to-mit.md) | Back to the MIT License, without a CLA: the engine is for the maintainer's own games and for anyone to use freely, with paid add-ons as separate code |
-| [0113](0113-net-transport.md) | Online play's first interface, `net_transport`: connections and reliable and unreliable channels through ENet, a `loopback` for tests, searches of the local network, and a simulated worse network for any backend |
+| [0113](0113-dream-update.md) | `dream update` makes a game's `vcpkg.json` again from its SDK's, keeping the game's own fields and libraries, and makes its `find_package` ask for the SDK's line; `--check` only reports |
+| [0114](0114-net-transport.md) | Online play's first interface, `net_transport`: connections and reliable and unreliable channels through ENet, a `loopback` for tests, searches of the local network, and a simulated worse network for any backend |
 
 ## Template
 

@@ -1,5 +1,5 @@
 # UDP through ENet (MIT): connections, reliable and unreliable channels, and searches on the local
-# network (ADR 0113).
+# network (ADR 0114).
 # GLOBAL because the game's final link needs this target, and it happens in another directory.
 find_package(unofficial-enet CONFIG REQUIRED GLOBAL)
 

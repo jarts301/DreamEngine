@@ -1,4 +1,4 @@
-# 0113. Moving packets: the net_transport interface
+# 0114. Moving packets: the net_transport interface
 
 - Status: Accepted
 - Date: 2026-12-14
@@ -87,8 +87,9 @@ the next step.
 
 ## Consequences
 
-- A game takes networking only by listing a `net_transport` module; others link nothing new, and
-  need no ENet in their `vcpkg.json`.
+- A game takes networking only by listing a `net_transport` module; others link nothing new.
+  ENet is in the SDK's `vcpkg.json`, so `dream new` and `dream update` (ADR 0113) give it to every
+  game's, and vcpkg builds it, small as it is, for games that don't use it too.
 - Hosting on Windows opens a port on every network unless the address is `127.0.0.1`, which makes
   Windows ask the player whether to allow it, once. Phones don't ask.
 - Nothing is encrypted yet. Until encryption comes, before anything is sent over the internet

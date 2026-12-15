@@ -2,7 +2,7 @@
 
 This guide explains how a game connects players, sends them messages and finds a match on the same
 network, and how to test it under a bad network. The design is in
-[ADR 0113](../adr/0113-net-transport.md); `samples/arcade_duo` is a whole game built this way.
+[ADR 0114](../adr/0114-net-transport.md); `samples/arcade_duo` is a whole game built this way.
 
 ## In short
 
@@ -30,8 +30,9 @@ net_transport = ["enet", "null"]
 net_transport = ["enet", "null"]
 ```
 
-A project that lists `enet` needs `"enet"` in its `vcpkg.json`. On Android the module asks for the
-`INTERNET` permission itself.
+A game made by `dream new`, or brought up to date by `dream update`, has `"enet"` in its
+`vcpkg.json` already, from the SDK's. On Android the module asks for the `INTERNET` permission
+itself.
 
 ```cpp
 #include "dream/runtime/network.h"

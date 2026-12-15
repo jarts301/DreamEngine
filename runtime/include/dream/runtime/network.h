@@ -18,7 +18,7 @@ namespace dream::runtime {
 
 class App;
 
-// A worse network than the real one, for testing (ADR 0113).
+// A worse network than the real one, for testing (ADR 0114).
 struct NetworkConditions {
     // Added to each round trip, half each way.
     double latency_ms = 0.0;
@@ -108,7 +108,7 @@ private:
     std::uint64_t m_dropped = 0;
 };
 
-// The project's network transport (ADR 0113):
+// The project's network transport (ADR 0114):
 //
 //     [modules.windows]
 //     net_transport = ["enet", "null"]    # Or "loopback", within one program.

@@ -1,4 +1,4 @@
-// No network (ADR 0113): hosting, connecting and searching fail, so a game can tell and play alone.
+// No network (ADR 0114): hosting, connecting and searching fail, so a game can tell and play alone.
 
 #include "dream/core/module_registry.h"
 #include "dream/net_transport/net_transport.h"

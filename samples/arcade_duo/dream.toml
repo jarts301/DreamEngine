@@ -1,4 +1,4 @@
-# Dream Arcade for two players on one network (ADR 0113). One player picks "Host a match", the other
+# Dream Arcade for two players on one network (ADR 0114). One player picks "Host a match", the other
 # "Join a match", which searches this network for the host.
 
 [app]

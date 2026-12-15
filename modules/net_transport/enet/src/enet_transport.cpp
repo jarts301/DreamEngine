@@ -1,4 +1,4 @@
-// UDP through ENet 1.3 (ADR 0113): connections, and reliable and unreliable channels. A host also
+// UDP through ENet 1.3 (ADR 0114): connections, and reliable and unreliable channels. A host also
 // answers searches on the port after its own: a searcher broadcasts "DREAMNET1?<game>" there, and
 // to this device, and each host of that game answers "DREAMNET1!<port>" to the searcher alone.
 

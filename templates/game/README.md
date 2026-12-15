@@ -13,7 +13,7 @@ Two environment variables tell the presets where things are:
 
 | Variable | Names |
 |---|---|
-| `DREAM_ENGINE_SDK` | The SDK's folder: an installed SDK, or a checkout of the engine |
+| `DREAM_ENGINE_SDK` | The SDK's folder: a [release](https://github.com/jarts301/DreamEngine/releases) unzipped, an installed SDK, or a checkout of the engine |
 | `VCPKG_ROOT` | Your vcpkg folder |
 
 On Windows, in a Visual Studio x64 developer prompt:
@@ -93,7 +93,7 @@ loads its scene again when the file changes. See the editor's section in the eng
 | `assets/scenes/main.toml` | The first scene |
 | `assets/models/` | Models, with their textures in `textures/`, which the build cooks |
 | `.github/workflows/release.yml` | The release workflow, run by a tag such as `v1.4.2` |
-| `vcpkg.json` | The engine's libraries. Keep it the same as the SDK's own `vcpkg.json` when you update the SDK |
+| `vcpkg.json` | The engine's libraries, from the SDK's own `vcpkg.json`, and any of the game's own. When you move to another SDK, `dream update` brings it and `find_package` in step |
 
 The engine's guides, in the SDK's `docs/guides/`, cover materials, lighting, sprites, particles,
 animation and input.

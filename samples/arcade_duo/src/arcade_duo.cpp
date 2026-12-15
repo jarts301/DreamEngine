@@ -1,4 +1,4 @@
-// Dream Arcade for two players on one network (ADR 0113). One player hosts: their game runs the
+// Dream Arcade for two players on one network (ADR 0114). One player hosts: their game runs the
 // physics, and sends the guest what the world looks like twenty times a second, unreliably. The
 // other joins, found by a search of the local network or at the address in dream.toml: their game
 // only shows what it was sent, and sends its throws to the host. Throws, scores and restarts are

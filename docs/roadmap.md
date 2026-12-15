@@ -175,7 +175,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
-| Online play beyond the local network | Most multiplayer games are played over the internet (local matches exist, ADR 0113) | `net_replication`, `online_services` and an encrypted transport (Phase 16) |
+| Online play beyond the local network | Most multiplayer games are played over the internet (local matches exist, ADR 0114) | `net_replication`, `online_services` and an encrypted transport (Phase 16) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
@@ -184,7 +184,7 @@ What is already done is in [section 4](#4-the-plan), phase by phase, with the sa
 
 | Need | Today | Missing |
 |---|---|---|
-| Project setup | An installable SDK of the engine's sources, `find_package(DreamEngine)`, `dream new` with a template, games in their own repositories (ADR 0045) | A binary SDK if first builds get too slow; `dream` commands to add modules and update a game's `vcpkg.json` |
+| Project setup | An installable SDK of the engine's sources, `find_package(DreamEngine)`, `dream new` with a template, games in their own repositories (ADR 0045); `dream update`, which keeps a game's `vcpkg.json` and `find_package` in step with its SDK (ADR 0113) | A binary SDK if first builds get too slow; a `dream` command that adds modules |
 | Editor | Editor v1 (ADR 0046): a scene view, an entity tree, an inspector built from components' field descriptions, saving to TOML with undo, and Play through hot reload, with its panels as `editor_panel` modules | An asset browser, handles to move entities in the view, editing 2D scenes, multi-selection and copying, field descriptions for the remaining components |
 | Asset pipeline | glTF with levels of detail made at build time; PNG to KTX2 by a texture cooker chosen per platform; Slang; an asset database of what each asset needs, which fails the build for a missing one, and bundles shipped apart (ADR 0047) | Importers for FBX and audio, Play Asset Delivery packs on Android, an asset browser in the editor |
 | Release pipeline | Versions from tags; release builds with symbols kept apart and sent to Sentry and Google Play; `<game>_release` and `<game>_aab`; release workflows for each game, through `dream new` (ADR 0048); an SDK beta on GitHub's Releases page from every merge, numbered by pull requests' release labels, and stable releases promoted from checked betas (ADR 0110); tests on Windows and Android in CI for every pull request | Signed artifacts, store uploads, macOS and Linux SDKs in releases, and optional installers (below) |
@@ -375,7 +375,7 @@ Vulkan and OpenGL ES.
 
 | Area | What works now | Design and guides | Samples |
 |---|---|---|---|
-| Installable SDK | The engine's sources, installed with `cmake --install`; `find_package(DreamEngine)`; `dream new <name>` with a project template; games in their own repositories | ADR [0045](adr/0045-installable-sdk.md) | `template` |
+| Installable SDK | The engine's sources, installed with `cmake --install`; `find_package(DreamEngine)`; `dream new <name>` with a project template; games in their own repositories; `dream update`, which keeps a game's `vcpkg.json` and `find_package` in step with its SDK | ADR [0045](adr/0045-installable-sdk.md), [0113](adr/0113-dream-update.md) | `template` |
 | Editor: scenes | `dream_editor`, a program built on the engine with its interface in Dear ImGui: a scene view from a camera of its own, where a click selects; an entity tree; an inspector, with components describing their fields through a reflection registry, and a game's own components edited by their values' types; saving to TOML, keeping its order, with undo | ADR [0046](adr/0046-editor-v1.md) | — |
 | Editor: play and panels | Play, which builds and starts the game and sends it each save through hot reload; panels as `editor_panel` modules over `debug_ui`, so a project can add its own | ADR [0046](adr/0046-editor-v1.md) | — |
 | Asset database | The build records every asset, what it needs, its bundle, and the platform and cooker it was built for, and fails for a file that names a missing one | ADR [0047](adr/0047-asset-database-and-bundles.md) | All with assets |
@@ -390,7 +390,7 @@ Vulkan and OpenGL ES.
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 1 | SDK releases | The release plan's last step: macOS and Linux SDKs in releases, and `dream sdk install`, which downloads one | The [plan](release-plan.md); Apple builds in CI (Phase 14) and Linux (Phase 15) |
-| 2 | SDK | A binary SDK, if first builds get too slow; `dream` commands that add modules or update a game's `vcpkg.json`; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
+| 2 | SDK | A binary SDK, if first builds get too slow; a `dream` command that adds modules; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
 | 3 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
 | 4 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
 
@@ -515,7 +515,7 @@ needs them.
 
 | Area | What works now | Design and guides | Samples |
 |---|---|---|---|
-| Moving packets | `net_transport` with `enet`, UDP through ENet, `loopback`, within one program for tests, and `null`; reliable and unreliable messages on channels; hosts on the local network found by a search; the runtime's `Network`, which makes any transport a worse network with `[network.simulate]`'s latency, jitter and loss; a match between two phones over Wi-Fi, each hosting in turn | ADR [0113](adr/0113-net-transport.md), [Networking](guides/networking.md) | `arcade_duo` |
+| Moving packets | `net_transport` with `enet`, UDP through ENet, `loopback`, within one program for tests, and `null`; reliable and unreliable messages on channels; hosts on the local network found by a search; the runtime's `Network`, which makes any transport a worse network with `[network.simulate]`'s latency, jitter and loss; a match between two phones over Wi-Fi, each hosting in turn | ADR [0114](adr/0114-net-transport.md), [Networking](guides/networking.md) | `arcade_duo` |
 
 **Missing, in the order planned**
 

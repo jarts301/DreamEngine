@@ -1,4 +1,4 @@
-# The arcade sample for two players on one network (ADR 0113), with the arcade's scene and screens.
+# The arcade sample for two players on one network (ADR 0114), with the arcade's scene and screens.
 dream_add_game(dream_arcade_duo
     SOURCES src/arcade_duo.cpp
     CONFIG dream.toml

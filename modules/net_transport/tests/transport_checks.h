@@ -1,6 +1,6 @@
 #pragma once
 
-// What every net_transport backend must do (ADR 0113), checked by each backend's tests with its own
+// What every net_transport backend must do (ADR 0114), checked by each backend's tests with its own
 // transports. Everything runs on this device, on 127.0.0.1, so no firewall is asked.
 
 #include "dream/net_transport/net_transport.h"
