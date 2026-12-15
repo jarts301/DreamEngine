@@ -120,6 +120,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0113](0113-dream-update.md) | `dream update` makes a game's `vcpkg.json` again from its SDK's, keeping the game's own fields and libraries, and makes its `find_package` ask for the SDK's line; `--check` only reports |
 | [0114](0114-net-transport.md) | Online play's first interface, `net_transport`: connections and reliable and unreliable channels through ENet, a `loopback` for tests, searches of the local network, and a simulated worse network for any backend |
 | [0115](0115-net-replication.md) | Online play's second interface, `net_replication`: deltas from the state each guest confirmed, others' entities shown smoothly a little behind, and a player's own predicted and corrected, through the runtime's `Replication` |
+| [0116](0116-texture-cook-hang.md) | Texture cooks that hung forever: Basis Universal's job pool lost the wake-up that ends its workers, fixed by a patch in a `ktx` overlay port; a cook that runs past a timeout is run again and then fails |
 
 ## Template
 
