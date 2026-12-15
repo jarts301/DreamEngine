@@ -4,6 +4,11 @@ name: Release label
 # what kind of version its merge makes (docs/release-plan.md, section 2). A `release: breaking`
 # one must also raise the version line in CMakeLists.txt. This is a required check of main's and
 # release/*'s rulesets. It reruns when a label is added or removed.
+#
+# Opening a pull request with a label sends two events at once, opened and labeled. Each run reads
+# the pull request's labels as they are when it runs, not as its event had them, so whichever run
+# GitHub counts gives the right answer; and none is cancelled, since GitHub counts a cancelled run
+# as the check's result, which blocked a pull request whose label was there.
 on:
   pull_request:
     branches: [main, "release/**"]
@@ -11,10 +16,7 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: release-label-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  pull-requests: read
 
 jobs:
   label:
@@ -26,12 +28,15 @@ jobs:
       - name: Test the checker
         run: python3 tools/test_check_release_label.py
 
+      - name: Read the pull request as it is now
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '{pull_request: .}' > "$RUNNER_TEMP/pull.json"
+
       # The base's CMakeLists.txt is compared with the head's for a breaking change.
       - name: Fetch the base commit
-        if: "contains(github.event.pull_request.labels.*.name, 'release: breaking')"
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+        run: git fetch --no-tags --depth=1 origin "$(jq -r .pull_request.base.sha "$RUNNER_TEMP/pull.json")"
 
       - name: Check the label
-        run: python3 tools/check_release_label.py --event "$GITHUB_EVENT_PATH"
+        run: python3 tools/check_release_label.py --event "$RUNNER_TEMP/pull.json"
