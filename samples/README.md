@@ -41,7 +41,7 @@ Games and checks that use many features together:
 
 | Sample | Shows |
 |---|---|
-| [arcade_duo](arcade_duo) | The arcade for two players on one network: one hosts, the other finds the match and joins, and each scores the crates their own balls knock first. The host runs the physics and sends the guest the world twenty times a second. Its checks play both ends in one program, through memory and through ENet, under 75 ms of simulated latency and 5% loss, and compare the guest's crates with the host's |
+| [arcade_duo](arcade_duo) | The arcade for two players on one network: one hosts, the other finds the match and joins, and each scores the crates their own balls knock first. The host runs the physics, and the runtime's `Replication` sends the guest what changed thirty times a second; the guest sees the crates move smoothly and its own throws at once. Its checks play both ends in one program, through memory and through ENet, under 75 ms of simulated latency and 5% loss, and compare the guest's crates with the host's |
 | [arcade_demo](arcade_demo) | A small game using everything: physics, music and sounds, a HUD and menu, ImGui debug tools, and on PC a profile of each run, a memory budget and a crash you can switch on to try crash reports. Its checks run it with Jolt, miniaudio and RmlUi, and again with impulse, PortAudio and markup |
 | [toppler](toppler) | The first complete game, a physics puzzle: knock every gold crate down within each level's throws, earning stars, with progress saved |
 | [render_demo](render_demo) | Every rendering feature in one yard, drawn from a scene file |

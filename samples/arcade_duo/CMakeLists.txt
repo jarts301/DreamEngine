@@ -18,7 +18,7 @@ if(DREAM_BUILD_TESTS)
                 COMMAND dream_arcade_duo_${transport}_check)
             set_tests_properties(dream_arcade_duo_${transport}_check PROPERTIES
                 PASS_REGULAR_EXPRESSION
-                    "duo: peers=1 snapshots=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9]"
+                    "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9]"
                 ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
         endif()
     endforeach()

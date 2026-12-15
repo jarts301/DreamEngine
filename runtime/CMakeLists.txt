@@ -34,6 +34,7 @@ add_library(dream_runtime STATIC
     src/model_loader.cpp
     src/model_parse.cpp
     src/network.cpp
+    src/replication.cpp
     src/particles.cpp
     src/physics_2d.cpp
     src/physics_3d.cpp
@@ -71,6 +72,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_ads dream::interface_save_storage dream::interface_localization
     dream::interface_benchmark dream::interface_consent dream::interface_analytics
     dream::interface_net_transport
+    dream::interface_net_replication
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -98,6 +100,7 @@ if(DREAM_BUILD_TESTS)
             tests/memory_budget_test.cpp
             tests/model_loader_test.cpp
             tests/network_test.cpp
+            tests/replication_test.cpp
             tests/physics_test.cpp
             tests/profiling_test.cpp
             tests/renderer_test.cpp
