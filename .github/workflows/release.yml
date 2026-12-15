@@ -165,11 +165,21 @@ jobs:
           $reported = & "$sdk/bin/dream.exe" version
           if ($reported -ne "DreamEngine $env:VERSION") { throw "The SDK says '$reported', not $env:VERSION" }
           New-Item -ItemType Directory -Force release | Out-Null
+          # A zip keeps file times without a time zone, and this runner's clock is UTC, so unzipped
+          # west of UTC, files made just now would be dated in the future, and a game's Ninja would
+          # regenerate its build until it gives up. A day before the commit is in the past for every
+          # time zone, and the same in every build of this commit.
+          $stamp = [DateTimeOffset]::FromUnixTimeSeconds([long](git log -1 --format=%ct)).UtcDateTime.AddDays(-1)
+          function Set-PastTimes($folder) {
+            Get-ChildItem -Path $folder -Recurse -Force | ForEach-Object { $_.LastWriteTime = $stamp }
+          }
+          Set-PastTimes $sdk
           Compress-Archive -Path "$sdk/*" -DestinationPath "release/DreamEngine-$env:VERSION-sdk-windows.zip"
           $symbols = "$env:RUNNER_TEMP/symbols"
           New-Item -ItemType Directory -Force $symbols | Out-Null
           Get-ChildItem build/windows-release/tools -Recurse -Include dream.pdb, dream_editor.pdb |
             Copy-Item -Destination $symbols
+          Set-PastTimes $symbols
           Compress-Archive -Path "$symbols/*" -DestinationPath "release/DreamEngine-$env:VERSION-sdk-windows-symbols.zip"
 
       # Lets anyone check, with `gh attestation verify`, that a file was built here from this commit.
