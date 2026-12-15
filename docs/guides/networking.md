@@ -21,6 +21,8 @@ in ADRs [0114](../adr/0114-net-transport.md) and [0115](../adr/0115-net-replicat
   little behind, and what a player controls moves at once.
 - `[network.simulate]` adds latency, jitter and loss to any transport, to try the game on a worse
   network than the one at hand.
+- A game's host can also be a **dedicated server** without a player, built with `SERVER` and run
+  in a container: see [Dedicated servers](dedicated-servers.md).
 - Nothing is encrypted yet, so keep play to local networks until online play's later steps.
 
 ## Setting up
@@ -190,3 +192,5 @@ and loss with the simulation included.
 For automatic tests, a game can play both ends in one program, a host and a guest `Network` and
 `Replication` each, over `loopback` or over `enet` on `127.0.0.1`, as `arcade_duo`'s checks do with
 `[duo] role = "both"`.
+A server and its guests can be played the same way: `[duo] role = "server_and_guests"` is a
+server and two guests, on the server's modules (ADR 0117).

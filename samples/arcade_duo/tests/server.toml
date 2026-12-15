@@ -1,0 +1,95 @@
+# A dedicated server and two guests in one program, over enet on 127.0.0.1, under a simulated
+# network, all on the server's modules (ADR 0117): each guest's crates must end where the server's
+# are, and both guests must score.
+[app]
+max_fps = 120
+fixed_rate = 120
+orientation = "landscape"
+
+[duo]
+role = "server_and_guests"
+scripted = true
+bind = "127.0.0.1"
+port = 27120
+
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.05
+
+# A server never draws its textures.
+[cook]
+textures = "none"
+
+[input.actions]
+throw = ["key:space"]
+
+[modules.windows]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_replication = ["snapshot"]
+
+[modules.android]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_replication = ["snapshot"]
+
+[modules.linux]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_replication = ["snapshot"]
+
+[modules.macos]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_replication = ["snapshot"]
+
+[modules.ios]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_replication = ["snapshot"]

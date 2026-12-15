@@ -83,6 +83,23 @@
       }
     },
     {
+      "name": "linux-server",
+      "displayName": "Linux x64 dedicated servers",
+      "description": "Only games' dedicated servers (ADR 0117), with the few libraries they use, as a server's container builds them",
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VCPKG_TARGET_TRIPLET": "x64-linux",
+        "VCPKG_MANIFEST_DIR": "${sourceDir}/tools/server",
+        "DREAM_SERVERS_ONLY": "ON",
+        "DREAM_BUILD_TESTS": "OFF",
+        "DREAM_BUILD_EDITOR": "OFF",
+        "DREAM_COOK_MODELS": "OFF",
+        "DREAM_INSTALL_SDK": "OFF"
+      }
+    },
+    {
       "name": "windows-debug",
       "displayName": "Windows x64 Debug",
       "inherits": "windows-base",
@@ -138,6 +155,7 @@
     }
   ],
   "buildPresets": [
+    { "name": "linux-server", "configurePreset": "linux-server" },
     { "name": "windows-debug", "configurePreset": "windows-debug" },
     { "name": "windows-release", "configurePreset": "windows-release" },
     { "name": "macos-debug", "configurePreset": "macos-debug" },

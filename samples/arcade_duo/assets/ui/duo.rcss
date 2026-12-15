@@ -19,7 +19,36 @@
     text-align: center;
 }
 
-/* Lower than the arcade's menu, which has a button fewer. */
+/* A server's or a host's address, and the button that joins it, side by side. */
+.address {
+    display: block;
+    margin-top: 8dp;
+    white-space: nowrap;
+}
+
+.address input {
+    display: inline-block;
+    width: 170dp;
+    height: 24dp;
+    padding: 5dp 8dp;
+    line-height: 24dp;
+    vertical-align: middle;
+    color: #1b2333;
+    background-color: #dfe6f2;
+}
+
+.address input:focus {
+    background-color: #ffffff;
+}
+
+.address button {
+    display: inline-block;
+    padding: 10dp 14dp;
+    margin: 0dp 0dp 0dp 8dp;
+    vertical-align: middle;
+}
+
+/* Lower than the arcade's menu, which has a button and a field fewer. */
 .panel {
-    margin-top: -170dp;
+    margin-top: -185dp;
 }

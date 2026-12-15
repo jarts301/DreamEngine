@@ -55,6 +55,10 @@ option(DREAM_COOK_MODELS "Make models' levels of detail at build time (ADR 0042)
 option(DREAM_PROFILING "Compile profiling zones into the engine and games" ON)
 # Where Xcode's Metal Toolchain is installed (ADR 0091).
 option(DREAM_METAL_LIBRARIES "Compile Metal shaders into libraries at build time" ON)
+# Builds only games' dedicated servers (ADR 0117), as the linux-server preset does for a server's
+# container, so the build needs none of the libraries that only drawing, sound and input use: of
+# the tools, only dream_pack, which packs a server's assets.
+option(DREAM_SERVERS_ONLY "Build only games' dedicated servers" OFF)
 # The editor (ADR 0046), a program like a game, built where the build is for the build machine.
 option(DREAM_BUILD_EDITOR "Build the editor" ${PROJECT_IS_TOP_LEVEL})
 # Off when a game builds the engine through find_package, so the game's own install doesn't copy it.
@@ -93,6 +97,10 @@ if(DREAM_BUILD_TESTS)
         add_test(NAME dream_cook_texture
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/cook_texture_test"
                 -P "${PROJECT_SOURCE_DIR}/cmake/tests/cook_texture_test.cmake")
+        # The servers' vcpkg.json (ADR 0117) keeps to the engine's baseline and libraries.
+        add_test(NAME dream_server_manifest
+            COMMAND ${CMAKE_COMMAND} "-DSOURCE=${PROJECT_SOURCE_DIR}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/tests/server_manifest_test.cmake")
         # The full version find_package sees in an installed SDK (docs/release-plan.md).
         add_test(NAME dream_sdk_version
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/sdk_version_test"
@@ -113,7 +121,9 @@ add_subdirectory(runtime)
 
 # Tools that run on the build machine, such as packing a PC game's assets, and `dream`, which makes
 # new game projects.
-if(NOT CMAKE_CROSSCOMPILING)
+if(DREAM_SERVERS_ONLY)
+    add_subdirectory(tools/pack)
+elseif(NOT CMAKE_CROSSCOMPILING)
     # First, as every game's SPIR-V shaders go through it (ADR 0078).
     add_subdirectory(tools/shader_relax)
     add_subdirectory(tools/pack)

@@ -1,5 +1,11 @@
 include(cmake/FeatureSample.cmake)
 
+# A build of dedicated servers alone (ADR 0117) needs only the samples that have one.
+if(DREAM_SERVERS_ONLY)
+    add_subdirectory(arcade_duo)
+    return()
+endif()
+
 add_subdirectory(arcade_demo)
 add_subdirectory(arcade_duo)
 add_subdirectory(compute)

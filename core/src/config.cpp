@@ -95,6 +95,55 @@ Result<Config> Config::parse(std::string_view text) {
     return config;
 }
 
+Result<Config> Config::parse_setting(std::string_view assignment) {
+    const std::size_t equals = assignment.find('=');
+    const std::string_view key = assignment.substr(0, std::min(equals, assignment.size()));
+    const bool key_ok =
+        equals != std::string_view::npos && !key.empty() && key.front() != '.' &&
+        key.back() != '.' && key.find("..") == std::string_view::npos &&
+        std::ranges::all_of(key, [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                   c == '_' || c == '-' || c == '.';
+        });
+    if (!key_ok) {
+        return Error{ErrorCode::InvalidArgument,
+                     std::format("'{}' isn't a setting: it must be key=value, as in duo.port=27016",
+                                 assignment)};
+    }
+    const std::string_view value = assignment.substr(equals + 1);
+    // As TOML first, and as text when it isn't, with the text's quotes and backslashes escaped.
+    Result<Config> parsed = parse(std::format("{} = {}", key, value));
+    if (parsed.has_value()) {
+        return parsed;
+    }
+    std::string text;
+    for (const char c : value) {
+        if (c == '"' || c == '\\') {
+            text.push_back('\\');
+        }
+        text.push_back(c);
+    }
+    return parse(std::format("{} = \"{}\"", key, text));
+}
+
+void Config::merge(const Config& other, std::string_view from_table) {
+    const std::string prefix = from_table.empty() ? std::string() : std::format("{}.", from_table);
+    for (auto entry = other.m_values.lower_bound(prefix);
+         entry != other.m_values.end() && entry->first.starts_with(prefix); ++entry) {
+        const std::string key = entry->first.substr(prefix.size());
+        m_values.insert_or_assign(key, entry->second);
+        // The tables it is inside exist too, so tables_in finds them.
+        for (std::size_t dot = key.find('.'); dot != std::string::npos;
+             dot = key.find('.', dot + 1)) {
+            m_tables.insert(key.substr(0, dot));
+        }
+    }
+    for (auto table = other.m_tables.lower_bound(prefix);
+         table != other.m_tables.end() && table->starts_with(prefix); ++table) {
+        m_tables.insert(table->substr(prefix.size()));
+    }
+}
+
 const ConfigValue* Config::find(std::string_view key) const {
     const auto entry = m_values.find(key);
     return entry == m_values.end() ? nullptr : &entry->second;

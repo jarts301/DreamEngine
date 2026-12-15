@@ -408,7 +408,7 @@ private:
     ui::TextureId m_next_id = 0;
 };
 
-Renderer::Renderer() = default;
+Renderer::Renderer() : m_sprite_scratch(std::make_unique<SpriteScratch>()) {}
 Renderer::~Renderer() = default;
 
 void Renderer::set_ui_layer(UiLayer layer, const ui::DrawList& list, core::Vec2 offset) {

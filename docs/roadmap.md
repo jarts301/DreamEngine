@@ -163,9 +163,9 @@ Not yet possible without writing engine code first:
   streaming or spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
-- **Online:** play over the internet, which needs encryption, matchmaking and relays, and dedicated
-  servers; and keeping worlds in sync without writing it, with interpolation and prediction
-  (matches on one local network, with the game's own messages, exist).
+- **Online:** play over the internet, which needs encryption, matchmaking and relays (matches on
+  one local network, kept in sync with interpolation and prediction, and dedicated servers in a
+  Linux container, exist).
 
 ## 3. What is missing for a professional, published game
 
@@ -175,7 +175,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
-| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, exist: ADRs 0114 and 0115) | Dedicated servers, `online_services` and an encrypted transport (Phase 16) |
+| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, and dedicated servers exist: ADRs 0114, 0115 and 0117) | `online_services` and an encrypted transport (Phase 16) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
@@ -265,8 +265,9 @@ GitHub's Releases page ([the plan](release-plan.md), ADR [0110](adr/0110-sdk-rel
 `engine-v0.3.0` is the first stable release with an SDK. Only the plan's last step is left, with
 Phases 14 and 15.
 
-**Current priority:** online play (Phase 16). Steps 1 and 2, players on one local network and
-their worlds kept in sync, are done; step 3, dedicated servers, is next.
+**Current priority:** online play (Phase 16). Steps 1 to 3, players on one local network, their
+worlds kept in sync, and dedicated servers, are done; step 4, online services, is next, after the
+encrypted transport from step 6.
 
 | Phase | State | Done | Missing |
 |---|---|---|---|
@@ -275,7 +276,7 @@ their worlds kept in sync, are done; step 3, dedicated servers, is next.
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, now that test CI runs on every pull request |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics and privacy manifests | Store modules, signed store builds, Linux |
-| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction | Dedicated servers, next; online services, rollback and Steam, security |
+| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container | Online services, next, after the encrypted transport; rollback and Steam; the rest of security |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
 ### Phases 0 to 11: foundations
@@ -506,7 +507,8 @@ Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
-**State:** In progress. Steps 1 and 2 are done; step 3, dedicated servers, comes next.
+**State:** In progress. Steps 1 to 3 are done; step 4, online services, comes next, with step 6's
+encrypted transport first.
 
 **Goal:** players in the same match over a network, through interfaces a game takes only as it
 needs them.
@@ -517,12 +519,12 @@ needs them.
 |---|---|---|---|
 | Moving packets | `net_transport` with `enet`, UDP through ENet, `loopback`, within one program for tests, and `null`; reliable and unreliable messages on channels; hosts on the local network found by a search; the runtime's `Network`, which makes any transport a worse network with `[network.simulate]`'s latency, jitter and loss; a match between two phones over Wi-Fi, each hosting in turn | ADR [0114](adr/0114-net-transport.md), [Networking](guides/networking.md) | `arcade_duo` |
 | Keeping worlds in sync | `net_replication` with `snapshot`, deltas from the state each guest confirmed and inputs sent with the ones before, and `null`; the runtime's `Replication`: `Replicated` entities and the game's own components with codecs, others' entities shown smoothly 100 ms behind, a player's own predicted, replayed after each state and corrected smoothly, and entities a guest makes at once taken over by the host's; checked at 150 ms round trips and 5% loss, about 7 KB a second for `arcade_duo` | ADR [0115](adr/0115-net-replication.md), [Networking](guides/networking.md) | `arcade_duo` |
+| Dedicated servers | `platform: headless`, with real files, which runs until Ctrl+C or SIGTERM; `dream_add_game(... SERVER)`, which builds `<game>_server` from `[modules.server]` with `[server]`'s settings over the game's; settings given when a program starts, on its command line or in `DREAM_SETTINGS`; the `linux-server` preset and `tools/server/Dockerfile`, a Linux container with only the seven libraries servers use; CI builds it and plays a match against it | ADR [0117](adr/0117-dedicated-servers.md), [Dedicated servers](guides/dedicated-servers.md) | `arcade_duo` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 3 | Dedicated servers | A server preset, a Linux server container, and documentation for hosting | The `null` platform, graphics and audio modules, which already make a headless build possible |
 | 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind NAT | Step 1; the encrypted transport, from step 6, since this is the first step that leaves the local network |
 | 5 | Rollback and Steam | `net_replication: rollback` for games that need it, and `steam_networking` as a game module | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
 | 6 | Security | Encrypted transport, with libsodium (ISC) where the transport has none, done before step 4; server authority, so the client is never trusted; rate limits and basic cheat detection | Steps 1 to 4 |

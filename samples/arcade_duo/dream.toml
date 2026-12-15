@@ -1,5 +1,6 @@
-# Dream Arcade for two players on one network (ADR 0114). One player picks "Host a match", the other
-# "Join a match", which searches this network for the host.
+# Dream Arcade for two players over a network (ADR 0114, 0117). One player picks "Host a match",
+# the other "Join a match", which searches this network for the host, or both type the address of
+# a dedicated server, dream_arcade_duo_server, and join it.
 
 [app]
 organization = "DreamEngine"
@@ -10,7 +11,8 @@ height = 720
 orientation = "landscape"
 
 [duo]
-# "host" or "join" skips the lobby. Without an address, joining searches the network.
+# "host" or "join" skips the lobby. Without an address, joining searches the network. An address
+# may end with its port, as in 203.0.113.5:27015.
 role = ""
 address = ""
 port = 27015
@@ -21,6 +23,14 @@ port = 27015
 # latency_ms = 150
 # jitter_ms = 20
 # loss = 0.05
+
+# The dedicated server (ADR 0117): what it has apart from the game, put over the rest. It hosts
+# without a player of its own, and runs sixty steps a second, sleeping between them.
+[server.app]
+max_fps = 60
+
+[server.duo]
+role = "server"
 
 [input.actions]
 throw = ["key:space", "mouse:left", "touch", "gamepad:south"]
@@ -94,3 +104,18 @@ ui = ["rmlui"]
 texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
 net_replication = ["snapshot", "null"]
+
+# The server's modules: no window, drawing, sound or input, but the game's physics and network.
+[modules.server]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_replication = ["snapshot"]
