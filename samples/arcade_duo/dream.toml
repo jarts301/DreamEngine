@@ -1,0 +1,91 @@
+# Dream Arcade for two players on one network (ADR 0114). One player picks "Host a match", the other
+# "Join a match", which searches this network for the host.
+
+[app]
+organization = "DreamEngine"
+name = "DreamArcadeDuo"
+title = "Dream Arcade Duo"
+width = 1280
+height = 720
+orientation = "landscape"
+
+[duo]
+# "host" or "join" skips the lobby. Without an address, joining searches the network.
+role = ""
+address = ""
+port = 27015
+
+# A worse network than the real one, to try the game on: uncomment to add 150 ms to each round
+# trip, give or take 20 ms each way, and lose 5% of the pictures of the world each way.
+# [network.simulate]
+# latency_ms = 150
+# jitter_ms = 20
+# loss = 0.05
+
+[input.actions]
+throw = ["key:space", "mouse:left", "touch", "gamepad:south"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+physics3d = ["jolt"]
+audio = ["miniaudio", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+physics3d = ["jolt"]
+audio = ["miniaudio", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+physics3d = ["jolt"]
+audio = ["miniaudio", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+physics3d = ["jolt"]
+audio = ["miniaudio", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+tangent_generator = ["mikktspace", "null"]
+physics3d = ["jolt"]
+audio = ["miniaudio", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]

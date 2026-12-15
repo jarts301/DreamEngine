@@ -1,0 +1,12 @@
+<rml>
+<head>
+    <title>Duo HUD</title>
+    <link type="text/rcss" href="style.rcss"/>
+    <link type="text/rcss" href="duo.rcss"/>
+</head>
+<body>
+    <div id="score_box">You <span id="score">0</span>   Them <span id="other">0</span></div>
+    <div id="hint">Tap or click to throw</div>
+    <button id="restart">Restart</button>
+</body>
+</rml>

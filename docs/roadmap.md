@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-13. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-14. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -143,15 +143,16 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
 | Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi; Dear ImGui for debug tools. |
 | Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept. |
-| Players' settings | Text in several languages, also those written right to left; a settings menu with display modes, volumes and language; text size, subtitles and filters for color-blind players. |
+| Players' settings | Text in several languages, also those written right to left; a settings menu with display modes, graphics quality, volumes and language; text size, subtitles and filters for color-blind players; on-screen keyboards for text fields; the player's consent, asked before analytics, crash reports or personalized ads are sent. |
 | Data | Scenes as TOML; levels from the Tiled map editor; saves with checksums, upgraded from old formats, and settings, in the user folder. |
-| Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; screenshot tests. |
+| Networking | Players on one local network: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with. One player hosts; the game writes its own messages, since nothing keeps worlds in sync for it yet, and nothing is encrypted. |
+| Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; analytics, once the player agrees; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
 | Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the debug key until release signing comes (Phase 15). |
 
 Good fits today: puzzle and physics games, arcade and casual mobile games, 2D platformers and
 pixel-art games, top-down 2D games, small 3D scenes with props and animated characters, games
-played with a gamepad, prototypes and game jams.
+played with a gamepad, games for players on one local network, prototypes and game jams.
 
 Not yet possible without writing engine code first:
 - **Characters:** inverse kinematics, blend trees, facial morph targets and ragdolls (skeletal
@@ -162,7 +163,9 @@ Not yet possible without writing engine code first:
   streaming or spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
-- **Online:** any online play.
+- **Online:** play over the internet, which needs encryption, matchmaking and relays, and dedicated
+  servers; and keeping worlds in sync without writing it, with interpolation and prediction
+  (matches on one local network, with the game's own messages, exist).
 
 ## 3. What is missing for a professional, published game
 
@@ -172,6 +175,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
+| Online play beyond the local network | Most multiplayer games are played over the internet (local matches exist, ADR 0114) | `net_replication`, `online_services` and an encrypted transport (Phase 16) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
@@ -180,10 +184,10 @@ What is already done is in [section 4](#4-the-plan), phase by phase, with the sa
 
 | Need | Today | Missing |
 |---|---|---|
-| Project setup | An installable SDK of the engine's sources, `find_package(DreamEngine)`, `dream new` with a template, games in their own repositories (ADR 0045) | A binary SDK if first builds get too slow; `dream` commands to add modules and update a game's `vcpkg.json` |
+| Project setup | An installable SDK of the engine's sources, `find_package(DreamEngine)`, `dream new` with a template, games in their own repositories (ADR 0045); `dream update`, which keeps a game's `vcpkg.json` and `find_package` in step with its SDK (ADR 0113) | A binary SDK if first builds get too slow; a `dream` command that adds modules |
 | Editor | Editor v1 (ADR 0046): a scene view, an entity tree, an inspector built from components' field descriptions, saving to TOML with undo, and Play through hot reload, with its panels as `editor_panel` modules | An asset browser, handles to move entities in the view, editing 2D scenes, multi-selection and copying, field descriptions for the remaining components |
 | Asset pipeline | glTF with levels of detail made at build time; PNG to KTX2 by a texture cooker chosen per platform; Slang; an asset database of what each asset needs, which fails the build for a missing one, and bundles shipped apart (ADR 0047) | Importers for FBX and audio, Play Asset Delivery packs on Android, an asset browser in the editor |
-| Release pipeline | Versions from tags; release builds with symbols kept apart and sent to Sentry and Google Play; `<game>_release` and `<game>_aab`; release workflows for the engine's SDK and, through `dream new`, for each game (ADR 0048). Test CI is paused | Signed artifacts, store uploads, a Linux SDK, and optional installers (below) |
+| Release pipeline | Versions from tags; release builds with symbols kept apart and sent to Sentry and Google Play; `<game>_release` and `<game>_aab`; release workflows for each game, through `dream new` (ADR 0048); an SDK beta on GitHub's Releases page from every merge, numbered by pull requests' release labels, and stable releases promoted from checked betas (ADR 0110); tests on Windows and Android in CI for every pull request | Signed artifacts, store uploads, macOS and Linux SDKs in releases, and optional installers (below) |
 
 ### 3.3 Store requirements
 
@@ -261,14 +265,17 @@ GitHub's Releases page ([the plan](release-plan.md), ADR [0110](adr/0110-sdk-rel
 `engine-v0.3.0` is the first stable release with an SDK. Only the plan's last step is left, with
 Phases 14 and 15.
 
+**Current priority:** online play (Phase 16). Step 1, players on one local network, is done; step
+2, keeping worlds in sync, is next.
+
 | Phase | State | Done | Missing |
 |---|---|---|---|
 | [0 to 11. Foundations](#phases-0-to-11-foundations) | Done | Layers, modules, renderer, physics, audio, interface, the first game, second backends, profiling and tests | Nothing |
 | [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, now that test CI runs on every pull request |
-| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, the store interfaces, saves, localization, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards and graphics quality | Store modules, signed store builds, Linux |
-| [16. Online play](#phase-16-online-play) | Not started | Nothing | Everything |
+| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics and privacy manifests | Store modules, signed store builds, Linux |
+| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network | Keeping worlds in sync, next; dedicated servers, online services, rollback and Steam, security |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
 ### Phases 0 to 11: foundations
@@ -374,7 +381,7 @@ Vulkan and OpenGL ES.
 | Asset database | The build records every asset, what it needs, its bundle, and the platform and cooker it was built for, and fails for a file that names a missing one | ADR [0047](adr/0047-asset-database-and-bundles.md) | All with assets |
 | Asset bundles | Assets shipped apart, on PC in archives of their own, read through the `asset_source` interface's `bundles` module while mounted | ADR [0047](adr/0047-asset-database-and-bundles.md) | `scene_demo` |
 | Texture cookers | A cooker for each format, chosen per platform: KTX2 with UASTC or ETC1S, or none; reading them is the `texture_decoder` module | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0044](adr/0044-code-health-review.md) | `materials`, `render_demo` |
-| Versions | The engine's from each merge, numbered by its release label (ADR [0110](adr/0110-sdk-releases-from-every-merge.md)); before that, from `engine-v<version>` tags checked against `CMakeLists.txt`; each game's from `v<version>`, in the game, its log, its crash reports, its Windows file properties and its Android `versionName` and `versionCode` | ADR [0048](adr/0048-release-pipeline.md) | — |
+| Versions | The engine's from each merge, numbered by its pull request's release label, which a check requires on every pull request (ADR [0110](adr/0110-sdk-releases-from-every-merge.md)); before that, from `engine-v<version>` tags checked against `CMakeLists.txt`; each game's from `v<version>`, in the game, its log, its crash reports, its Windows file properties and its Android `versionName` and `versionCode` | ADR [0048](adr/0048-release-pipeline.md) | — |
 | Release builds | `<game>_release`, the package or APK and bundle, with its symbols in an archive apart, uploaded to Sentry when a game sets it up and in the Android bundle for Google Play; `<game>_aab` | ADR [0048](adr/0048-release-pipeline.md) | — |
 | Release workflows | The engine's, which publishes an SDK beta from every merge that gives games something, and a stable release when a checked beta is promoted; and one in each game from `dream new`, on a self-hosted runner, with the SDK the runner has; Toppler Valley's downloads a release's | ADR [0048](adr/0048-release-pipeline.md), [0110](adr/0110-sdk-releases-from-every-merge.md); the [plan](release-plan.md) | — |
 
@@ -445,7 +452,9 @@ iPhone, and Toppler goes through TestFlight.
 
 ### Phase 15: store readiness
 
-**State:** In progress. The rest of the player-facing basics come next.
+**State:** In progress. The player-facing basics are done. Left are the store modules and store
+builds, much of which waits on developer accounts and the stores' SDKs, and Linux; online play
+(Phase 16) goes on meanwhile.
 
 **Goal:** games ready for Steam, Google Play, the App Store and the Mac App Store, on Windows,
 Android, macOS and iOS.
@@ -497,23 +506,26 @@ Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
-**State:** Not started.
+**State:** In progress. Step 1 is done; step 2, keeping worlds in sync, comes next.
 
 **Goal:** players in the same match over a network, through interfaces a game takes only as it
 needs them.
 
-**Done:** nothing yet.
+**Done**
+
+| Area | What works now | Design and guides | Samples |
+|---|---|---|---|
+| Moving packets | `net_transport` with `enet`, UDP through ENet, `loopback`, within one program for tests, and `null`; reliable and unreliable messages on channels; hosts on the local network found by a search; the runtime's `Network`, which makes any transport a worse network with `[network.simulate]`'s latency, jitter and loss; a match between two phones over Wi-Fi, each hosting in turn | ADR [0114](adr/0114-net-transport.md), [Networking](guides/networking.md) | `arcade_duo` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | Moving packets | `net_transport` with `enet` and `loopback`; a two-player version of the arcade sample, over a LAN | The `arcade_demo` sample |
-| 2 | Keeping worlds in sync | `net_replication: snapshot`: entities and components marked for replication, prediction and reconciliation, and lag and loss simulation in the transport for testing | Step 1 |
+| 2 | Keeping worlds in sync | `net_replication: snapshot`: entities and components marked for replication, interpolation, prediction and reconciliation; `arcade_duo` moves to it | Step 1 |
 | 3 | Dedicated servers | A server preset, a Linux server container, and documentation for hosting | The `null` platform, graphics and audio modules, which already make a headless build possible |
-| 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind NAT | Step 1 |
+| 4 | Online services | `online_services: nakama`: sign-in, lobbies and matchmaking, and a relay for players behind NAT | Step 1; the encrypted transport, from step 6, since this is the first step that leaves the local network |
 | 5 | Rollback and Steam | `net_replication: rollback` for games that need it, and `steam_networking` as a game module | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
-| 6 | Security | Encrypted transport, with libsodium (ISC) where the transport has none; server authority, so the client is never trusted; rate limits and basic cheat detection | Steps 1 to 4 |
+| 6 | Security | Encrypted transport, with libsodium (ISC) where the transport has none, done before step 4; server authority, so the client is never trusted; rate limits and basic cheat detection | Steps 1 to 4 |
 
 **Notes**
 
@@ -521,10 +533,18 @@ Online play splits into four interfaces, so each part can be replaced:
 
 | Interface | Job | Backends |
 |---|---|---|
-| `net_transport` | Moving packets: reliable and unreliable channels, connections | `enet` (MIT), `gns` (Valve's GameNetworkingSockets, BSD-3), `websocket` for browsers and restrictive networks, `loopback` for tests, `null`; as game modules: `steam_networking` |
+| `net_transport` | Moving packets: reliable and unreliable channels, connections | Done: `enet` (MIT), `loopback` and `null`. Planned: `gns` (Valve's GameNetworkingSockets, BSD-3), `websocket` for browsers and restrictive networks; as game modules: `steam_networking` |
 | `net_replication` | Keeping the world in sync | `snapshot` (server-authoritative state with interpolation and client prediction), `rollback` (deterministic inputs, for fighting and action games), `null` |
 | `online_services` | Accounts, friends, presence, lobbies, matchmaking, leaderboards | `nakama` (Apache 2.0, self-hostable), `local` for tests, `null`; as game modules: `steam`, `epic`, `google_play`, `game_center` |
 | `voice_chat` (later) | Voice between players | `opus` (BSD), `null` |
+
+Decided when the phase started:
+
+- In step 1 one player hosts, and the host's code is what runs on a dedicated server in step 3.
+- Testing under a bad network came first, in step 1, as a wrapper around any transport, so every
+  later step is tested at the pass condition's latency and loss from the start.
+- Nothing leaves the local network unencrypted: the encrypted transport comes before online
+  services, in step 4.
 
 **Pass condition:** two phones and a PC play the same match through a dedicated server, at 150 ms
 of simulated latency and 5% packet loss, and the match stays in sync.
@@ -589,6 +609,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 15 | [color_vision](../samples/color_vision) | Filters for color-blind players | |
 | 15 | [text_fields](../samples/text_fields) | Text fields with the system's keyboard or the engine's | |
 | 15 | [quality](../samples/quality) | Quality presets, the choice made for the GPU, and a frame limit | Lights, shadows and bloom (12) |
+| 16 | [arcade_duo](../samples/arcade_duo) | Two players on one network, and a simulated worse network | The arcade's physics, sounds and screens (8) |
 
 ## 5. Decisions to make before these phases
 
@@ -608,6 +629,12 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 4. **The renderer as a module:** decided and done ([ADR 0030](adr/0030-renderer-module.md)).
 5. **Order after Phase 12:** decided: tools (Phase 13), then Apple platforms (Phase 14), then
    stores (Phase 15), then online play (Phase 16), then the remaining platforms (Phase 17).
+   Phases wait on things outside the code, such as Apple's paid account and the stores' SDKs, so
+   online play started while Phases 14 and 15 wait.
+6. **License:** decided: the MIT License, with no contributor agreement
+   ([ADR 0112](adr/0112-back-to-mit.md)). The Apache License 2.0 with a CLA was tried for
+   0.3.0-beta.2 and dropped ([ADR 0111](adr/0111-apache-license-and-a-cla.md)). Paid add-ons, if
+   any, are separate code.
 
 ## 6. Summary
 
@@ -621,6 +648,9 @@ commercial release on Steam, Google Play or the App Store, it most needs:
 - notarization and TestFlight, which wait on a paid Apple developer account (Phase 14);
 - reflection probes (Phase 12);
 - an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
+
+Online, games already play on one local network; play over the internet needs worlds kept in
+sync, encryption, servers and matchmaking (Phase 16).
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.
