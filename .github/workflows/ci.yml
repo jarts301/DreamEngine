@@ -298,6 +298,28 @@ jobs:
           grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 online_matches=2" \
             "$RUNNER_TEMP/online.log"
 
+      # Friends and a lobby through Nakama (ADR 0122): two guests choose names, become friends,
+      # meet in a lobby and start it, and matchmaking puts the whole lobby on a free server, which
+      # checks who each guest is.
+      - name: Play with a friend through Nakama
+        run: |
+          docker run --name lobby-guests --network host arcade-duo-server:ci \
+            duo.role=guests duo.lobby=true duo.scripted=true \
+            online_services.nakama.url=http://127.0.0.1:7350 | tee "$RUNNER_TEMP/lobby.log"
+          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes .* online_matches=2 .* lobby_matches=2 friends=yes chat=yes" \
+            "$RUNNER_TEMP/lobby.log"
+          docker compose -f tools/online/docker-compose.yml logs server-1 server-2 2>&1 | grep -E "Player [12] is Ana-"
+
+      # A cheater on a server found through Nakama: the server disconnects it and bans its
+      # account, and Nakama then refuses it a match.
+      - name: Ban a cheater through Nakama
+        run: |
+          docker run --name banned-guests --network host arcade-duo-server:ci \
+            duo.role=guests duo.online=true duo.scripted=true duo.cheat=true \
+            online_services.nakama.url=http://127.0.0.1:7350 | tee "$RUNNER_TEMP/banned.log"
+          grep -E "duo: peers=1 .* told=yes .* banned=yes" "$RUNNER_TEMP/banned.log"
+          docker compose -f tools/online/docker-compose.yml logs server-1 server-2 2>&1 | grep -E "Banning [0-9a-f-]+ for 10 minutes"
+
       - name: Stop Nakama and the servers
         if: always()
         run: |

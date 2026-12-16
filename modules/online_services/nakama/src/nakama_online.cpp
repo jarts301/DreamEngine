@@ -2,7 +2,10 @@
 // HTTP requests reach, so the engine needs no WebSocket client. A player signs in with an id kept
 // for this device; matchmaking is the game's server module, tools/online/modules/dream.lua,
 // called as RPCs and asked again each second until it has found a match. A dedicated server
-// offers itself through the same module, with the server's HTTP key.
+// offers itself through the same module, with the server's HTTP key. Names, friends, what players
+// are doing, lobbies, checks of players and bans (ADR 0122) are RPCs of the same module, asked
+// again while the game wants them: what players are doing every presence_seconds, and the lobby
+// this player is in every poll_seconds.
 //
 //     [online_services.nakama]
 //     url = "https://nakama.example.com"   # Its API; port 7350 by default.
@@ -11,6 +14,7 @@
 //     match_timeout_seconds = 120          # A search gives up after this long.
 //     poll_seconds = 1                     # How often a search asks again.
 //     heartbeat_seconds = 5                # How often a server says it is there.
+//     presence_seconds = 5                 # How often a player says what they are doing.
 
 #include "dream/core/config.h"
 #include "dream/core/json_text.h"
@@ -24,10 +28,13 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <format>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -49,6 +56,7 @@ struct Settings {
     double match_timeout_seconds = 120.0;
     double poll_seconds = 1.0;
     double heartbeat_seconds = 5.0;
+    double presence_seconds = 5.0;
 };
 
 std::string base64(std::string_view text) {
@@ -138,6 +146,9 @@ public:
         }
         return std::string(yyjson_get_str(value), yyjson_get_len(value));
     }
+    [[nodiscard]] yyjson_val* root() const {
+        return valid() ? yyjson_doc_get_root(m_doc.get()) : nullptr;
+    }
     [[nodiscard]] std::optional<std::int64_t> integer(const char* key) const {
         yyjson_val* value = field(key);
         if (value == nullptr || !yyjson_is_num(value)) {
@@ -164,6 +175,136 @@ std::string unwrap(const std::string& body) {
     }
     return body;
 }
+
+// Fields of a JSON value from the module, read as what they should be, or empty.
+yyjson_val* value_at(yyjson_val* object, const char* key) {
+    return object != nullptr && yyjson_is_obj(object) ? yyjson_obj_get(object, key) : nullptr;
+}
+
+std::string text_at(yyjson_val* object, const char* key) {
+    yyjson_val* value = value_at(object, key);
+    return value != nullptr && yyjson_is_str(value)
+               ? std::string(yyjson_get_str(value), yyjson_get_len(value))
+               : std::string();
+}
+
+std::int64_t number_at(yyjson_val* object, const char* key) {
+    yyjson_val* value = value_at(object, key);
+    if (value == nullptr || !yyjson_is_num(value)) {
+        return 0;
+    }
+    const double number = yyjson_get_num(value);
+    return number > -9.0e15 && number < 9.0e15 ? static_cast<std::int64_t>(number) : 0;
+}
+
+bool flag_at(yyjson_val* object, const char* key) {
+    yyjson_val* value = value_at(object, key);
+    return value != nullptr && yyjson_is_true(value);
+}
+
+// Each object of an array, at most `most`; nothing for anything else.
+std::vector<yyjson_val*> objects_at(yyjson_val* object, const char* key, std::size_t most) {
+    std::vector<yyjson_val*> found;
+    yyjson_val* array = value_at(object, key);
+    if (array == nullptr || !yyjson_is_arr(array)) {
+        return found;
+    }
+    std::size_t index = 0;
+    std::size_t count = 0;
+    yyjson_val* item = nullptr;
+    yyjson_arr_foreach(array, index, count, item) {
+        if (yyjson_is_obj(item) && found.size() < most) {
+            found.push_back(item);
+        }
+    }
+    return found;
+}
+
+std::uint32_t count_at(yyjson_val* object, const char* key) {
+    return static_cast<std::uint32_t>(std::clamp<std::int64_t>(number_at(object, key), 0, 1024));
+}
+
+Player player_from(yyjson_val* object, const char* id = "id", const char* name = "name") {
+    return Player{.id = text_at(object, id), .name = text_at(object, name)};
+}
+
+Activity activity_from(std::string_view text) {
+    if (text == "online") {
+        return Activity::Online;
+    }
+    if (text == "lobby") {
+        return Activity::InLobby;
+    }
+    if (text == "playing") {
+        return Activity::Playing;
+    }
+    return Activity::Offline;
+}
+
+std::string_view activity_name(Activity activity) {
+    switch (activity) {
+    case Activity::InLobby:
+        return "lobby";
+    case Activity::Playing:
+        return "playing";
+    default:
+        return "online";
+    }
+}
+
+FriendState friend_state_from(std::string_view text) {
+    if (text == "asked") {
+        return FriendState::Asked;
+    }
+    if (text == "asked_you") {
+        return FriendState::AskedYou;
+    }
+    if (text == "blocked") {
+        return FriendState::Blocked;
+    }
+    return FriendState::Friend;
+}
+
+Lobby lobby_from(yyjson_val* object) {
+    Lobby lobby;
+    lobby.id = text_at(object, "id");
+    lobby.code = text_at(object, "code");
+    lobby.mode = text_at(object, "mode");
+    lobby.owner = text_at(object, "owner");
+    lobby.listed = flag_at(object, "listed");
+    lobby.max_players = count_at(object, "max_players");
+    lobby.data = text_at(object, "data");
+    for (yyjson_val* member : objects_at(object, "members", 64)) {
+        lobby.members.push_back(
+            LobbyMember{.player = player_from(member), .ready = flag_at(member, "ready")});
+    }
+    return lobby;
+}
+
+// A match from a server that could be broken, or not Nakama: one with nowhere to go, or a key
+// that isn't one, isn't a match (ADR 0121).
+std::optional<Match> usable_match(yyjson_val* object) {
+    const std::string address = text_at(object, "address");
+    const std::int64_t port = number_at(object, "port");
+    const std::string key = text_at(object, "key");
+    const bool key_ok = key.empty() || (key.size() == 64 && std::ranges::all_of(key, [](char c) {
+                                            return std::isxdigit(static_cast<unsigned char>(c)) !=
+                                                   0;
+                                        }));
+    if (address.empty() || address.size() > 255 || port < 1 || port > 65535 || !key_ok) {
+        return std::nullopt;
+    }
+    return Match{.address = address, .port = static_cast<std::uint16_t>(port), .server_key = key};
+}
+
+// A session token as a player gives it to a server: only what a JWT has, so it can go in a header.
+bool token_shape(std::string_view token) {
+    return !token.empty() && token.size() <= 4096 && std::ranges::all_of(token, [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '-' || c == '_' ||
+               c == '.' || c == '=';
+    });
+}
+
 
 class NakamaOnline final : public OnlineService {
 public:
@@ -266,6 +407,182 @@ public:
         m_events.clear();
     }
 
+    bool social() const override {
+        return true;
+    }
+
+    void set_name(std::string_view name) override {
+        queue([this, payload = std::format("{{\"name\":{}}}", core::json_string(name))] {
+            const core::Result<std::string> answer = rpc("dream_set_name", payload, false);
+            if (!answer.has_value()) {
+                fail("Changing the name", answer.error());
+                return;
+            }
+            m_name = text_at(Json(answer.value()).root(), "name");
+            push(Event{.kind = EventKind::NameSet, .player = m_player, .player_name = m_name});
+        });
+    }
+
+    void set_activity(Activity activity) override {
+        {
+            const std::scoped_lock lock(m_mutex);
+            if (activity == Activity::Offline) {
+                m_activity.reset();
+            } else {
+                m_activity = activity;
+                m_presence_due = Clock::now();
+            }
+        }
+        m_wake.notify_all();
+    }
+
+    void add_friend(std::string_view name) override {
+        queue([this, payload = std::format("{{\"name\":{}}}", core::json_string(name))] {
+            friend_call("dream_add_friend", payload, "Adding a friend");
+        });
+    }
+
+    void remove_friend(std::string_view player_id) override {
+        queue([this, payload = std::format("{{\"id\":{}}}", core::json_string(player_id))] {
+            friend_call("dream_remove_friend", payload, "Removing a friend");
+        });
+    }
+
+    void block(std::string_view player_id) override {
+        queue([this, payload = std::format("{{\"id\":{}}}", core::json_string(player_id))] {
+            friend_call("dream_block", payload, "Blocking a player");
+        });
+    }
+
+    void create_lobby(const LobbyDesc& desc) override {
+        queue([this, payload = std::format(
+                         "{{\"mode\":{},\"max_players\":{},\"listed\":{},\"data\":{}}}",
+                         core::json_string(desc.mode), desc.max_players,
+                         desc.listed ? "true" : "false", core::json_string(desc.data))] {
+            entered(rpc("dream_lobby_create", payload, false), "Making a lobby");
+        });
+    }
+
+    void join_lobby(std::string_view id_or_code) override {
+        queue([this, payload = std::format("{{\"lobby\":{}}}", core::json_string(id_or_code))] {
+            entered(rpc("dream_lobby_join", payload, false), "Joining the lobby");
+        });
+    }
+
+    void leave_lobby() override {
+        queue([this] {
+            if (!m_lobby.has_value()) {
+                return;
+            }
+            (void)rpc("dream_lobby_leave", "{}", false);
+            set_lobby(std::nullopt, 0);
+            push(Event{.kind = EventKind::LobbyLeft, .message = "You left the lobby"});
+        });
+    }
+
+    void find_lobbies(std::string_view mode) override {
+        queue([this, payload = std::format("{{\"mode\":{}}}", core::json_string(mode))] {
+            const core::Result<std::string> answer = rpc("dream_lobby_find", payload, false);
+            if (!answer.has_value()) {
+                fail("Finding lobbies", answer.error());
+                return;
+            }
+            const Json json(answer.value());
+            Event event{.kind = EventKind::LobbiesFound};
+            for (yyjson_val* lobby : objects_at(json.root(), "lobbies", 100)) {
+                event.lobbies.push_back(LobbySummary{.id = text_at(lobby, "id"),
+                                                     .mode = text_at(lobby, "mode"),
+                                                     .owner_name = text_at(lobby, "owner_name"),
+                                                     .players = count_at(lobby, "players"),
+                                                     .max_players = count_at(lobby, "max_players")});
+            }
+            push(std::move(event));
+        });
+    }
+
+    void invite(std::string_view player_id) override {
+        queue([this, payload = std::format("{{\"id\":{}}}", core::json_string(player_id))] {
+            lobby_call("dream_lobby_invite", payload, "Inviting a friend");
+        });
+    }
+
+    void set_ready(bool ready) override {
+        queue([this, payload = std::format("{{\"ready\":{}}}", ready ? "true" : "false")] {
+            lobby_call("dream_lobby_ready", payload, "Saying the player is ready");
+        });
+    }
+
+    void set_lobby_data(std::string_view data) override {
+        queue([this, payload = std::format("{{\"data\":{}}}", core::json_string(data))] {
+            lobby_call("dream_lobby_data", payload, "Changing the lobby");
+        });
+    }
+
+    void send_lobby_message(std::string_view text) override {
+        queue([this, payload = std::format("{{\"text\":{}}}", core::json_string(text))] {
+            lobby_call("dream_lobby_message", payload, "Sending the message");
+        });
+    }
+
+    void start_lobby() override {
+        queue([this] { lobby_call("dream_lobby_start", "{}", "Starting the match"); });
+    }
+
+    void verify_player(std::uint32_t ticket, std::string_view token) override {
+        queue([this, ticket, token = std::string(token)] {
+            if (!token_shape(token)) {
+                fail("Checking the player",
+                     core::Error{core::ErrorCode::InvalidArgument, "that isn't a session"},
+                     ticket);
+                return;
+            }
+            const core::Result<std::string> answer = rpc("dream_hello", "{}", false, token);
+            if (!answer.has_value()) {
+                fail("Checking the player", answer.error(), ticket);
+                return;
+            }
+            const Json json(answer.value());
+            const Player player = player_from(json.root());
+            if (yyjson_val* banned = value_at(json.root(), "banned"); banned != nullptr) {
+                push(Event{.kind = EventKind::Banned,
+                           .message = banned_text(banned),
+                           .from = player,
+                           .ticket = ticket});
+                return;
+            }
+            if (player.id.empty()) {
+                fail("Checking the player",
+                     core::Error{core::ErrorCode::ParseError, "Nakama gave no player"}, ticket);
+                return;
+            }
+            push(Event{.kind = EventKind::PlayerVerified, .from = player, .ticket = ticket});
+        });
+    }
+
+    void ban(std::string_view player_id, std::string_view reason, double minutes) override {
+        queue([this, player = std::string(player_id), minutes,
+               payload = std::format("{{\"player\":{},\"reason\":{},\"minutes\":{}}}",
+                                     core::json_string(player_id), core::json_string(reason),
+                                     minutes)] {
+            if (m_settings.http_key.empty()) {
+                fail("Banning a player", core::Error{core::ErrorCode::InvalidArgument,
+                                                     "it needs online_services.nakama.http_key"});
+                return;
+            }
+            if (!std::isfinite(minutes) || minutes <= 0.0 || player.empty()) {
+                fail("Banning a player", core::Error{core::ErrorCode::InvalidArgument,
+                                                     "it needs a player and minutes above 0"});
+                return;
+            }
+            const core::Result<std::string> answer = rpc("dream_ban", payload, true);
+            if (!answer.has_value()) {
+                fail("Banning a player", answer.error());
+                return;
+            }
+            push(Event{.kind = EventKind::Banned, .from = Player{.id = player}});
+        });
+    }
+
 private:
     struct Search {
         std::string mode;
@@ -297,8 +614,16 @@ private:
 
     static core::Error refused(const platform::HttpResponse& response) {
         const Json json(response.body);
-        const std::string message = json.valid() ? json.string("message").value_or(response.body)
-                                                 : response.body;
+        std::string message = json.valid() ? json.string("message").value_or(response.body)
+                                           : response.body;
+        // A Lua error() starts with where it was raised, "…/dream.lua:302: ", which isn't for
+        // players: the words after it are.
+        if (const std::size_t lua = message.find(".lua:"); lua != std::string::npos) {
+            if (const std::size_t words = message.find(": ", lua + 5); words != std::string::npos &&
+                message.find_first_not_of("0123456789", lua + 5) == words) {
+                message.erase(0, words + 2);
+            }
+        }
         return core::Error{core::ErrorCode::IoError,
                            std::format("Nakama answered {}: {}", response.status, message)};
     }
@@ -334,16 +659,19 @@ private:
 
     // Calls the game's server module, as the player, or as the server with its HTTP key. Signs in
     // again once if the session has ended.
+    // With `bearer`, as the player whose session it is, as a server checks a player.
     core::Result<std::string> rpc(std::string_view name, const std::string& payload,
-                                  bool as_server) {
+                                  bool as_server, std::string_view bearer = {}) {
         for (int attempt = 0; attempt < 2; ++attempt) {
             std::string path = std::format("/v2/rpc/{}?unwrap=true", name);
             std::string authorization;
             if (as_server) {
                 path += "&http_key=" + percent_encode(m_settings.http_key);
+            } else if (!bearer.empty()) {
+                authorization = "Bearer " + std::string(bearer);
             } else {
                 if (m_token.empty()) {
-                    if (core::Result<void> signed_in = authenticate(); !signed_in.has_value()) {
+                    if (core::Result<void> signed_in = sign_in_now(); !signed_in.has_value()) {
                         return signed_in.error();
                     }
                 }
@@ -353,7 +681,7 @@ private:
             if (!answer.has_value()) {
                 return answer.error();
             }
-            if (answer.value().status == 401 && !as_server && attempt == 0) {
+            if (answer.value().status == 401 && !as_server && bearer.empty() && attempt == 0) {
                 m_token.clear();
                 continue;
             }
@@ -365,14 +693,223 @@ private:
         return core::Error{core::ErrorCode::IoError, "Nakama refused the session"};
     }
 
-    void do_sign_in() {
+    // Signs in, learns the player's name, and refuses a banned player. SignedIn the first time.
+    core::Result<void> sign_in_now() {
         if (core::Result<void> signed_in = authenticate(); !signed_in.has_value()) {
-            push(Event{.kind = EventKind::Failed,
-                       .message = "Signing in failed: " + signed_in.error().message});
+            return signed_in;
+        }
+        core::Result<std::string> answer = rpc("dream_hello", "{}", false);
+        if (!answer.has_value()) {
+            m_token.clear();
+            return answer.error();
+        }
+        const Json json(answer.value());
+        if (yyjson_val* banned = value_at(json.root(), "banned"); banned != nullptr) {
+            m_token.clear();
+            return core::Error{core::ErrorCode::InvalidArgument, banned_text(banned)};
+        }
+        m_name = text_at(json.root(), "name");
+        if (!m_announced) {
+            m_announced = true;
+            push(Event{.kind = EventKind::SignedIn,
+                       .player = m_player,
+                       .player_name = m_name,
+                       .token = m_token});
+        }
+        return {};
+    }
+
+    static std::string banned_text(yyjson_val* banned) {
+        const std::int64_t until = number_at(banned, "until");
+        const std::int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        std::chrono::system_clock::now().time_since_epoch())
+                                        .count();
+        const std::int64_t minutes = std::max<std::int64_t>(1, (until - now_ms + 59'999) / 60'000);
+        return std::format("Banned for {} more minutes: {}", minutes, text_at(banned, "reason"));
+    }
+
+    void do_sign_in() {
+        if (!m_token.empty()) {
+            push(Event{.kind = EventKind::SignedIn,
+                       .player = m_player,
+                       .player_name = m_name,
+                       .token = m_token});
             return;
         }
-        push(Event{.kind = EventKind::SignedIn, .player = m_player});
+        m_announced = false;
+        if (core::Result<void> signed_in = sign_in_now(); !signed_in.has_value()) {
+            push(Event{.kind = EventKind::Failed,
+                       .message = "Signing in failed: " + signed_in.error().message});
+        }
     }
+
+    void found(yyjson_val* object) {
+        const std::optional<Match> match = usable_match(object);
+        if (!match.has_value()) {
+            push(Event{.kind = EventKind::Failed,
+                       .message = "Matchmaking failed: it gave a server that can't be used"});
+            return;
+        }
+        push(Event{.kind = EventKind::MatchFound, .player = m_player, .match = *match});
+    }
+
+    // Social calls, run on the worker thread ----------------------------------------------------
+
+    void fail(std::string_view what, const core::Error& error, std::uint32_t ticket = 0) {
+        push(Event{.kind = EventKind::Failed,
+                   .message = std::format("{} failed: {}", what, error.message),
+                   .ticket = ticket});
+    }
+
+    // Says what this player is doing, and reads their friends and invites: FriendsChanged when
+    // the friends changed, or always with `changed`.
+    void do_presence(Activity activity, bool changed) {
+        const core::Result<std::string> answer = rpc(
+            "dream_presence",
+            std::format("{{\"activity\":{}}}", core::json_string(activity_name(activity))), false);
+        if (!answer.has_value()) {
+            if (m_presence_ok) {
+                fail("Saying what this player is doing", answer.error());
+            }
+            m_presence_ok = false;
+            return;
+        }
+        m_presence_ok = true;
+        const Json json(answer.value());
+        std::vector<Friend> friends;
+        for (yyjson_val* entry : objects_at(json.root(), "friends", 1000)) {
+            friends.push_back(Friend{.player = player_from(entry),
+                                     .state = friend_state_from(text_at(entry, "state")),
+                                     .activity = activity_from(text_at(entry, "activity")),
+                                     .lobby = text_at(entry, "lobby")});
+        }
+        for (const Friend& entry : friends) {
+            if (entry.state != FriendState::AskedYou) {
+                continue;
+            }
+            const bool known = std::ranges::any_of(m_friends, [&entry](const Friend& before) {
+                return before.player.id == entry.player.id &&
+                       before.state == FriendState::AskedYou;
+            });
+            if (!known) {
+                push(Event{.kind = EventKind::FriendAsked, .from = entry.player});
+            }
+        }
+        if (changed || friends != m_friends || !m_friends_told) {
+            m_friends = friends;
+            m_friends_told = true;
+            push(Event{.kind = EventKind::FriendsChanged, .friends = friends});
+        }
+        for (yyjson_val* invite : objects_at(json.root(), "invites", 10)) {
+            Event event{.kind = EventKind::Invited, .from = player_from(invite, "from", "name")};
+            event.lobby.id = text_at(invite, "lobby");
+            event.lobby.code = text_at(invite, "code");
+            push(std::move(event));
+        }
+    }
+
+    Activity current_activity() {
+        const std::scoped_lock lock(m_mutex);
+        return m_activity.value_or(Activity::Online);
+    }
+
+    void friend_call(std::string_view rpc_name, const std::string& payload, std::string_view what) {
+        const core::Result<std::string> answer = rpc(rpc_name, payload, false);
+        if (!answer.has_value()) {
+            fail(what, answer.error());
+            return;
+        }
+        do_presence(current_activity(), true);
+    }
+
+    void set_lobby(std::optional<Lobby> lobby, std::int64_t version) {
+        if (!lobby.has_value() || !m_lobby.has_value() || m_lobby->id != lobby->id) {
+            m_lobby_seq = 0;
+            m_lobby_match_told = false;
+        }
+        m_lobby = std::move(lobby);
+        m_lobby_version = version;
+        const std::scoped_lock lock(m_mutex);
+        m_in_lobby = m_lobby.has_value();
+        m_lobby_due = Clock::now();
+    }
+
+    // A lobby joined or made: LobbyChanged.
+    void entered(const core::Result<std::string>& answer, std::string_view what) {
+        if (!answer.has_value()) {
+            fail(what, answer.error());
+            return;
+        }
+        const Json json(answer.value());
+        yyjson_val* lobby = value_at(json.root(), "lobby");
+        if (lobby == nullptr || text_at(lobby, "id").empty()) {
+            fail(what, core::Error{core::ErrorCode::ParseError, "Nakama gave no lobby"});
+            return;
+        }
+        set_lobby(lobby_from(lobby), number_at(lobby, "version"));
+        push(Event{.kind = EventKind::LobbyChanged, .lobby = *m_lobby});
+    }
+
+    void lobby_status() {
+        if (!m_lobby.has_value()) {
+            return;
+        }
+        const core::Result<std::string> answer =
+            rpc("dream_lobby_status", std::format("{{\"after\":{}}}", m_lobby_seq), false);
+        if (!answer.has_value()) {
+            return; // Asked again at the next poll: a lobby keeps a member for 15 seconds.
+        }
+        const Json json(answer.value());
+        if (flag_at(json.root(), "gone")) {
+            set_lobby(std::nullopt, 0);
+            push(Event{.kind = EventKind::LobbyLeft, .message = "The lobby closed"});
+            return;
+        }
+        yyjson_val* lobby = value_at(json.root(), "lobby");
+        if (lobby == nullptr) {
+            return;
+        }
+        if (const std::int64_t version = number_at(lobby, "version"); version != m_lobby_version) {
+            m_lobby = lobby_from(lobby);
+            m_lobby_version = version;
+            push(Event{.kind = EventKind::LobbyChanged, .lobby = *m_lobby});
+        }
+        for (yyjson_val* message : objects_at(json.root(), "messages", 100)) {
+            const std::int64_t seq = number_at(message, "seq");
+            if (seq <= m_lobby_seq) {
+                continue;
+            }
+            m_lobby_seq = seq;
+            push(Event{.kind = EventKind::LobbyMessage,
+                       .from = player_from(message, "from", "name"),
+                       .text = text_at(message, "text")});
+        }
+        // A lobby's match is given for a minute; after it, the lobby may start another.
+        if (yyjson_val* match = value_at(json.root(), "match"); match == nullptr) {
+            m_lobby_match_told = false;
+        } else if (!m_lobby_match_told) {
+            m_lobby_match_told = true;
+            found(match);
+        }
+    }
+
+    void lobby_call(std::string_view rpc_name, const std::string& payload, std::string_view what) {
+        const core::Result<std::string> answer = rpc(rpc_name, payload, false);
+        if (!answer.has_value()) {
+            fail(what, answer.error());
+            return;
+        }
+        lobby_status();
+    }
+
+    void queue(std::function<void()> job) {
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_jobs.push_back(std::move(job));
+        }
+        m_wake.notify_all();
+    }
+
 
     // One step of a search: asks to join, or asks again whether a match is found.
     void step_search(Search search) {
@@ -387,12 +924,8 @@ private:
             push(Event{.kind = EventKind::Cancelled});
             return;
         }
-        const bool fresh_token = m_token.empty();
         core::Result<std::string> answer =
             rpc(search.requested ? "dream_match_status" : "dream_find_match", mode, false);
-        if (fresh_token && !m_token.empty()) {
-            push(Event{.kind = EventKind::SignedIn, .player = m_player});
-        }
         if (!answer.has_value()) {
             finish();
             push(Event{.kind = EventKind::Failed,
@@ -401,25 +934,8 @@ private:
         }
         const Json json(answer.value());
         if (json.string("status") == std::optional<std::string>{"found"}) {
-            // From a server that could be broken, or not Nakama: a match with nowhere to go, or
-            // a key that isn't one, fails rather than sending the player there (ADR 0121).
-            const std::string address = json.string("address").value_or("");
-            const std::int64_t port = json.integer("port").value_or(0);
-            const std::string key = json.string("key").value_or("");
-            const bool key_ok = key.empty() || (key.size() == 64 && std::ranges::all_of(key, [](char c) {
-                                    return std::isxdigit(static_cast<unsigned char>(c)) != 0;
-                                }));
             finish();
-            if (address.empty() || address.size() > 255 || port < 1 || port > 65535 || !key_ok) {
-                push(Event{.kind = EventKind::Failed,
-                           .message = "Matchmaking failed: it gave a server that can't be used"});
-                return;
-            }
-            Match match;
-            match.address = address;
-            match.port = static_cast<std::uint16_t>(port);
-            match.server_key = key;
-            push(Event{.kind = EventKind::MatchFound, .player = m_player, .match = match});
+            found(json.root());
             return;
         }
         const double waited =
@@ -493,9 +1009,32 @@ private:
                     now + std::chrono::milliseconds(
                               static_cast<std::int64_t>(m_settings.heartbeat_seconds * 1000.0));
             }
+            std::deque<std::function<void()>> jobs = std::move(m_jobs);
+            m_jobs.clear();
+            std::optional<Activity> activity;
+            if (m_activity.has_value() && now >= m_presence_due) {
+                activity = m_activity;
+                m_presence_due =
+                    now + std::chrono::milliseconds(
+                              static_cast<std::int64_t>(m_settings.presence_seconds * 1000.0));
+            }
+            const bool lobby_due = m_in_lobby && now >= m_lobby_due;
+            if (lobby_due) {
+                m_lobby_due = now + std::chrono::milliseconds(
+                                        static_cast<std::int64_t>(m_settings.poll_seconds * 1000.0));
+            }
             lock.unlock();
             if (sign_in) {
                 do_sign_in();
+            }
+            for (std::function<void()>& job : jobs) {
+                job();
+            }
+            if (activity.has_value()) {
+                do_presence(*activity, false);
+            }
+            if (lobby_due) {
+                lobby_status();
             }
             if (search.has_value()) {
                 step_search(*search);
@@ -515,6 +1054,15 @@ private:
     std::string m_player;
     bool m_heartbeat_ok = true;
     bool m_offered_once = false;
+    std::string m_name;
+    bool m_announced = false;
+    bool m_presence_ok = true;
+    std::vector<Friend> m_friends;
+    bool m_friends_told = false;
+    std::optional<Lobby> m_lobby;
+    std::int64_t m_lobby_version = 0;
+    std::int64_t m_lobby_seq = 0;
+    bool m_lobby_match_told = false;
 
     std::mutex m_mutex;
     std::condition_variable m_wake;
@@ -525,6 +1073,11 @@ private:
     std::uint32_t m_players = 0;
     Clock::time_point m_heartbeat_due;
     std::vector<Event> m_events;
+    std::deque<std::function<void()>> m_jobs;
+    std::optional<Activity> m_activity;
+    Clock::time_point m_presence_due;
+    bool m_in_lobby = false;
+    Clock::time_point m_lobby_due;
     std::thread m_thread;
 };
 
@@ -548,7 +1101,8 @@ core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) 
          {std::pair{"online_services.nakama.match_timeout_seconds",
                     &settings.match_timeout_seconds},
           std::pair{"online_services.nakama.poll_seconds", &settings.poll_seconds},
-          std::pair{"online_services.nakama.heartbeat_seconds", &settings.heartbeat_seconds}}) {
+          std::pair{"online_services.nakama.heartbeat_seconds", &settings.heartbeat_seconds},
+          std::pair{"online_services.nakama.presence_seconds", &settings.presence_seconds}}) {
         if (!config.contains(key)) {
             continue;
         }

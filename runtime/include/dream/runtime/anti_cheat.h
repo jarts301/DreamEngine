@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@ namespace dream::runtime {
 
 class App;
 class Network;
+class OnlineServices;
 class Replication;
 class Rollback;
 
@@ -42,6 +44,8 @@ public:
         anti_cheat::Stats backend;
         // Reports taken, from every source.
         std::uint64_t reports = 0;
+        // Accounts banned on a kick.
+        std::uint64_t bans = 0;
     };
 
     // Seconds from any start; the steady clock when empty.
@@ -71,6 +75,12 @@ public:
     void report(net_transport::PeerId peer, anti_cheat::Kind kind, std::string_view detail);
     void report(const anti_cheat::Report& report);
 
+    // Bans a kicked player's account, when the backend says to and the account is known, through
+    // a dedicated server's online services (ADR 0122).
+    void use_bans(OnlineServices& online);
+    // The account a peer proved it has, from OnlineServices::verify_player.
+    void set_account(net_transport::PeerId peer, std::string_view player_id);
+
     // Each frame, after Network::update: forgets players who left, and acts on what was decided.
     void update();
 
@@ -96,6 +106,9 @@ private:
     Clock m_clock;
     std::vector<anti_cheat::Verdict> m_verdicts;
     std::uint64_t m_reports = 0;
+    OnlineServices* m_online = nullptr;
+    std::map<net_transport::PeerId, std::string> m_accounts;
+    std::uint64_t m_bans = 0;
 };
 
 } // namespace dream::runtime

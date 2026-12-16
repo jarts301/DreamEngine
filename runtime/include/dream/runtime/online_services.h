@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,7 +32,11 @@ class App;
 //     }
 //
 // A project that lists no online_services module has none: every request is answered with
-// Failed.
+// Failed. So are names, friends, lobbies, checks of players and bans (ADR 0122) with a module that
+// hasn't them, as `null`.
+//
+// It keeps what the events said: the player's id, name and session, their friends, and the lobby
+// they are in.
 class OnlineServices {
 public:
     OnlineServices() = default;
@@ -67,18 +72,64 @@ public:
     void offer_server(const online_services::Server& server);
     void set_server_players(std::uint32_t players);
 
+    // Whether the module has names, friends, lobbies, checks of players and bans.
+    [[nodiscard]] bool social() const {
+        return m_service != nullptr && m_service->social();
+    }
+    void set_name(std::string_view name);
+    void set_activity(online_services::Activity activity);
+    void add_friend(std::string_view name);
+    void remove_friend(std::string_view player_id);
+    void block(std::string_view player_id);
+    void create_lobby(const online_services::LobbyDesc& desc);
+    void join_lobby(std::string_view id_or_code);
+    void leave_lobby();
+    void find_lobbies(std::string_view mode);
+    void invite(std::string_view player_id);
+    void set_ready(bool ready);
+    void set_lobby_data(std::string_view data);
+    void send_lobby_message(std::string_view text);
+    void start_lobby();
+    void verify_player(std::uint32_t ticket, std::string_view token);
+    void ban(std::string_view player_id, std::string_view reason, double minutes);
+
+    // What the events said so far. Empty before signing in.
+    [[nodiscard]] const std::string& player() const noexcept {
+        return m_player;
+    }
+    [[nodiscard]] const std::string& name() const noexcept {
+        return m_name;
+    }
+    // Proves to a dedicated server who this player is: send it over an encrypted connection only.
+    [[nodiscard]] const std::string& token() const noexcept {
+        return m_token;
+    }
+    [[nodiscard]] std::span<const online_services::Friend> friends() const noexcept {
+        return m_friends;
+    }
+    [[nodiscard]] const std::optional<online_services::Lobby>& lobby() const noexcept {
+        return m_lobby;
+    }
+
     // Null without a module, or before initialize.
     [[nodiscard]] online_services::OnlineService* service() noexcept {
         return m_service.get();
     }
 
 private:
-    void unanswered();
+    void unanswered(std::uint32_t ticket = 0);
+    // The module, when it has the social calls; otherwise answers Failed and gives null.
+    online_services::OnlineService* social_service(std::uint32_t ticket = 0);
 
     std::unique_ptr<online_services::OnlineService> m_service;
     std::vector<online_services::Event> m_events;
     // Answers given without a module, delivered at the next update as a module's would be.
     std::vector<online_services::Event> m_unanswered;
+    std::string m_player;
+    std::string m_name;
+    std::string m_token;
+    std::vector<online_services::Friend> m_friends;
+    std::optional<online_services::Lobby> m_lobby;
 };
 
 } // namespace dream::runtime

@@ -13,7 +13,8 @@
 namespace dream::online_services {
 
 // Online services: signing a player in, and matchmaking that hands out a dedicated server to play
-// on (ADR 0119). As with the store's services (ADR 0094), nothing waits: a game starts requests,
+// on (ADR 0119); names, friends and what they are doing, lobbies that start a match together, and
+// a dedicated server's checks of who its players are, and bans (ADR 0122). As with the store's services (ADR 0094), nothing waits: a game starts requests,
 // and the results arrive as events, gathered once a frame by poll.
 //
 // A dedicated server takes part too: it offers itself to matchmaking, and says how many play on
@@ -53,22 +54,135 @@ struct Server {
     std::string mode;
 };
 
+// A player as others see them: the account's id, and the name they chose, unique in the game.
+struct Player {
+    std::string id;
+    std::string name;
+
+    friend bool operator==(const Player&, const Player&) = default;
+};
+
+// What a player is doing, as their friends see it.
+enum class Activity {
+    Offline,
+    // In the game, not in a lobby or match.
+    Online,
+    // In a lobby, which friends may join.
+    InLobby,
+    Playing,
+};
+
+enum class FriendState {
+    Friend,
+    // This player asked them; they haven't answered.
+    Asked,
+    // They asked this player: add_friend accepts.
+    AskedYou,
+    Blocked,
+};
+
+struct Friend {
+    Player player;
+    FriendState state = FriendState::Friend;
+    // Only for friends; others show as Offline.
+    Activity activity = Activity::Offline;
+    // The lobby they are in, when InLobby.
+    std::string lobby;
+
+    friend bool operator==(const Friend&, const Friend&) = default;
+};
+
+struct LobbyMember {
+    Player player;
+    bool ready = false;
+
+    friend bool operator==(const LobbyMember&, const LobbyMember&) = default;
+};
+
+struct Lobby {
+    std::string id;
+    // Short, for telling a friend: 5 letters and digits, none that look alike.
+    std::string code;
+    std::string mode;
+    // The member who may start it, change its data and close it: the first, then the oldest.
+    std::string owner;
+    // Whether find_lobbies lists it; anyone with the code may join either way.
+    bool listed = false;
+    std::uint32_t max_players = 2;
+    std::vector<LobbyMember> members;
+    // The game's own, set by the owner: a map, rules, anything.
+    std::string data;
+
+    friend bool operator==(const Lobby&, const Lobby&) = default;
+};
+
+struct LobbyDesc {
+    std::string mode;
+    std::uint32_t max_players = 2;
+    bool listed = false;
+    std::string data;
+};
+
+// A lobby as find_lobbies lists it.
+struct LobbySummary {
+    std::string id;
+    std::string mode;
+    std::string owner_name;
+    std::uint32_t players = 0;
+    std::uint32_t max_players = 2;
+};
+
 enum class EventKind {
-    // The player signed in, as `player`.
+    // The player signed in, as `player`, with `name`; `token` proves it to dedicated servers.
     SignedIn,
-    // find_match found `match`.
+    // find_match found `match`, or a lobby this player is in started on it.
     MatchFound,
-    // A request failed, for `message`: signing in, finding a match or offering the server.
+    // A request failed, for `message`: signing in, finding a match or offering the server, or one
+    // of the others below. A banned player's sign-in fails, saying until when and why.
     Failed,
     // cancel_match stopped the search.
     Cancelled,
+    // set_name changed the player's name to `player_name`.
+    NameSet,
+    // The friends list, `friends`, changed: at the first presence, and when anyone's state or
+    // activity changes.
+    FriendsChanged,
+    // `from` asked to be this player's friend.
+    FriendAsked,
+    // `from` invited this player to `lobby.id`.
+    Invited,
+    // This player is in `lobby`, which changed: joined, someone came, left or was ready, or the
+    // data changed.
+    LobbyChanged,
+    // This player left the lobby, or it closed, for `message`.
+    LobbyLeft,
+    // `text` from `from`, in this player's lobby.
+    LobbyMessage,
+    // find_lobbies' answer: `lobbies`.
+    LobbiesFound,
+    // For a dedicated server: the player whose token was given to verify_player as `ticket` is
+    // `from`. A token that isn't anyone's, or services that can't be reached, are Failed with the
+    // same ticket: the server decides whether such a player plays.
+    PlayerVerified,
+    // For a dedicated server: ban() took effect for `from`, with `ticket` 0; or the player whose
+    // token was given to verify_player as `ticket` is banned, `message` saying for how long and why.
+    Banned,
 };
 
 struct Event {
     EventKind kind = EventKind::Failed;
+    // This player's id, after signing in.
     std::string player;
     Match match;
     std::string message;
+    std::string player_name;
+    std::string token;
+    Player from;
+    std::vector<Friend> friends;
+    Lobby lobby;
+    std::vector<LobbySummary> lobbies;
+    std::string text;
+    std::uint32_t ticket = 0;
 };
 
 class OnlineService {
@@ -100,6 +214,49 @@ public:
 
     // Called once a frame: appends the results that arrived since the last call to `events`.
     virtual void poll(std::vector<Event>& events) = 0;
+
+    // Whether the calls below are there. Each has a default that does nothing, for backends
+    // without them; the runtime answers them with Failed.
+    [[nodiscard]] virtual bool social() const {
+        return false;
+    }
+
+    // Names: 3 to 16 letters, digits, '_' and '-', not already someone's. NameSet or Failed.
+    virtual void set_name(std::string_view /*name*/) {}
+
+    // Says what this player is doing, and keeps saying it while signed in, which also keeps the
+    // friends list fresh: FriendsChanged, FriendAsked and Invited arrive while it is said.
+    virtual void set_activity(Activity /*activity*/) {}
+
+    // Asks the player with this name to be a friend, or accepts if they asked. FriendsChanged.
+    virtual void add_friend(std::string_view /*name*/) {}
+    // Ends a friendship, refuses or withdraws an ask, or unblocks. FriendsChanged.
+    virtual void remove_friend(std::string_view /*player_id*/) {}
+    virtual void block(std::string_view /*player_id*/) {}
+
+    // Makes a lobby, with this player in it as owner. LobbyChanged.
+    virtual void create_lobby(const LobbyDesc& /*desc*/) {}
+    // By id or code. LobbyChanged, or Failed when it is full, started or gone.
+    virtual void join_lobby(std::string_view /*id_or_code*/) {}
+    virtual void leave_lobby() {}
+    virtual void find_lobbies(std::string_view /*mode*/) {}
+    // To a friend: Invited arrives at theirs.
+    virtual void invite(std::string_view /*player_id*/) {}
+    virtual void set_ready(bool /*ready*/) {}
+    // The owner's only.
+    virtual void set_lobby_data(std::string_view /*data*/) {}
+    virtual void send_lobby_message(std::string_view /*text*/) {}
+    // The owner's, with every member ready: matchmaking gives the lobby one free server, and
+    // every member gets MatchFound.
+    virtual void start_lobby() {}
+
+    // For a dedicated server: who the player who gave `token` is. PlayerVerified, Banned or Failed,
+    // with `ticket`, which the server chooses, such as the player's peer.
+    virtual void verify_player(std::uint32_t /*ticket*/, std::string_view /*token*/) {}
+    // For a dedicated server: keeps the player out of matchmaking, lobbies and every server for
+    // `minutes`, saying why when they sign in. Banned or Failed.
+    virtual void ban(std::string_view /*player_id*/, std::string_view /*reason*/,
+                     double /*minutes*/) {}
 };
 
 } // namespace dream::online_services

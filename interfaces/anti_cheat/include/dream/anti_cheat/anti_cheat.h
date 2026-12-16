@@ -75,6 +75,9 @@ struct Verdict {
     Action action = Action::Warn;
     // Why, in words a player can read.
     std::string reason;
+    // For a kick: how long the player's account is kept out of the game, where the game knows it
+    // (ADR 0122); 0 for no ban.
+    double ban_minutes = 0.0;
 };
 
 struct Stats {

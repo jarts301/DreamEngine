@@ -3,6 +3,7 @@
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/network.h"
+#include "dream/runtime/online_services.h"
 #include "dream/runtime/replication.h"
 #include "dream/runtime/rollback.h"
 
@@ -86,6 +87,14 @@ void AntiCheat::report(const anti_cheat::Report& report) {
     }
 }
 
+void AntiCheat::use_bans(OnlineServices& online) {
+    m_online = &online;
+}
+
+void AntiCheat::set_account(net_transport::PeerId peer, std::string_view player_id) {
+    m_accounts[peer] = std::string(player_id);
+}
+
 void AntiCheat::update() {
     if (m_network == nullptr || m_backend == nullptr) {
         return;
@@ -93,6 +102,7 @@ void AntiCheat::update() {
     for (const Event& event : m_network->events()) {
         if (event.kind == Event::Kind::Disconnected) {
             m_backend->forget(event.peer);
+            m_accounts.erase(event.peer);
         }
     }
     m_verdicts.clear();
@@ -109,6 +119,12 @@ void AntiCheat::update() {
         if (on_kick) {
             on_kick(verdict.player, verdict.reason);
         }
+        if (const auto account = m_accounts.find(verdict.player);
+            verdict.ban_minutes > 0.0 && m_online != nullptr && account != m_accounts.end()) {
+            DREAM_LOG_WARNING("Banning {} for {} minutes", account->second, verdict.ban_minutes);
+            m_online->ban(account->second, verdict.reason, verdict.ban_minutes);
+            ++m_bans;
+        }
         m_network->disconnect(verdict.player);
     }
 }
@@ -116,6 +132,7 @@ void AntiCheat::update() {
 AntiCheat::Stats AntiCheat::stats() const {
     Stats stats;
     stats.reports = m_reports;
+    stats.bans = m_bans;
     if (m_backend != nullptr) {
         stats.backend = m_backend->stats();
     }

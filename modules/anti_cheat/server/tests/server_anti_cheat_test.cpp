@@ -133,3 +133,21 @@ TEST_CASE("The server anti-cheat refuses settings out of range") {
     CHECK_FALSE(try_make("[anti_cheat.weights]\ninvalid_input = \"lots\"\n").has_value());
     CHECK(try_make("[anti_cheat.weights]\ninvalid_input = 0\n").has_value());
 }
+
+TEST_CASE("A kick carries the ban the settings ask for, and none by default") {
+    for (const auto& [settings, minutes] :
+         {std::pair{std::string_view(""), 0.0},
+          std::pair{std::string_view("[anti_cheat]\nban_minutes = 10\n"), 10.0}}) {
+        auto backend = make(settings);
+        std::vector<Verdict> verdicts;
+        for (int i = 0; i < 10; ++i) {
+            backend->report(invalid(3), 0.0);
+        }
+        backend->poll(0.0, verdicts);
+        REQUIRE(verdicts.size() == 1);
+        CHECK(verdicts[0].action == Verdict::Action::Kick);
+        CHECK(verdicts[0].ban_minutes == minutes);
+    }
+    CHECK_FALSE(try_make("[anti_cheat]\nban_minutes = -5\n").has_value());
+    CHECK_FALSE(try_make("[anti_cheat]\nban_minutes = \"forever\"\n").has_value());
+}

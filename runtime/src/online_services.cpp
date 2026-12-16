@@ -48,11 +48,143 @@ void OnlineServices::update() {
     if (m_service != nullptr) {
         m_service->poll(m_events);
     }
+    for (const Event& event : m_events) {
+        switch (event.kind) {
+        case EventKind::SignedIn:
+            m_player = event.player;
+            m_name = event.player_name;
+            m_token = event.token;
+            break;
+        case EventKind::NameSet:
+            m_name = event.player_name;
+            break;
+        case EventKind::FriendsChanged:
+            m_friends = event.friends;
+            break;
+        case EventKind::LobbyChanged:
+            m_lobby = event.lobby;
+            break;
+        case EventKind::LobbyLeft:
+            m_lobby.reset();
+            break;
+        default:
+            break;
+        }
+    }
 }
 
-void OnlineServices::unanswered() {
-    m_unanswered.push_back(
-        Event{.kind = EventKind::Failed, .message = "This game has no online services"});
+void OnlineServices::unanswered(std::uint32_t ticket) {
+    m_unanswered.push_back(Event{.kind = EventKind::Failed,
+                                 .message = m_service == nullptr
+                                                ? "This game has no online services"
+                                                : "This game's online services have no friends, "
+                                                  "lobbies or bans",
+                                 .ticket = ticket});
+}
+
+OnlineService* OnlineServices::social_service(std::uint32_t ticket) {
+    if (m_service != nullptr && m_service->social()) {
+        return m_service.get();
+    }
+    unanswered(ticket);
+    return nullptr;
+}
+
+void OnlineServices::set_name(std::string_view name) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->set_name(name);
+    }
+}
+
+void OnlineServices::set_activity(Activity activity) {
+    // Said again and again, so not answered when there is nothing to say it to.
+    if (m_service != nullptr && m_service->social()) {
+        m_service->set_activity(activity);
+    }
+}
+
+void OnlineServices::add_friend(std::string_view name) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->add_friend(name);
+    }
+}
+
+void OnlineServices::remove_friend(std::string_view player_id) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->remove_friend(player_id);
+    }
+}
+
+void OnlineServices::block(std::string_view player_id) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->block(player_id);
+    }
+}
+
+void OnlineServices::create_lobby(const LobbyDesc& desc) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->create_lobby(desc);
+    }
+}
+
+void OnlineServices::join_lobby(std::string_view id_or_code) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->join_lobby(id_or_code);
+    }
+}
+
+void OnlineServices::leave_lobby() {
+    if (m_service != nullptr && m_service->social()) {
+        m_service->leave_lobby();
+    }
+}
+
+void OnlineServices::find_lobbies(std::string_view mode) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->find_lobbies(mode);
+    }
+}
+
+void OnlineServices::invite(std::string_view player_id) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->invite(player_id);
+    }
+}
+
+void OnlineServices::set_ready(bool ready) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->set_ready(ready);
+    }
+}
+
+void OnlineServices::set_lobby_data(std::string_view data) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->set_lobby_data(data);
+    }
+}
+
+void OnlineServices::send_lobby_message(std::string_view text) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->send_lobby_message(text);
+    }
+}
+
+void OnlineServices::start_lobby() {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->start_lobby();
+    }
+}
+
+void OnlineServices::verify_player(std::uint32_t ticket, std::string_view token) {
+    if (OnlineService* service = social_service(ticket); service != nullptr) {
+        service->verify_player(ticket, token);
+    }
+}
+
+void OnlineServices::ban(std::string_view player_id, std::string_view reason, double minutes) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->ban(player_id, reason, minutes);
+    }
 }
 
 void OnlineServices::sign_in() {

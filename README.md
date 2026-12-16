@@ -20,7 +20,7 @@ planned is in the [roadmap](docs/roadmap.md).
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, and testing under a bad network |
 | [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker, and hosting it |
-| [Online services](docs/guides/online-services.md) | Sign-in and matchmaking through Nakama, and hosting them |
+| [Online services](docs/guides/online-services.md) | Sign-in, matchmaking, names, friends, lobbies and bans through Nakama, and hosting them |
 | [Security](docs/guides/security.md) | Trusting no player: limits on what players send, checking their inputs on the host, and warning and disconnecting cheaters |
 | [Rollback](docs/guides/rollback.md) | Fights kept alike to the frame from inputs alone: saving, loading and playing frames, and keeping a game deterministic with fixed-point numbers |
 
@@ -602,13 +602,18 @@ Games play over a network through six modules, each listed only by the games tha
 - **Cheat checks**: a host trusts no player. Its `Network` limits what each player sends, and
   `Replication` plays inputs at the game's speed; the game refuses impossible inputs with
   `reject_input`. With `anti_cheat = ["server", "null"]`, the runtime's `AntiCheat` scores each
-  player's reports, warns them, then disconnects them ([Security](docs/guides/security.md),
-  [ADR 0121](docs/adr/0121-security.md)).
+  player's reports, warns them, then disconnects them, and with `[anti_cheat] ban_minutes` bans
+  their account ([Security](docs/guides/security.md), [ADR 0121](docs/adr/0121-security.md)).
 - **Online services**: with `online_services = ["nakama", "null"]`, players sign in and matchmaking
   puts them on a free dedicated server through Nakama, a game server you run yourself, with the
   engine's matchmaking module and a Docker Compose file in `tools/online/`
   ([Online services](docs/guides/online-services.md),
   [ADR 0119](docs/adr/0119-online-services.md)).
+- **Friends and lobbies**: players choose names, add friends and see what they are doing, and
+  gather in lobbies, by invite or a short code, with chat and ready, whose owner starts them on one
+  server together. Servers learn which account each player is, and can ban it
+  ([Online services](docs/guides/online-services.md),
+  [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md)).
 
 A game's host can be one of the players or a dedicated server: `dream_add_game(... SERVER)` builds
 `<game>_server` with the modules in `[modules.server]`, such as the `headless` platform, and
@@ -617,11 +622,12 @@ A game's host can be one of the players or a dedicated server: `dream_add_game(.
 [ADR 0117](docs/adr/0117-dedicated-servers.md)).
 
 `samples/arcade_duo` is the arcade for two players and uses all of it: "Play online" finds a match
-on a server, "Host a match" and "Join a match" play on the local network, and an address joins a
-server directly. `dream_arcade_duo_server` is its dedicated server. Its checks play whole matches
-under a simulated network, one with a cheating guest that the server refuses and disconnects while
-the honest one plays on, and CI plays one against its server in a container and another found
-through Nakama. `samples/rollback_duel` is a duel for two players kept alike by rollback, on the
+on a server, "With a friend" has names, friends and a lobby, "Host a match" and "Join a match" play
+on the local network, and an address joins a server directly. `dream_arcade_duo_server` is its
+dedicated server. Its checks play whole matches under a simulated network, one through friends and
+a lobby, and one with a cheating guest that the server refuses, disconnects and bans while the
+honest one plays on; CI plays one against its server in a container, and others found through
+Nakama, by matchmaking and by a lobby, with a cheater banned. `samples/rollback_duel` is a duel for two players kept alike by rollback, on the
 local network or at an address; its checks play both players at 150 ms and 5% loss and compare the
 two fights to the frame.
 
@@ -847,8 +853,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `benchmark` | `shading`, `null` | all | all | Measures how fast the GPU is while the game runs, for the runtime's `GraphicsQuality` to choose a preset: `shading` times lit, textured pixels drawn off screen. Optional; without it the choice goes by the machine's memory ([ADR 0105](docs/adr/0105-graphics-quality.md)). |
 | `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`, and encrypts them with a `net_crypto` module. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
 | `net_crypto` | `sodium`, `null` | all | all | Encrypts every message the `Network` sends: `sodium` uses libsodium for keys agreed for each connection, a host's identity that players can insist on, and sealed messages. See [ADR 0118](docs/adr/0118-encrypted-transport.md). |
-| `anti_cheat` | `server`, `null` | all | all | Decides what to do about a player's reports of sending too much, playing faster than the game, impossible inputs or desyncs: `server` keeps a score from weighted reports that falls with time, warns, then disconnects. The runtime's `AntiCheat` joins it to the network and to `Replication` or `Rollback`. See [Security](docs/guides/security.md) and [ADR 0121](docs/adr/0121-security.md). |
-| `online_services` | `nakama`, `local`, `null` | all | all | Signs players in and finds them matches: `nakama` through a Nakama server over HTTP, whose matchmaking module puts two players on a free dedicated server with its address and key; `local` within one program, for tests. Servers offer themselves to it. See [Online services](docs/guides/online-services.md) and [ADR 0119](docs/adr/0119-online-services.md). |
+| `anti_cheat` | `server`, `null` | all | all | Decides what to do about a player's reports of sending too much, playing faster than the game, impossible inputs or desyncs: `server` keeps a score from weighted reports that falls with time, warns, then disconnects, and can ban the player's account through online services. The runtime's `AntiCheat` joins it to the network and to `Replication` or `Rollback`. See [Security](docs/guides/security.md) and [ADR 0121](docs/adr/0121-security.md). |
+| `online_services` | `nakama`, `local`, `null` | all | all | Signs players in and finds them matches: `nakama` through a Nakama server over HTTP, whose matchmaking module puts two players on a free dedicated server with its address and key; `local` within one program, for tests. Servers offer themselves to it. Players have names, friends and what they are doing, and lobbies that start on one server together; servers verify players and ban them. See [Online services](docs/guides/online-services.md), [ADR 0119](docs/adr/0119-online-services.md) and [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md). |
 | `net_rollback` | `inputs`, `null` | all | all | Keeps deterministic games alike from inputs alone: `inputs` sends each player's inputs with those not yet confirmed, guesses the others', says when to go back and play again, and compares checksums. The runtime's `Rollback` saves, loads and plays the game's frames. See the `rollback_duel` sample, [Rollback](docs/guides/rollback.md) and [ADR 0120](docs/adr/0120-rollback.md). |
 | `net_replication` | `snapshot`, `null` | all | all | Turns states of the world and players' inputs into messages: `snapshot` sends each guest what changed since the state it confirmed, and every input with the ones before, so a lost one arrives with the next. The runtime's `Replication` sends a game's `Replicated` entities, interpolates others' and predicts a player's own. See the `arcade_duo` sample and [ADR 0115](docs/adr/0115-net-replication.md). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). Languages written right to left, such as Arabic, need the `rmlui` module, and style sheets mirror their layout under the class `dream_rtl` ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)). |

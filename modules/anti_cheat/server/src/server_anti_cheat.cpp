@@ -7,6 +7,7 @@
 //     warn_at = 50
 //     kick_at = 100
 //     forgive_per_second = 2
+//     ban_minutes = 0               # A kicked player's account is banned this long (ADR 0122).
 //
 //     [anti_cheat.weights]          # Optional: any of the kinds, 0 to only log them.
 //     invalid_input = 10
@@ -31,6 +32,7 @@ struct Settings {
     double warn_at = 50.0;
     double kick_at = 100.0;
     double forgive_per_second = 2.0;
+    double ban_minutes = 0.0;
     // By Kind. A desync can't say which player is at fault, so it is only logged.
     std::array<double, k_kinds> weights{10.0, 10.0, 25.0, 10.0, 10.0, 0.0};
 };
@@ -45,7 +47,9 @@ core::Result<Settings> read_settings(const core::Config& config) {
     for (const auto& [key, field] : {std::pair{std::string_view("warn_at"), &settings.warn_at},
                                      std::pair{std::string_view("kick_at"), &settings.kick_at},
                                      std::pair{std::string_view("forgive_per_second"),
-                                               &settings.forgive_per_second}}) {
+                                               &settings.forgive_per_second},
+                                     std::pair{std::string_view("ban_minutes"),
+                                               &settings.ban_minutes}}) {
         const std::string full = std::format("anti_cheat.{}", key);
         if (!config.contains(full)) {
             continue;
@@ -109,7 +113,8 @@ public:
                 ++m_stats.kicks;
                 verdicts.push_back(Verdict{.player = id,
                                            .action = Verdict::Action::Kick,
-                                           .reason = reason(player, "Disconnected")});
+                                           .reason = reason(player, "Disconnected"),
+                                           .ban_minutes = m_settings.ban_minutes});
             } else if (m_settings.warn_at > 0.0 && player.score >= m_settings.warn_at &&
                        !player.warned) {
                 player.warned = true;

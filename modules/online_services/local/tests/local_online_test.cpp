@@ -136,3 +136,207 @@ TEST_CASE("A bad port is refused") {
     CHECK_FALSE(registry.create<OnlineService>(std::vector<std::string>{"local"}, config)
                     .has_value());
 }
+
+namespace {
+
+// A player of the local services, with what arrived for them.
+struct Someone {
+    std::unique_ptr<OnlineService> service = make();
+    std::vector<Event> events;
+    std::string id;
+    std::string token;
+
+    Someone() {
+        REQUIRE(service->start({}).has_value());
+        service->sign_in();
+        take();
+        REQUIRE(find(EventKind::SignedIn) != nullptr);
+        id = find(EventKind::SignedIn)->player;
+        token = find(EventKind::SignedIn)->token;
+    }
+
+    // What arrived since the last call.
+    std::vector<Event>& take() {
+        events.clear();
+        service->poll(events);
+        return events;
+    }
+
+    [[nodiscard]] const Event* find(EventKind kind) const {
+        for (const Event& event : events) {
+            if (event.kind == kind) {
+                return &event;
+            }
+        }
+        return nullptr;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Players choose names, unique in the game") {
+    Someone ana;
+    Someone ben;
+    CHECK(ana.find(EventKind::SignedIn)->player_name.starts_with("Player-"));
+    ana.service->set_name("Ana_1");
+    ana.take();
+    REQUIRE(ana.find(EventKind::NameSet) != nullptr);
+    CHECK(ana.find(EventKind::NameSet)->player_name == "Ana_1");
+    for (const char* name : {"ana_1", "x", "has space", "seventeen-letters"}) {
+        ben.service->set_name(name);
+        ben.take();
+        CHECK(ben.find(EventKind::Failed) != nullptr);
+    }
+}
+
+TEST_CASE("Friends ask, accept, see what each other does, and block") {
+    Someone ana;
+    Someone ben;
+    ana.service->set_name("AnaF");
+    ben.service->set_name("BenF");
+    ana.service->set_activity(Activity::Online);
+    ben.service->set_activity(Activity::Online);
+    ana.take();
+    ben.take();
+
+    ana.service->add_friend("benf");
+    ana.take();
+    REQUIRE(ana.find(EventKind::FriendsChanged) != nullptr);
+    CHECK(ana.find(EventKind::FriendsChanged)->friends.at(0).state == FriendState::Asked);
+    ben.take();
+    REQUIRE(ben.find(EventKind::FriendAsked) != nullptr);
+    CHECK(ben.find(EventKind::FriendAsked)->from.name == "AnaF");
+
+    ben.service->add_friend("AnaF");
+    ben.take();
+    ana.take();
+    REQUIRE(ana.find(EventKind::FriendsChanged) != nullptr);
+    const Friend& seen = ana.find(EventKind::FriendsChanged)->friends.at(0);
+    CHECK(seen.state == FriendState::Friend);
+    CHECK(seen.activity == Activity::Online);
+
+    ben.service->set_activity(Activity::Playing);
+    ana.take();
+    REQUIRE(ana.find(EventKind::FriendsChanged) != nullptr);
+    CHECK(ana.find(EventKind::FriendsChanged)->friends.at(0).activity == Activity::Playing);
+
+    // Blocked: Ana no longer sees Ben, and Ben's new ask goes unanswered.
+    ana.service->block(ben.id);
+    ana.take();
+    CHECK(ana.find(EventKind::FriendsChanged)->friends.at(0).state == FriendState::Blocked);
+    ben.service->add_friend("AnaF");
+    ana.take();
+    CHECK(ana.find(EventKind::FriendAsked) == nullptr);
+    ana.service->add_friend("nobody-here");
+    ana.take();
+    CHECK(ana.find(EventKind::Failed) != nullptr);
+}
+
+TEST_CASE("A lobby gathers friends, and starts them together on a free server") {
+    Someone ana;
+    Someone ben;
+    Someone server;
+    ana.service->set_name("AnaL");
+    ben.service->set_name("BenL");
+    ana.service->set_activity(Activity::Online);
+    ben.service->set_activity(Activity::Online);
+    ana.service->add_friend("BenL");
+    ben.service->add_friend("AnaL");
+    ana.take();
+    ben.take();
+
+    ana.service->create_lobby(LobbyDesc{.mode = "duo-lobby", .max_players = 2, .listed = true});
+    ana.take();
+    REQUIRE(ana.find(EventKind::LobbyChanged) != nullptr);
+    const Lobby lobby = ana.find(EventKind::LobbyChanged)->lobby;
+    CHECK(lobby.owner == ana.id);
+    CHECK(lobby.members.size() == 1);
+    // Ben sees Ana in a lobby, which he may join.
+    ben.take();
+    REQUIRE(ben.find(EventKind::FriendsChanged) != nullptr);
+    CHECK(ben.find(EventKind::FriendsChanged)->friends.at(0).activity == Activity::InLobby);
+    CHECK(ben.find(EventKind::FriendsChanged)->friends.at(0).lobby == lobby.id);
+
+    ben.service->find_lobbies("duo-lobby");
+    ben.take();
+    REQUIRE(ben.find(EventKind::LobbiesFound) != nullptr);
+    CHECK(ben.find(EventKind::LobbiesFound)->lobbies.size() == 1);
+
+    ana.service->invite(ben.id);
+    ben.take();
+    REQUIRE(ben.find(EventKind::Invited) != nullptr);
+    CHECK(ben.find(EventKind::Invited)->lobby.code == lobby.code);
+
+    ben.service->join_lobby(lobby.code);
+    ben.take();
+    REQUIRE(ben.find(EventKind::LobbyChanged) != nullptr);
+    CHECK(ben.find(EventKind::LobbyChanged)->lobby.members.size() == 2);
+
+    // Not ready, then no server: both refused.
+    ana.service->start_lobby();
+    ana.take();
+    CHECK(ana.find(EventKind::Failed) != nullptr);
+    ana.service->set_ready(true);
+    ben.service->set_ready(true);
+    ben.service->send_lobby_message("ready when you are");
+    ana.service->start_lobby();
+    ana.take();
+    REQUIRE(ana.find(EventKind::Failed) != nullptr);
+    CHECK(ana.find(EventKind::Failed)->message.find("No server") != std::string::npos);
+    REQUIRE(ana.find(EventKind::LobbyMessage) != nullptr);
+    CHECK(ana.find(EventKind::LobbyMessage)->text == "ready when you are");
+    CHECK(ana.find(EventKind::LobbyMessage)->from.name == "BenL");
+
+    // Only the owner starts it.
+    ben.service->start_lobby();
+    ben.take();
+    CHECK(ben.find(EventKind::Failed) != nullptr);
+
+    server.service->offer_server(
+        Server{.id = "s", .address = "127.0.0.1", .port = 27200, .mode = "duo-lobby"});
+    ana.service->start_lobby();
+    ana.take();
+    ben.take();
+    REQUIRE(ana.find(EventKind::MatchFound) != nullptr);
+    REQUIRE(ben.find(EventKind::MatchFound) != nullptr);
+    CHECK(ben.find(EventKind::MatchFound)->match.port == 27200);
+
+    // The owner leaves: Ben owns it.
+    ana.service->leave_lobby();
+    ana.take();
+    CHECK(ana.find(EventKind::LobbyLeft) != nullptr);
+    ben.take();
+    REQUIRE(ben.find(EventKind::LobbyChanged) != nullptr);
+    CHECK(ben.find(EventKind::LobbyChanged)->lobby.owner == ben.id);
+}
+
+TEST_CASE("A server checks who its players are, and bans them") {
+    Someone server;
+    Someone player;
+    server.service->verify_player(7, player.token);
+    server.service->verify_player(8, "someone else's");
+    server.take();
+    REQUIRE(server.find(EventKind::PlayerVerified) != nullptr);
+    CHECK(server.find(EventKind::PlayerVerified)->ticket == 7);
+    CHECK(server.find(EventKind::PlayerVerified)->from.id == player.id);
+    REQUIRE(server.find(EventKind::Failed) != nullptr);
+    CHECK(server.find(EventKind::Failed)->ticket == 8);
+
+    server.service->ban(player.id, "Disconnected: invalid actions", 10.0);
+    server.take();
+    REQUIRE(server.find(EventKind::Banned) != nullptr);
+    server.service->verify_player(9, player.token);
+    server.take();
+    REQUIRE(server.find(EventKind::Banned) != nullptr);
+    CHECK(server.find(EventKind::Banned)->ticket == 9);
+    CHECK(server.find(EventKind::Banned)->from.id == player.id);
+    CHECK(server.find(EventKind::Banned)->message.find("Banned for 10 more minutes") !=
+          std::string::npos);
+    player.service->create_lobby(LobbyDesc{.mode = "duo"});
+    player.service->find_match("duo");
+    player.take();
+    REQUIRE(player.find(EventKind::Failed) != nullptr);
+    CHECK(player.find(EventKind::Failed)->message.find("invalid actions") != std::string::npos);
+    CHECK(player.find(EventKind::LobbyChanged) == nullptr);
+    CHECK(player.find(EventKind::MatchFound) == nullptr);
+}
