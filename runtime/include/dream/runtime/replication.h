@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dream/core/config.h"
+#include "dream/core/math/fixed.h"
 #include "dream/core/math/quaternion.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
@@ -44,6 +45,9 @@ public:
     NetWriter& put(core::Quat value) {
         return put(value.x).put(value.y).put(value.z).put(value.w);
     }
+    NetWriter& put(core::Fixed value) {
+        return put(value.raw());
+    }
     [[nodiscard]] std::span<const std::byte> bytes() const {
         return m_bytes;
     }
@@ -77,6 +81,9 @@ public:
         const auto y = get<float>();
         const auto z = get<float>();
         return core::Vec3{x, y, z};
+    }
+    core::Fixed fixed() {
+        return core::Fixed::from_raw(get<std::int32_t>());
     }
     core::Quat quat() {
         core::Quat value;

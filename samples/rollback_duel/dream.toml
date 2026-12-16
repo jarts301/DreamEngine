@@ -1,0 +1,96 @@
+# A duel for two players kept in step by rollback (ADR 0120). One player picks "Host a match" and the
+# other "Join a match", which searches this network for the host, or types its address.
+
+[app]
+organization = "DreamEngine"
+name = "DreamRollbackDuel"
+title = "Dream Rollback Duel"
+width = 1280
+height = 720
+orientation = "landscape"
+fixed_rate = 60
+
+[duel]
+# "host", "join" or "practice" skips the lobby. An address may end with its port, as in
+# 192.168.1.20:27016.
+role = ""
+address = ""
+port = 27016
+
+# Rollback's settings (ADR 0120): frames between pressing a button and seeing it, which hide that
+# much of the network's delay; frames played ahead of the other player's inputs before waiting for
+# them; and frames between checksums compared, to find a fight that isn't deterministic.
+[rollback]
+input_delay = 2
+max_prediction = 8
+checksum_interval = 10
+
+# A worse network than the real one, to try the game on: uncomment to add 150 ms to each round
+# trip, give or take 20 ms each way, and lose 5% of the messages each way.
+# [network.simulate]
+# latency_ms = 150
+# jitter_ms = 20
+# loss = 0.05
+
+[input.actions]
+left = ["key:a", "key:left", "gamepad:left_stick_left", "gamepad:dpad_left"]
+right = ["key:d", "key:right", "gamepad:left_stick_right", "gamepad:dpad_right"]
+jump = ["key:w", "key:up", "key:space", "gamepad:south"]
+punch = ["key:j", "key:enter", "gamepad:west"]
+touch = ["touch"]
+quit = ["key:escape", "gamepad:back"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
+net_rollback = ["inputs", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
+net_rollback = ["inputs", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
+net_rollback = ["inputs", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
+net_rollback = ["inputs", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward", "null"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet", "null"]
+net_crypto = ["sodium", "null"]
+net_rollback = ["inputs", "null"]

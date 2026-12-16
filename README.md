@@ -21,6 +21,7 @@ planned is in the [roadmap](docs/roadmap.md).
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, and testing under a bad network |
 | [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker, and hosting it |
 | [Online services](docs/guides/online-services.md) | Sign-in and matchmaking through Nakama, and hosting them |
+| [Rollback](docs/guides/rollback.md) | Fights kept alike to the frame from inputs alone: saving, loading and playing frames, and keeping a game deterministic with fixed-point numbers |
 
 **Reports**, on how the engine was checked: [backends](docs/reports/backends.md),
 [Android performance and heat](docs/reports/android-performance.md),
@@ -578,7 +579,7 @@ with a stick, through an on-screen cursor ([ADR 0075](docs/adr/0075-aiming-curso
 
 ## Online play
 
-Games play over a network through four modules, each listed only by the games that need it
+Games play over a network through five modules, each listed only by the games that need it
 ([Networking](docs/guides/networking.md)):
 
 - **Connections**: with `net_transport = ["enet", "null"]`, the runtime's `Network` hosts, searches
@@ -589,6 +590,12 @@ Games play over a network through four modules, each listed only by the games th
   `Replication` sends guests what changed in the host's world, shows others' things moving smoothly
   a little behind, and shows a player's own actions at once, correcting them when the host's answer
   comes ([ADR 0115](docs/adr/0115-net-replication.md)).
+- **Rollback**: with `net_rollback = ["inputs", "null"]`, for fighting games and other fast games
+  between a few players, every player's program runs the whole game and only inputs are sent. The
+  runtime's `Rollback` guesses the others' inputs, and when a guess was wrong loads the state from
+  before it and plays the frames since again. The game keeps its state in integers and
+  `core::Fixed` numbers, the same on every machine, and checksums find one that isn't
+  deterministic ([Rollback](docs/guides/rollback.md), [ADR 0120](docs/adr/0120-rollback.md)).
 - **Encryption**: with `net_crypto = ["sodium", "null"]`, every message is encrypted, and players
   can insist on a server's key ([ADR 0118](docs/adr/0118-encrypted-transport.md)).
 - **Online services**: with `online_services = ["nakama", "null"]`, players sign in and matchmaking
@@ -607,7 +614,9 @@ A game's host can be one of the players or a dedicated server: `dream_add_game(.
 on a server, "Host a match" and "Join a match" play on the local network, and an address joins a
 server directly. `dream_arcade_duo_server` is its dedicated server. Its checks play whole matches
 under a simulated network, and CI plays one against its server in a container and another found
-through Nakama.
+through Nakama. `samples/rollback_duel` is a duel for two players kept alike by rollback, on the
+local network or at an address; its checks play both players at 150 ms and 5% loss and compare the
+two fights to the frame.
 
 ## Screenshot tests
 
@@ -832,6 +841,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`, and encrypts them with a `net_crypto` module. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
 | `net_crypto` | `sodium`, `null` | all | all | Encrypts every message the `Network` sends: `sodium` uses libsodium for keys agreed for each connection, a host's identity that players can insist on, and sealed messages. See [ADR 0118](docs/adr/0118-encrypted-transport.md). |
 | `online_services` | `nakama`, `local`, `null` | all | all | Signs players in and finds them matches: `nakama` through a Nakama server over HTTP, whose matchmaking module puts two players on a free dedicated server with its address and key; `local` within one program, for tests. Servers offer themselves to it. See [Online services](docs/guides/online-services.md) and [ADR 0119](docs/adr/0119-online-services.md). |
+| `net_rollback` | `inputs`, `null` | all | all | Keeps deterministic games alike from inputs alone: `inputs` sends each player's inputs with those not yet confirmed, guesses the others', says when to go back and play again, and compares checksums. The runtime's `Rollback` saves, loads and plays the game's frames. See the `rollback_duel` sample, [Rollback](docs/guides/rollback.md) and [ADR 0120](docs/adr/0120-rollback.md). |
 | `net_replication` | `snapshot`, `null` | all | all | Turns states of the world and players' inputs into messages: `snapshot` sends each guest what changed since the state it confirmed, and every input with the ones before, so a lost one arrives with the next. The runtime's `Replication` sends a game's `Replicated` entities, interpolates others' and predicts a player's own. See the `arcade_duo` sample and [ADR 0115](docs/adr/0115-net-replication.md). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). Languages written right to left, such as Arabic, need the `rmlui` module, and style sheets mirror their layout under the class `dream_rtl` ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start, once the player agrees. Optional; see [crash reports](docs/reports/crash-reports.md). |

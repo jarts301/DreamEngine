@@ -59,6 +59,7 @@ if(DREAM_BUILD_TESTS)
             tests/clock_test.cpp
             tests/config_test.cpp
             tests/crash_handler_test.cpp
+            tests/fixed_test.cpp
             tests/cpp20_baseline_test.cpp
             tests/handle_test.cpp
             tests/job_system_test.cpp

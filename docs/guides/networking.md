@@ -20,6 +20,8 @@ in ADRs [0114](../adr/0114-net-transport.md), [0115](../adr/0115-net-replication
 - The runtime's `Replication`, with a `net_replication` module, keeps the guests' worlds in step
   with the host's: entities with a `Replicated` component are sent, others' are shown smoothly a
   little behind, and what a player controls moves at once.
+- Fighting games and other fast games between a few players can use **rollback** instead, where
+  every player runs the whole game and only inputs are sent: see [Rollback](rollback.md).
 - `[network.simulate]` adds latency, jitter and loss to any transport, to try the game on a worse
   network than the one at hand.
 - A game's host can also be a **dedicated server** without a player, built with `SERVER` and run
