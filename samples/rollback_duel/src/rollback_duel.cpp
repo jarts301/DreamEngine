@@ -17,6 +17,7 @@
 
 #include "dream/core/log.h"
 #include "dream/core/math/fixed.h"
+#include "dream/runtime/anti_cheat.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/game.h"
 #include "dream/runtime/network.h"
@@ -287,6 +288,9 @@ std::pair<std::string, std::uint16_t> split_address(std::string_view text, std::
 struct End {
     runtime::Network network;
     runtime::Rollback rollback;
+    // Reports inputs the other player sent from further ahead than a game can be, and desyncs
+    // (ADR 0121). After what it watches, so it stops first.
+    runtime::AntiCheat anti_cheat;
     Fight fight;
     // The other player's peer, once connected.
     net_transport::PeerId other = 0;
@@ -320,6 +324,11 @@ public:
             }
         }
         for (End& end : m_ends) {
+            if (core::Result<void> ready = end.anti_cheat.initialize(app, end.network);
+                !ready.has_value()) {
+                return ready;
+            }
+            end.anti_cheat.watch(end.rollback);
             attach(end);
         }
         if (core::Result<void> ready = m_interface.initialize(app, m_renderer);
@@ -379,6 +388,7 @@ public:
         for (End& end : m_ends) {
             end.network.update();
             end.rollback.update();
+            end.anti_cheat.update();
         }
         for (std::size_t i = 0; i < m_ends.size(); ++i) {
             for (const Event& event : m_ends[i].network.events()) {
@@ -414,7 +424,7 @@ public:
         const runtime::Rollback::Stats b = guest.rollback.stats();
         const std::string report = std::format(
             "duel: frames={} rollbacks={} replayed={} waits={} paced={} checksums={} desyncs={} "
-            "same_state={} wins={}:{} hits={} round_trip_ms={:.0f} encrypted={}",
+            "same_state={} wins={}:{} hits={} round_trip_ms={:.0f} encrypted={} cheat_reports={}",
             std::min(host.rollback.frame(), m_both ? guest.rollback.frame() : host.rollback.frame()),
             a.backend.rollbacks + b.backend.rollbacks,
             a.backend.replayed_frames + b.backend.replayed_frames,
@@ -423,7 +433,8 @@ public:
             a.backend.desyncs + b.backend.desyncs, m_same_state ? "yes" : "no",
             host.fight.wins[0], host.fight.wins[1], host.fight.hits,
             host.other != 0 ? host.network.stats(host.other).round_trip_ms : 0.0,
-            host.network.encrypted() ? "yes" : "no");
+            host.network.encrypted() ? "yes" : "no",
+            host.anti_cheat.stats().reports + guest.anti_cheat.stats().reports);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }

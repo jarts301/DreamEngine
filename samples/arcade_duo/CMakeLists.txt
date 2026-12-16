@@ -36,6 +36,18 @@ if(DREAM_BUILD_TESTS)
                 "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes")
     endif()
 
+    # The same, but the second guest cheats (ADR 0121): the server refuses all five rules it
+    # breaks, limits its flood and its inputs, and disconnects it with the reason, while the
+    # honest guest's crates match and it scores.
+    dream_add_game(dream_arcade_duo_cheat_check SOURCES src/arcade_duo.cpp
+        CONFIG tests/cheat.toml ASSETS assets ../arcade_demo/assets ../assets)
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME dream_arcade_duo_cheat_check COMMAND dream_arcade_duo_cheat_check)
+        set_tests_properties(dream_arcade_duo_cheat_check PROPERTIES
+            PASS_REGULAR_EXPRESSION
+                "duo: peers=1 states=[1-9][0-9]+ crates_match=yes .* kicked=1 told=yes rules_broken=5 refused_throws=[1-9][0-9]* limited=[1-9][0-9]* dropped_inputs=[1-9][0-9]* honest_score=[1-9]")
+    endif()
+
     # The same, but the guests find the server through the local online services, which it offers
     # itself to, and check it by the key they give (ADR 0119).
     dream_add_game(dream_arcade_duo_online_check SOURCES src/arcade_duo.cpp

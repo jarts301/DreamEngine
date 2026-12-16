@@ -140,6 +140,14 @@ The duel's checks script both players with buttons chosen from the frame and the
 they play the same fight however the network delays it, and compare both programs' checksums at
 frame 900. One of them makes a player's fight drift on purpose, to check the checksums find it.
 
+## Cheating
+
+`inputs` refuses inputs and checksums for frames further ahead than an honest program can be, and
+`stats().backend.refused` counts them. With `anti_cheat` listed, a `runtime::AntiCheat` that
+watches the `Rollback` reports those, and desyncs, about the player who sent them
+([Security](security.md)). Desyncs score nothing by default: they are as often a game that isn't
+deterministic as a cheat.
+
 ## Not yet
 
 - Physics in rollback: the physics interfaces can't save and load their worlds, and Jolt is built

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dream/anti_cheat/anti_cheat.h"
 #include "dream/core/config.h"
 #include "dream/core/result.h"
 #include "dream/net_rollback/net_rollback.h"
@@ -129,6 +130,12 @@ public:
                        bool replaying)>
         on_advance;
 
+    // Another player sent inputs this program refused, or a checksum that differed from this
+    // program's, about once a second at most (ADR 0121). With two players a desync is the other
+    // one's, or this program's: the runtime's AntiCheat only logs desyncs, unless told to weigh
+    // them.
+    std::function<void(const anti_cheat::Report& report)> on_report;
+
     [[nodiscard]] Stats stats() const;
     [[nodiscard]] const RollbackSettings& settings() const noexcept {
         return m_settings;
@@ -162,6 +169,15 @@ private:
     std::vector<std::byte> m_message;
     std::uint32_t m_steps_since_pace = 0;
     std::uint64_t m_paced = 0;
+    // By player: refused and desyncs not yet reported, and the frame they last were.
+    struct Unreported {
+        std::uint64_t refused = 0;
+        std::uint64_t desyncs = 0;
+        std::uint32_t reported_at = 0;
+    };
+    std::vector<Unreported> m_unreported;
+    void count_reports(std::size_t player, const net_rollback::Stats& before);
+    void send_reports();
 };
 
 } // namespace dream::runtime

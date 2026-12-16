@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
 #include <thread>
@@ -86,7 +87,7 @@ struct FakeNakama {
             if (status_calls_before_found-- > 0) {
                 return {200, R"({"payload":"{\"status\":\"waiting\"}"})"};
             }
-            return {200, R"({"status":"found","address":"203.0.113.5","port":27015,"key":"ab12"})"};
+            return {200, R"({"status":"found","address":"203.0.113.5","port":27015,"key":"ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"})"};
         }
         if (url.find("/v2/rpc/dream_cancel_match?unwrap=true") != std::string::npos) {
             return {200, "{}"};
@@ -171,7 +172,7 @@ TEST_CASE("A search signs in, waits, and finds the server") {
     CHECK(events[0].kind == EventKind::SignedIn);
     CHECK(events[1].match.address == "203.0.113.5");
     CHECK(events[1].match.port == 27015);
-    CHECK(events[1].match.server_key == "ab12");
+    CHECK(events[1].match.server_key == "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12");
     CHECK(nakama.count("dream_find_match") == 1);
     CHECK(nakama.count("dream_match_status") == 3);
 }
@@ -266,4 +267,92 @@ TEST_CASE("Nakama's address is needed") {
     const core::Config config = core::Config::parse("").value();
     CHECK_FALSE(
         registry.create<OnlineService>(std::vector<std::string>{"nakama"}, config).has_value());
+}
+
+TEST_CASE("Answers a broken or hostile server gives fail, or make sense") {
+    FakeNakama nakama;
+    std::mt19937 random(121);
+    std::mutex mutex;
+    // Each answer changed: bits flipped, cut short, or bytes put in or added.
+    const auto sender = [&](const platform::HttpRequest& request)
+        -> core::Result<platform::HttpResponse> {
+        platform::HttpResponse response = nakama.answer(request);
+        const std::scoped_lock lock(mutex);
+        std::string& body = response.body;
+        const auto any = [&random](std::size_t below) {
+            return below == 0 ? std::size_t{0}
+                              : std::uniform_int_distribution<std::size_t>(0, below - 1)(random);
+        };
+        switch (any(4)) {
+        case 0:
+            for (std::size_t i = 0, flips = 1 + any(3); i < flips && !body.empty(); ++i) {
+                body[any(body.size())] ^= static_cast<char>(1u << any(8));
+            }
+            break;
+        case 1:
+            body.resize(any(body.size() + 1));
+            break;
+        case 2:
+            body.insert(any(body.size() + 1), 1, static_cast<char>(any(256)));
+            break;
+        default:
+            for (std::size_t i = 0, more = 1 + any(16); i < more; ++i) {
+                body.push_back(static_cast<char>(any(256)));
+            }
+            break;
+        }
+        return response;
+    };
+    for (int round = 0; round < 60; ++round) {
+        const auto service = make();
+        REQUIRE(service->start({.send = sender}).has_value());
+        service->find_match("duo");
+        std::vector<Event> events;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        bool ended = false;
+        while (!ended && std::chrono::steady_clock::now() < until) {
+            service->poll(events);
+            for (const Event& event : events) {
+                ended = ended || event.kind == EventKind::MatchFound ||
+                        event.kind == EventKind::Failed;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        for (const Event& event : events) {
+            if (event.kind == EventKind::MatchFound) {
+                CHECK_FALSE(event.match.address.empty());
+                CHECK(event.match.port > 0);
+            }
+            if (event.kind == EventKind::Failed) {
+                CHECK_FALSE(event.message.empty());
+            }
+        }
+        service->cancel_match();
+    }
+}
+
+TEST_CASE("A match with nowhere to go, or a key that isn't one, fails") {
+    for (const char* answer :
+         {R"({"status":"found","address":"","port":27015})",
+          R"({"status":"found","address":"203.0.113.5","port":0})",
+          R"({"status":"found","address":"203.0.113.5","port":92551})",
+          R"({"status":"found","address":"203.0.113.5","port":27015,"key":"not a key"})"}) {
+        const std::string body = answer;
+        const auto service = make();
+        REQUIRE(service
+                    ->start({.send = [&body](const platform::HttpRequest& request)
+                                 -> core::Result<platform::HttpResponse> {
+                                 if (request.url.find("authenticate") != std::string::npos) {
+                                     return platform::HttpResponse{
+                                         200, "{\"token\":\"" + k_token + "\"}"};
+                                 }
+                                 return platform::HttpResponse{200, body};
+                             }})
+                    .has_value());
+        service->find_match("duo");
+        const std::vector<Event> events = wait_for(*service, EventKind::Failed);
+        REQUIRE_FALSE(events.empty());
+        CHECK(events.back().kind == EventKind::Failed);
+        CHECK(events.back().message.find("can't be used") != std::string::npos);
+    }
 }

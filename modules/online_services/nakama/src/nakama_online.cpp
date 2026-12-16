@@ -20,7 +20,9 @@
 
 #include <yyjson.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -399,11 +401,24 @@ private:
         }
         const Json json(answer.value());
         if (json.string("status") == std::optional<std::string>{"found"}) {
-            Match match;
-            match.address = json.string("address").value_or("");
-            match.port = static_cast<std::uint16_t>(json.integer("port").value_or(0));
-            match.server_key = json.string("key").value_or("");
+            // From a server that could be broken, or not Nakama: a match with nowhere to go, or
+            // a key that isn't one, fails rather than sending the player there (ADR 0121).
+            const std::string address = json.string("address").value_or("");
+            const std::int64_t port = json.integer("port").value_or(0);
+            const std::string key = json.string("key").value_or("");
+            const bool key_ok = key.empty() || (key.size() == 64 && std::ranges::all_of(key, [](char c) {
+                                    return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+                                }));
             finish();
+            if (address.empty() || address.size() > 255 || port < 1 || port > 65535 || !key_ok) {
+                push(Event{.kind = EventKind::Failed,
+                           .message = "Matchmaking failed: it gave a server that can't be used"});
+                return;
+            }
+            Match match;
+            match.address = address;
+            match.port = static_cast<std::uint16_t>(port);
+            match.server_key = key;
             push(Event{.kind = EventKind::MatchFound, .player = m_player, .match = match});
             return;
         }

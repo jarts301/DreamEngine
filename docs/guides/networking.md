@@ -123,7 +123,8 @@ after another and read them back, as `arcade_duo`'s messages do, with a message 
 The host runs the game and decides what happened; the other players send only what they do. That
 keeps everyone in agreement. `Replication` hides the price, a round trip, in two ways: others'
 things are shown a moment in the past, moving smoothly between the host's states, and a player's
-own actions are predicted.
+own actions are predicted. The host also checks what players send, so a changed program can't
+cheat: see [Security](security.md).
 
 ## Keeping worlds in step
 

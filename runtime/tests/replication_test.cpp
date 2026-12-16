@@ -417,3 +417,73 @@ TEST_CASE("What a guest made that the host never did is removed once the host ha
     CHECK(match.count(match.guest_world) == 0);
     CHECK(match.guest.stats().refused == 1);
 }
+
+TEST_CASE("The host uses a guest's inputs no faster than its steps, and reports the rest") {
+    Match match;
+    int applied = 0;
+    const auto apply = match.host.on_input;
+    match.host.on_input = [&](runtime::World& world, PeerId peer, std::span<const std::byte> data) {
+        ++applied;
+        apply(world, peer, data);
+    };
+    std::vector<dream::anti_cheat::Report> reports;
+    match.host.on_report = [&](const dream::anti_cheat::Report& report) {
+        reports.push_back(report);
+    };
+    // A speed hack: three inputs for each of the host's steps.
+    constexpr int k_steps = 300;
+    for (int i = 0; i < k_steps; ++i) {
+        match.guest.guest_step(match.guest_world, input(k_move, 1));
+        match.guest.guest_step(match.guest_world, input(k_move, 1));
+        match.step(input(k_move, 1));
+    }
+    // One a step, 2% more for a fast clock, and a second's catching up.
+    CHECK(applied <= static_cast<int>(k_steps * 1.02) + 61);
+    CHECK(applied >= k_steps - 1);
+    CHECK(match.host.stats().inputs_dropped > 0);
+    REQUIRE_FALSE(reports.empty());
+    CHECK(reports[0].player == 2);
+    CHECK(reports[0].kind == dream::anti_cheat::Kind::TooManyInputs);
+    // Reported about once a second, not for each.
+    CHECK(reports.size() <= 6);
+}
+
+TEST_CASE("A guest whose inputs come late in a bunch is caught up at once") {
+    Match match;
+    int applied = 0;
+    const auto apply = match.host.on_input;
+    match.host.on_input = [&](runtime::World& world, PeerId peer, std::span<const std::byte> data) {
+        ++applied;
+        apply(world, peer, data);
+    };
+    for (int i = 0; i < 30; ++i) {
+        match.step(input(k_move, 1));
+    }
+    // Ten steps whose inputs don't reach the host, then all of them together.
+    for (int i = 0; i < 10; ++i) {
+        match.guest.guest_step(match.guest_world, input(k_move, 1));
+        match.host.host_apply_inputs(match.host_world);
+        match.host.host_send_state(match.host_world);
+    }
+    // Eleven waiting: one for the step, and those beyond a twelfth of a second's at once.
+    match.step(input(k_move, 1));
+    CHECK(applied == 37);
+    for (int i = 0; i < 10; ++i) {
+        match.step(input(k_move, 1));
+    }
+    CHECK(applied == 47);
+    CHECK(match.host.stats().inputs_dropped == 0);
+}
+
+TEST_CASE("The host reports inputs the game refused") {
+    Match match;
+    std::vector<dream::anti_cheat::Report> reports;
+    match.host.on_report = [&](const dream::anti_cheat::Report& report) {
+        reports.push_back(report);
+    };
+    match.host.reject_input(2, "a move through a wall");
+    REQUIRE(reports.size() == 1);
+    CHECK(reports[0].kind == dream::anti_cheat::Kind::InvalidInput);
+    CHECK(reports[0].detail == "a move through a wall");
+    CHECK(match.host.stats().inputs_rejected == 1);
+}

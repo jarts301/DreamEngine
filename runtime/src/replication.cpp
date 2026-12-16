@@ -200,6 +200,8 @@ void Replication::read_messages() {
         if (event.kind == Event::Kind::Disconnected && m_role == Role::Host) {
             m_backend->host_remove_peer(event.peer);
             m_inputs.erase(event.peer);
+            m_input_credit.erase(event.peer);
+            m_input_reports.erase(event.peer);
         }
         if (event.kind != Event::Kind::Received || event.channel != k_channel) {
             continue;
@@ -238,11 +240,46 @@ void Replication::host_apply_inputs(World& world) {
     // that arrive together wait a step or two, which evens out the network's jitter; more than
     // a twelfth of a second's waiting catches up.
     const std::size_t most_waiting = std::max<std::size_t>(2, m_tick_rate / 12);
+    // A guest can't make inputs faster than its steps, whatever it sends (ADR 0121). Catching up
+    // after a stall spends what was saved while none came, up to a second's, and a guest whose
+    // clock runs up to 2% fast still keeps up; over time no guest gets more than one input a
+    // step. More than a second's worth waiting is more than any honest guest sends: the oldest
+    // are dropped.
+    const double most_credit = std::max(4.0, static_cast<double>(m_tick_rate));
+    const std::size_t most_queued = std::max<std::size_t>(most_waiting * 2, m_tick_rate);
     for (auto& [peer, queued] : m_inputs) {
+        const auto credit = m_input_credit.try_emplace(peer, most_credit).first;
+        credit->second = std::min(most_credit, credit->second + 1.02);
+        std::uint32_t dropped = 0;
+        while (queued.size() > most_queued) {
+            m_backend->host_applied(peer, queued.front().tick);
+            queued.pop_front();
+            ++dropped;
+        }
+        if (dropped > 0) {
+            m_stats.inputs_dropped += dropped;
+            auto& [unreported, reported_at] = m_input_reports[peer];
+            unreported += dropped;
+            if (reported_at == 0 || m_tick - reported_at >= m_tick_rate) {
+                reported_at = std::max<std::uint32_t>(m_tick, 1);
+                const std::string detail =
+                    std::format("{} inputs faster than the game's steps", unreported);
+                DREAM_LOG_WARNING("Peer {}: {}", peer, detail);
+                if (on_report) {
+                    on_report(anti_cheat::Report{.player = peer,
+                                                 .kind = anti_cheat::Kind::TooManyInputs,
+                                                 .count = unreported,
+                                                 .detail = detail});
+                }
+                unreported = 0;
+            }
+        }
         std::size_t take = queued.empty() ? 0 : 1;
         if (queued.size() > most_waiting) {
             take += queued.size() - most_waiting;
         }
+        take = std::min(take, static_cast<std::size_t>(std::max(0.0, credit->second)));
+        credit->second -= static_cast<double>(take);
         for (std::size_t i = 0; i < take; ++i) {
             const net_replication::Input input = std::move(queued.front());
             queued.pop_front();
@@ -631,6 +668,16 @@ void Replication::reconcile(World& world) {
             m_offsets.insert_or_assign(entity, offset);
         }
         show(world, entity);
+    }
+}
+
+void Replication::reject_input(net_transport::PeerId peer, std::string_view detail) {
+    ++m_stats.inputs_rejected;
+    DREAM_LOG_WARNING("Peer {}: refused {}", peer, detail);
+    if (on_report) {
+        on_report(anti_cheat::Report{.player = peer,
+                                     .kind = anti_cheat::Kind::InvalidInput,
+                                     .detail = std::string(detail)});
     }
 }
 

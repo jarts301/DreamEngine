@@ -254,13 +254,27 @@ public:
                                 k_lead_offset;
         }
         player.wants_from = std::max(player.wants_from, next_wanted);
+        // An honest player is at most max_prediction frames past the inputs of ours it has, which
+        // are input_delay frames ahead of our frame, and its inputs are input_delay ahead of its
+        // frame: anything further ahead is refused, so a changed program can't fill memory with
+        // frames that never come (ADR 0121).
+        const std::uint64_t furthest = static_cast<std::uint64_t>(m_frame) +
+                                       2 * m_desc.input_delay + m_desc.max_prediction + 8;
         for (auto& [frame, data] : inputs) {
             if (static_cast<std::int64_t>(frame) <= player.known) {
+                continue;
+            }
+            if (frame > furthest) {
+                ++m_stats.refused;
                 continue;
             }
             take_input(from, frame, std::move(data));
         }
         for (const auto& [frame, checksum] : checksums) {
+            if (frame > furthest) {
+                ++m_stats.refused;
+                continue;
+            }
             player.checksums[frame] = checksum;
         }
         compare_checksums();

@@ -1,0 +1,1 @@
+dream_add_interface(anti_cheat)

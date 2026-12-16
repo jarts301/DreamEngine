@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dream/anti_cheat/anti_cheat.h"
 #include "dream/core/config.h"
 #include "dream/core/math/fixed.h"
 #include "dream/core/math/quaternion.h"
@@ -18,6 +19,8 @@
 #include <map>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -177,6 +180,10 @@ public:
         std::uint64_t corrections = 0;
         // The farthest one, in meters.
         float largest_correction = 0.0f;
+        // The host: guests' inputs dropped for coming faster than the game's steps (ADR 0121).
+        std::uint64_t inputs_dropped = 0;
+        // The host: guests' inputs the game refused, with reject_input.
+        std::uint64_t inputs_rejected = 0;
     };
 
     // Reads a component into bytes, and back; blend, optional, mixes two values `alpha` of the
@@ -284,6 +291,8 @@ public:
     [[nodiscard]] Entity find(std::uint32_t id) const;
 
     // The host: an input from `peer`. Applies it to the world, as on_predict did on that guest.
+    // Check it first: a guest may have been changed to cheat. Ignore what the game's rules don't
+    // allow, and call reject_input (ADR 0121).
     std::function<void(World& world, net_transport::PeerId peer, std::span<const std::byte> input)>
         on_input;
     // A guest: applies one of its inputs to the entities it controls, for one fixed step. Called
@@ -293,6 +302,14 @@ public:
     // A guest: the host made an entity, which now exists here with its Replicated component and
     // replicated components. Add what isn't replicated, such as its mesh.
     std::function<void(World& world, Entity entity, std::uint16_t kind)> on_spawn;
+
+    // The host: the game refused an input from `peer`, as its rules don't allow it; reported to
+    // on_report, for the runtime's AntiCheat.
+    void reject_input(net_transport::PeerId peer, std::string_view detail);
+
+    // The host: a guest broke a rule, at most about once a second for inputs that came too fast,
+    // and each time for an input the game refused (ADR 0121).
+    std::function<void(const anti_cheat::Report& report)> on_report;
 
     [[nodiscard]] Stats stats() const;
     [[nodiscard]] const ReplicationSettings& settings() const noexcept {
@@ -331,6 +348,10 @@ private:
     std::uint32_t m_next_id = 1;
     std::uint32_t m_ticks_since_state = 0;
     std::map<net_transport::PeerId, std::deque<net_replication::Input>> m_inputs;
+    // Inputs each guest may still have used beyond one a step, to catch up, and those dropped
+    // since the last report, which was at the host step in m_input_reports.
+    std::map<net_transport::PeerId, double> m_input_credit;
+    std::map<net_transport::PeerId, std::pair<std::uint32_t, std::uint32_t>> m_input_reports;
     std::vector<std::byte> m_message;
 
     // A guest.

@@ -254,6 +254,18 @@ jobs:
             network.encryption.server_key=$(printf '0%.0s' $(seq 64)) 2>&1 | tee "$RUNNER_TEMP/wrong_key.log" || true
           grep "The host isn't the one expected" "$RUNNER_TEMP/wrong_key.log"
 
+      # A guest that cheats beside an honest one (ADR 0121): the server refuses it, disconnects it
+      # and tells it why, while the honest guest plays on and scores.
+      - name: Disconnect a cheating guest
+        run: |
+          docker run --rm --network duo arcade-duo-server:ci \
+            duo.role=guests duo.address=server duo.scripted=true duo.cheat=true \
+            network.simulate.latency_ms=75 network.simulate.jitter_ms=10 \
+            network.simulate.loss=0.05 | tee "$RUNNER_TEMP/cheat.log"
+          grep -E "duo: peers=1 states=[1-9][0-9]+ crates_match=yes .* told=yes .* honest_score=[1-9]" \
+            "$RUNNER_TEMP/cheat.log"
+          docker logs server 2>&1 | grep -E "Peer [0-9]+ kicked: Disconnected"
+
       - name: Stop the server, which must shut down cleanly
         if: always()
         run: |
