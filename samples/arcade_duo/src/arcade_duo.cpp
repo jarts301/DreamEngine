@@ -259,14 +259,19 @@ public:
         } else if (role == "join") {
             start_joining(m_address);
         } else if (role == "server") {
-            start_hosting(Role::Server);
-            offer_server();
+            if (start_hosting(Role::Server)) {
+                offer_server();
+            }
         } else if (role == "both") {
-            start_hosting(Role::Host);
+            if (!start_hosting(Role::Host)) {
+                return {};
+            }
             m_role = Role::Both;
             connect_guest(m_guests[0], local, m_host_network.port());
         } else if (role == "server_and_guests") {
-            start_hosting(Role::Server);
+            if (!start_hosting(Role::Server)) {
+                return {};
+            }
             m_role = Role::ServerAndGuests;
             if (m_online_play) {
                 offer_server();
@@ -623,8 +628,9 @@ private:
         return {};
     }
 
-    // Hosting, as a player (Role::Host) or as a server without one (Role::Server).
-    void start_hosting(Role role) {
+    // Hosting, as a player (Role::Host) or as a server without one (Role::Server). False, with the
+    // reason in the status, when the port couldn't be opened.
+    bool start_hosting(Role role) {
         const bool server = role == Role::Server;
         const core::Result<void> hosting = m_host_network.host(net_transport::HostDesc{
             .address = m_bind,
@@ -633,7 +639,7 @@ private:
             .game = k_game});
         if (!hosting.has_value()) {
             set_status(std::format("Couldn't host: {}", hosting.error().message));
-            return;
+            return false;
         }
         m_role = role;
         m_host_replication.start_host(
@@ -642,6 +648,7 @@ private:
         set_status(server ? std::format("Serving on port {}: waiting for two players",
                                         m_host_network.port())
                           : std::format("Waiting for a player on port {}", m_host_network.port()));
+        return true;
     }
 
     // Joins the host at `address`, or without one, searches the local network until one answers.
@@ -686,7 +693,7 @@ private:
 
     // A server offers itself to matchmaking, which hands it to players while it has none.
     void offer_server() {
-        if (!m_server_online.available() || !serves()) {
+        if (!m_server_online.available() || !serves() || m_host_network.port() == 0) {
             return;
         }
         const std::string address = !m_public_address.empty() ? m_public_address
