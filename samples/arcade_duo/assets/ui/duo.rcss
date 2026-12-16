@@ -48,7 +48,30 @@
     vertical-align: middle;
 }
 
+/* Hosting and joining on this network, side by side, so the panel fits a phone's height. */
+.pair {
+    display: block;
+    margin: 6dp 0dp;
+    white-space: nowrap;
+}
+
+.pair button {
+    display: inline-block;
+    width: 145dp;
+    padding: 10dp 0dp;
+    margin: 0dp;
+}
+
+.pair #join {
+    margin-left: 8dp;
+}
+
 /* Lower than the arcade's menu, which has a button and a field fewer. */
 .panel {
     margin-top: -185dp;
+}
+
+/* "Play online", in a build without online services. */
+#online.offline {
+    display: none;
 }

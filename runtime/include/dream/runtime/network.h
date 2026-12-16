@@ -16,6 +16,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -211,6 +212,9 @@ public:
     // This end's identity as 64 hexadecimal digits, which players check a server by; empty when
     // messages aren't encrypted.
     [[nodiscard]] std::string key() const;
+    // Refuses, from the next connection, every host whose key isn't `key`, as a server's key
+    // given by matchmaking (ADR 0119). Empty leaves it as it is.
+    [[nodiscard]] core::Result<void> set_server_key(std::string_view key);
 
 private:
     [[nodiscard]] core::Result<void> ready() const;

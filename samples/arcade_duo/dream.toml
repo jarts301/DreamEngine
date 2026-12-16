@@ -1,6 +1,7 @@
-# Dream Arcade for two players over a network (ADR 0114, 0117). One player picks "Host a match",
-# the other "Join a match", which searches this network for the host, or both type the address of
-# a dedicated server, dream_arcade_duo_server, and join it.
+# Dream Arcade for two players over a network (ADR 0114, 0117, 0119). Both players pick "Play
+# online", and matchmaking puts them on a dedicated server, dream_arcade_duo_server. Or one player
+# picks "Host a match" and the other "Join a match", which searches this network for the host, or
+# both type the address of a dedicated server and join it.
 
 [app]
 organization = "DreamEngine"
@@ -16,6 +17,16 @@ orientation = "landscape"
 role = ""
 address = ""
 port = 27015
+# A server's address as players reach it, which it gives matchmaking: its public address, not the
+# one it listens at inside a container.
+# public_address = "203.0.113.5"
+
+# Nakama, which signs players in and puts them on a server (ADR 0119): run one with
+# tools/online/docker-compose.yml. A phone reaches it at the computer's address on the network, not
+# 127.0.0.1. Without it, "Play online" isn't there.
+[online_services.nakama]
+url = "http://127.0.0.1:7350"
+server_key = "defaultkey"
 
 # A worse network than the real one, to try the game on: uncomment to add 150 ms to each round
 # trip, give or take 20 ms each way, and lose 5% of the pictures of the world each way.
@@ -38,6 +49,11 @@ role = "server"
 [server.network.encryption]
 key_file = "server_key.txt"
 
+# The server's HTTP key, which lets it offer itself to matchmaking: give the real one with the
+# server's command line, online_services.nakama.http_key=..., as tools/online does.
+[server.online_services.nakama]
+http_key = ""
+
 [input.actions]
 throw = ["key:space", "mouse:left", "touch", "gamepad:south"]
 
@@ -55,6 +71,7 @@ texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
 net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
+online_services = ["nakama", "null"]
 
 [modules.android]
 platform = ["sdl3"]
@@ -70,6 +87,7 @@ texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
 net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
+online_services = ["nakama", "null"]
 
 [modules.linux]
 platform = ["sdl3"]
@@ -85,6 +103,7 @@ texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
 net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
+online_services = ["nakama", "null"]
 
 [modules.macos]
 platform = ["sdl3"]
@@ -100,6 +119,7 @@ texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
 net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
+online_services = ["nakama", "null"]
 
 [modules.ios]
 platform = ["sdl3"]
@@ -115,6 +135,7 @@ texture_decoder = ["ktx", "null"]
 net_transport = ["enet", "null"]
 net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
+online_services = ["nakama", "null"]
 
 # The server's modules: no window, drawing, sound or input, but the game's physics and network.
 [modules.server]
@@ -131,3 +152,4 @@ texture_decoder = ["null"]
 net_transport = ["enet"]
 net_crypto = ["sodium"]
 net_replication = ["snapshot"]
+online_services = ["nakama", "null"]

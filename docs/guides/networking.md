@@ -206,7 +206,8 @@ sends, and the game sees nothing different (ADR [0118](../adr/0118-encrypted-tra
   doesn't. A project without one is warned at start that its messages aren't encrypted.
 
 Encryption keeps others from reading or changing a match. It doesn't say who a player is, so anyone
-can still join a server; accounts come with online services.
+can still join a server. Online services sign players in and hand them a server with its key, which
+`Network::set_server_key` then insists on ([Online services](online-services.md)).
 
 ## Testing under a bad network
 

@@ -216,7 +216,7 @@ jobs:
   # A game's dedicated server in its Linux container (ADR 0117), built as games build theirs, and
   # a match against it from a second container of the same image, as two scripted guests.
   server:
-    name: Dedicated server (Linux container)
+    name: Dedicated server and online services (Linux containers)
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -260,6 +260,37 @@ jobs:
           docker stop server
           docker logs server
           test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
+
+      # Nakama, its database and two servers, from tools/online (ADR 0119). Two guests ask Nakama
+      # for a match and play it on the server matchmaking gives, checked by the key it gives.
+      - name: Start Nakama and two servers
+        env:
+          SERVER_IMAGE: arcade-duo-server:ci
+          PUBLIC_ADDRESS: 127.0.0.1
+        run: |
+          docker compose -f tools/online/docker-compose.yml up -d --wait
+          for attempt in $(seq 60); do
+            known=$(docker compose -f tools/online/docker-compose.yml logs server-1 server-2 2>&1 | grep -c "Matchmaking knows this server" || true)
+            [ "$known" -ge 2 ] && break
+            sleep 1
+          done
+          test "$known" -ge 2
+
+      - name: Play a match found through Nakama
+        run: |
+          docker run --name online-guests --network host arcade-duo-server:ci \
+            duo.role=guests duo.online=true duo.scripted=true \
+            online_services.nakama.url=http://127.0.0.1:7350 \
+            network.simulate.latency_ms=75 network.simulate.jitter_ms=10 \
+            network.simulate.loss=0.05 | tee "$RUNNER_TEMP/online.log"
+          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 online_matches=2" \
+            "$RUNNER_TEMP/online.log"
+
+      - name: Stop Nakama and the servers
+        if: always()
+        run: |
+          docker compose -f tools/online/docker-compose.yml logs
+          docker compose -f tools/online/docker-compose.yml down -v
 
   passed:
     name: CI passed

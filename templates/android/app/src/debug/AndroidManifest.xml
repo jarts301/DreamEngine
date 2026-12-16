@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: plain HTTP is allowed, so a game can reach online services on a computer of
+     the local network during development, such as Nakama on port 7350 (ADR 0119). Release builds
+     keep Android's default and reach services only over HTTPS. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:usesCleartextTraffic="true" />
+</manifest>

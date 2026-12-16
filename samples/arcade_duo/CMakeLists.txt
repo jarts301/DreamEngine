@@ -1,5 +1,5 @@
 # The arcade sample for two players over a network (ADR 0114), with the arcade's scene and screens,
-# and its dedicated server, dream_arcade_duo_server (ADR 0117).
+# its dedicated server, dream_arcade_duo_server (ADR 0117), and online play (ADR 0119).
 dream_add_game(dream_arcade_duo
     SOURCES src/arcade_duo.cpp
     CONFIG dream.toml
@@ -34,5 +34,16 @@ if(DREAM_BUILD_TESTS)
         set_tests_properties(dream_arcade_duo_server_check PROPERTIES
             PASS_REGULAR_EXPRESSION
                 "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes")
+    endif()
+
+    # The same, but the guests find the server through the local online services, which it offers
+    # itself to, and check it by the key they give (ADR 0119).
+    dream_add_game(dream_arcade_duo_online_check SOURCES src/arcade_duo.cpp
+        CONFIG tests/online.toml ASSETS assets ../arcade_demo/assets ../assets)
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME dream_arcade_duo_online_check COMMAND dream_arcade_duo_online_check)
+        set_tests_properties(dream_arcade_duo_online_check PROPERTIES
+            PASS_REGULAR_EXPRESSION
+                "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 online_matches=2")
     endif()
 endif()

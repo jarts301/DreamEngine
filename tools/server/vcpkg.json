@@ -10,6 +10,7 @@
     "joltphysics",
     "libsodium",
     "stb",
-    "tomlplusplus"
+    "tomlplusplus",
+    "yyjson"
   ]
 }
