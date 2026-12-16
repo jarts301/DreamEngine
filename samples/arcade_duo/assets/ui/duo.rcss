@@ -72,6 +72,75 @@
 }
 
 /* "Play online", in a build without online services. */
-#online.offline {
+#online.offline, #friends.offline {
     display: none;
+}
+
+/* The friends panel, sized for a phone held sideways: names and friends on the left, the lobby
+   and its chat on the right. */
+.social {
+    width: 580dp;
+    margin-left: -304dp;
+    margin-top: -190dp;
+    padding: 12dp 14dp;
+    font-size: 15dp;
+}
+
+.social h1 {
+    font-size: 22dp;
+    margin: 0dp 0dp 6dp 0dp;
+}
+
+.columns {
+    display: block;
+    white-space: nowrap;
+}
+
+.column {
+    display: inline-block;
+    width: 282dp;
+    margin-right: 8dp;
+    vertical-align: top;
+    white-space: normal;
+}
+
+.social .address,
+.social .pair {
+    margin: 4dp 0dp;
+}
+
+.social button {
+    padding: 6dp 10dp;
+    margin: 0dp;
+}
+
+.social .address input {
+    width: 180dp;
+    height: 20dp;
+    padding: 4dp 6dp;
+    line-height: 20dp;
+}
+
+.social .address button {
+    margin-left: 6dp;
+}
+
+.social .pair button {
+    width: 118dp;
+    margin-right: 6dp;
+}
+
+.list {
+    margin: 4dp 0dp;
+    font-size: 13dp;
+    line-height: 16dp;
+    color: #ffffffdd;
+    white-space: pre-line;
+}
+
+#friends_status {
+    margin-top: 4dp;
+    font-size: 13dp;
+    color: #ffffffcc;
+    text-align: center;
 }

@@ -1,0 +1,29 @@
+<rml>
+<head>
+    <title>Duo friends</title>
+    <link type="text/rcss" href="style.rcss"/>
+    <link type="text/rcss" href="duo.rcss"/>
+</head>
+<body class="menu">
+    <div class="panel social">
+        <h1>Play with a friend</h1>
+        <div class="columns">
+            <div class="column">
+                <div class="address"><input id="name" type="text" maxlength="16"/><button id="set_name">Name</button></div>
+                <div class="address"><input id="friend" type="text" maxlength="16"/><button id="add_friend">Add</button></div>
+                <p id="friend_list" class="list">No friends yet</p>
+                <div class="pair"><button id="leave">Leave lobby</button><button id="back">Back</button></div>
+            </div>
+            <div class="column">
+                <div class="pair"><button id="make_lobby">New lobby</button><button id="invite">Invite</button></div>
+                <div class="address"><input id="code" type="text" maxlength="8"/><button id="join_lobby">Join</button></div>
+                <p id="lobby_info" class="list">Not in a lobby</p>
+                <div class="pair"><button id="ready">Ready</button><button id="start">Start</button></div>
+                <div class="address"><input id="chat_text" type="text" maxlength="200"/><button id="send">Send</button></div>
+                <p id="chat" class="list"></p>
+            </div>
+        </div>
+        <p id="friends_status">Add a friend by name, or join a lobby by its code.</p>
+    </div>
+</body>
+</rml>

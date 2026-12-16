@@ -54,6 +54,11 @@ key_file = "server_key.txt"
 [server.online_services.nakama]
 http_key = ""
 
+# A player the server disconnects for cheating is banned for ten minutes, by account, where the
+# server knows it through Nakama (ADR 0122): the player can't sign in or find a match until then.
+[server.anti_cheat]
+ban_minutes = 10
+
 [input.actions]
 throw = ["key:space", "mouse:left", "touch", "gamepad:south"]
 

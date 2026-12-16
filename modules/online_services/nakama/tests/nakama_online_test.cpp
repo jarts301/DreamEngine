@@ -38,6 +38,15 @@ std::unique_ptr<OnlineService> make(std::string_view extra = "") {
 
 // A session token whose claims are {"uid":"player-7"}: header.claims.signature.
 const std::string k_token = "eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOiJwbGF5ZXItNyJ9.sig";
+// Other players' sessions, which a server checks: one banned, one Nakama doesn't know.
+const std::string k_banned_token = "banned.player.sig";
+const std::string k_unknown_token = "unknown.player.sig";
+
+// A lobby as the module gives it.
+const std::string k_lobby =
+    R"({"id":"lobby-1","code":"ABCDE","mode":"duo","owner":"player-7","listed":false,)"
+    R"("max_players":2,"version":VERSION,"members":[{"id":"player-7","name":"Ana","ready":true})"
+    R"(MORE]})";
 
 // Answers as Nakama and the game's module would, and keeps what was asked.
 struct FakeNakama {
@@ -45,7 +54,19 @@ struct FakeNakama {
     std::vector<platform::HttpRequest> requests;
     int status_calls_before_found = 2;
     int refuse_sessions = 0;
+    int lobby_status_calls = 0;
     bool down = false;
+
+    static std::string body_of(const platform::HttpRequest& request) {
+        return {reinterpret_cast<const char*>(request.body.data()), request.body.size()};
+    }
+
+    static std::string lobby(int version, std::string_view more) {
+        std::string text = k_lobby;
+        text.replace(text.find("VERSION"), 7, std::to_string(version));
+        text.replace(text.find("MORE"), 4, more);
+        return text;
+    }
 
     platform::HttpResponse answer(const platform::HttpRequest& request) {
         const std::scoped_lock lock(mutex);
@@ -70,7 +91,15 @@ struct FakeNakama {
             std::string::npos) {
             return {200, R"({"payload":"{\"ok\":true}"})"};
         }
-        if (url.find("/v2/rpc/dream_server_heartbeat") != std::string::npos) {
+        if (url.find("/v2/rpc/dream_ban?unwrap=true&http_key=secret%20key") != std::string::npos) {
+            return {200, R"({"player":"player-8","until":1})"};
+        }
+        if (url.find("/v2/rpc/dream_hello?unwrap=true") != std::string::npos &&
+            has_header("Authorization", "Bearer " + k_banned_token)) {
+            return {200, R"({"id":"player-8","name":"Eve","banned":{"until":4102444800000,"reason":"Disconnected: invalid actions"}})"};
+        }
+        if (url.find("/v2/rpc/dream_server_heartbeat") != std::string::npos ||
+            url.find("/v2/rpc/dream_ban") != std::string::npos) {
             return {401, R"({"message":"HTTP key invalid"})"};
         }
         if (!has_header("Authorization", bearer)) {
@@ -79,6 +108,9 @@ struct FakeNakama {
         if (refuse_sessions > 0) {
             --refuse_sessions;
             return {401, R"({"message":"Auth token invalid"})"};
+        }
+        if (url.find("/v2/rpc/dream_hello?unwrap=true") != std::string::npos) {
+            return {200, R"({"id":"player-7","name":"Player-7"})"};
         }
         if (url.find("/v2/rpc/dream_find_match?unwrap=true") != std::string::npos) {
             return {200, R"({"status":"waiting"})"};
@@ -90,6 +122,35 @@ struct FakeNakama {
             return {200, R"({"status":"found","address":"203.0.113.5","port":27015,"key":"ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"})"};
         }
         if (url.find("/v2/rpc/dream_cancel_match?unwrap=true") != std::string::npos) {
+            return {200, "{}"};
+        }
+        if (url.find("/v2/rpc/dream_set_name?unwrap=true") != std::string::npos) {
+            if (body_of(request).find("taken") != std::string::npos) {
+                return {500, R"({"message":"/nakama/data/modules/dream.lua:333: Someone already has that name","code":13})"};
+            }
+            return {200, R"({"name":"Ana"})"};
+        }
+        if (url.find("/v2/rpc/dream_presence?unwrap=true") != std::string::npos) {
+            return {200, R"({"friends":[{"id":"player-9","name":"Ben","state":"asked_you","activity":"online"},)"
+                         R"({"id":"player-10","name":"Cy","state":"friend","activity":"lobby","lobby":"lobby-1"}],)"
+                         R"("invites":[{"from":"player-10","name":"Cy","lobby":"lobby-1","code":"ABCDE"}]})"};
+        }
+        if (url.find("/v2/rpc/dream_lobby_create?unwrap=true") != std::string::npos) {
+            return {200, R"({"lobby":)" + lobby(1, "") + "}"};
+        }
+        if (url.find("/v2/rpc/dream_lobby_status?unwrap=true") != std::string::npos) {
+            ++lobby_status_calls;
+            if (lobby_status_calls < 3) {
+                return {200, R"({"lobby":)" + lobby(1, "") + R"(,"messages":[]})"};
+            }
+            return {200, R"({"lobby":)" +
+                             lobby(2, R"(,{"id":"player-10","name":"Cy","ready":true})") +
+                             R"(,"messages":[{"seq":1,"from":"player-10","name":"Cy","text":"hi"}],)"
+                             R"("match":{"status":"found","address":"203.0.113.5","port":27015,)"
+                             R"("key":"ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"}})"};
+        }
+        if (url.find("/v2/rpc/dream_lobby_") != std::string::npos ||
+            url.find("_friend?unwrap=true") != std::string::npos) {
             return {200, "{}"};
         }
         return {404, R"({"message":"no such RPC"})"};
@@ -145,7 +206,11 @@ TEST_CASE("Signing in gives the player's id from the session") {
     REQUIRE_FALSE(events.empty());
     CHECK(events.back().kind == EventKind::SignedIn);
     CHECK(events.back().player == "player-7");
-    REQUIRE(nakama.requests.size() == 1);
+    CHECK(events.back().player_name == "Player-7");
+    CHECK(events.back().token == k_token);
+    // Signing in, then asking the game's module who the player is, and whether they are banned.
+    REQUIRE(nakama.requests.size() == 2);
+    CHECK(nakama.requests[1].url.find("dream_hello") != std::string::npos);
     CHECK(nakama.requests[0].url.starts_with("http://nakama:7350/v2/"));
     const std::string body(reinterpret_cast<const char*>(nakama.requests[0].body.data()),
                            nakama.requests[0].body.size());
@@ -354,5 +419,194 @@ TEST_CASE("A match with nowhere to go, or a key that isn't one, fails") {
         REQUIRE_FALSE(events.empty());
         CHECK(events.back().kind == EventKind::Failed);
         CHECK(events.back().message.find("can't be used") != std::string::npos);
+    }
+}
+
+namespace {
+
+// Polls until `done` says so, or 5 seconds pass; gives every event seen.
+template <typename Done> std::vector<Event> poll_until(OnlineService& service, Done done) {
+    std::vector<Event> events;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < until && !done(events)) {
+        service.poll(events);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return events;
+}
+
+const Event* first(const std::vector<Event>& events, EventKind kind) {
+    for (const Event& event : events) {
+        if (event.kind == kind) {
+            return &event;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("Names, friends and invites come from the module") {
+    FakeNakama nakama;
+    const auto service = make("presence_seconds = 0.05\n");
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    CHECK(service->social());
+    service->set_name("taken");
+    service->set_name("Ana");
+    service->set_activity(Activity::Online);
+    service->add_friend("Ben");
+    const std::vector<Event> events = poll_until(*service, [](const std::vector<Event>& seen) {
+        return first(seen, EventKind::NameSet) != nullptr &&
+               first(seen, EventKind::Invited) != nullptr;
+    });
+    REQUIRE(first(events, EventKind::Failed) != nullptr);
+    // What the player reads, without where in the module it was raised.
+    CHECK(first(events, EventKind::Failed)->message.find("Someone already has that name") !=
+          std::string::npos);
+    CHECK(first(events, EventKind::Failed)->message.find(".lua") == std::string::npos);
+    REQUIRE(first(events, EventKind::NameSet) != nullptr);
+    CHECK(first(events, EventKind::NameSet)->player_name == "Ana");
+    REQUIRE(first(events, EventKind::FriendAsked) != nullptr);
+    CHECK(first(events, EventKind::FriendAsked)->from.name == "Ben");
+    REQUIRE(first(events, EventKind::FriendsChanged) != nullptr);
+    const std::vector<Friend>& friends = first(events, EventKind::FriendsChanged)->friends;
+    REQUIRE(friends.size() == 2);
+    CHECK(friends[0].state == FriendState::AskedYou);
+    CHECK(friends[1].activity == Activity::InLobby);
+    CHECK(friends[1].lobby == "lobby-1");
+    CHECK(first(events, EventKind::Invited)->lobby.code == "ABCDE");
+    CHECK(nakama.count("dream_add_friend") == 1);
+    // Asked once, even though presence answers the same each time.
+    const std::vector<Event> later = poll_until(*service, [](const std::vector<Event>&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        return true;
+    });
+    CHECK(first(later, EventKind::FriendAsked) == nullptr);
+}
+
+TEST_CASE("A lobby is followed until it starts its match") {
+    FakeNakama nakama;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    service->create_lobby(LobbyDesc{.mode = "duo"});
+    service->set_ready(true);
+    const std::vector<Event> events = poll_until(*service, [](const std::vector<Event>& seen) {
+        return first(seen, EventKind::MatchFound) != nullptr;
+    });
+    REQUIRE(first(events, EventKind::LobbyChanged) != nullptr);
+    CHECK(first(events, EventKind::LobbyChanged)->lobby.code == "ABCDE");
+    REQUIRE(first(events, EventKind::LobbyMessage) != nullptr);
+    CHECK(first(events, EventKind::LobbyMessage)->text == "hi");
+    CHECK(first(events, EventKind::LobbyMessage)->from.name == "Cy");
+    REQUIRE(first(events, EventKind::MatchFound) != nullptr);
+    CHECK(first(events, EventKind::MatchFound)->match.port == 27015);
+    std::size_t changes = 0;
+    for (const Event& event : events) {
+        changes += event.kind == EventKind::LobbyChanged ? 1 : 0;
+    }
+    // Version 1, then 2: an unchanged lobby isn't told again.
+    CHECK(changes == 2);
+    CHECK(nakama.count("dream_lobby_ready") == 1);
+}
+
+TEST_CASE("A server learns who its players are, refuses the banned, and bans") {
+    FakeNakama nakama;
+    const auto service = make("http_key = \"secret key\"\n");
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    service->verify_player(1, k_token);
+    service->verify_player(2, k_banned_token);
+    service->verify_player(3, k_unknown_token);
+    service->verify_player(4, "not a \"session\"");
+    service->ban("player-8", "Disconnected: invalid actions", 10.0);
+    service->ban("player-8", "Disconnected", -1.0);
+    const std::vector<Event> events = poll_until(*service, [](const std::vector<Event>& seen) {
+        return seen.size() >= 6;
+    });
+    REQUIRE(events.size() == 6);
+    CHECK(events[0].kind == EventKind::PlayerVerified);
+    CHECK(events[0].ticket == 1);
+    CHECK(events[0].from.id == "player-7");
+    CHECK(events[1].kind == EventKind::Banned);
+    CHECK(events[1].ticket == 2);
+    CHECK(events[1].from.id == "player-8");
+    CHECK(events[1].message.find("Banned for") != std::string::npos);
+    CHECK(events[1].message.find("invalid actions") != std::string::npos);
+    CHECK(events[2].kind == EventKind::Failed);
+    CHECK(events[2].ticket == 3);
+    CHECK(events[3].kind == EventKind::Failed);
+    CHECK(events[3].ticket == 4);
+    CHECK(events[4].kind == EventKind::Banned);
+    CHECK(events[4].ticket == 0);
+    CHECK(events[4].from.id == "player-8");
+    CHECK(events[5].kind == EventKind::Failed);
+    CHECK(nakama.count("dream_ban") == 1);
+    // A server verifies with the player's session, not one of its own.
+    CHECK(nakama.count("authenticate") == 0);
+}
+
+TEST_CASE("Banning needs the HTTP key") {
+    FakeNakama nakama;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    service->ban("player-8", "cheating", 10.0);
+    const std::vector<Event> events = wait_for(*service, EventKind::Failed);
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().message.find("http_key") != std::string::npos);
+    CHECK(nakama.count("dream_ban") == 0);
+}
+
+TEST_CASE("Social answers a broken or hostile server gives fail, or make sense") {
+    std::mt19937 random(122);
+    for (int round = 0; round < 40; ++round) {
+        FakeNakama nakama;
+        std::mutex mutex;
+        const auto sender = [&](const platform::HttpRequest& request)
+            -> core::Result<platform::HttpResponse> {
+            platform::HttpResponse response = nakama.answer(request);
+            const std::scoped_lock lock(mutex);
+            std::string& body = response.body;
+            const auto any = [&random](std::size_t below) {
+                return below == 0 ? std::size_t{0}
+                                  : std::uniform_int_distribution<std::size_t>(0, below - 1)(random);
+            };
+            switch (any(3)) {
+            case 0:
+                for (std::size_t i = 0, flips = 1 + any(4); i < flips && !body.empty(); ++i) {
+                    body[any(body.size())] ^= static_cast<char>(1u << any(8));
+                }
+                break;
+            case 1:
+                body.resize(any(body.size() + 1));
+                break;
+            default:
+                body.insert(any(body.size() + 1), 1, static_cast<char>(any(256)));
+                break;
+            }
+            return response;
+        };
+        const auto service = make("presence_seconds = 0.05\nhttp_key = \"secret key\"\n");
+        REQUIRE(service->start({.send = sender}).has_value());
+        service->set_activity(Activity::Online);
+        service->create_lobby(LobbyDesc{.mode = "duo"});
+        service->verify_player(1, k_token);
+        service->ban("player-8", "cheating", 5.0);
+        std::vector<Event> events;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+        while (std::chrono::steady_clock::now() < until) {
+            service->poll(events);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        for (const Event& event : events) {
+            if (event.kind == EventKind::LobbyChanged) {
+                CHECK(event.lobby.members.size() <= 64);
+            }
+            if (event.kind == EventKind::MatchFound) {
+                CHECK_FALSE(event.match.address.empty());
+                CHECK(event.match.port > 0);
+            }
+            if (event.kind == EventKind::Failed) {
+                CHECK_FALSE(event.message.empty());
+            }
+        }
     }
 }

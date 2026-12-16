@@ -7,7 +7,7 @@
 <body class="menu">
     <div class="panel">
         <h1>Two players</h1>
-        <button id="online">Play online</button>
+        <div class="pair"><button id="online">Play online</button><button id="friends">With a friend</button></div>
         <div class="pair"><button id="host">Host a match</button><button id="join">Join a match</button></div>
         <div class="address"><input id="address" type="text" maxlength="64"/><button id="join_address">Join</button></div>
         <button id="alone">Play alone</button>

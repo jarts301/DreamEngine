@@ -4,8 +4,10 @@ Online services sign players in and put them in matches: a player picks "Play on
 matchmaking puts them and another player on a free dedicated server
 ([Dedicated servers](dedicated-servers.md)), giving both its address and its key. The engine's
 backend is Nakama, a game server you run yourself (Apache 2.0), with the engine's matchmaking as a
-module for it. This guide covers using it in a game, running Nakama, and hosting it. The design is
-in ADR [0119](../adr/0119-online-services.md).
+module for it. Players also have names, friends and lobbies to play with them, and servers can
+check who a player is and ban cheaters. This guide covers using it in a game, running Nakama, and
+hosting it. The design is in ADRs [0119](../adr/0119-online-services.md) and
+[0122](../adr/0122-accounts-friends-lobbies.md).
 
 ## In short
 
@@ -61,8 +63,8 @@ all of this.
 
 | Backend | What it does |
 |---|---|
-| `nakama` | Nakama over its HTTP API, on a thread of its own. Signs in with an id it makes for the device and keeps in a user file, and asks matchmaking again each second while a player waits. |
-| `local` | Within one program, for tests: matchmaking hands out the server offered in the same program, or `[online_services.local]`'s `address`, `port` and `server_key`. |
+| `nakama` | Nakama over its HTTP API, on a thread of its own. Signs in with an id it makes for the device and keeps in a user file, and asks matchmaking again each second while a player waits. Asks what friends do each `presence_seconds` (5) and a lobby's state each `poll_seconds` (1). |
+| `local` | Within one program, for tests: matchmaking hands out the server offered in the same program, or `[online_services.local]`'s `address`, `port` and `server_key`. Names, friends, lobbies and bans are shared by every player in the program. |
 | `null` | No services: every request fails. |
 
 ## Signing in
@@ -72,7 +74,8 @@ all of this.
 file `online_device.txt`: deleting it makes the player a new one. A program that plays more than
 one player, as a check does, gives each its own file: `initialize(app, "online_device_2.txt")`.
 
-`SignedIn` carries the player's id, Nakama's user id.
+`SignedIn` carries the player's id (Nakama's user id), their name, and the session token. A banned
+player's sign-in fails, saying for how long and why.
 
 ## Matchmaking
 
@@ -183,9 +186,86 @@ the four RPCs' names and answers, which the `nakama` backend calls:
 
 A match is `{"status": "found", "address", "port", "key"}`.
 
+The social RPCs, `dream_hello`, `dream_set_name`, `dream_presence`, `dream_add_friend`,
+`dream_remove_friend`, `dream_block`, `dream_lobby_*` and `dream_ban`, are listed at the top of the
+module with what they take and give. Errors the module raises reach players as they are written,
+so write them for players.
+
+## Names
+
+A player is "Player-" and four digits until they choose a name with `set_name`: 3 to 16 letters,
+digits, `_` and `-`, which no one else has, whatever the case. `NameSet` follows, or `Failed` with
+the reason. `OnlineServices::name()` is the current one.
+
+## Friends
+
+```cpp
+m_online.add_friend("Ana");             // Asks Ana, or accepts if Ana asked first.
+m_online.set_activity(online_services::Activity::Online);   // Online, InLobby or Playing.
+
+case online_services::EventKind::FriendAsked:      // event.from asked: add them to accept.
+case online_services::EventKind::FriendsChanged:   // event.friends: the whole list.
+```
+
+Each `Friend` has a `player` (id and name), a `state` (`Friend`, `Asked`, `AskedYou`, `Blocked`), an
+`activity`, and while in a lobby its id. A friend is `Offline` once they stop saying what they do,
+after 15 seconds. `remove_friend(id)` and `block(id)` take the friend's id; a blocked player
+isn't told, can't ask again and can't invite. Call `set_activity` when the player's activity
+changes: the backend repeats it every few seconds.
+
+## Lobbies
+
+A lobby gathers players before a match, as a party of friends or anyone with its code:
+
+```cpp
+m_online.create_lobby({.mode = "duo", .max_players = 2, .listed = false});
+m_online.invite(friend_id);             // A friend gets Invited, with the lobby's code.
+m_online.join_lobby("K7QX2");           // By code or id.
+m_online.set_ready(true);
+m_online.send_lobby_message("ready?");
+m_online.start_lobby();                 // The owner, once everyone is ready.
+
+case online_services::EventKind::LobbyChanged:   // event.lobby: members, who is ready, the owner.
+case online_services::EventKind::LobbyMessage:   // event.from said event.text.
+case online_services::EventKind::MatchFound:     // Every member: the server to join, as before.
+case online_services::EventKind::LobbyLeft:      // Left, or the lobby closed.
+```
+
+A listed lobby is found by `find_lobbies(mode)`, which gives `LobbiesFound`. The owner can keep the
+game's own data in the lobby with `set_lobby_data`, such as a map. A member not heard from in 15
+seconds leaves, and the next member owns the lobby. Starting needs at least two members, all ready,
+and a free server of the lobby's mode, which is then the whole lobby's.
+
+## Who a player is, and bans
+
+A dedicated server knows players only by their connection. To know their account, each player
+sends the server `OnlineServices::token()` once connected, over the encrypted connection, and the
+server asks:
+
+```cpp
+m_server_online.verify_player(peer, token);   // The ticket is the server's own, such as the peer.
+
+case online_services::EventKind::PlayerVerified:  // event.ticket is event.from.
+    m_anti_cheat.set_account(event.ticket, event.from.id);
+    break;
+case online_services::EventKind::Banned:          // event.ticket is banned: event.message says why.
+    disconnect(event.ticket);
+    break;
+```
+
+`Failed` means the token is no one's or the services can't be reached: the server decides whether
+such a player plays. A server bans with `ban(player, reason, minutes)`, which needs the HTTP key;
+`anti_cheat` does it for a kicked player when `[anti_cheat] ban_minutes` is above 0 and
+`m_anti_cheat.use_bans(m_server_online)` was called ([Security](security.md)). A banned player
+can't sign in, find a match or use lobbies until the ban ends, and is told why.
+
+`samples/arcade_duo` does all of this: "With a friend" opens its friends and lobby panel, and its
+server verifies every player and bans cheaters for 10 minutes.
+
 ## What is not here yet
 
-- Lobbies, parties and friends: Nakama has them, over its WebSocket, which the engine doesn't
-  have yet.
+- Lobby and presence changes arrive by polling, within a second and a few seconds; a WebSocket
+  backend would make them instant.
+- Names, friends and lobbies live in one storage object, for a game of a few thousand players.
 - Players hosting over the internet: a relay for players behind NAT.
 - Store accounts (Steam, Epic, Google Play, Game Center), as game modules of this interface.

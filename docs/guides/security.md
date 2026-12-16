@@ -4,7 +4,8 @@ Any player can change their copy of a game. Encryption ([Networking](networking.
 keeps others on the network from reading or changing messages, but a changed program sends what it
 likes: floods of messages, inputs faster than the game steps, throws from where the player isn't.
 The defence is a host or dedicated server that decides what happens and checks everything players
-send. The design is in [ADR 0121](../adr/0121-security.md), and `samples/arcade_duo` shows it.
+send. The design is in [ADR 0121](../adr/0121-security.md), with bans in
+[ADR 0122](../adr/0122-accounts-friends-lobbies.md), and `samples/arcade_duo` shows it.
 
 ## In short
 
@@ -12,7 +13,8 @@ send. The design is in [ADR 0121](../adr/0121-security.md), and `samples/arcade_
 - The runtime limits how much each player sends a host, and how fast their inputs are played,
   in every game.
 - The game checks each input in `on_input` and refuses what no player could do.
-- With `anti_cheat`, the runtime scores each player's reports, warns them, then disconnects them.
+- With `anti_cheat`, the runtime scores each player's reports, warns them, then disconnects them,
+  and with online services can ban their account.
 
 ## Limits on what players send
 
@@ -122,18 +124,35 @@ counted and logged.
 Rollback games watch their `Rollback` instead: it reports inputs from further ahead than an honest
 program can be, and desyncs ([Rollback](rollback.md)).
 
-Bans need an account to hold them, and come with accounts in online services.
+### Bans
+
+A kick can also ban the player's account, so they can't come back with a new connection:
+
+```toml
+[anti_cheat]
+ban_minutes = 10          # 0, the default, only disconnects.
+```
+
+```cpp
+m_anti_cheat.use_bans(m_server_online);                    // The server's OnlineServices.
+m_anti_cheat.set_account(peer, verified.from.id);          // From PlayerVerified.
+```
+
+A server learns a peer's account from the session token the player sends it, through
+`verify_player` ([Online services](online-services.md#who-a-player-is-and-bans)); a peer whose
+account isn't known is only disconnected. A banned player can't sign in or find a match until the
+ban ends, and a server that verifies them gets `Banned`, to disconnect them.
 
 ## Testing
 
 `dream_arcade_duo_cheat_check` is a test to copy. A server and two guests play in one program at
 75 ms and 5% loss, and the second guest cheats: it floods the server, runs its steps four times
 faster, then throws from elsewhere, too fast, with numbers that aren't numbers, backwards and too
-often. It passes when every cheat is refused, the cheater is disconnected and told why, and the
-honest guest plays on and scores:
+often. It passes when every cheat is refused, the cheater is disconnected and told why, its
+account is banned and matchmaking then refuses it, and the honest guest plays on and scores:
 
 ```
-duo: peers=1 ... crates_match=yes ... kicked=1 told=yes rules_broken=5 refused_throws=9 limited=2101 dropped_inputs=124 honest_score=3
+duo: peers=1 ... crates_match=yes ... kicked=1 told=yes rules_broken=5 refused_throws=9 limited=2121 dropped_inputs=161 honest_score=3 verified=2 ... banned=yes
 ```
 
 Check also that honest play sets nothing off: `arcade_duo`'s other checks refuse nothing.
@@ -146,5 +165,4 @@ deserve the same.
 
 - Cheats that change no message, such as aim bots or seeing through walls: they need the server to
   send each player only what they may see, and detection on the player's machine.
-- Bans, with accounts in online services.
 - Limits on a player's new connections, before they are connected.

@@ -126,6 +126,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0119](0119-online-services.md) | Online services: an `online_services` interface with Nakama over HTTP, a `local` backend for tests, and matchmaking in a Lua module for Nakama that puts two players on a free dedicated server with its key |
 | [0120](0120-rollback.md) | Rollback: a `net_rollback` interface whose `inputs` backend guesses the other players' inputs and goes back when a guess was wrong, the runtime's `Rollback` that saves, loads and plays the game's frames, and `core::Fixed` numbers that are the same on every machine |
 | [0121](0121-security.md) | Security: limits on what each player sends a host, inputs played at the game's speed and refused by the game when impossible, an `anti_cheat` interface whose `server` backend warns and disconnects, an authoritative `arcade_duo` with a cheating guest in its checks, and every message reader tested with hostile messages |
+| [0122](0122-accounts-friends-lobbies.md) | Accounts, bans, friends and lobbies: `online_services` gains names, friends and what they do, lobbies that start on one server together, player verification for servers and bans, through the Nakama module's RPCs polled over HTTP, and `anti_cheat` bans a kicked player's account |
 
 ## Template
 

@@ -84,7 +84,8 @@ constexpr float k_eye_reach = 0.25f;
 // The longest reason a kicked player is told.
 constexpr std::size_t k_longest_reason = 200;
 
-enum class Message : std::uint8_t { Scores = 1, Restart, Hit, Kicked };
+// Hello: a guest's session token, which a server with online services checks (ADR 0122).
+enum class Message : std::uint8_t { Scores = 1, Restart, Hit, Kicked, Hello };
 
 // What this program is: practising alone, a host that plays too, a guest, or a server without a
 // player of its own; and for checks, several of those in one program.
@@ -237,6 +238,8 @@ struct GuestEnd {
     int seat = 1;
     // The others' balls it has seen.
     int balls = 0;
+    // Whether it told the host who it is.
+    bool said_hello = false;
 };
 
 class ArcadeDuo final : public runtime::Game {
@@ -252,6 +255,7 @@ public:
         m_public_address = std::string(config.get_string("duo.public_address").value_or(""));
         m_server_id = std::string(config.get_string("duo.server_id").value_or(""));
         m_cheat = config.get_bool("duo.cheat").value_or(false);
+        m_lobby_play = config.get_bool("duo.lobby").value_or(false);
 
         for (core::Result<void> ready :
              {m_renderer.initialize(app), m_physics.initialize(app), m_audio.initialize(app),
@@ -273,6 +277,8 @@ public:
             return ready;
         }
         m_anti_cheat.watch(m_host_replication);
+        // A kicked player's account is banned too, where [anti_cheat] ban_minutes says (ADR 0122).
+        m_anti_cheat.use_bans(m_server_online);
         // Tell a player why before the disconnect, which comes after what was sent reliably.
         m_anti_cheat.on_kick = [this](net_transport::PeerId peer, std::string_view reason) {
             Writer writer;
@@ -335,18 +341,24 @@ public:
                 return {};
             }
             m_role = Role::ServerAndGuests;
-            if (m_online_play) {
+            if (m_lobby_play) {
+                offer_server();
+                start_lobby_script();
+            } else if (m_online_play) {
                 offer_server();
                 find_online_matches();
             } else {
-                for (GuestEnd& guest : m_guests) {
-                    connect_guest(guest, local, m_host_network.port());
+                for (std::size_t i = 0; i < m_guests.size(); ++i) {
+                    m_online[i].sign_in();
+                    connect_guest(m_guests[i], local, m_host_network.port());
                 }
             }
         } else if (role == "guests") {
             m_role = Role::Guests;
             m_physics.attach(nullptr);
-            if (m_online_play) {
+            if (m_lobby_play) {
+                start_lobby_script();
+            } else if (m_online_play) {
                 find_online_matches();
             } else {
                 const auto [address, port] =
@@ -476,7 +488,8 @@ public:
             "duo: peers={} states={} crates_match={} scores={}:{} balls={} adopted={} refused={} "
             "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f} "
             "encrypted={} refused_messages={} online_matches={} kicked={} told={} rules_broken={} "
-            "refused_throws={} limited={} dropped_inputs={} honest_score={}",
+            "refused_throws={} limited={} dropped_inputs={} honest_score={} verified={} "
+            "lobby_matches={} friends={} chat={} banned={}",
             peers, first.replication.stats().backend.states_received,
             m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], balls, guests.adopted,
             guests.refused, guests.corrections, guests.largest_correction,
@@ -487,7 +500,9 @@ public:
             first.network.encrypted() ? "yes" : "no", refused_messages(), m_online_matches,
             m_anti_cheat.stats().backend.kicks, m_guests[1].kicked.empty() ? "no" : "yes",
             m_rules_broken.size(), host.inputs_rejected, m_host_network.refused(),
-            host.inputs_dropped, m_scores[static_cast<std::size_t>(first.seat)]);
+            host.inputs_dropped, m_scores[static_cast<std::size_t>(first.seat)], m_verified,
+            m_lobby_matches, m_friends_made ? "yes" : "no", m_chat_heard ? "yes" : "no",
+            m_ban_refused ? "yes" : "no");
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -636,13 +651,20 @@ private:
         if (!lobby.has_value()) {
             return lobby.error();
         }
+        core::Result<ui::DocumentHandle> friends = ui.load_document("assets:/ui/duo_friends.rml");
+        if (!friends.has_value()) {
+            return friends.error();
+        }
         m_hud = hud.value();
         m_lobby = lobby.value();
+        m_friends = friends.value();
         ui.show(m_hud);
         show_lobby(!m_scripted);
         (void)ui.set_value(m_lobby, "address", m_address);
         // Without online services, as a build whose project lists none, the button isn't there.
         (void)ui.set_class(m_lobby, "online", "offline", !m_online[0].available());
+        // Friends and lobbies need online services that have them.
+        (void)ui.set_class(m_lobby, "friends", "offline", !m_online[0].social());
 
         for (auto [name, sound] : {std::pair{"throw", &m_throw_sound}, std::pair{"hit", &m_hit_sound},
                                    std::pair{"click", &m_click_sound}}) {
@@ -674,6 +696,9 @@ private:
     }
 
     void show_lobby(bool shown) {
+        if (shown || m_friends_shown) {
+            show_friends(false);
+        }
         m_lobby_shown = shown;
         if (shown) {
             m_interface.ui().show(m_lobby);
@@ -823,27 +848,343 @@ private:
     void update_online() {
         m_server_online.update();
         for (const online_services::Event& event : m_server_online.events()) {
-            if (event.kind == online_services::EventKind::Failed) {
-                DREAM_LOG_WARNING("{}", event.message);
-            }
+            on_server_online_event(event);
         }
         for (std::size_t i = 0; i < m_online.size(); ++i) {
             m_online[i].update();
             for (const online_services::Event& event : m_online[i].events()) {
                 on_online_event(m_guests[i], event);
+                if (m_lobby_play) {
+                    lobby_script(i, event);
+                }
+                if (i == 0) {
+                    show_social(event);
+                }
             }
         }
+    }
+
+    // Tells the host who this guest is, once connected and signed in: a server with online
+    // services checks the session, and knows the account a ban would keep out (ADR 0122).
+    void say_hello(GuestEnd& guest) {
+        const auto index = static_cast<std::size_t>(&guest - m_guests.data());
+        const std::string& token = m_online[index].token();
+        if (guest.said_hello || token.empty() || guest.host == 0 ||
+            guest.replication.role() != runtime::Replication::Role::Guest) {
+            return;
+        }
+        Writer writer;
+        writer.put(Message::Hello);
+        const auto* bytes = reinterpret_cast<const std::byte*>(token.data());
+        writer.buffer().insert(writer.buffer().end(), bytes, bytes + token.size());
+        (void)guest.network.send(guest.host, k_game_channel, net_transport::Delivery::Reliable,
+                                 writer.bytes());
+        guest.said_hello = true;
+    }
+
+    // What the server's own online services answered: who its players are, and bans.
+    void on_server_online_event(const online_services::Event& event) {
+        using online_services::EventKind;
+        switch (event.kind) {
+        case EventKind::PlayerVerified:
+            if (m_seats.contains(event.ticket)) {
+                m_anti_cheat.set_account(event.ticket, event.from.id);
+                ++m_verified;
+                DREAM_LOG_INFO("Player {} is {}", seat_of(event.ticket) + 1, event.from.name);
+            }
+            break;
+        case EventKind::Failed:
+            // A session that isn't one, or online services out of reach: the player plays on,
+            // though a ban couldn't reach their account.
+            DREAM_LOG_WARNING("{}", event.message);
+            break;
+        case EventKind::Banned:
+            if (event.ticket == 0) {
+                DREAM_LOG_INFO("Banned {}", event.from.id);
+            } else if (m_seats.contains(event.ticket)) {
+                // A banned player doesn't play here.
+                DREAM_LOG_INFO("Player {} is banned: {}", seat_of(event.ticket) + 1, event.message);
+                const std::string reason = "Disconnected: " + event.message;
+                if (m_anti_cheat.on_kick) {
+                    m_anti_cheat.on_kick(event.ticket, reason);
+                }
+                m_host_network.disconnect(event.ticket);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    // For checks: both guests sign in, become friends, and meet in a lobby that starts them on
+    // this program's server, through the project's online services.
+    void start_lobby_script() {
+        for (runtime::OnlineServices& online : m_online) {
+            online.sign_in();
+        }
+        set_status("Signing in");
+    }
+
+    static std::string script_name(std::string_view prefix, std::string_view player) {
+        std::string name(prefix);
+        for (auto letter = player.rbegin(); letter != player.rend() && name.size() < 12; ++letter) {
+            if (std::isalnum(static_cast<unsigned char>(*letter)) != 0) {
+                name.push_back(*letter);
+            }
+        }
+        return name;
+    }
+
+    void lobby_script(std::size_t i, const online_services::Event& event) {
+        using online_services::EventKind;
+        runtime::OnlineServices& me = m_online[i];
+        runtime::OnlineServices& other = m_online[1 - i];
+        switch (event.kind) {
+        case EventKind::SignedIn:
+            me.set_name(script_name(i == 0 ? "Ana-" : "Ben-", event.player));
+            me.set_activity(online_services::Activity::Online);
+            break;
+        case EventKind::NameSet:
+            m_named[i] = true;
+            if (m_named[0] && m_named[1] && !m_asked[0]) {
+                m_asked[0] = true;
+                m_online[0].add_friend(m_online[1].name());
+            }
+            break;
+        case EventKind::FriendAsked:
+            if (i == 1 && !m_asked[1]) {
+                m_asked[1] = true;
+                me.add_friend(event.from.name);
+            }
+            break;
+        case EventKind::FriendsChanged:
+            if (i == 0 && !m_lobby_made &&
+                std::ranges::any_of(event.friends, [](const online_services::Friend& f) {
+                    return f.state == online_services::FriendState::Friend;
+                })) {
+                m_friends_made = true;
+                m_lobby_made = true;
+                me.create_lobby(online_services::LobbyDesc{.mode = std::string(k_mode)});
+            }
+            break;
+        case EventKind::Invited:
+            if (i == 1) {
+                me.join_lobby(event.lobby.code);
+            }
+            break;
+        case EventKind::LobbyChanged: {
+            const auto& members = event.lobby.members;
+            if (i == 0 && members.size() == 1 && !m_invited) {
+                m_invited = true;
+                me.invite(other.player());
+            }
+            if (members.size() == 2 && !m_ready_said[i]) {
+                m_ready_said[i] = true;
+                me.set_ready(true);
+                if (i == 0) {
+                    me.send_lobby_message("Ready when you are");
+                }
+            }
+            if (i == 0 && members.size() == 2 && !m_started &&
+                std::ranges::all_of(members, [](const online_services::LobbyMember& member) {
+                    return member.ready;
+                })) {
+                m_started = true;
+                me.start_lobby();
+            }
+            break;
+        }
+        case EventKind::LobbyMessage:
+            if (i == 1 && event.text == "Ready when you are") {
+                m_chat_heard = true;
+            }
+            break;
+        case EventKind::MatchFound:
+            ++m_lobby_matches;
+            me.set_activity(online_services::Activity::Playing);
+            break;
+        case EventKind::Failed:
+            DREAM_LOG_WARNING("Guest {}: {}", i + 1, event.message);
+            break;
+        default:
+            break;
+        }
+    }
+
+    // The friends panel ------------------------------------------------------------------------
+
+    void show_friends(bool shown) {
+        m_friends_shown = shown;
+        if (!shown) {
+            m_interface.ui().hide(m_friends);
+            return;
+        }
+        m_lobby_shown = false;
+        m_interface.ui().hide(m_lobby);
+        m_interface.ui().show(m_friends);
+        if (m_online[0].player().empty()) {
+            m_online[0].sign_in();
+        }
+        m_online[0].set_activity(m_online[0].lobby().has_value()
+                                     ? online_services::Activity::InLobby
+                                     : online_services::Activity::Online);
+        refresh_social();
+    }
+
+    std::string field(std::string_view id) {
+        return m_interface.ui().value(m_friends, id).value_or(std::string());
+    }
+
+    void friends_status(const std::string& text) {
+        DREAM_LOG_INFO("{}", text);
+        (void)m_interface.ui().set_text(m_friends, "friends_status", text);
+    }
+
+    // A click on the friends panel, or on the button that opens it: whether it was one.
+    bool on_friends_click(const std::string& id) {
+        runtime::OnlineServices& online = m_online[0];
+        if (id == "friends") {
+            show_friends(true);
+        } else if (id == "back") {
+            online.leave_lobby();
+            online.set_activity(online_services::Activity::Online);
+            show_lobby(true);
+        } else if (id == "set_name") {
+            online.set_name(field("name"));
+        } else if (id == "add_friend") {
+            online.add_friend(field("friend"));
+            (void)m_interface.ui().set_value(m_friends, "friend", "");
+        } else if (id == "make_lobby") {
+            online.create_lobby(online_services::LobbyDesc{.mode = std::string(k_mode)});
+        } else if (id == "join_lobby") {
+            online.join_lobby(field("code"));
+        } else if (id == "invite") {
+            int invited = 0;
+            for (const online_services::Friend& f : online.friends()) {
+                if (f.state == online_services::FriendState::Friend &&
+                    f.activity != online_services::Activity::Offline) {
+                    online.invite(f.player.id);
+                    ++invited;
+                }
+            }
+            friends_status(invited == 0 ? "No friend is online to invite"
+                                        : std::format("Invited {} friends", invited));
+        } else if (id == "ready") {
+            m_ready = !m_ready;
+            online.set_ready(m_ready);
+        } else if (id == "start") {
+            online.start_lobby();
+        } else if (id == "send") {
+            const std::string text = field("chat_text");
+            if (!text.empty()) {
+                online.send_lobby_message(text);
+                (void)m_interface.ui().set_value(m_friends, "chat_text", "");
+            }
+        } else if (id == "leave") {
+            online.leave_lobby();
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    // What the player's online services said, on the friends panel.
+    void show_social(const online_services::Event& event) {
+        using online_services::EventKind;
+        runtime::OnlineServices& online = m_online[0];
+        switch (event.kind) {
+        case EventKind::SignedIn:
+        case EventKind::NameSet:
+            (void)m_interface.ui().set_value(m_friends, "name", online.name());
+            break;
+        case EventKind::FriendAsked:
+            friends_status(std::format("{} wants to be friends: add them to accept",
+                                       event.from.name));
+            break;
+        case EventKind::Invited:
+            (void)m_interface.ui().set_value(m_friends, "code", event.lobby.code);
+            friends_status(std::format("{} invited you: press Join", event.from.name));
+            break;
+        case EventKind::LobbyChanged:
+            online.set_activity(online_services::Activity::InLobby);
+            break;
+        case EventKind::LobbyMessage:
+            m_chat.push_back(std::format("{}: {}", event.from.name, event.text));
+            if (m_chat.size() > 3) {
+                m_chat.erase(m_chat.begin());
+            }
+            break;
+        case EventKind::LobbyLeft:
+            m_chat.clear();
+            m_ready = false;
+            online.set_activity(online_services::Activity::Online);
+            friends_status(event.message);
+            break;
+        case EventKind::Failed:
+            friends_status(event.message);
+            break;
+        default:
+            break;
+        }
+        refresh_social();
+    }
+
+    void refresh_social() {
+        if (!m_friends_shown) {
+            return;
+        }
+        runtime::OnlineServices& online = m_online[0];
+        std::string friends;
+        for (const online_services::Friend& f : online.friends()) {
+            const char* state = "";
+            switch (f.state) {
+            case online_services::FriendState::Friend:
+                state = f.activity == online_services::Activity::Online    ? "online"
+                        : f.activity == online_services::Activity::InLobby ? "in a lobby"
+                        : f.activity == online_services::Activity::Playing ? "playing"
+                                                                            : "offline";
+                break;
+            case online_services::FriendState::Asked:
+                state = "asked";
+                break;
+            case online_services::FriendState::AskedYou:
+                state = "wants to be friends";
+                break;
+            case online_services::FriendState::Blocked:
+                state = "blocked";
+                break;
+            }
+            friends += std::format("{}: {}\n", f.player.name, state);
+        }
+        (void)m_interface.ui().set_text(m_friends, "friend_list",
+                                        friends.empty() ? std::string("No friends yet") : friends);
+        std::string lobby = "Not in a lobby";
+        if (const auto& shown = online.lobby(); shown.has_value()) {
+            lobby = std::format("Lobby {}:\n", shown->code);
+            for (const online_services::LobbyMember& member : shown->members) {
+                lobby += std::format("{}{}{}\n", member.player.name,
+                                     member.player.id == shown->owner ? " (owner)" : "",
+                                     member.ready ? ", ready" : "");
+            }
+        }
+        (void)m_interface.ui().set_text(m_friends, "lobby_info", lobby);
+        std::string chat;
+        for (const std::string& line : m_chat) {
+            chat += line + "\n";
+        }
+        (void)m_interface.ui().set_text(m_friends, "chat", chat);
     }
 
     void on_online_event(GuestEnd& guest, const online_services::Event& event) {
         using online_services::EventKind;
         switch (event.kind) {
         case EventKind::SignedIn:
-            DREAM_LOG_INFO("Signed in as {}", event.player);
-            set_status("Looking for a match online");
+            DREAM_LOG_INFO("Signed in as {} ({})", event.player_name, event.player);
+            say_hello(guest);
             break;
         case EventKind::MatchFound: {
             ++m_online_matches;
+            show_friends(false);
             DREAM_LOG_INFO("Matchmaking gave the server at {}:{}", event.match.address,
                            event.match.port);
             if (const core::Result<void> pinned = guest.network.set_server_key(event.match.server_key);
@@ -856,9 +1197,14 @@ private:
         }
         case EventKind::Failed:
             set_status(event.message);
+            if (m_cheat && &guest == &m_guests[1] && event.message.find("Banned") != std::string::npos) {
+                m_ban_refused = true;
+            }
             break;
         case EventKind::Cancelled:
             set_status("Stopped looking for a match");
+            break;
+        default:
             break;
         }
     }
@@ -909,10 +1255,17 @@ private:
                 break;
             }
             Reader reader(event.data);
-            if (reader.get<Message>() == Message::Restart) {
+            const auto message = reader.get<Message>();
+            if (message == Message::Restart) {
                 if (core::Result<void> restarted = restart_host(app); !restarted.has_value()) {
                     DREAM_LOG_ERROR("{}", restarted.error().message);
                 }
+            } else if (message == Message::Hello && m_server_online.social() &&
+                       event.data.size() > 1 && event.data.size() <= 4097) {
+                // Who the player is, from their session: the account a ban would keep out.
+                const std::string token(reinterpret_cast<const char*>(event.data.data()) + 1,
+                                        event.data.size() - 1);
+                m_server_online.verify_player(event.peer, token);
             }
             break;
         }
@@ -938,6 +1291,8 @@ private:
                 return;
             }
             guest.replication.start_guest(event.peer);
+            guest.said_hello = false;
+            say_hello(guest);
             if (playing_one) {
                 m_role = Role::Guest;
                 m_physics.attach(nullptr);
@@ -948,6 +1303,11 @@ private:
         case Event::Kind::Disconnected:
             guest.host = 0;
             guest.replication.stop();
+            // A cheater kicked from a server with online services is banned: matchmaking refuses.
+            if (m_cheat && &guest == &m_guests[1] && !guest.kicked.empty() &&
+                m_online[1].available()) {
+                m_online[1].find_match(k_mode);
+            }
             if (m_role == Role::Guest) {
                 m_role = Role::Alone;
                 guest.side.world.reset();
@@ -1004,6 +1364,7 @@ private:
             break;
         }
         case Message::Restart:
+        case Message::Hello:
             break;
         }
     }
@@ -1161,6 +1522,8 @@ private:
             }
         } else if (event.element_id == "online") {
             play_online();
+        } else if (on_friends_click(event.element_id)) {
+            // The friends panel's.
         } else if (event.element_id == "alone") {
             show_lobby(false);
         } else if (event.element_id == "restart") {
@@ -1198,9 +1561,11 @@ private:
     void run_script(runtime::App& app) {
         if (!m_script_started) {
             if (!all_joined()) {
-                // A server that never answers ends the check, failing it.
-                if (m_simulated_seconds > 20.0) {
-                    DREAM_LOG_ERROR("Not every end joined within 20 seconds");
+                // A server that never answers ends the check, failing it. Friends and a lobby take
+                // longer: what friends do is told each few seconds.
+                const double limit = m_lobby_play ? 60.0 : 20.0;
+                if (m_simulated_seconds > limit) {
+                    DREAM_LOG_ERROR("Not every end joined within {} seconds", limit);
                     m_script_done = true;
                 }
                 return;
@@ -1412,6 +1777,23 @@ private:
     std::map<std::string, int> m_rules_broken;
     // For the cheat check.
     bool m_cheat = false;
+    // Friends and lobbies (ADR 0122): the panel, and for checks, the script that plays it.
+    ui::DocumentHandle m_friends{};
+    bool m_friends_shown = false;
+    std::vector<std::string> m_chat;
+    bool m_ready = false;
+    bool m_lobby_play = false;
+    std::array<bool, k_seats> m_named{};
+    std::array<bool, k_seats> m_asked{};
+    bool m_lobby_made = false;
+    bool m_invited = false;
+    std::array<bool, k_seats> m_ready_said{};
+    bool m_started = false;
+    bool m_friends_made = false;
+    bool m_chat_heard = false;
+    int m_lobby_matches = 0;
+    int m_verified = 0;
+    bool m_ban_refused = false;
     bool m_speed_hack = false;
     int m_fast_throws = 0;
 };
