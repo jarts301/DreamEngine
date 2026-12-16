@@ -2,8 +2,9 @@ name: Release label
 
 # Every pull request into main or a release branch carries exactly one release label, which says
 # what kind of version its merge makes (docs/release-plan.md, section 2). A `release: breaking`
-# one must also raise the version line in CMakeLists.txt. This is a required check of main's and
-# release/*'s rulesets. It reruns when a label is added or removed.
+# one must also raise the version line in CMakeLists.txt, and say in its description's "Upgrading"
+# section what games must change. This is a required check of main's and release/*'s rulesets. It
+# reruns when a label is added or removed, and when the description is edited.
 #
 # Opening a pull request with a label sends two events at once, opened and labeled. Each run reads
 # the pull request's labels as they are when it runs, not as its event had them, so whichever run
@@ -12,7 +13,7 @@ name: Release label
 on:
   pull_request:
     branches: [main, "release/**"]
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
 
 permissions:
   contents: read

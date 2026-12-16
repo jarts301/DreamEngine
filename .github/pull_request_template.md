@@ -4,6 +4,14 @@
 
 ## Checked
 
+## Upgrading
+
+<!--
+Only for `release: breaking`, where the Release label check requires it: what a game must change to
+build and run on this version, step by step, with the old and new code or settings. Games read it
+from the release notes' link to this pull request. Leave it empty for every other label.
+-->
+
 ## Release label
 
 <!--

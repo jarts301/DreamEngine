@@ -48,7 +48,10 @@ release branch.
 
 Each pull request carries exactly one of four labels: `release: breaking`, `release: feature`,
 `release: fix` or `release: none`. A required check, **Release label**, fails until it has one,
-and fails a `release: breaking` pull request that doesn't raise the version in `CMakeLists.txt`.
+and fails a `release: breaking` pull request that doesn't raise the version in `CMakeLists.txt`,
+or whose description's **Upgrading** section is empty. That section says what a game must change
+to build and run on the new version, step by step; the release notes' line links to the pull
+request, so games find it from there.
 Sessions that open pull requests add the label in `gh pr create --label`; the label can be changed
 until the merge.
 

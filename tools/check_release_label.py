@@ -3,7 +3,8 @@
 
 A pull request into main or a release branch carries exactly one of the four release labels, which
 say what kind of version its merge makes. A `release: breaking` pull request must also raise the
-version line in CMakeLists.txt: the minor version while the engine is 0.x, the major from 1.0.
+version line in CMakeLists.txt: the minor version while the engine is 0.x, the major from 1.0; and
+say in its description's "Upgrading" section what games must change.
 
 In CI it reads the pull request from GitHub's event file:
 
@@ -22,6 +23,9 @@ from pathlib import Path
 
 LABELS = ("release: breaking", "release: feature", "release: fix", "release: none")
 
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$", re.M)
+
 _PROJECT_VERSION = re.compile(r"^\s*project\s*\(\s*DreamEngine\s+VERSION\s+(\d+)\.(\d+)\.(\d+)", re.M)
 
 
@@ -31,6 +35,17 @@ def cmake_version(text):
     return tuple(int(part) for part in match.groups()) if match else None
 
 
+def upgrading_notes(body):
+    """The text of the description's "Upgrading" section, without comments; empty without one."""
+    text = _COMMENT.sub("", (body or "").replace("\r\n", "\n"))
+    headings = list(_HEADING.finditer(text))
+    for index, heading in enumerate(headings):
+        if heading.group(1).strip().lower() == "upgrading":
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
+            return text[heading.end():end].strip()
+    return ""
+
+
 def raises_line(base, head):
     """Whether head starts a new line after base: a new minor while 0.x, a new major from 1.0."""
     if head[0] != base[0]:
@@ -38,11 +53,12 @@ def raises_line(base, head):
     return base[0] == 0 and head[1] > base[1]
 
 
-def check(labels, base_cmake=None, head_cmake=None):
+def check(labels, base_cmake=None, head_cmake=None, body=None):
     """The problems with a pull request's labels; empty when it passes.
 
     labels: the names of the pull request's labels. base_cmake and head_cmake: the text of
-    CMakeLists.txt at the pull request's base and head, read only for `release: breaking`.
+    CMakeLists.txt at the pull request's base and head, and body its description, read only for
+    `release: breaking`.
     """
     chosen = [label for label in labels if label in LABELS]
     if not chosen:
@@ -54,17 +70,21 @@ def check(labels, base_cmake=None, head_cmake=None):
     if chosen[0] != "release: breaking":
         return []
 
+    problems = []
     base = cmake_version(base_cmake or "")
     head = cmake_version(head_cmake or "")
     if base is None or head is None:
         side = "base" if base is None else "head"
-        return [f"Couldn't read the engine's version from CMakeLists.txt at the pull request's {side}."]
-    if not raises_line(base, head):
+        problems.append(f"Couldn't read the engine's version from CMakeLists.txt at the pull request's {side}.")
+    elif not raises_line(base, head):
         wanted = f"{base[0]}.{base[1] + 1}.0" if base[0] == 0 else f"{base[0] + 1}.0.0"
-        return [f"A 'release: breaking' pull request raises the version line in CMakeLists.txt, "
-                f"here from {'.'.join(map(str, base))} to {wanted} (and vcpkg.json with it); "
-                f"it is {'.'.join(map(str, head))}."]
-    return []
+        problems.append(f"A 'release: breaking' pull request raises the version line in CMakeLists.txt, "
+                        f"here from {'.'.join(map(str, base))} to {wanted} (and vcpkg.json with it); "
+                        f"it is {'.'.join(map(str, head))}.")
+    if not upgrading_notes(body):
+        problems.append("A 'release: breaking' pull request says what games must change in its description's "
+                        "'## Upgrading' section, which is empty or missing (docs/release-plan.md, section 2).")
+    return problems
 
 
 def _base_cmake(sha):
@@ -87,7 +107,7 @@ def main(argv=None):
         head_cmake = (Path(arguments.root) / "CMakeLists.txt").read_text(encoding="utf-8")
         base_cmake = _base_cmake(pull_request["base"]["sha"])
 
-    problems = check(labels, base_cmake, head_cmake)
+    problems = check(labels, base_cmake, head_cmake, pull_request.get("body"))
     for problem in problems:
         print(f"::error::{problem}")
     if not problems:
