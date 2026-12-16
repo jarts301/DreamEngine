@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -280,4 +281,124 @@ TEST_CASE("Inputs rollback keeps inputs that come before their frame is played")
         sb.run(*b, requests);
     }
     CHECK(b->stats().rollbacks == 0);
+}
+
+namespace {
+
+void put_number(std::vector<std::byte>& bytes, std::uint64_t value) {
+    while (value >= 0x80) {
+        bytes.push_back(static_cast<std::byte>((value & 0x7f) | 0x80));
+        value >>= 7;
+    }
+    bytes.push_back(static_cast<std::byte>(value));
+}
+
+// A message from player 1, as a changed program could send it: `count` inputs from `first`, and
+// a checksum for `checksum_frame`.
+std::vector<std::byte> forged(std::uint32_t first, std::uint32_t count,
+                              std::uint32_t checksum_frame) {
+    std::vector<std::byte> bytes{std::byte{'R'}, std::byte{1}};
+    put_number(bytes, first + count);  // Its frame.
+    put_number(bytes, 1024);           // Its lead, 0.
+    put_number(bytes, 0);              // The first of ours it wants.
+    put_number(bytes, first);
+    put_number(bytes, count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        put_number(bytes, 1);
+        bytes.push_back(std::byte{9});
+    }
+    put_number(bytes, 1);
+    put_number(bytes, checksum_frame);
+    for (int i = 0; i < 8; ++i) {
+        bytes.push_back(std::byte{0});
+    }
+    return bytes;
+}
+
+} // namespace
+
+TEST_CASE("Inputs rollback refuses inputs and checksums further ahead than a player can be") {
+    auto a = make();
+    a->start(session(0));
+    // With 2 frames of delay and 8 of prediction, nothing past frame 2 + 2 + 8 + 8 = 20 at frame 0.
+    a->read(1, forged(5, 16, 20));
+    CHECK(a->stats().refused == 0);
+    a->read(1, forged(1'000'000, 128, 4'000'000'000u));
+    CHECK(a->stats().refused == 129);
+    a->read(1, forged(15, 10, 30));
+    CHECK(a->stats().refused == 129 + 4 + 1);
+}
+
+namespace {
+
+// A message changed as a bad network or a changed program could: bits flipped, cut short, bytes
+// put in or added, or none of it the message's own. The same seed gives the same messages.
+std::vector<std::byte> mutated(const std::vector<std::byte>& message, std::mt19937& random) {
+    std::vector<std::byte> bytes = message;
+    const auto any = [&random](std::size_t below) {
+        return below == 0 ? std::size_t{0} : std::uniform_int_distribution<std::size_t>(0, below - 1)(random);
+    };
+    switch (any(5)) {
+    case 0:
+        for (std::size_t i = 0, flips = 1 + any(4); i < flips && !bytes.empty(); ++i) {
+            bytes[any(bytes.size())] ^= static_cast<std::byte>(1u << any(8));
+        }
+        break;
+    case 1:
+        bytes.resize(any(bytes.size() + 1));
+        break;
+    case 2:
+        bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(any(bytes.size() + 1)),
+                     static_cast<std::byte>(any(256)));
+        break;
+    case 3:
+        for (std::size_t i = 0, more = 1 + any(64); i < more; ++i) {
+            bytes.push_back(static_cast<std::byte>(any(256)));
+        }
+        break;
+    default:
+        bytes.resize(any(256));
+        for (std::byte& value : bytes) {
+            value = static_cast<std::byte>(any(256));
+        }
+        break;
+    }
+    return bytes;
+}
+
+} // namespace
+
+TEST_CASE("Inputs rollback survives broken and hostile messages") {
+    auto a = make();
+    auto b = make();
+    a->start(session(0));
+    b->start(session(1));
+    Sum sa;
+    Sum sb;
+    a->saved(0, 0);
+    b->saved(0, 0);
+    for (int frame = 0; frame < 30; ++frame) {
+        std::vector<Request> requests;
+        a->advance(input(frame % 3), requests);
+        sa.run(*a, requests);
+        requests.clear();
+        b->advance(input(frame % 5), requests);
+        sb.run(*b, requests);
+        send(*a, 0, *b, 1);
+        send(*b, 1, *a, 0);
+    }
+    std::vector<std::byte> valid;
+    b->write(0, valid);
+    REQUIRE_FALSE(valid.empty());
+
+    const std::uint32_t frame = a->frame();
+    std::mt19937 random(121);
+    for (int i = 0; i < 20'000; ++i) {
+        a->read(1, mutated(valid, random));
+    }
+    // Still at its frame, and still able to play on.
+    CHECK(a->frame() == frame);
+    std::vector<Request> requests;
+    a->advance(input(1), requests);
+    CHECK_FALSE(requests.empty());
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dream/anti_cheat/anti_cheat.h"
 #include "dream/core/config.h"
 #include "dream/core/result.h"
 #include "dream/core/user_files.h"
@@ -7,6 +8,8 @@
 #include "dream/net_transport/net_transport.h"
 #include "dream/runtime/encrypted_transport.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -123,6 +126,18 @@ struct EncryptionSettings {
     std::optional<net_crypto::Key> server_key;
 };
 
+// [network.limits]'s settings (ADR 0121): what a host takes from each player who connected to it.
+// A message over a limit is dropped and reported. A player trusts the host they chose, so a guest
+// takes all of its host's.
+struct NetworkLimits {
+    // Messages a second, with a second's worth at once; 0 for no limit.
+    double messages_per_second = 300.0;
+    // Bytes a second, with a second's worth at once; 0 for no limit.
+    double bytes_per_second = 256.0 * 1024.0;
+    // The largest message; 0 for no limit.
+    std::size_t largest_message = 64 * 1024;
+};
+
 // The project's network transport (ADR 0114), encrypted (ADR 0118):
 //
 //     [modules.windows]
@@ -137,6 +152,9 @@ struct EncryptionSettings {
 //     [network.encryption]                # Optional: see EncryptionSettings.
 //     key_file = "network_key.txt"
 //     server_key = "3f9c...e1"
+//
+//     [network.limits]                    # Optional: see NetworkLimits.
+//     messages_per_second = 300
 //
 //     m_network.initialize(app);
 //     m_network.host({.port = 27015, .game = "arcade"});
@@ -157,6 +175,10 @@ public:
     [[nodiscard]] static core::Result<NetworkConditions> read_conditions(const core::Config& config);
     [[nodiscard]] static core::Result<EncryptionSettings>
     read_encryption(const core::Config& config);
+    [[nodiscard]] static core::Result<NetworkLimits> read_limits(const core::Config& config);
+
+    // Seconds from any start, for the limits; the steady clock when empty.
+    using Clock = std::function<double()>;
 
     [[nodiscard]] core::Result<void> initialize(App& app);
     // With a backend of the caller's, under the conditions of `config`'s [network.simulate], and
@@ -216,13 +238,50 @@ public:
     // given by matchmaking (ADR 0119). Empty leaves it as it is.
     [[nodiscard]] core::Result<void> set_server_key(std::string_view key);
 
+    [[nodiscard]] const NetworkLimits& limits() const {
+        return m_limits;
+    }
+    // Messages dropped by the limits so far.
+    [[nodiscard]] std::uint64_t refused() const {
+        return m_refused;
+    }
+    // For tests: the clock the limits count seconds by.
+    void set_clock(Clock clock) {
+        m_clock = std::move(clock);
+    }
+
+    // A player broke a limit, at most about once a second for each kind (ADR 0121). The runtime's
+    // AntiCheat listens.
+    std::function<void(const anti_cheat::Report& report)> on_report;
+
 private:
+    // What a player who connected to this host may still send, refilled with time.
+    struct Allowance {
+        double messages = 0.0;
+        double bytes = 0.0;
+        double updated = 0.0;
+        // Refused since the last report, by kind, and when each was last reported.
+        std::array<std::uint32_t, anti_cheat::k_kinds> unreported{};
+        std::array<double, anti_cheat::k_kinds> reported{};
+    };
+
+    [[nodiscard]] double now() const;
+    // Whether a message from a player who connected to this host is within the limits.
+    [[nodiscard]] bool allowed(net_transport::PeerId peer, std::size_t size);
+    void refuse(net_transport::PeerId peer, Allowance& allowance, anti_cheat::Kind kind,
+                double time, std::size_t size);
+
     [[nodiscard]] core::Result<void> ready() const;
 
     std::unique_ptr<net_transport::TransportBackend> m_backend;
     EncryptedTransport* m_encryption = nullptr;
     std::vector<net_transport::Event> m_events;
     std::vector<net_transport::PeerId> m_peers;
+    NetworkLimits m_limits;
+    Clock m_clock;
+    bool m_hosting = false;
+    std::map<net_transport::PeerId, Allowance> m_allowances;
+    std::uint64_t m_refused = 0;
 };
 
 } // namespace dream::runtime

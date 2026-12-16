@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <random>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
 #include <vector>
@@ -482,4 +484,107 @@ TEST_CASE("The network keeps its identity in the key file") {
     REQUIRE(plain.initialize(config, std::make_unique<PipeEnd>(pipe, 0)).has_value());
     CHECK_FALSE(plain.encrypted());
     CHECK(plain.key().empty());
+}
+
+namespace {
+
+// A message changed as a bad network or a changed program could: bits flipped, cut short, bytes
+// put in or added, or none of it the message's own. The same seed gives the same messages.
+std::vector<std::byte> mutated(const std::vector<std::byte>& message, std::mt19937& random) {
+    std::vector<std::byte> bytes = message;
+    const auto any = [&random](std::size_t below) {
+        return below == 0 ? std::size_t{0} : std::uniform_int_distribution<std::size_t>(0, below - 1)(random);
+    };
+    switch (any(5)) {
+    case 0:
+        for (std::size_t i = 0, flips = 1 + any(4); i < flips && !bytes.empty(); ++i) {
+            bytes[any(bytes.size())] ^= static_cast<std::byte>(1u << any(8));
+        }
+        break;
+    case 1:
+        bytes.resize(any(bytes.size() + 1));
+        break;
+    case 2:
+        bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(any(bytes.size() + 1)),
+                     static_cast<std::byte>(any(256)));
+        break;
+    case 3:
+        for (std::size_t i = 0, more = 1 + any(64); i < more; ++i) {
+            bytes.push_back(static_cast<std::byte>(any(256)));
+        }
+        break;
+    default:
+        bytes.resize(any(256));
+        for (std::byte& value : bytes) {
+            value = static_cast<std::byte>(any(256));
+        }
+        break;
+    }
+    return bytes;
+}
+
+} // namespace
+
+TEST_CASE("Encrypted ends pass nothing on from broken and hostile messages") {
+    Ends ends;
+    ends.connect();
+    REQUIRE(ends.guest->send(1, 1, Delivery::Unreliable, bytes({1, 2, 3, 4, 5})).has_value());
+    const Event sealed = ends.pipe.queue[0][0];
+    ends.pipe.queue[0].clear();
+
+    std::mt19937 random(121);
+    std::size_t same = 0;
+    for (int round = 0; round < 200; ++round) {
+        for (int i = 0; i < 100; ++i) {
+            Event changed = sealed;
+            changed.data = mutated(sealed.data, random);
+            same += changed.data == sealed.data ? 1 : 0;
+            ends.pipe.queue[0].push_back(std::move(changed));
+        }
+        ends.settle();
+        for (const Event& event : ends.host_events) {
+            // Only an unchanged copy, once, is the guest's own message.
+            CHECK(event.kind == Event::Kind::Received);
+            CHECK(event.data == bytes({1, 2, 3, 4, 5}));
+        }
+    }
+    CHECK(ends.host->refused() >= 20'000 - same);
+    // The connection goes on.
+    REQUIRE(ends.guest->send(1, 1, Delivery::Reliable, bytes({9})).has_value());
+    ends.settle();
+    REQUIRE(ends.host_events.size() == 1);
+    CHECK(ends.host_events[0].data == bytes({9}));
+}
+
+TEST_CASE("A host passes nothing on from a peer whose handshake is broken") {
+    std::vector<std::byte> hello;
+    {
+        Ends sample;
+        REQUIRE(sample.host->host({}).has_value());
+        REQUIRE(sample.guest->connect({.address = "pipe"}).has_value());
+        std::vector<Event> heard;
+        sample.guest->poll(heard);
+        for (const Event& event : sample.pipe.queue[0]) {
+            if (event.kind == Event::Kind::Received) {
+                hello = event.data;
+            }
+        }
+    }
+    REQUIRE_FALSE(hello.empty());
+    std::mt19937 random(121);
+    for (int round = 0; round < 2'000; ++round) {
+        Ends ends({}, false);
+        REQUIRE(ends.host->host({}).has_value());
+        ends.pipe.queue[0].push_back(Event{.kind = Event::Kind::Connected, .peer = 7});
+        for (int i = 0; i < 3; ++i) {
+            ends.pipe.queue[0].push_back(Event{.kind = Event::Kind::Received,
+                                               .peer = 7,
+                                               .channel = 0,
+                                               .data = mutated(hello, random)});
+        }
+        ends.settle();
+        for (const Event& event : ends.host_events) {
+            CHECK(event.kind != Event::Kind::Received);
+        }
+    }
 }

@@ -175,7 +175,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
-| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers and rollback exist: ADRs 0114, 0115, 0117 to 0120) | Lobbies, friends and a relay in `online_services`; physics in rollback (Phase 16) |
+| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback and server authority with cheat checks exist: ADRs 0114, 0115, 0117 to 0121) | Lobbies, friends and a relay in `online_services`; physics in rollback (Phase 16) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
@@ -267,8 +267,9 @@ Phases 14 and 15.
 
 **Current priority:** online play (Phase 16). Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
-Nakama, are done, and so are step 5's rollback and step 6's encrypted transport. Next is the rest of
-security (step 6); Steam networking waits on a Steamworks account.
+Nakama, are done, and so are step 5's rollback and step 6, security: encrypted traffic, limits on
+what players send, inputs checked by the host, and `anti_cheat`, which warns and disconnects
+cheaters. Next is step 7, more online services; Steam networking waits on a Steamworks account.
 
 | Phase | State | Done | Missing |
 |---|---|---|---|
@@ -277,7 +278,7 @@ security (step 6); Steam networking waits on a Steamworks account.
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account; Apple builds in CI, now that test CI runs on every pull request |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics and privacy manifests | Store modules, signed store builds, Linux |
-| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers | The rest of security, next; Steam networking and physics in rollback; lobbies, friends and a relay |
+| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned and disconnected | Lobbies, friends and a relay, next; Steam networking and physics in rollback; bans |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
 ### Phases 0 to 11: foundations
@@ -508,8 +509,8 @@ Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
-**State:** In progress. Steps 1 to 4 are done, with step 5's rollback and step 6's encrypted
-transport; the rest of security comes next, and Steam networking waits on a Steamworks account.
+**State:** In progress. Steps 1 to 4 and 6 are done, with step 5's rollback; step 7, more online
+services, comes next, and Steam networking waits on a Steamworks account.
 
 **Goal:** players in the same match over a network, through interfaces a game takes only as it
 needs them.
@@ -523,6 +524,7 @@ needs them.
 | Dedicated servers | `platform: headless`, with real files, which runs until Ctrl+C or SIGTERM; `dream_add_game(... SERVER)`, which builds `<game>_server` from `[modules.server]` with `[server]`'s settings over the game's; settings given when a program starts, on its command line or in `DREAM_SETTINGS`; the `linux-server` preset and `tools/server/Dockerfile`, a Linux container with only the libraries servers use; CI builds it and plays a match against it | ADR [0117](adr/0117-dedicated-servers.md), [Dedicated servers](guides/dedicated-servers.md) | `arcade_duo` |
 | Encrypted traffic | `net_crypto` with `sodium` (libsodium) and `null`; the runtime's `EncryptedTransport`, around any transport: keys agreed for each connection, a host's lasting identity, which players can insist on with `network.encryption.server_key` and a server keeps in `key_file`, and every message sealed, so changed, repeated or unencrypted ones are dropped; 25 bytes a message; CI checks a container server's key and refuses another | ADR [0118](adr/0118-encrypted-transport.md), [Networking](guides/networking.md), [Dedicated servers](guides/dedicated-servers.md) | `arcade_duo` |
 | Rollback | `net_rollback` with `inputs` and `null`: every player's program runs the whole game from every player's inputs, guessing the others' until they come and playing the frames since again when a guess was wrong; the runtime's `Rollback`, which saves and loads the game's state through the game's functions, sends inputs unreliably with the ones not yet confirmed, paces the program that runs ahead, and compares checksums to find a game that isn't deterministic; `core::Fixed`, `FixedVec2` and `DeterministicRandom`, the same on every machine; checked at 150 ms round trips and 5% loss, with both fights alike to the frame | ADR [0120](adr/0120-rollback.md), [Rollback](guides/rollback.md) | `rollback_duel` |
+| Security | Server authority, with what each player sends checked: the runtime's `Network` limits each player's messages, bytes and largest message when hosting (`[network.limits]`); `Replication` plays inputs at the game's speed, dropping a speed hack's extra ones, and `reject_input` refuses what a game's `on_input` finds impossible; rollback refuses inputs from too far ahead and reports desyncs; `anti_cheat` with `server` and `null` scores each player's reports, warns, then disconnects, and the runtime's `AntiCheat` joins it to the network; `arcade_duo`'s host checks every throw's origin, direction and timing, and a check plays a cheating guest beside an honest one; every message reader is tested with thousands of broken and hostile messages | ADR [0121](adr/0121-security.md), [Security](guides/security.md) | `arcade_duo` |
 | Online services | `online_services` with `nakama`, over Nakama's HTTP API on a thread of its own, `local` for tests, and `null`; the runtime's `OnlineServices`; sign-in with a device's id; matchmaking in a Lua module for Nakama, `tools/online/modules/dream.lua`, which puts two players of a mode on a free dedicated server and gives them its address and key; servers offering themselves with Nakama's HTTP key; `tools/online/docker-compose.yml` with Postgres, Nakama and two servers; the `headless` platform's HTTP requests; CI plays a match found through Nakama in containers | ADR [0119](adr/0119-online-services.md), [Online services](guides/online-services.md) | `arcade_duo` ("Play online") |
 
 **Missing, in the order planned**
@@ -530,18 +532,19 @@ needs them.
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 5 | Steam, and physics in rollback | `steam_networking` as a game module; physics whose worlds save and load and play alike everywhere (Jolt's state recorder and its cross-platform determinism), behind a setting, for games that roll back; spectators | A Steamworks account; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md); rollback (done) |
-| 6 | Security | Server authority, so the client is never trusted; rate limits and basic cheat detection (the encrypted transport is done) | Steps 1 to 4 |
-| 7 | More online services | Lobbies, parties, friends and presence, over a WebSocket to Nakama; a relay for players hosting behind NAT; store accounts as game modules | Step 4 (done) |
+| 7 | More online services | Lobbies, parties, friends and presence, over a WebSocket to Nakama; a relay for players hosting behind NAT; store accounts as game modules; bans, held by accounts | Step 4 (done); `anti_cheat` (done) |
+| 8 | Seeing only what a player may | Servers that send each player only what they may see, against cheats that change no message, such as seeing through walls; limits on new connections | Security (done) |
 
 **Notes**
 
-Online play splits into four interfaces, so each part can be replaced:
+Online play splits into interfaces, so each part can be replaced:
 
 | Interface | Job | Backends |
 |---|---|---|
 | `net_transport` | Moving packets: reliable and unreliable channels, connections; encrypted by the runtime with a `net_crypto` backend, `sodium` (ISC) or `null` | Done: `enet` (MIT), `loopback` and `null`. Planned: `gns` (Valve's GameNetworkingSockets, BSD-3), `websocket` for browsers and restrictive networks; as game modules: `steam_networking` |
 | `net_replication` | Keeping the world in sync | Done: `snapshot` (server-authoritative state with interpolation and client prediction) and `null` |
 | `net_rollback` | Keeping deterministic games alike from inputs alone, for fighting and action games | Done: `inputs` and `null` |
+| `anti_cheat` | Deciding what to do about a player's reports: warnings and disconnects | Done: `server` (a score from weighted reports) and `null` |
 | `online_services` | Accounts, friends, presence, lobbies, matchmaking, leaderboards | Done: `nakama` (Apache 2.0, self-hostable: sign-in and matchmaking onto servers), `local` for tests, `null`. Planned as game modules: `steam`, `epic`, `google_play`, `game_center` |
 | `voice_chat` (later) | Voice between players | `opus` (BSD), `null` |
 
@@ -554,6 +557,9 @@ Decided when the phase started:
   services, in step 4.
 - Rollback is an interface of its own, `net_rollback`, rather than a backend of `net_replication`:
   it has no host world, and every program is equal (ADR [0120](adr/0120-rollback.md)).
+- The engine checks what is the same in every game, sizes, rates and timing, and each game what its
+  inputs may do; deciding whom to disconnect is an interface, `anti_cheat`, so it can be tuned or
+  replaced (ADR [0121](adr/0121-security.md)).
 
 **Pass condition:** two phones and a PC play the same match through a dedicated server, at 150 ms
 of simulated latency and 5% packet loss, and the match stays in sync.
@@ -659,8 +665,9 @@ commercial release on Steam, Google Play or the App Store, it most needs:
 - an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
 
 Online, games already play on one local network or on dedicated servers that matchmaking hands
-out, with their worlds kept in sync and their traffic encrypted, and fights stay alike to the frame
-by rollback; lobbies, friends, a relay and physics in rollback are still to come (Phase 16).
+out, with their worlds kept in sync and their traffic encrypted, fights stay alike to the frame
+by rollback, and hosts check what players send and disconnect cheaters; lobbies, friends, a relay,
+bans and physics in rollback are still to come (Phase 16).
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

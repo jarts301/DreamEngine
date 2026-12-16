@@ -20,6 +20,7 @@
 
 #include "dream/core/json_text.h"
 #include "dream/core/log.h"
+#include "dream/runtime/anti_cheat.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
 #include "dream/runtime/game.h"
@@ -74,8 +75,16 @@ constexpr float k_throw_speed = 20.0f;
 constexpr Vec3 k_throw_lift{0.0f, 1.5f, 0.0f};
 constexpr Vec3 k_gravity{0.0f, -9.81f, 0.0f};
 constexpr std::size_t k_seats = 2;
+// A player throws at most once in this many seconds. The host allows two at once, for throws a
+// bad network brings together, and refuses the rest (ADR 0121).
+constexpr double k_throw_seconds = 0.25;
+constexpr double k_throws_banked = 2.0;
+// How far from the camera's eye a throw may start: a guest throws from where it sees.
+constexpr float k_eye_reach = 0.25f;
+// The longest reason a kicked player is told.
+constexpr std::size_t k_longest_reason = 200;
 
-enum class Message : std::uint8_t { Scores = 1, Restart, Hit };
+enum class Message : std::uint8_t { Scores = 1, Restart, Hit, Kicked };
 
 // What this program is: practising alone, a host that plays too, a guest, or a server without a
 // player of its own; and for checks, several of those in one program.
@@ -144,6 +153,39 @@ Vec3 normalized(Vec3 v) {
     return v * (1.0f / std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
 }
 
+// Where the players' camera is in a world, and where it looks: every throw starts at its eye.
+std::pair<Vec3, Vec3> view_of(runtime::World& world) {
+    const auto cameras = world.registry().view<runtime::Camera, runtime::Transform>();
+    if (cameras.begin() == cameras.end()) {
+        return {Vec3{0.0f, 3.5f, 12.0f}, Vec3{0.0f, 0.0f, -1.0f}};
+    }
+    const runtime::Transform& transform = cameras.get<runtime::Transform>(*cameras.begin());
+    return {transform.position, core::rotate(transform.rotation, Vec3{0.0f, 0.0f, -1.0f})};
+}
+
+// Why the host refuses a guest's throw, or nothing for one a player could make: the host never
+// trusts a guest, which may have been changed to cheat (ADR 0121).
+std::optional<std::string_view> throw_problem(const ThrowInput& input, Vec3 eye, Vec3 forward) {
+    for (const float value : {input.origin.x, input.origin.y, input.origin.z, input.direction.x,
+                              input.direction.y, input.direction.z}) {
+        if (!std::isfinite(value)) {
+            return "a throw with numbers that aren't numbers";
+        }
+    }
+    const float length = dot(input.direction, input.direction);
+    if (length < 0.98f || length > 1.02f) {
+        return "a throw faster or slower than any";
+    }
+    if (dot(input.direction, forward) < 0.5f) {
+        return "a throw away from the crates";
+    }
+    const Vec3 apart = input.origin - eye;
+    if (dot(apart, apart) > k_eye_reach * k_eye_reach) {
+        return "a throw from where the player isn't";
+    }
+    return std::nullopt;
+}
+
 core::Result<void> read_target(runtime::ComponentContext& context) {
     if (core::Result<void> known = context.data.check_keys({}); !known.has_value()) {
         return known;
@@ -187,6 +229,10 @@ struct GuestEnd {
     Side side;
     net_transport::PeerId host = 0;
     std::optional<ThrowInput> next_throw;
+    // When it may throw again, in the program's simulated seconds.
+    double next_throw_at = 0.0;
+    // Why the host disconnected it, if it did.
+    std::string kicked;
     // Its seat, as the host's scores tell it.
     int seat = 1;
     // The others' balls it has seen.
@@ -205,6 +251,7 @@ public:
         m_online_play = config.get_bool("duo.online").value_or(false);
         m_public_address = std::string(config.get_string("duo.public_address").value_or(""));
         m_server_id = std::string(config.get_string("duo.server_id").value_or(""));
+        m_cheat = config.get_bool("duo.cheat").value_or(false);
 
         for (core::Result<void> ready :
              {m_renderer.initialize(app), m_physics.initialize(app), m_audio.initialize(app),
@@ -221,6 +268,21 @@ public:
             !ready.has_value()) {
             return ready;
         }
+        if (core::Result<void> ready = m_anti_cheat.initialize(app, m_host_network);
+            !ready.has_value()) {
+            return ready;
+        }
+        m_anti_cheat.watch(m_host_replication);
+        // Tell a player why before the disconnect, which comes after what was sent reliably.
+        m_anti_cheat.on_kick = [this](net_transport::PeerId peer, std::string_view reason) {
+            Writer writer;
+            writer.put(Message::Kicked);
+            const std::string_view told = reason.substr(0, k_longest_reason);
+            const auto* bytes = reinterpret_cast<const std::byte*>(told.data());
+            writer.buffer().insert(writer.buffer().end(), bytes, bytes + told.size());
+            (void)m_host_network.send(peer, k_game_channel, net_transport::Delivery::Reliable,
+                                      writer.bytes());
+        };
         // Each end of the program is a player of its own, with a device id of its own.
         for (core::Result<void> ready :
              {m_server_online.initialize(app, "online_device_server.txt"),
@@ -304,6 +366,10 @@ public:
 
     void on_fixed_update(runtime::App& /*app*/, double step_seconds) override {
         m_simulated_seconds += step_seconds;
+        for (double& banked : m_throws_banked) {
+            banked = std::min(k_throws_banked, banked + step_seconds / k_throw_seconds);
+        }
+        cheat_on_step();
         if (runs_host_world()) {
             runtime::World& world = *m_host.world;
             m_host_replication.host_apply_inputs(world);
@@ -350,6 +416,7 @@ public:
         for (const Event& event : m_host_network.events()) {
             on_host_event(app, event);
         }
+        m_anti_cheat.update();
         for (GuestEnd& guest : m_guests) {
             for (const Event& event : guest.network.events()) {
                 on_guest_event(app, guest, event);
@@ -408,7 +475,8 @@ public:
         const std::string report = std::format(
             "duo: peers={} states={} crates_match={} scores={}:{} balls={} adopted={} refused={} "
             "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f} "
-            "encrypted={} refused_messages={} online_matches={}",
+            "encrypted={} refused_messages={} online_matches={} kicked={} told={} rules_broken={} "
+            "refused_throws={} limited={} dropped_inputs={} honest_score={}",
             peers, first.replication.stats().backend.states_received,
             m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], balls, guests.adopted,
             guests.refused, guests.corrections, guests.largest_correction,
@@ -416,7 +484,10 @@ public:
                 ? static_cast<double>(host.backend.state_bytes_sent) / m_simulated_seconds
                 : 0.0,
             first.network.stats(first.host).round_trip_ms,
-            first.network.encrypted() ? "yes" : "no", refused_messages(), m_online_matches);
+            first.network.encrypted() ? "yes" : "no", refused_messages(), m_online_matches,
+            m_anti_cheat.stats().backend.kicks, m_guests[1].kicked.empty() ? "no" : "yes",
+            m_rules_broken.size(), host.inputs_rejected, m_host_network.refused(),
+            host.inputs_dropped, m_scores[static_cast<std::size_t>(first.seat)]);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -459,9 +530,27 @@ private:
                                                                         .read = &read_flight});
         m_host_replication.on_input = [this](runtime::World& /*world*/, net_transport::PeerId peer,
                                              std::span<const std::byte> bytes) {
-            if (const std::optional<ThrowInput> input = read_throw(bytes)) {
-                spawn_ball(input->origin, input->direction, seat_of(peer), peer, input->key);
+            if (bytes.empty()) {
+                return;
             }
+            const std::optional<ThrowInput> input = read_throw(bytes);
+            if (!input.has_value()) {
+                refuse_throw(peer, "a throw that can't be read");
+                return;
+            }
+            const auto [eye, forward] = view_of(*m_host.world);
+            if (const std::optional<std::string_view> problem =
+                    throw_problem(*input, eye, forward)) {
+                refuse_throw(peer, *problem);
+                return;
+            }
+            double& banked = m_throws_banked[static_cast<std::size_t>(seat_of(peer))];
+            if (banked < 1.0) {
+                refuse_throw(peer, "a throw too soon after the last");
+                return;
+            }
+            banked -= 1.0;
+            spawn_ball(input->origin, input->direction, seat_of(peer), peer, input->key);
         };
         for (GuestEnd& guest : m_guests) {
             guest.replication.add_component<Flight>(
@@ -843,6 +932,7 @@ private:
             break;
         case Event::Kind::Connected:
             m_joining = false;
+            guest.kicked.clear();
             if (core::Result<void> loaded = load(app, guest.side); !loaded.has_value()) {
                 DREAM_LOG_ERROR("{}", loaded.error().message);
                 return;
@@ -866,7 +956,7 @@ private:
                     DREAM_LOG_ERROR("{}", restarted.error().message);
                 }
                 show_lobby(true);
-                set_status("The host left");
+                set_status(guest.kicked.empty() ? std::string("The host left") : guest.kicked);
             } else if (playing_one) {
                 set_status(m_joining ? "Looking for a match on this network"
                                      : "No host answered there");
@@ -883,6 +973,17 @@ private:
     void on_guest_message(GuestEnd& guest, const Event& event) {
         Reader reader(event.data);
         switch (reader.get<Message>()) {
+        case Message::Kicked: {
+            // The host's words, kept to letters a screen can show.
+            guest.kicked.clear();
+            for (std::size_t i = 1; i < event.data.size() && guest.kicked.size() < k_longest_reason;
+                 ++i) {
+                const auto letter = static_cast<char>(event.data[i]);
+                guest.kicked.push_back(letter >= ' ' && letter <= '~' ? letter : '?');
+            }
+            DREAM_LOG_WARNING("The host disconnected this player: {}", guest.kicked);
+            break;
+        }
         case Message::Scores: {
             const auto first = reader.get<std::int32_t>();
             const auto second = reader.get<std::int32_t>();
@@ -925,17 +1026,26 @@ private:
         }
         if (guest) {
             guest_throw(m_guests[0], ray->origin, ray->direction);
-        } else {
+        } else if (m_simulated_seconds >= m_host_next_throw_at) {
+            m_host_next_throw_at = m_simulated_seconds + k_throw_seconds;
             spawn_ball(ray->origin, ray->direction, 0, 0, 0);
         }
     }
 
-    // A guest's throw, made on the next fixed step and sent with that step's input.
-    static void guest_throw(GuestEnd& guest, Vec3 origin, Vec3 direction) {
-        if (guest.replication.role() != runtime::Replication::Role::Guest) {
+    // A guest's throw, made on the next fixed step and sent with that step's input; no sooner
+    // than k_throw_seconds after its last, as the host allows.
+    void guest_throw(GuestEnd& guest, Vec3 origin, Vec3 direction) {
+        if (guest.replication.role() != runtime::Replication::Role::Guest ||
+            m_simulated_seconds < guest.next_throw_at) {
             return;
         }
+        guest.next_throw_at = m_simulated_seconds + k_throw_seconds;
         guest.next_throw = ThrowInput{origin, direction, guest.replication.reserve_spawn_key()};
+    }
+
+    void refuse_throw(net_transport::PeerId peer, std::string_view problem) {
+        ++m_rules_broken[std::string(problem)];
+        m_host_replication.reject_input(peer, problem);
     }
 
     // A ball in the host's world: `seat` is whose score its hits count for, and `owner` and `key`
@@ -1103,6 +1213,9 @@ private:
         const auto at = [this, now](double seconds) {
             return m_script_seconds < seconds && now >= seconds;
         };
+        if (m_cheat) {
+            cheat(now, at);
+        }
         const platform::SurfaceSize size = app.surface_size();
         const float middle_x = 0.5f * static_cast<float>(size.width);
         const float aim_y = 0.6f * static_cast<float>(size.height);
@@ -1121,7 +1234,7 @@ private:
             const Vec3 to = normalized(Vec3{-3.0f, 2.8f, -1.0f} - camera);
             if (m_role == Role::Both) {
                 spawn_ball(camera, to, 0, 0, 0);
-            } else {
+            } else if (!m_cheat) {
                 guest_throw(m_guests[1], camera, to);
             }
         }
@@ -1131,16 +1244,81 @@ private:
                 m_crates_match = crates_match(*m_host.world, m_guests[0]);
                 break;
             case Role::ServerAndGuests:
+                // A cheater was disconnected: only the honest guest's world is compared.
                 m_crates_match = crates_match(*m_host.world, m_guests[0]) &&
-                                 crates_match(*m_host.world, m_guests[1]);
+                                 (m_cheat || crates_match(*m_host.world, m_guests[1]));
                 break;
             default:
-                m_crates_match = crates_match(*m_guests[0].side.world, m_guests[1]);
+                // With a cheater disconnected there is no second world to compare with.
+                m_crates_match = m_cheat || crates_match(*m_guests[0].side.world, m_guests[1]);
                 break;
             }
             m_script_done = true;
         }
         m_script_seconds = now;
+    }
+
+    // The second guest cheats, as a changed program could (ADR 0121): from 0.3 to 1.3 seconds it
+    // floods the host with messages and sends five inputs a step; from 1.5 seconds it throws
+    // what no player can, one rule after another, until the host disconnects it.
+    template <typename At> void cheat(double now, const At& at) {
+        GuestEnd& cheater = m_guests[1];
+        if (cheater.host == 0) {
+            m_speed_hack = false;
+            return;
+        }
+        m_speed_hack = now >= 0.3 && now < 1.3;
+        if (m_speed_hack) {
+            const std::vector<std::byte> junk(40, std::byte{0xee});
+            for (int i = 0; i < 20; ++i) {
+                (void)cheater.network.send(cheater.host, k_game_channel,
+                                           net_transport::Delivery::Unreliable, junk);
+            }
+        }
+        const auto [eye, forward] = view_of(*cheater.side.world);
+        for (int i = 0; i < 15; ++i) {
+            if (!at(1.5 + 0.1 * i)) {
+                continue;
+            }
+            const std::uint32_t key = cheater.replication.reserve_spawn_key();
+            switch (i % 5) {
+            case 0: // From beside the crates.
+                cheater.next_throw = ThrowInput{Vec3{0.0f, 2.0f, -1.0f}, forward, key};
+                break;
+            case 1: // Fifty times as fast.
+                cheater.next_throw = ThrowInput{eye, forward * 50.0f, key};
+                break;
+            case 2: // Numbers that aren't.
+                cheater.next_throw = ThrowInput{eye, Vec3{std::nanf(""), 0.0f, -1.0f}, key};
+                break;
+            case 3: // Backwards.
+                cheater.next_throw = ThrowInput{eye, forward * -1.0f, key};
+                break;
+            default: // Three good throws in a row.
+                m_fast_throws = 3;
+                break;
+            }
+        }
+    }
+
+    // Each fixed step: the cheater's extra inputs and its throws in a row.
+    void cheat_on_step() {
+        GuestEnd& cheater = m_guests[1];
+        if (!m_cheat || cheater.side.world == nullptr ||
+            cheater.replication.role() != runtime::Replication::Role::Guest) {
+            return;
+        }
+        if (m_fast_throws > 0 && !cheater.next_throw.has_value()) {
+            --m_fast_throws;
+            const auto [eye, forward] = view_of(*cheater.side.world);
+            cheater.next_throw =
+                ThrowInput{eye, forward, cheater.replication.reserve_spawn_key()};
+        }
+        if (m_speed_hack) {
+            for (int i = 0; i < 4; ++i) {
+                cheater.replication.guest_step(*cheater.side.world, {});
+            }
+        }
     }
 
     // Whether `guest` sees every crate where `world` has it.
@@ -1185,6 +1363,8 @@ private:
     runtime::Network m_host_network;
     runtime::Replication m_host_replication;
     std::array<GuestEnd, k_seats> m_guests;
+    // After the network and replication it watches, so it stops first.
+    runtime::AntiCheat m_anti_cheat;
     // The server's online services, and each guest's: a program plays both guests only in checks.
     runtime::OnlineServices m_server_online;
     std::array<runtime::OnlineServices, k_seats> m_online;
@@ -1225,6 +1405,15 @@ private:
     bool m_script_started = false;
     bool m_script_done = false;
     bool m_crates_match = false;
+    // Throws each seat may still make at once, refilled with time; and the host player's next.
+    std::array<double, k_seats> m_throws_banked{k_throws_banked, k_throws_banked};
+    double m_host_next_throw_at = 0.0;
+    // Guests' throws the host refused, by why.
+    std::map<std::string, int> m_rules_broken;
+    // For the cheat check.
+    bool m_cheat = false;
+    bool m_speed_hack = false;
+    int m_fast_throws = 0;
 };
 
 } // namespace

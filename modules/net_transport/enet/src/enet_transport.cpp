@@ -249,7 +249,9 @@ public:
 
     void disconnect(PeerId peer) override {
         if (const auto found = m_peers.find(peer); found != m_peers.end()) {
-            enet_peer_disconnect(found->second, 0);
+            // After what was queued for it, as the interface promises: enet_peer_disconnect would
+            // drop that. A peer that never answers still times out.
+            enet_peer_disconnect_later(found->second, 0);
         }
     }
 

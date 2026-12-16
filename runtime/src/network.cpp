@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 
 namespace dream::runtime {
 
@@ -251,6 +252,30 @@ core::Result<NetworkConditions> Network::read_conditions(const core::Config& con
     return conditions;
 }
 
+core::Result<NetworkLimits> Network::read_limits(const core::Config& config) {
+    NetworkLimits limits;
+    double largest = static_cast<double>(limits.largest_message);
+    for (const auto& [key, field, most] :
+         {std::tuple{std::string_view("network.limits.messages_per_second"),
+                     &limits.messages_per_second, 1'000'000.0},
+          std::tuple{std::string_view("network.limits.bytes_per_second"), &limits.bytes_per_second,
+                     1'000'000'000.0},
+          std::tuple{std::string_view("network.limits.largest_message"), &largest,
+                     1'000'000'000.0}}) {
+        if (!config.contains(key)) {
+            continue;
+        }
+        const std::optional<double> value = config.get_float(key);
+        if (!value.has_value() || *value < 0.0 || *value > most) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               std::format("Setting '{}' must be from 0 to {}", key, most)};
+        }
+        *field = *value;
+    }
+    limits.largest_message = static_cast<std::size_t>(largest);
+    return limits;
+}
+
 core::Result<EncryptionSettings> Network::read_encryption(const core::Config& config) {
     EncryptionSettings settings;
     if (config.contains("network.encryption.key_file")) {
@@ -359,7 +384,12 @@ core::Result<void> Network::initialize(const core::Config& config,
     if (!encryption.has_value()) {
         return encryption.error();
     }
+    const core::Result<NetworkLimits> limits = read_limits(config);
+    if (!limits.has_value()) {
+        return limits.error();
+    }
     close();
+    m_limits = limits.value();
     m_encryption = nullptr;
     m_backend = std::move(backend);
     if (conditions.value().any()) {
@@ -424,6 +454,7 @@ core::Result<void> Network::host(const HostDesc& desc) {
     if (core::Result<void> hosting = m_backend->host(desc); !hosting.has_value()) {
         return hosting;
     }
+    m_hosting = true;
     if (m_encryption != nullptr) {
         DREAM_LOG_INFO("Hosting on port {}; this host's key is {}", m_backend->port(), key());
     } else {
@@ -477,6 +508,8 @@ void Network::close() {
     }
     m_events.clear();
     m_peers.clear();
+    m_hosting = false;
+    m_allowances.clear();
 }
 
 void Network::update() {
@@ -492,7 +525,82 @@ void Network::update() {
         } else if (event.kind == Event::Kind::Disconnected) {
             DREAM_LOG_INFO("Peer {} disconnected", event.peer);
             std::erase(m_peers, event.peer);
+            m_allowances.erase(event.peer);
         }
+    }
+    if (m_hosting) {
+        std::erase_if(m_events, [this](const Event& event) {
+            return event.kind == Event::Kind::Received && !allowed(event.peer, event.data.size());
+        });
+    }
+}
+
+double Network::now() const {
+    if (m_clock) {
+        return m_clock();
+    }
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+bool Network::allowed(PeerId peer, std::size_t size) {
+    const double time = now();
+    auto [found, added] = m_allowances.try_emplace(peer);
+    Allowance& allowance = found->second;
+    if (added) {
+        allowance.messages = m_limits.messages_per_second;
+        allowance.bytes = m_limits.bytes_per_second;
+        allowance.updated = time;
+        allowance.reported.fill(-1.0e9);
+    } else if (time > allowance.updated) {
+        const double seconds = time - allowance.updated;
+        allowance.messages = std::min(m_limits.messages_per_second,
+                                      allowance.messages + seconds * m_limits.messages_per_second);
+        allowance.bytes =
+            std::min(m_limits.bytes_per_second, allowance.bytes + seconds * m_limits.bytes_per_second);
+        allowance.updated = time;
+    }
+    if (m_limits.largest_message > 0 && size > m_limits.largest_message) {
+        refuse(peer, allowance, anti_cheat::Kind::MessageTooLarge, time, size);
+        return false;
+    }
+    if (m_limits.messages_per_second > 0.0) {
+        if (allowance.messages < 1.0) {
+            refuse(peer, allowance, anti_cheat::Kind::TooManyMessages, time, size);
+            return false;
+        }
+    }
+    if (m_limits.bytes_per_second > 0.0) {
+        if (allowance.bytes < static_cast<double>(size)) {
+            refuse(peer, allowance, anti_cheat::Kind::TooManyBytes, time, size);
+            return false;
+        }
+        allowance.bytes -= static_cast<double>(size);
+    }
+    if (m_limits.messages_per_second > 0.0) {
+        allowance.messages -= 1.0;
+    }
+    return true;
+}
+
+void Network::refuse(PeerId peer, Allowance& allowance, anti_cheat::Kind kind, double time,
+                     std::size_t size) {
+    ++m_refused;
+    const auto index = static_cast<std::size_t>(kind);
+    ++allowance.unreported[index];
+    if (time - allowance.reported[index] < 1.0) {
+        return;
+    }
+    const std::uint32_t count = std::exchange(allowance.unreported[index], 0);
+    allowance.reported[index] = time;
+    const std::string detail =
+        kind == anti_cheat::Kind::MessageTooLarge
+            ? std::format("a message of {} bytes, over the limit of {}", size,
+                          m_limits.largest_message)
+            : std::format("{} messages over the network's limits", count);
+    DREAM_LOG_WARNING("Peer {}: {}", peer, detail);
+    if (on_report) {
+        on_report(anti_cheat::Report{.player = peer, .kind = kind, .count = count, .detail = detail});
     }
 }
 

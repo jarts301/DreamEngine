@@ -62,6 +62,9 @@ struct Stats {
     std::uint64_t desyncs = 0;
     // The first frame whose checksum differed, if any did.
     std::optional<std::uint32_t> first_desync;
+    // Inputs and checksums refused from other players, for frames further ahead than an honest
+    // player can be (ADR 0121).
+    std::uint64_t refused = 0;
 };
 
 class RollbackBackend {

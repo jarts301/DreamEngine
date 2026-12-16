@@ -38,6 +38,7 @@ add_library(dream_runtime STATIC
     src/online_services.cpp
     src/replication.cpp
     src/rollback.cpp
+    src/anti_cheat.cpp
     src/particles.cpp
     src/physics_2d.cpp
     src/physics_3d.cpp
@@ -79,6 +80,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_net_transport
     dream::interface_net_replication
     dream::interface_net_rollback
+    dream::interface_anti_cheat
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -110,6 +112,7 @@ if(DREAM_BUILD_TESTS)
             tests/online_services_test.cpp
             tests/replication_test.cpp
             tests/rollback_test.cpp
+            tests/anti_cheat_test.cpp
             tests/physics_test.cpp
             tests/profiling_test.cpp
             tests/renderer_test.cpp

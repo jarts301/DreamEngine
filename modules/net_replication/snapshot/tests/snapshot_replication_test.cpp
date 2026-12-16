@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -234,4 +235,67 @@ TEST_CASE("Settings out of range are refused") {
     CHECK_FALSE(
         registry.create<ReplicationBackend>(std::vector<std::string>{"snapshot"}, config)
             .has_value());
+}
+
+namespace {
+
+// A message changed as a bad network or a changed program could: bits flipped, cut short, bytes
+// put in or added, or none of it the message's own. The same seed gives the same messages.
+std::vector<std::byte> mutated(const std::vector<std::byte>& message, std::mt19937& random) {
+    std::vector<std::byte> bytes = message;
+    const auto any = [&random](std::size_t below) {
+        return below == 0 ? std::size_t{0} : std::uniform_int_distribution<std::size_t>(0, below - 1)(random);
+    };
+    switch (any(5)) {
+    case 0:
+        for (std::size_t i = 0, flips = 1 + any(4); i < flips && !bytes.empty(); ++i) {
+            bytes[any(bytes.size())] ^= static_cast<std::byte>(1u << any(8));
+        }
+        break;
+    case 1:
+        bytes.resize(any(bytes.size() + 1));
+        break;
+    case 2:
+        bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(any(bytes.size() + 1)),
+                     static_cast<std::byte>(any(256)));
+        break;
+    case 3:
+        for (std::size_t i = 0, more = 1 + any(64); i < more; ++i) {
+            bytes.push_back(static_cast<std::byte>(any(256)));
+        }
+        break;
+    default:
+        bytes.resize(any(256));
+        for (std::byte& value : bytes) {
+            value = static_cast<std::byte>(any(256));
+        }
+        break;
+    }
+    return bytes;
+}
+
+} // namespace
+
+TEST_CASE("The snapshot backend survives broken and hostile messages") {
+    Pair pair;
+    pair.send(state(10, {entity(1, 0), entity(2, 0), entity(3, 0, 5)}));
+    const std::vector<std::byte> whole = pair.message;
+    pair.input({std::byte{1}, std::byte{2}});
+    const std::vector<std::byte> input = pair.message;
+    pair.send(state(12, {entity(1, 1), entity(2, 0), entity(9, 4)}));
+    const std::vector<std::byte> changed = pair.message;
+
+    std::mt19937 random(121);
+    for (int i = 0; i < 20'000; ++i) {
+        pair.guest->guest_read(mutated(i % 2 == 0 ? whole : changed, random));
+        pair.host->host_read(5, mutated(input, random), pair.inputs);
+        if (pair.inputs.size() > 1000) {
+            pair.inputs.clear();
+        }
+    }
+    // Whatever got through, nothing grew without bound.
+    if (const GuestView* view = pair.guest->guest_view()) {
+        CHECK(view->state.entities.size() < 10'000);
+    }
+    CHECK(pair.guest->guest_pending_inputs().size() <= 512);
 }

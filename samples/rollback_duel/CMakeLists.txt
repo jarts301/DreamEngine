@@ -19,7 +19,7 @@ if(DREAM_BUILD_TESTS)
                 COMMAND dream_rollback_duel_${transport}_check)
             set_tests_properties(dream_rollback_duel_${transport}_check PROPERTIES
                 PASS_REGULAR_EXPRESSION
-                    "duel: frames=[1-9][0-9][0-9]+ rollbacks=[1-9][0-9]* replayed=[1-9][0-9]* .* checksums=[1-9][0-9]* desyncs=0 same_state=yes .* hits=[1-9][0-9]* .* encrypted=yes"
+                    "duel: frames=[1-9][0-9][0-9]+ rollbacks=[1-9][0-9]* replayed=[1-9][0-9]* .* checksums=[1-9][0-9]* desyncs=0 same_state=yes .* hits=[1-9][0-9]* .* encrypted=yes cheat_reports=0"
                 ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
         endif()
     endforeach()
@@ -30,7 +30,7 @@ if(DREAM_BUILD_TESTS)
     if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME dream_rollback_duel_desync_check COMMAND dream_rollback_duel_desync_check)
         set_tests_properties(dream_rollback_duel_desync_check PROPERTIES
-            PASS_REGULAR_EXPRESSION "desyncs=[1-9][0-9]* same_state=no"
+            PASS_REGULAR_EXPRESSION "desyncs=[1-9][0-9]* same_state=no .* cheat_reports=[1-9]"
             ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
     endif()
 endif()

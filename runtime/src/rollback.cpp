@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <format>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -102,6 +103,7 @@ core::Result<void> Rollback::start(std::span<const net_transport::PeerId> peers,
                                                .checksum_interval = m_settings.checksum_interval});
     m_playing = true;
     m_disconnected = false;
+    m_unreported.assign(peers.size(), Unreported{});
     m_steps_since_pace = 0;
     m_paced = 0;
     save(0);
@@ -135,7 +137,47 @@ void Rollback::update() {
             }
             m_disconnected = true;
         } else if (event.kind == Event::Kind::Received && event.channel == k_channel) {
-            m_backend->read(static_cast<std::uint8_t>(player - m_peers.begin()), event.data);
+            const auto index = static_cast<std::size_t>(player - m_peers.begin());
+            const net_rollback::Stats before = m_backend->stats();
+            m_backend->read(static_cast<std::uint8_t>(index), event.data);
+            count_reports(index, before);
+        }
+    }
+    send_reports();
+}
+
+void Rollback::count_reports(std::size_t player, const net_rollback::Stats& before) {
+    const net_rollback::Stats after = m_backend->stats();
+    m_unreported[player].refused += after.refused - before.refused;
+    m_unreported[player].desyncs += after.desyncs - before.desyncs;
+}
+
+void Rollback::send_reports() {
+    const std::uint32_t now = frame();
+    for (std::size_t player = 0; player < m_unreported.size(); ++player) {
+        Unreported& unreported = m_unreported[player];
+        if ((unreported.refused == 0 && unreported.desyncs == 0) ||
+            (unreported.reported_at != 0 && now - unreported.reported_at < 60)) {
+            continue;
+        }
+        unreported.reported_at = std::max<std::uint32_t>(now, 1);
+        for (const auto& [count, kind, what] :
+             {std::tuple{&unreported.refused, anti_cheat::Kind::TooManyInputs,
+                         "inputs further ahead than the game can be"},
+              std::tuple{&unreported.desyncs, anti_cheat::Kind::Desync,
+                         "checksums that differ from this program's"}}) {
+            if (*count == 0) {
+                continue;
+            }
+            const std::string detail = std::format("{} {}", *count, what);
+            DREAM_LOG_WARNING("Rollback player {}: {}", player + 1, detail);
+            if (on_report) {
+                on_report(anti_cheat::Report{.player = m_peers[player],
+                                             .kind = kind,
+                                             .count = static_cast<std::uint32_t>(*count),
+                                             .detail = detail});
+            }
+            *count = 0;
         }
     }
 }
@@ -208,7 +250,16 @@ void Rollback::save(std::uint32_t frame) {
     saved.bytes = std::move(writer.buffer());
     saved.frame = frame;
     saved.valid = true;
+    const std::uint64_t desyncs = m_backend->stats().desyncs;
     m_backend->saved(frame, checksum(saved.bytes));
+    // Found now that this program's checksum came, after the other's: with two players, theirs.
+    if (const std::uint64_t found = m_backend->stats().desyncs - desyncs; found > 0) {
+        for (std::size_t player = 0; player < m_unreported.size(); ++player) {
+            if (player != m_local) {
+                m_unreported[player].desyncs += found;
+            }
+        }
+    }
 }
 
 bool Rollback::load(std::uint32_t frame) {
