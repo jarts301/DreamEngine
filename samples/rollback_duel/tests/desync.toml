@@ -1,0 +1,89 @@
+# As the loopback check, but the second player's fight drifts from frame 300, as a game that isn't
+# deterministic would: the checksums must find it.
+[app]
+window = "hidden"
+max_fps = 120
+fixed_rate = 60
+orientation = "landscape"
+
+[duel]
+role = "both"
+scripted = true
+bind = "127.0.0.1"
+port = 27151
+desync_at = 300
+
+# Both ends simulate it, so a message crosses each one's: 150 ms a round trip between them, and
+# about 5% of the messages lost each way, the phase's pass condition. Each end reports its own
+# half of the round trip.
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.025
+
+# The duel has no textures.
+[cook]
+textures = "none"
+
+[input.actions]
+left = ["key:a", "key:left", "gamepad:left_stick_left", "gamepad:dpad_left"]
+right = ["key:d", "key:right", "gamepad:left_stick_right", "gamepad:dpad_right"]
+jump = ["key:w", "key:up", "key:space", "gamepad:south"]
+punch = ["key:j", "key:enter", "gamepad:west"]
+touch = ["touch"]
+quit = ["key:escape", "gamepad:back"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]

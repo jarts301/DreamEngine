@@ -124,6 +124,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0117](0117-dedicated-servers.md) | Dedicated servers: a `headless` platform, `<game>_server` builds from `[modules.server]` and `[server]`, settings given when a program starts, and a Linux container from `tools/server/Dockerfile` |
 | [0118](0118-encrypted-transport.md) | Encrypted transport: a `net_crypto` interface with libsodium, and the runtime's `EncryptedTransport`, which agrees on keys for each connection, checks a server's identity and seals every message |
 | [0119](0119-online-services.md) | Online services: an `online_services` interface with Nakama over HTTP, a `local` backend for tests, and matchmaking in a Lua module for Nakama that puts two players on a free dedicated server with its key |
+| [0120](0120-rollback.md) | Rollback: a `net_rollback` interface whose `inputs` backend guesses the other players' inputs and goes back when a guess was wrong, the runtime's `Rollback` that saves, loads and plays the game's frames, and `core::Fixed` numbers that are the same on every machine |
 
 ## Template
 

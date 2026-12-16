@@ -1,0 +1,11 @@
+<rml>
+<head>
+    <title>Duel HUD</title>
+    <link type="text/rcss" href="duel.rcss"/>
+</head>
+<body>
+    <div id="wins">0 : 0</div>
+    <div id="hint"></div>
+    <div id="controls">A D move, W jump, J punch. On a phone, the bottom quarters: left, right, jump, punch.</div>
+</body>
+</rml>
