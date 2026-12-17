@@ -4,7 +4,7 @@
   "builtin-baseline": "5d4a3dc90c0b3773f3bac81bf41297b54328f471",
   "dependencies": [
     "cgltf",
-    "enet",
+    "enet6",
     "entt",
     "fast-float",
     "joltphysics",

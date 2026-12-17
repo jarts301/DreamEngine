@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "license": "MIT",
   "name": "dream-engine",
-  "version-semver": "0.3.0",
+  "version-semver": "0.4.0",
   "builtin-baseline": "5d4a3dc90c0b3773f3bac81bf41297b54328f471",
   "dependencies": [
     "box2d",
@@ -10,7 +10,7 @@
     "chipmunk",
     "doctest",
     "drlibs",
-    "enet",
+    "enet6",
     "entt",
     "fast-float",
     "imgui",

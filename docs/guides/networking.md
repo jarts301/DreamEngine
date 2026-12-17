@@ -45,9 +45,15 @@ net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 ```
 
-A game made by `dream new`, or brought up to date by `dream update`, has `"enet"` in its
-`vcpkg.json` already, from the SDK's. On Android the module asks for the `INTERNET` permission
-itself.
+A game made by `dream new`, or brought up to date by `dream update`, has `"enet6"` in its
+`vcpkg.json` already, from the SDK's: the `enet` module is built on enet6, ENet with IPv6. On
+Android the module asks for the `INTERNET` permission itself.
+
+`enet` works over IPv4 and IPv6 (ADR [0125](../adr/0125-ipv6.md)). A host on every network, the
+default, takes both. `connect` takes an address of either kind, or a name, and goes over IPv4
+where the network has it and over IPv6 where it hasn't, as on the IPv6-only network Apple reviews
+iPhone games on. Give servers and the relay by name, so that such a network can translate them.
+Searches find hosts over IPv4 only.
 
 ```cpp
 #include "dream/runtime/network.h"
