@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-14. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-16. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -163,8 +163,9 @@ Not yet possible without writing engine code first:
   streaming or spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
-- **Online:** Steam networking, physics in rollback, and servers that send each player only what
-  they may see (matches on one local network and over the internet, through dedicated servers or a
+- **Online:** reconnecting to a running match, matching only players with the same game
+  version, IPv6, which Apple's review needs, skill ratings, Steam networking, physics in rollback,
+  and servers that send each player only what they may see (matches on one local network and over the internet, through dedicated servers or a
   relay, kept in sync or rolled back, encrypted, with matchmaking, friends, lobbies and bans,
   exist).
 
@@ -176,7 +177,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
-| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback, server authority with cheat checks, names, friends, lobbies and bans, and a relay for players who host behind NAT exist: ADRs 0114, 0115, 0117 to 0123) | Physics in rollback; Steam networking; servers that send each player only what they may see (Phase 16) |
+| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback, server authority with cheat checks, names, friends, lobbies and bans, and a relay for players who host behind NAT exist: ADRs 0114, 0115, 0117 to 0123) | Online play checked on Macs and iPhones, over IPv6; reconnecting; game versions; running the services in production; skill ratings; physics in rollback; Steam networking; servers that send each player only what they may see (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
@@ -249,7 +250,9 @@ Every phase has the same parts, in the same order:
 - **Goal:** what the phase is for.
 - **Done:** one row for each area, with what works now, the decisions behind it
   ([ADRs](adr/README.md)) and its guide, and the samples that show it.
-- **Missing:** one row for each step, in the order planned, with what it builds or waits on.
+- **Missing:** one row for each step, in the order planned, with what it builds or waits on, and
+  the GitHub issues that track it. The issues hold each step's details and its discussion; this
+  document keeps the phases, their order and the reasons for it.
 - **Notes:** only where a phase needs them.
 - **Pass condition:** what has to be true to call the phase done.
 
@@ -273,6 +276,11 @@ what players send, inputs checked by the host, and `anti_cheat`, which warns and
 cheaters, and step 7: names, friends, lobbies, verified players and bans, and a relay for players
 who host behind NAT. Next is step 8, servers that send each player only what they may see; Steam
 networking waits on a Steamworks account.
+
+**Versus online release:** what a complete online two-player versus game still needs on Windows,
+Macs, Android and iPhones is the milestone of that name, ordered in [#133](https://github.com/jarts301/DreamEngine/issues/133): first store
+builds and signing, then online play on Apple platforms over IPv6, then reconnecting and game
+versions, then running the services for real players. Steps 10 to 14 of Phase 16 come from it.
 
 | Phase | State | Done | Missing |
 |---|---|---|---|
@@ -444,9 +452,9 @@ goes on first.
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | Notarization | Mac builds signed with a Developer ID certificate and notarized, which macOS needs to open a game downloaded outside the store | A paid Apple Developer Program account, which there isn't yet: the free personal team signs builds for one's own iPhone, but issues no Developer ID certificate and can't notarize |
-| 2 | TestFlight | `.ipa` files signed for distribution and uploaded to App Store Connect, for testers; the same uploads serve App Review in Phase 15's store build artifacts | The same paid account, and an app record in App Store Connect |
-| 3 | Apple builds in CI | The engine's checks built and run on GitHub's macOS runners, the iPhone checks in the Simulator, whose GPU is the Mac's; and Mac and iPhone releases in the game template's release workflow, which builds Windows and Android on a self-hosted Windows runner and would need a Mac runner | Nothing outside the code since test CI runs on every pull request and push to `main` (the [release plan](release-plan.md)'s step 1): a macOS job in `.github/workflows/ci.yml`, on GitHub's machines, which cost a public repository nothing. iPhone checks on a device stay by hand, over USB, as Android's do (ADR [0092](adr/0092-iphone-checks.md)) |
+| 1 | Notarization ([#120](https://github.com/jarts301/DreamEngine/issues/120)) | Mac builds signed with a Developer ID certificate and notarized, which macOS needs to open a game downloaded outside the store | A paid Apple Developer Program account, which there isn't yet: the free personal team signs builds for one's own iPhone, but issues no Developer ID certificate and can't notarize |
+| 2 | TestFlight ([#121](https://github.com/jarts301/DreamEngine/issues/121)) | `.ipa` files signed for distribution and uploaded to App Store Connect, for testers; the same uploads serve App Review in Phase 15's store build artifacts | The same paid account, and an app record in App Store Connect |
+| 3 | Apple builds in CI ([#124](https://github.com/jarts301/DreamEngine/issues/124)) | The engine's checks built and run on GitHub's macOS runners, the iPhone checks in the Simulator, whose GPU is the Mac's; and Mac and iPhone releases in the game template's release workflow, which builds Windows and Android on a self-hosted Windows runner and would need a Mac runner | Nothing outside the code since test CI runs on every pull request and push to `main` (the [release plan](release-plan.md)'s step 1): a macOS job in `.github/workflows/ci.yml`, on GitHub's machines, which cost a public repository nothing. iPhone checks on a device stay by hand, over USB, as Android's do (ADR [0092](adr/0092-iphone-checks.md)) |
 
 **Notes**
 
@@ -494,7 +502,7 @@ Android, macOS and iOS.
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 1 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS; Google's `ump` form and Apple's tracking prompt as `consent` modules, once a game shows ads (ADR [0108](adr/0108-consent-and-analytics.md)) | ADR [0094](adr/0094-store-services.md), [0095](adr/0095-leaderboards-and-cloud-saves.md), [0096](adr/0096-presence-and-ads.md); the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there; an AdMob account for `ump` |
-| 2 | Store build artifacts | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
+| 2 | Store build artifacts ([#118](https://github.com/jarts301/DreamEngine/issues/118), [#119](https://github.com/jarts301/DreamEngine/issues/119), [#121](https://github.com/jarts301/DreamEngine/issues/121)) | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
 | 3 | Linux | Made a tested platform, for Steam Deck | It builds, untested |
 
 **Notes**
@@ -514,7 +522,8 @@ Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 **State:** In progress. Steps 1 to 4, 6 and 7 are done, with step 5's rollback: accounts, bans,
 friends and lobbies, and a relay. Step 8, seeing only what a player may, comes next, and Steam
-networking waits on a Steamworks account.
+networking waits on a Steamworks account. Steps 10 to 14 came from what a versus game needs
+([#133](https://github.com/jarts301/DreamEngine/issues/133)), which puts them before step 8 for such a game.
 
 **Goal:** players in the same match over a network, through interfaces a game takes only as it
 needs them.
@@ -538,8 +547,13 @@ needs them.
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 5 | Steam, and physics in rollback | `steam_networking` as a game module; physics whose worlds save and load and play alike everywhere (Jolt's state recorder and its cross-platform determinism), behind a setting, for games that roll back; spectators | A Steamworks account; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md); rollback (done) |
-| 8 | Seeing only what a player may | Servers that send each player only what they may see, against cheats that change no message, such as seeing through walls; limits on new connections | Security (done) |
-| 9 | More online services | Store accounts as game modules; a WebSocket to Nakama for instant lobby and presence changes; players connected directly through NAT hole punching before the relay; more than one relay, handed out as servers are | Accounts, lobbies and the relay (done) |
+| 8 | Seeing only what a player may ([#132](https://github.com/jarts301/DreamEngine/issues/132)) | Servers that send each player only what they may see, against cheats that change no message, such as seeing through walls; limits on new connections | Security (done) |
+| 9 | More online services ([#128](https://github.com/jarts301/DreamEngine/issues/128), [#131](https://github.com/jarts301/DreamEngine/issues/131), [#130](https://github.com/jarts301/DreamEngine/issues/130), [#127](https://github.com/jarts301/DreamEngine/issues/127)) | Store accounts as game modules; a WebSocket to Nakama for instant lobby and presence changes; players connected directly through NAT hole punching before the relay; more than one relay, handed out as servers are | Accounts, lobbies and the relay (done) |
+| 10 | Online play on Apple platforms ([#122](https://github.com/jarts301/DreamEngine/issues/122), [#123](https://github.com/jarts301/DreamEngine/issues/123)) | Connections over IPv6, which App Review tests on an IPv6-only network and ENet 1.3 doesn't make; the online checks and a match between a Mac, an iPhone, an Android phone and a PC; the iPhone's local network permission | Apple builds in CI (Phase 14) |
+| 11 | Reconnecting ([#125](https://github.com/jarts301/DreamEngine/issues/125)) | A player who drops, or whose phone puts the game in the background, comes back into the same match within a grace period; the game decides what happens after it | Encrypted traffic and online services (done) |
+| 12 | Game versions ([#126](https://github.com/jarts301/DreamEngine/issues/126)) | Players matched only with the same version of a game, through matchmaking, lobbies and the relay; "update required" for one too old | Online services and the relay (done) |
+| 13 | Running the services ([#127](https://github.com/jarts301/DreamEngine/issues/127)) | A guide to hosting Nakama, the relay and servers with a cloud provider, with HTTPS, secrets kept out of files, backups and monitoring; relays in more than one region; limits on new connections | The relay (done) |
+| 14 | Versus features ([#129](https://github.com/jarts301/DreamEngine/issues/129)) | Results reported by the server, skill ratings that matchmaking pairs by, ranked leaderboards, rematch and match history | Online services (done) |
 
 **Notes**
 
@@ -567,8 +581,9 @@ Decided when the phase started:
   inputs may do; deciding whom to disconnect is an interface, `anti_cheat`, so it can be tuned or
   replaced (ADR [0121](adr/0121-security.md)).
 
-**Pass condition:** two phones and a PC play the same match through a dedicated server, at 150 ms
-of simulated latency and 5% packet loss, and the match stays in sync.
+**Pass condition:** an Android phone, an iPhone, a Mac and a PC play the same match through a
+dedicated server and through the relay, at 150 ms of simulated latency and 5% packet loss, and the
+match stays in sync.
 
 ### Phase 17: more platforms
 
@@ -674,7 +689,9 @@ Online, games already play on one local network or on dedicated servers that mat
 out, with their worlds kept in sync and their traffic encrypted, fights stay alike to the frame
 by rollback, hosts check what players send and disconnect and ban cheaters, players have names,
 friends and lobbies to play together, and a relay lets players host for each other over the
-internet; physics in rollback and Steam networking are still to come (Phase 16).
+internet. Before a versus game ships on every platform it still needs online play checked on
+Macs and iPhones over IPv6, reconnecting, game versions and services run for real players
+(Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)); physics in rollback and Steam networking come later.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

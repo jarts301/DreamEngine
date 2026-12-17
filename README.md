@@ -4,7 +4,10 @@ A modular C++20 game engine for Windows, Macs, Android and iPhones, with dedicat
 Linux, designed so platforms and subsystems can be swapped through configuration.
 
 Architecture rules and conventions are in [docs/adr](docs/adr/README.md), and what is done and
-planned is in the [roadmap](docs/roadmap.md).
+planned is in the [roadmap](docs/roadmap.md). Each planned piece of work is a
+[GitHub issue](https://github.com/jarts301/DreamEngine/issues), which the roadmap links; what a
+complete online versus game still needs on Windows, Macs, Android and iPhones is in
+[#133](https://github.com/jarts301/DreamEngine/issues/133), in order.
 
 **Guides**, for making games with it:
 
