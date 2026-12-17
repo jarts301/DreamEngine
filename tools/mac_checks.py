@@ -7,13 +7,14 @@ Usage: python3 tools/mac_checks.py [--build build/macos-debug] [--out mac-checks
 Each check, such as samples/cube/dream_cube_metal_check, is a program that draws a fixed view in a
 hidden window, saves frame 60 and compares it with its reference picture in tests/reference, then
 ends by itself; it fails when the pictures differ by more than its [screenshot] settings allow. A
+check without a picture, such as the physics demo's scripted run, is judged by its run alone. A
 Mac's window is the size the check asks for, so, unlike a phone's, its picture is compared with the
 reference itself.
 
 Writes <out>/<check>.log and, when the check saved one, <out>/<check>.png for each check, and
-<out>/summary.md. Exits with status 1 if a check failed, crashed, timed out, logged an error or
-compared no picture. Names, such as `lights` or `cube`, limit the run to those samples. With
-MTL_DEBUG_LAYER=1 in the environment, Metal's validation checks every call.
+<out>/summary.md. Exits with status 1 if a check failed, crashed, timed out, logged an error, or
+took a picture it didn't match. Names, such as `lights` or `cube`, limit the run to those
+samples. With MTL_DEBUG_LAYER=1 in the environment, Metal's validation checks every call.
 """
 
 import argparse
@@ -68,8 +69,11 @@ def run_check(program: Path, out: Path, name: str, timeout: int) -> dict:
         result["detail"] = matched[1]
     elif differs := DIFFERS.search(log):
         result["detail"] = differs[1]
-    if not MATCHED.search(log):
-        # Matching logs nothing else; any other end is a failure.
+    if "Screenshot" not in log:
+        # A check with no [screenshot], such as the physics demo's, is judged by its run alone.
+        result["detail"] = result["detail"] or "no picture taken"
+    elif not MATCHED.search(log):
+        # A picture taken and never matched is a failure, however the program ended.
         if result["status"] == "passed":
             result["status"] = "failed"
         result["detail"] = result["detail"] or "no picture compared"
