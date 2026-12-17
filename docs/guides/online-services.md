@@ -116,11 +116,11 @@ not in `dream.toml`, which ships with the game.
 
 | File | What it is |
 |---|---|
-| `docker-compose.yml` | Postgres, Nakama with the module, and two of `arcade_duo`'s servers |
+| `docker-compose.yml` | Postgres, Nakama with the module, two of `arcade_duo`'s servers, and the relay |
 | `modules/dream.lua` | The engine's matchmaking, which Nakama loads when it starts |
 
-Build the server image first ([Dedicated servers](dedicated-servers.md#in-a-container)), then from
-the engine's folder:
+Build the server image first ([Dedicated servers](dedicated-servers.md#in-a-container)), and the
+relay's ([below](#the-relay)), then from the engine's folder:
 
 ```sh
 PUBLIC_ADDRESS=192.168.1.20 docker compose -f tools/online/docker-compose.yml up -d
@@ -128,8 +128,8 @@ docker compose -f tools/online/docker-compose.yml logs -f server-1
 docker compose -f tools/online/docker-compose.yml down        # -v also deletes the database
 ```
 
-`PUBLIC_ADDRESS` is this machine's address on the network. Nakama listens on port 7350 and the
-servers on UDP 27015 and 27016. Nakama's console, on port 7351, is not published: add
+`PUBLIC_ADDRESS` is this machine's address on the network. Nakama listens on port 7350, the
+servers on UDP 27015 and 27016, and the relay on UDP 27100. Nakama's console, on port 7351, is not published: add
 `"7351:7351"` to its ports to look at accounts and the matchmaking state (storage collection
 `dream_matchmaking`), and give it a password with `--console.password`.
 
@@ -145,7 +145,8 @@ on Linux, run the players with `--network host` and `PUBLIC_ADDRESS=127.0.0.1`, 
 A phone reaches Nakama at the computer's address, as `url = "http://192.168.1.20:7350"`, not
 `127.0.0.1`, which is the phone itself. Debug Android builds allow plain HTTP for this; release
 builds, and iOS and macOS always, need HTTPS. Allow port 7350 (TCP) and the servers' UDP ports in
-the computer's firewall.
+the computer's firewall, and the relay's, UDP 27100, with `[network.relay] address` the computer's
+address too.
 
 ## Hosting
 
@@ -157,6 +158,7 @@ On a Linux machine with Docker, as for a dedicated server:
    DATABASE_PASSWORD=...
    NAKAMA_SERVER_KEY=...     # the game's server_key
    NAKAMA_HTTP_KEY=...       # the servers' http_key
+   RELAY_SECRET=...          # shared by Nakama and the relay, which checks players' tickets
    PUBLIC_ADDRESS=203.0.113.5
    ```
 
@@ -168,8 +170,8 @@ On a Linux machine with Docker, as for a dedicated server:
 4. Run more servers, on this machine or others, each with its own `duo.server_id`, port and
    `PUBLIC_ADDRESS`, pointing at the same Nakama.
 
-The server key in the game isn't a secret: anyone with the game has it. The HTTP key is, as is the
-database's password.
+The server key in the game isn't a secret: anyone with the game has it. The HTTP key is, as are
+the relay's secret and the database's password.
 
 ## Your own matchmaking
 
@@ -236,6 +238,45 @@ game's own data in the lobby with `set_lobby_data`, such as a map. A member not 
 seconds leaves, and the next member owns the lobby. Starting needs at least two members, all ready,
 and a free server of the lobby's mode, which is then the whole lobby's.
 
+## The relay
+
+Players can host for each other over the internet through a relay, `dream_relay`
+([Networking](networking.md#through-a-relay), ADR [0123](../adr/0123-relay.md)). It lets in only
+players with a **ticket** from online services, good for two minutes, so it needs no account of its
+own and a banned player can't use it:
+
+```cpp
+m_online.request_relay_ticket();
+
+case online_services::EventKind::RelayTicket:
+    m_network.set_relay_ticket(event.token);
+    m_network.host({.address = "relay"});        // Or connect to "relay:<code>".
+    break;
+```
+
+Nakama's module signs tickets with the secret in its `DREAM_RELAY_SECRET`, which the compose file
+sets from `RELAY_SECRET`, and the relay checks them with the same secret, `[relay] secret`; the
+`local` backend signs them with `[online_services.local] relay_secret`. A game whose services have
+no secret can't use a relay.
+
+A lobby can start on the relay instead of a server: its owner hosts a room and calls
+`start_lobby_on_relay(room, m_network.key())`, and every member gets `MatchFound` with
+`match.relay`, the room, and the owner's key in `match.server_key`. The others set the key and
+connect to `"relay:" + match.relay`. `arcade_duo` does this when `start_lobby` fails because no
+server is free.
+
+The relay is a server program of the engine's own, built as games' servers are:
+
+```sh
+docker build -f tools/server/Dockerfile --build-context engine=. \
+    --build-arg TARGET=dream_relay_server --build-arg PORT=27100 -t dream-relay .
+docker compose -f tools/online/docker-compose.yml up -d nakama relay
+```
+
+Its settings are in `tools/relay/dream.toml`: its port, how many players, rooms and guests in a
+room it takes, and `[network.limits]` on what each player sends it. Open its UDP port to the
+internet. It logs its rooms, players and messages each minute.
+
 ## Who a player is, and bans
 
 A dedicated server knows players only by their connection. To know their account, each player
@@ -267,5 +308,6 @@ server verifies every player and bans cheaters for 10 minutes.
 - Lobby and presence changes arrive by polling, within a second and a few seconds; a WebSocket
   backend would make them instant.
 - Names, friends and lobbies live in one storage object, for a game of a few thousand players.
-- Players hosting over the internet: a relay for players behind NAT.
+- Connecting players directly first, through NAT hole punching, before falling back to the relay.
+- More than one relay, handed out as matchmaking hands out servers.
 - Store accounts (Steam, Epic, Google Play, Game Center), as game modules of this interface.

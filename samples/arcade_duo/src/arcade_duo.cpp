@@ -17,6 +17,12 @@
 // dedicated server matchmaking gives, checking it by the key matchmaking gives with it. A server
 // offers itself to matchmaking, at [duo] public_address, as players reach it. [duo] online = true
 // has the checks' guests find their server that way too.
+//
+// Through the relay (ADR 0123), for players who can't reach each other: "Host online" opens a
+// room on the game's relay, [network.relay], and shows its code, which the other player types and
+// joins. A lobby with no free server starts on its owner's room. Online services sign each player's
+// ticket for the relay. [duo] relay = true has the check "both" play that way, and run_relay = true
+// runs a relay in the program too.
 
 #include "dream/core/json_text.h"
 #include "dream/core/log.h"
@@ -27,6 +33,7 @@
 #include "dream/runtime/network.h"
 #include "dream/runtime/online_services.h"
 #include "dream/runtime/physics_3d.h"
+#include "dream/runtime/relay.h"
 #include "dream/runtime/replication.h"
 #include "dream/runtime/renderer.h"
 #include "dream/runtime/ui.h"
@@ -35,6 +42,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -90,6 +98,16 @@ enum class Message : std::uint8_t { Scores = 1, Restart, Hit, Kicked, Hello };
 // What this program is: practising alone, a host that plays too, a guest, or a server without a
 // player of its own; and for checks, several of those in one program.
 enum class Role : std::uint8_t { Alone, Host, Guest, Server, Both, ServerAndGuests, Guests };
+
+// What a player does through the relay once online services give a ticket for it: hosts a room,
+// joins one by its code, or hosts the room a lobby starts on.
+enum class RelayPlan : std::uint8_t { None, Host, Join, LobbyHost };
+
+struct RelayWait {
+    RelayPlan plan = RelayPlan::None;
+    std::string code;
+    bool after_sign_in = false;
+};
 
 using Writer = runtime::NetWriter;
 using Reader = runtime::NetReader;
@@ -256,6 +274,7 @@ public:
         m_server_id = std::string(config.get_string("duo.server_id").value_or(""));
         m_cheat = config.get_bool("duo.cheat").value_or(false);
         m_lobby_play = config.get_bool("duo.lobby").value_or(false);
+        m_relay_check = config.get_bool("duo.relay").value_or(false);
 
         for (core::Result<void> ready :
              {m_renderer.initialize(app), m_physics.initialize(app), m_audio.initialize(app),
@@ -266,6 +285,11 @@ public:
               m_guests[1].replication.initialize(app, m_guests[1].network)}) {
             if (!ready.has_value()) {
                 return ready;
+            }
+        }
+        if (config.get_bool("duo.run_relay").value_or(false)) {
+            if (core::Result<void> started = start_relay(app); !started.has_value()) {
+                return started;
             }
         }
         if (core::Result<void> ready = m_interface.initialize(app, m_renderer);
@@ -329,6 +353,15 @@ public:
         } else if (role == "server") {
             if (start_hosting(Role::Server)) {
                 offer_server();
+            }
+        } else if (role == "both" && (m_relay_check || m_lobby_play)) {
+            // Through the relay: the host opens a room and the guest joins it by its code, or both
+            // meet in a lobby with no free server, which starts on the owner's room.
+            m_role = Role::Both;
+            if (m_lobby_play) {
+                start_lobby_script();
+            } else {
+                begin_relay(0, RelayPlan::Host);
             }
         } else if (role == "both") {
             if (!start_hosting(Role::Host)) {
@@ -413,6 +446,10 @@ public:
         m_sound_cooldown = std::max(m_sound_cooldown - delta, 0.0f);
         m_interface.update(app, delta);
 
+        if (m_relay_server.has_value()) {
+            m_relay_network.update();
+            m_relay_server->update();
+        }
         m_host_network.update();
         for (GuestEnd& guest : m_guests) {
             guest.network.update();
@@ -436,6 +473,7 @@ public:
         }
         search_again(delta);
         update_online();
+        watch_relay();
 
         if (m_scripted) {
             run_script(app);
@@ -489,7 +527,7 @@ public:
             "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f} "
             "encrypted={} refused_messages={} online_matches={} kicked={} told={} rules_broken={} "
             "refused_throws={} limited={} dropped_inputs={} honest_score={} verified={} "
-            "lobby_matches={} friends={} chat={} banned={}",
+            "lobby_matches={} friends={} chat={} banned={} relayed={}",
             peers, first.replication.stats().backend.states_received,
             m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], balls, guests.adopted,
             guests.refused, guests.corrections, guests.largest_correction,
@@ -502,7 +540,7 @@ public:
             m_rules_broken.size(), host.inputs_rejected, m_host_network.refused(),
             host.inputs_dropped, m_scores[static_cast<std::size_t>(first.seat)], m_verified,
             m_lobby_matches, m_friends_made ? "yes" : "no", m_chat_heard ? "yes" : "no",
-            m_ban_refused ? "yes" : "no");
+            m_ban_refused ? "yes" : "no", relayed(first) ? "yes" : "no");
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -512,6 +550,8 @@ public:
             guest.replication.stop();
             guest.network.close();
         }
+        m_relay_server.reset();
+        m_relay_network.close();
     }
 
 private:
@@ -665,6 +705,8 @@ private:
         (void)ui.set_class(m_lobby, "online", "offline", !m_online[0].available());
         // Friends and lobbies need online services that have them.
         (void)ui.set_class(m_lobby, "friends", "offline", !m_online[0].social());
+        (void)ui.set_class(m_lobby, "host_online", "offline",
+                           !m_online[0].social() || !m_host_network.has_relay());
 
         for (auto [name, sound] : {std::pair{"throw", &m_throw_sound}, std::pair{"hit", &m_hit_sound},
                                    std::pair{"click", &m_click_sound}}) {
@@ -744,10 +786,10 @@ private:
 
     // Hosting, as a player (Role::Host) or as a server without one (Role::Server). False, with the
     // reason in the status, when the port couldn't be opened.
-    bool start_hosting(Role role) {
+    bool start_hosting(Role role, bool relay = false) {
         const bool server = role == Role::Server;
         const core::Result<void> hosting = m_host_network.host(net_transport::HostDesc{
-            .address = m_bind,
+            .address = relay ? std::string("relay") : m_bind,
             .port = m_port,
             .max_peers = server ? static_cast<std::uint32_t>(k_seats) : 1,
             .game = k_game});
@@ -756,13 +798,143 @@ private:
             return false;
         }
         m_role = role;
+        m_relay_hosting = relay;
+        m_relay_room_told.clear();
+        m_relay_problem_told.clear();
         m_host_replication.start_host(
             static_cast<std::uint16_t>(std::lround(1.0 / m_step_seconds)));
         show_lobby(false);
-        set_status(server ? std::format("Serving on port {}: waiting for two players",
-                                        m_host_network.port())
-                          : std::format("Waiting for a player on port {}", m_host_network.port()));
+        set_status(relay    ? std::string("Opening a room on the relay")
+                   : server ? std::format("Serving on port {}: waiting for two players",
+                                          m_host_network.port())
+                            : std::format("Waiting for a player on port {}", m_host_network.port()));
         return true;
+    }
+
+    // The relay (ADR 0123) ---------------------------------------------------------------------
+
+    // For checks: a relay in this program on 127.0.0.1, at a port the system chooses so checks
+    // running at once never meet, which this program's ends then use. It lets in tickets signed
+    // with [online_services.local] relay_secret.
+    core::Result<void> start_relay(runtime::App& app) {
+        core::Result<std::unique_ptr<net_transport::TransportBackend>> backend =
+            app.create_module<net_transport::TransportBackend>();
+        if (!backend.has_value()) {
+            return backend.error();
+        }
+        // Its own settings: none of the game's simulated network or encryption.
+        if (core::Result<void> started =
+                m_relay_network.initialize(core::Config::parse("").value(), std::move(backend).value());
+            !started.has_value()) {
+            return started;
+        }
+        if (core::Result<void> hosted = m_relay_network.host(
+                {.address = "127.0.0.1",
+                 .port = 0,
+                 .max_peers = 8,
+                 .channels = runtime::relay::k_most_channels + 1,
+                 .game = "relay"});
+            !hosted.has_value()) {
+            return hosted;
+        }
+        for (runtime::Network* network :
+             {&m_host_network, &m_guests[0].network, &m_guests[1].network}) {
+            if (network->relay() != nullptr) {
+                network->relay()->set_settings(
+                    {.address = "127.0.0.1", .port = m_relay_network.port()});
+            }
+        }
+        m_relay_server.emplace(
+            m_relay_network,
+            runtime::RelayServerSettings{.secret = std::string(
+                app.config().get_string("online_services.local.relay_secret").value_or(""))});
+        return {};
+    }
+
+    // The guest end that player `i`'s online services join with: in the check "both", the one
+    // guest end, whichever player it is.
+    GuestEnd& joiner(std::size_t i) {
+        return m_role == Role::Both ? m_guests[0] : m_guests[i];
+    }
+
+    [[nodiscard]] bool relayed(GuestEnd& guest) {
+        return guest.host != 0 && guest.network.relay() != nullptr &&
+               guest.network.relay()->relayed(guest.host);
+    }
+
+    // Asks player `i`'s online services for a ticket to the relay, signing in first, and then
+    // hosts a room, joins room `code`, or hosts the lobby's room.
+    void begin_relay(std::size_t i, RelayPlan plan, std::string code = {}) {
+        runtime::Network& network = plan == RelayPlan::Join ? joiner(i).network : m_host_network;
+        if (!network.has_relay()) {
+            set_status("This game has no relay");
+            return;
+        }
+        if (!m_online[i].social()) {
+            set_status("Playing through the relay needs the game's online services");
+            return;
+        }
+        m_relay_wait[i] = RelayWait{.plan = plan, .code = std::move(code)};
+        if (m_online[i].player().empty()) {
+            m_relay_wait[i].after_sign_in = true;
+            m_online[i].sign_in();
+            set_status("Signing in");
+        } else {
+            m_online[i].request_relay_ticket();
+        }
+    }
+
+    void on_relay_ticket(std::size_t i, const std::string& ticket) {
+        const RelayWait wait = std::exchange(m_relay_wait[i], RelayWait{});
+        switch (wait.plan) {
+        case RelayPlan::Host:
+        case RelayPlan::LobbyHost: {
+            m_host_network.set_relay_ticket(ticket);
+            const Role before = m_role;
+            if (start_hosting(Role::Host, true) && before == Role::Both) {
+                m_role = Role::Both;
+            }
+            m_relay_lobby = wait.plan == RelayPlan::LobbyHost;
+            break;
+        }
+        case RelayPlan::Join: {
+            GuestEnd& guest = joiner(i);
+            guest.network.set_relay_ticket(ticket);
+            connect_guest(guest, "relay:" + wait.code, 0);
+            break;
+        }
+        case RelayPlan::None:
+            break;
+        }
+    }
+
+    // Each frame: the room's code once the relay gives it, for the other player or the lobby, and
+    // why the relay refused or lost this host.
+    void watch_relay() {
+        if (!m_relay_hosting) {
+            return;
+        }
+        const std::string room = m_host_network.relay_room();
+        if (!room.empty() && room != m_relay_room_told) {
+            m_relay_room_told = room;
+            if (m_relay_lobby) {
+                m_relay_lobby = false;
+                m_online[0].start_lobby_on_relay(room, m_host_network.key());
+                set_status("Starting the lobby's match through the relay");
+            } else {
+                set_status(std::format("Hosting online in room {}: the other player types {} and "
+                                       "presses Join",
+                                       room, room));
+                if (m_scripted && m_role == Role::Both) {
+                    begin_relay(1, RelayPlan::Join, room);
+                }
+            }
+        }
+        const std::string problem = m_host_network.relay_problem();
+        if (!problem.empty() && problem != m_relay_problem_told) {
+            m_relay_problem_told = problem;
+            set_status(problem);
+        }
     }
 
     // Joins the host at `address`, or without one, searches the local network until one answers.
@@ -925,6 +1097,12 @@ private:
         set_status("Signing in");
     }
 
+    // Whether a lobby's start failed for want of a server, which the relay can stand in for.
+    [[nodiscard]] bool no_free_server(std::string_view message) const {
+        return message.find("No server is free") != std::string_view::npos &&
+               m_host_network.has_relay();
+    }
+
     static std::string script_name(std::string_view prefix, std::string_view player) {
         std::string name(prefix);
         for (auto letter = player.rbegin(); letter != player.rend() && name.size() < 12; ++letter) {
@@ -1005,6 +1183,9 @@ private:
             break;
         case EventKind::Failed:
             DREAM_LOG_WARNING("Guest {}: {}", i + 1, event.message);
+            if (i == 0 && no_free_server(event.message)) {
+                begin_relay(0, RelayPlan::LobbyHost);
+            }
             break;
         default:
             break;
@@ -1122,6 +1303,10 @@ private:
             break;
         case EventKind::Failed:
             friends_status(event.message);
+            if (!m_scripted && no_free_server(event.message)) {
+                friends_status("No server is free: hosting the match through the relay");
+                begin_relay(0, RelayPlan::LobbyHost);
+            }
             break;
         default:
             break;
@@ -1177,14 +1362,42 @@ private:
 
     void on_online_event(GuestEnd& guest, const online_services::Event& event) {
         using online_services::EventKind;
+        const auto index = static_cast<std::size_t>(&guest - m_guests.data());
         switch (event.kind) {
         case EventKind::SignedIn:
             DREAM_LOG_INFO("Signed in as {} ({})", event.player_name, event.player);
             say_hello(guest);
+            if (m_relay_wait[index].after_sign_in) {
+                m_relay_wait[index].after_sign_in = false;
+                m_online[index].request_relay_ticket();
+            }
+            break;
+        case EventKind::RelayTicket:
+            on_relay_ticket(index, event.token);
             break;
         case EventKind::MatchFound: {
             ++m_online_matches;
             show_friends(false);
+            if (!event.match.relay.empty()) {
+                // The lobby's owner hosts the room; the others join it, checking the owner's key.
+                const auto& lobby = m_online[index].lobby();
+                const bool owner = lobby.has_value()
+                                       ? lobby->owner == m_online[index].player()
+                                       : m_host_network.relay_room() == event.match.relay;
+                if (owner) {
+                    break;
+                }
+                GuestEnd& joining = joiner(index);
+                if (const core::Result<void> pinned =
+                        joining.network.set_server_key(event.match.server_key);
+                    !pinned.has_value()) {
+                    set_status(std::format("Couldn't join: {}", pinned.error().message));
+                    break;
+                }
+                DREAM_LOG_INFO("The lobby plays in room {} on the relay", event.match.relay);
+                begin_relay(index, RelayPlan::Join, event.match.relay);
+                break;
+            }
             DREAM_LOG_INFO("Matchmaking gave the server at {}:{}", event.match.address,
                            event.match.port);
             if (const core::Result<void> pinned = guest.network.set_server_key(event.match.server_key);
@@ -1197,6 +1410,7 @@ private:
         }
         case EventKind::Failed:
             set_status(event.message);
+            m_relay_wait[index] = RelayWait{};
             if (m_cheat && &guest == &m_guests[1] && event.message.find("Banned") != std::string::npos) {
                 m_ban_refused = true;
             }
@@ -1318,8 +1532,12 @@ private:
                 show_lobby(true);
                 set_status(guest.kicked.empty() ? std::string("The host left") : guest.kicked);
             } else if (playing_one) {
-                set_status(m_joining ? "Looking for a match on this network"
-                                     : "No host answered there");
+                const bool through_relay = guest.network.relay() != nullptr &&
+                                           guest.network.relay()->relayed(event.peer) &&
+                                           !guest.network.relay_problem().empty();
+                set_status(through_relay ? guest.network.relay_problem()
+                           : m_joining   ? std::string("Looking for a match on this network")
+                                         : std::string("No host answered there"));
             }
             break;
         case Event::Kind::Received:
@@ -1512,11 +1730,23 @@ private:
             start_hosting(Role::Host);
         } else if (event.element_id == "join") {
             start_joining({});
+        } else if (event.element_id == "host_online") {
+            if (m_role == Role::Alone && m_guests[0].host == 0) {
+                begin_relay(0, RelayPlan::Host);
+            }
         } else if (event.element_id == "join_address") {
-            const std::string address =
+            std::string address =
                 m_interface.ui().value(m_lobby, "address").value_or(std::string());
             if (address.empty()) {
-                set_status("Type the address of a host or a server first");
+                set_status("Type a room's code, or the address of a host or a server, first");
+            } else if (runtime::relay::valid_code(address) && m_guests[0].network.has_relay()) {
+                // A room's code, from a player who hosts online.
+                for (char& letter : address) {
+                    letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+                }
+                m_role = Role::Alone;
+                m_joining = false;
+                begin_relay(0, RelayPlan::Join, address);
             } else {
                 start_joining(address);
             }
@@ -1796,6 +2026,17 @@ private:
     bool m_ban_refused = false;
     bool m_speed_hack = false;
     int m_fast_throws = 0;
+    // The relay (ADR 0123): what waits for each player's ticket, and the room this program hosts.
+    bool m_relay_check = false;
+    std::array<RelayWait, k_seats> m_relay_wait;
+    bool m_relay_hosting = false;
+    // Whether the lobby starts on the room, once the relay gives it.
+    bool m_relay_lobby = false;
+    std::string m_relay_room_told;
+    std::string m_relay_problem_told;
+    // For checks, a relay in the program.
+    runtime::Network m_relay_network;
+    std::optional<runtime::RelayServer> m_relay_server;
 };
 
 } // namespace

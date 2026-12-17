@@ -388,10 +388,17 @@ core::Result<void> Network::initialize(const core::Config& config,
     if (!limits.has_value()) {
         return limits.error();
     }
+    const core::Result<RelaySettings> relay = RelaySettings::read(config);
+    if (!relay.has_value()) {
+        return relay.error();
+    }
     close();
     m_limits = limits.value();
     m_encryption = nullptr;
-    m_backend = std::move(backend);
+    // Under the simulation and the encryption: the relay passes on what is already encrypted.
+    auto relayed = std::make_unique<RelayTransport>(std::move(backend), relay.value());
+    m_relay = relayed.get();
+    m_backend = std::move(relayed);
     if (conditions.value().any()) {
         const NetworkConditions& simulated = conditions.value();
         DREAM_LOG_INFO("Simulating a network with {} ms more latency, {} ms of jitter and {:.0f}% "
@@ -417,6 +424,20 @@ core::Result<void> Network::initialize(const core::Config& config,
     m_backend = std::move(encrypted);
     DREAM_LOG_INFO("Encrypting the network's messages");
     return {};
+}
+
+void Network::set_relay_ticket(std::string ticket) {
+    if (m_relay != nullptr) {
+        m_relay->set_ticket(std::move(ticket));
+    }
+}
+
+std::string Network::relay_room() const {
+    return m_relay != nullptr ? m_relay->room() : std::string();
+}
+
+std::string Network::relay_problem() const {
+    return m_relay != nullptr ? m_relay->problem() : std::string();
 }
 
 std::string Network::key() const {

@@ -123,11 +123,14 @@ add_subdirectory(runtime)
 # new game projects.
 if(DREAM_SERVERS_ONLY)
     add_subdirectory(tools/pack)
+    # The relay (ADR 0123), a server of the engine's own, for its container.
+    add_subdirectory(tools/relay)
 elseif(NOT CMAKE_CROSSCOMPILING)
     # First, as every game's SPIR-V shaders go through it (ADR 0078).
     add_subdirectory(tools/shader_relax)
     add_subdirectory(tools/pack)
     add_subdirectory(tools/dream)
+    add_subdirectory(tools/relay)
     if(DREAM_BUILD_EDITOR)
         add_subdirectory(tools/editor)
     endif()

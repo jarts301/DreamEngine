@@ -33,6 +33,15 @@ same way:
   dream_lobby_find       {"mode"} -> {"lobbies": [...]}
   dream_ban              a server, with the runtime's HTTP key: {"player", "reason", "minutes"}
 
+A relay (ADR 0123) forwards players' messages when neither can reach the other. It takes players
+with a ticket the module signs with the secret both know, Nakama's runtime setting
+DREAM_RELAY_SECRET (--runtime.env "DREAM_RELAY_SECRET=..."):
+
+  dream_relay_ticket     a player: {} -> {"ticket"}, good for two minutes:
+                         "<player>.<expiry in ms>.<HMAC-SHA256 of the two, in hexadecimal>"
+  dream_lobby_start      {"relay": room code, "key": the host's key} starts a lobby on its owner's
+                         relay room instead of a dedicated server.
+
 The social object holds every player's name and friends, so it suits a game of a few thousand
 players; a bigger one would keep each player's in an object of their own.
 ]]
@@ -729,8 +738,17 @@ local function lobby_find(context, payload)
   return nk.json_encode({ lobbies = found })
 end
 
-local function lobby_start(context, _)
+local function lobby_start(context, payload)
   local user = player_of(context)
+  local request = request_of(payload)
+  local relay = request.relay
+  if relay ~= nil and (type(relay) ~= "string" or not string.find(relay, "^%w%w%w%w%w$")) then
+    error("A relay room's code is 5 letters and digits")
+  end
+  local host_key = request.key or ""
+  if type(host_key) ~= "string" or #host_key > 64 then
+    error("A host's key is up to 64 hexadecimal digits")
+  end
   -- Checked first, then a server taken, then the lobby marked: a lobby that changed in between
   -- gives its server back.
   local social = load_social()
@@ -751,7 +769,12 @@ local function lobby_start(context, _)
     end
   end
   local id = lobby.id
-  local match = update(function(state, now)
+  local match
+  if relay ~= nil then
+    -- The owner hosts through the relay: the others join its room.
+    match = { status = "found", relay = relay, key = host_key, host = user }
+  else
+    match = update(function(state, now)
     local server = free_server(state, lobby.mode, now)
     if server == nil then
       return nil
@@ -759,6 +782,7 @@ local function lobby_start(context, _)
     server.reserved_until = now + RESERVED_MS
     return { status = "found", address = server.address, port = server.port, key = server.key }
   end)
+  end
   if match == nil then
     error("No server is free for this lobby: try again soon")
   end
@@ -794,6 +818,24 @@ local function ban(context, payload)
     return { player = user, ["until"] = state.bans[user]["until"] }
   end))
 end
+
+-- A ticket for the relay: who the player is and until when, signed with the relay's secret.
+local RELAY_TICKET_MS = 120000
+
+local function relay_ticket(context, _)
+  local user = player_of(context)
+  local secret = context.env ~= nil and context.env["DREAM_RELAY_SECRET"] or nil
+  if secret == nil or secret == "" then
+    error("This game's online services have no relay")
+  end
+  local state = load_social()
+  refuse_banned(state, user, nk.time())
+  local signed = user .. "." .. string.format("%d", nk.time() + RELAY_TICKET_MS)
+  local signature = string.lower(nk.base16_encode(nk.hmac_sha256_hash(signed, secret)))
+  return nk.json_encode({ ticket = signed .. "." .. signature })
+end
+
+nk.register_rpc(relay_ticket, "dream_relay_ticket")
 
 -- The matchmaking RPCs refuse banned players too.
 local function unless_banned(rpc)

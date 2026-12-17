@@ -1,0 +1,517 @@
+#include "dream/core/config.h"
+#include "dream/core/sha256.h"
+#include "dream/runtime/network.h"
+#include "dream/runtime/relay.h"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <ostream> // Needed for doctest to print std::string.
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace dream;
+using namespace dream::net_transport;
+using runtime::relay::Message;
+
+namespace {
+
+// An internet in memory: ends host on a port, connect to one, and hear each other at once.
+struct Hub;
+
+class HubTransport final : public TransportBackend {
+public:
+    explicit HubTransport(Hub& hub) : m_hub(hub) {}
+    ~HubTransport() override;
+
+    bool available() const override {
+        return true;
+    }
+    core::Result<void> host(const HostDesc& desc) override;
+    core::Result<PeerId> connect(const ConnectDesc& desc) override;
+    core::Result<void> search(const SearchDesc& /*desc*/) override {
+        return {};
+    }
+    core::Result<void> send(PeerId peer, std::uint8_t channel, Delivery delivery,
+                            std::span<const std::byte> data) override;
+    void disconnect(PeerId peer) override;
+    void poll(std::vector<Event>& events) override {
+        events.insert(events.end(), m_inbox.begin(), m_inbox.end());
+        m_inbox.clear();
+    }
+    PeerStats stats(PeerId /*peer*/) const override {
+        return PeerStats{.round_trip_ms = 1.0};
+    }
+    std::uint16_t port() const override {
+        return m_port;
+    }
+    void close() override;
+
+    struct Link {
+        HubTransport* other = nullptr;
+        PeerId other_peer = 0;
+        std::uint8_t channels = 0;
+    };
+
+    Hub& m_hub;
+    std::uint16_t m_port = 0;
+    PeerId m_next = 1;
+    std::map<PeerId, Link> m_links;
+    std::vector<Event> m_inbox;
+    // Sent, for tests that look at the wire.
+    std::vector<std::pair<std::uint8_t, std::vector<std::byte>>> m_sent;
+};
+
+struct Hub {
+    std::map<std::uint16_t, HubTransport*> hosts;
+};
+
+HubTransport::~HubTransport() {
+    close();
+}
+
+core::Result<void> HubTransport::host(const HostDesc& desc) {
+    if (m_hub.hosts.contains(desc.port)) {
+        return core::Error{core::ErrorCode::InvalidArgument, "port in use"};
+    }
+    m_port = desc.port;
+    m_hub.hosts[desc.port] = this;
+    return {};
+}
+
+core::Result<PeerId> HubTransport::connect(const ConnectDesc& desc) {
+    const PeerId mine = m_next++;
+    const auto host = m_hub.hosts.find(desc.port);
+    if (host == m_hub.hosts.end()) {
+        m_inbox.push_back(Event{.kind = Event::Kind::Disconnected, .peer = mine});
+        return mine;
+    }
+    HubTransport& other = *host->second;
+    const PeerId theirs = other.m_next++;
+    m_links[mine] = Link{.other = &other, .other_peer = theirs, .channels = desc.channels};
+    other.m_links[theirs] = Link{.other = this, .other_peer = mine, .channels = desc.channels};
+    m_inbox.push_back(Event{.kind = Event::Kind::Connected, .peer = mine});
+    other.m_inbox.push_back(Event{.kind = Event::Kind::Connected, .peer = theirs});
+    return mine;
+}
+
+core::Result<void> HubTransport::send(PeerId peer, std::uint8_t channel, Delivery delivery,
+                                      std::span<const std::byte> data) {
+    const auto link = m_links.find(peer);
+    if (link == m_links.end() || channel >= link->second.channels) {
+        return core::Error{core::ErrorCode::NotFound, "no such peer or channel"};
+    }
+    m_sent.emplace_back(channel, std::vector<std::byte>(data.begin(), data.end()));
+    link->second.other->m_inbox.push_back(Event{.kind = Event::Kind::Received,
+                                                .peer = link->second.other_peer,
+                                                .channel = channel,
+                                                .delivery = delivery,
+                                                .data = {data.begin(), data.end()}});
+    return {};
+}
+
+void HubTransport::disconnect(PeerId peer) {
+    const auto link = m_links.find(peer);
+    if (link == m_links.end()) {
+        return;
+    }
+    const Link gone = link->second;
+    m_links.erase(link);
+    gone.other->m_links.erase(gone.other_peer);
+    gone.other->m_inbox.push_back(Event{.kind = Event::Kind::Disconnected, .peer = gone.other_peer});
+    m_inbox.push_back(Event{.kind = Event::Kind::Disconnected, .peer = peer});
+}
+
+void HubTransport::close() {
+    while (!m_links.empty()) {
+        disconnect(m_links.begin()->first);
+    }
+    m_inbox.clear();
+    if (m_port != 0 && m_hub.hosts[m_port] == this) {
+        m_hub.hosts.erase(m_port);
+    }
+    m_port = 0;
+}
+
+constexpr std::uint16_t k_relay_port = 27100;
+const std::string k_secret = "test-secret";
+
+core::Config config(std::string_view text) {
+    return core::Config::parse(text).value();
+}
+
+// The relay program, in memory.
+struct Relay {
+    runtime::Network network;
+    std::unique_ptr<runtime::RelayServer> server;
+
+    Relay(Hub& hub, runtime::RelayServerSettings settings) {
+        // A relay passes on a whole room's messages, so its limits are a host's many times over.
+        REQUIRE(network
+                    .initialize(config("[network.limits]\nmessages_per_second = 0\n"
+                                       "bytes_per_second = 0\n"),
+                                std::make_unique<HubTransport>(hub))
+                    .has_value());
+        REQUIRE(network.host({.port = k_relay_port, .max_peers = 64, .channels = 16}).has_value());
+        server = std::make_unique<runtime::RelayServer>(network, std::move(settings));
+    }
+
+    void update() {
+        network.update();
+        server->update();
+    }
+};
+
+// A player, with the relay in [network.relay].
+struct Player {
+    runtime::Network network;
+    std::vector<Event> heard;
+
+    Player(Hub& hub, std::string ticket) {
+        REQUIRE(network
+                    .initialize(config("[network.relay]\naddress = \"relay\"\nport = 27100\n"),
+                                std::make_unique<HubTransport>(hub))
+                    .has_value());
+        network.set_relay_ticket(std::move(ticket));
+    }
+
+    void update() {
+        network.update();
+        heard.insert(heard.end(), network.events().begin(), network.events().end());
+    }
+
+    [[nodiscard]] const Event* find(Event::Kind kind) const {
+        for (const Event& event : heard) {
+            if (event.kind == kind) {
+                return &event;
+            }
+        }
+        return nullptr;
+    }
+};
+
+std::string ticket(std::string_view player, std::int64_t from_now_ms = 60'000,
+                   std::string_view secret = k_secret) {
+    return runtime::relay::make_ticket(player, runtime::relay::now_ms() + from_now_ms, secret);
+}
+
+void settle(Relay& relay, std::vector<Player*> players) {
+    for (int round = 0; round < 6; ++round) {
+        for (Player* player : players) {
+            player->update();
+        }
+        relay.update();
+    }
+    for (Player* player : players) {
+        player->update();
+    }
+}
+
+std::vector<std::byte> bytes(std::string_view text) {
+    const auto* data = reinterpret_cast<const std::byte*>(text.data());
+    return {data, data + text.size()};
+}
+
+} // namespace
+
+TEST_CASE("A ticket is the player's until it runs out, and only with the secret") {
+    const std::int64_t now = runtime::relay::now_ms();
+    const std::string good = runtime::relay::make_ticket("player-7", now + 1000, k_secret);
+    REQUIRE(runtime::relay::check_ticket(good, k_secret, now).has_value());
+    CHECK(runtime::relay::check_ticket(good, k_secret, now).value() == "player-7");
+    CHECK_FALSE(runtime::relay::check_ticket(good, k_secret, now + 2000).has_value());
+    CHECK_FALSE(runtime::relay::check_ticket(good, "another secret", now).has_value());
+    std::string changed = good;
+    changed[0] = 'q';
+    CHECK_FALSE(runtime::relay::check_ticket(changed, k_secret, now).has_value());
+    CHECK_FALSE(runtime::relay::check_ticket("", k_secret, now).has_value());
+    CHECK_FALSE(runtime::relay::check_ticket("a.b.c", k_secret, now).has_value());
+    CHECK_FALSE(runtime::relay::check_ticket("pl ayer.1.ab", k_secret, now).has_value());
+    // Without a secret, anyone: for a test on one machine.
+    CHECK(runtime::relay::check_ticket("", "", now).has_value());
+    // Signed as Nakama's module signs them, checked against Python's hmac in
+    // tools/online/test_module.py: HMAC-SHA256 of "<player>.<expiry>", in lowercase hexadecimal.
+    CHECK(runtime::relay::make_ticket("p", 5, "k") ==
+          "p.5." + core::hex(core::hmac_sha256("k", "p.5")));
+}
+
+TEST_CASE("Room codes are 5 letters and digits that don't look alike") {
+    CHECK(runtime::relay::valid_code("K7QX2"));
+    CHECK(runtime::relay::valid_code("k7qx2"));
+    CHECK_FALSE(runtime::relay::valid_code("K7QX"));
+    CHECK_FALSE(runtime::relay::valid_code("K7QX0")); // 0 looks like O.
+    CHECK_FALSE(runtime::relay::valid_code("K7 X2"));
+}
+
+TEST_CASE("A host opens a room, and a guest joins it by its code and plays") {
+    Hub hub;
+    Relay relay(hub, {.secret = k_secret});
+    Player host(hub, ticket("host-1"));
+    Player guest(hub, ticket("guest-1"));
+    REQUIRE(host.network.host({.address = "relay", .max_peers = 4, .channels = 2, .game = "duo"})
+                .has_value());
+    settle(relay, {&host});
+    const std::string code = host.network.relay_room();
+    REQUIRE(runtime::relay::valid_code(code));
+    CHECK(relay.server->stats().rooms == 1);
+
+    const core::Result<PeerId> to_host =
+        guest.network.connect({.address = "relay:" + code, .channels = 2});
+    REQUIRE(to_host.has_value());
+    CHECK(guest.network.relay()->relayed(to_host.value()));
+    settle(relay, {&host, &guest});
+    REQUIRE(guest.find(Event::Kind::Connected) != nullptr);
+    CHECK(guest.find(Event::Kind::Connected)->peer == to_host.value());
+    REQUIRE(host.find(Event::Kind::Connected) != nullptr);
+    const PeerId to_guest = host.find(Event::Kind::Connected)->peer;
+    CHECK(host.network.relay()->relayed(to_guest));
+    CHECK(host.network.peers().size() == 1);
+
+    REQUIRE(guest.network.send(to_host.value(), 1, Delivery::Unreliable, bytes("throw")).has_value());
+    REQUIRE(host.network.send(to_guest, 0, Delivery::Reliable, bytes("state")).has_value());
+    settle(relay, {&host, &guest});
+    const Event* at_host = host.find(Event::Kind::Received);
+    REQUIRE(at_host != nullptr);
+    CHECK(at_host->peer == to_guest);
+    CHECK(at_host->channel == 1);
+    CHECK(at_host->delivery == Delivery::Unreliable);
+    CHECK(at_host->data == bytes("throw"));
+    const Event* at_guest = guest.find(Event::Kind::Received);
+    REQUIRE(at_guest != nullptr);
+    CHECK(at_guest->channel == 0);
+    CHECK(at_guest->data == bytes("state"));
+    CHECK(relay.server->stats().messages == 2);
+    CHECK_FALSE(host.network.send(to_guest, 2, Delivery::Reliable, bytes("x")).has_value());
+
+    // The guest leaves: the host hears it.
+    guest.network.disconnect(to_host.value());
+    settle(relay, {&host, &guest});
+    CHECK(host.find(Event::Kind::Disconnected) != nullptr);
+    CHECK(host.network.peers().empty());
+}
+
+TEST_CASE("When the host goes, its guests go, and the room closes") {
+    Hub hub;
+    Relay relay(hub, {.secret = k_secret});
+    Player host(hub, ticket("host-2"));
+    Player first(hub, ticket("guest-2"));
+    Player second(hub, ticket("guest-3"));
+    REQUIRE(host.network.host({.address = "relay", .channels = 2}).has_value());
+    settle(relay, {&host});
+    for (Player* guest : {&first, &second}) {
+        REQUIRE(guest->network.connect({.address = "relay:" + host.network.relay_room()})
+                    .has_value());
+    }
+    settle(relay, {&host, &first, &second});
+    CHECK(host.network.peers().size() == 2);
+    host.network.close();
+    settle(relay, {&host, &first, &second});
+    CHECK(first.find(Event::Kind::Disconnected) != nullptr);
+    CHECK(second.find(Event::Kind::Disconnected) != nullptr);
+    CHECK(relay.server->stats().rooms == 0);
+}
+
+TEST_CASE("A host disconnects a guest through the relay") {
+    Hub hub;
+    Relay relay(hub, {.secret = k_secret});
+    Player host(hub, ticket("host-3"));
+    Player guest(hub, ticket("guest-4"));
+    REQUIRE(host.network.host({.address = "relay", .channels = 2}).has_value());
+    settle(relay, {&host});
+    REQUIRE(guest.network.connect({.address = "relay:" + host.network.relay_room()}).has_value());
+    settle(relay, {&host, &guest});
+    REQUIRE(host.network.peers().size() == 1);
+    host.network.disconnect(host.network.peers()[0]);
+    settle(relay, {&host, &guest});
+    CHECK(guest.find(Event::Kind::Disconnected) != nullptr);
+    CHECK(host.network.peers().empty());
+}
+
+TEST_CASE("The relay turns away who it should, and says why") {
+    Hub hub;
+    Relay relay(hub, {.secret = k_secret, .max_guests = 1});
+    Player host(hub, ticket("host-4"));
+    REQUIRE(host.network.host({.address = "relay", .max_peers = 8, .channels = 2}).has_value());
+    settle(relay, {&host});
+    const std::string code = host.network.relay_room();
+
+    const auto refused = [&](std::string ticket_text, std::string address, std::uint8_t channels,
+                             std::string_view words) {
+        Player player(hub, std::move(ticket_text));
+        const core::Result<PeerId> peer =
+            player.network.connect({.address = std::move(address), .channels = channels});
+        REQUIRE(peer.has_value());
+        settle(relay, {&host, &player});
+        CHECK(player.find(Event::Kind::Connected) == nullptr);
+        REQUIRE(player.find(Event::Kind::Disconnected) != nullptr);
+        CHECK(player.find(Event::Kind::Disconnected)->peer == peer.value());
+        INFO(player.network.relay_problem());
+        CHECK(player.network.relay_problem().find(words) != std::string::npos);
+    };
+    refused(ticket("p", 60'000, "wrong"), "relay:" + code, 2, "isn't signed");
+    refused(ticket("p", -1000), "relay:" + code, 2, "ran out");
+    refused("", "relay:" + code, 2, "needs a ticket");
+    refused(ticket("p"), "relay:ZZZZZ", 2, "no room ZZZZZ");
+    refused(ticket("p"), "relay:" + code, 3, "another version");
+
+    Player first(hub, ticket("guest-5"));
+    REQUIRE(first.network.connect({.address = "relay:" + code, .channels = 2}).has_value());
+    settle(relay, {&host, &first});
+    REQUIRE(first.find(Event::Kind::Connected) != nullptr);
+    // max_guests is the relay's 1, whatever the host asked.
+    refused(ticket("p"), "relay:" + code, 2, "full");
+
+    // Not a code at all, before anything is sent.
+    Player player(hub, ticket("p"));
+    CHECK_FALSE(player.network.connect({.address = "relay:nope"}).has_value());
+    CHECK(relay.server->stats().refused == 6);
+}
+
+TEST_CASE("A game without [network.relay] can't use one, and plays as before") {
+    Hub hub;
+    runtime::Network network;
+    REQUIRE(network.initialize(config(""), std::make_unique<HubTransport>(hub)).has_value());
+    CHECK_FALSE(network.has_relay());
+    const core::Result<void> hosted = network.host({.address = "relay"});
+    REQUIRE_FALSE(hosted.has_value());
+    CHECK(hosted.error().message.find("[network.relay]") != std::string::npos);
+    CHECK(network.host({.port = 27015}).has_value());
+    CHECK(network.port() == 27015);
+    CHECK_FALSE(runtime::Network{}.has_relay());
+    CHECK_FALSE(network.initialize(config("[network.relay]\nport = 0\n"),
+                                   std::make_unique<HubTransport>(hub))
+                    .has_value());
+}
+
+TEST_CASE("Connections that say nothing are dropped") {
+    Hub hub;
+    double now = 0.0;
+    runtime::Network network;
+    REQUIRE(network.initialize(config(""), std::make_unique<HubTransport>(hub)).has_value());
+    REQUIRE(network.host({.port = k_relay_port, .channels = 16}).has_value());
+    runtime::RelayServer server(network, {.secret = k_secret, .hello_seconds = 5.0},
+                                [&now] { return now; });
+    HubTransport quiet(hub);
+    REQUIRE(quiet.connect({.port = k_relay_port, .channels = 3}).has_value());
+    network.update();
+    server.update();
+    CHECK(server.stats().players == 1);
+    now = 6.0;
+    network.update();
+    server.update();
+    network.update();
+    server.update();
+    CHECK(server.stats().players == 0);
+}
+
+TEST_CASE("The relay survives broken and hostile messages") {
+    Hub hub;
+    Relay relay(hub, {.secret = k_secret});
+    Player host(hub, ticket("host-5"));
+    REQUIRE(host.network.host({.address = "relay", .channels = 2}).has_value());
+    settle(relay, {&host});
+    const std::string code = host.network.relay_room();
+    std::mt19937 random(123);
+    const auto any = [&random](std::size_t below) {
+        return std::uniform_int_distribution<std::size_t>(0, below - 1)(random);
+    };
+    const std::vector<std::byte> good_join = [&] {
+        // The first control message a guest sends: version, channels, ticket, code.
+        std::vector<std::byte> join{static_cast<std::byte>(Message::Join), std::byte{1},
+                                    std::byte{2}};
+        const std::string text = ticket("probe");
+        join.push_back(static_cast<std::byte>(text.size() >> 8));
+        join.push_back(static_cast<std::byte>(text.size() & 0xff));
+        for (const char letter : text) {
+            join.push_back(static_cast<std::byte>(letter));
+        }
+        join.push_back(std::byte{0});
+        join.push_back(std::byte{5});
+        for (const char letter : code) {
+            join.push_back(static_cast<std::byte>(letter));
+        }
+        return join;
+    }();
+    for (int round = 0; round < 2000; ++round) {
+        HubTransport attacker(hub);
+        const core::Result<PeerId> link = attacker.connect({.port = k_relay_port, .channels = 16});
+        REQUIRE(link.has_value());
+        for (int message = 0; message < 4; ++message) {
+            std::vector<std::byte> data = good_join;
+            switch (any(4)) {
+            case 0:
+                data[any(data.size())] ^= static_cast<std::byte>(1u << any(8));
+                break;
+            case 1:
+                data.resize(any(data.size() + 1));
+                break;
+            case 2:
+                data.insert(data.begin() + static_cast<std::ptrdiff_t>(any(data.size() + 1)),
+                            static_cast<std::byte>(any(256)));
+                break;
+            default:
+                data.resize(any(64));
+                for (std::byte& byte : data) {
+                    byte = static_cast<std::byte>(any(256));
+                }
+                break;
+            }
+            (void)attacker.send(link.value(), static_cast<std::uint8_t>(any(16)),
+                                any(2) == 0 ? Delivery::Reliable : Delivery::Unreliable, data);
+        }
+        relay.update();
+        host.update();
+        attacker.close();
+        relay.update();
+    }
+    settle(relay, {&host});
+    // The room is still there, and only real guests are in it.
+    CHECK(relay.server->stats().rooms == 1);
+    CHECK(host.network.relay_room() == code);
+    CHECK(relay.server->stats().players <= 3);
+}
+
+TEST_CASE("A player survives a relay that answers anything") {
+    std::mt19937 random(124);
+    const auto any = [&random](std::size_t below) {
+        return std::uniform_int_distribution<std::size_t>(0, below - 1)(random);
+    };
+    for (int round = 0; round < 300; ++round) {
+        Hub hub;
+        HubTransport fake_relay(hub);
+        REQUIRE(fake_relay.host({.port = k_relay_port}).has_value());
+        Player player(hub, ticket("p"));
+        const bool hosting = any(2) == 0;
+        if (hosting) {
+            REQUIRE(player.network.host({.address = "relay", .channels = 2}).has_value());
+        } else {
+            REQUIRE(player.network.connect({.address = "relay:K7QX2", .channels = 2}).has_value());
+        }
+        player.update();
+        for (int message = 0; message < 8; ++message) {
+            std::vector<std::byte> data(any(24));
+            for (std::byte& byte : data) {
+                byte = static_cast<std::byte>(any(256));
+            }
+            if (!data.empty() && any(2) == 0) {
+                data[0] = static_cast<std::byte>(1 + any(8));
+            }
+            (void)fake_relay.send(1, static_cast<std::uint8_t>(any(3)),
+                                  any(2) == 0 ? Delivery::Reliable : Delivery::Unreliable, data);
+            player.update();
+        }
+        for (const Event& event : player.heard) {
+            if (event.kind == Event::Kind::Received) {
+                CHECK(event.channel < 2);
+            }
+        }
+        // A room's code from the relay is always one.
+        CHECK((player.network.relay_room().empty() ||
+               runtime::relay::valid_code(player.network.relay_room())));
+    }
+}

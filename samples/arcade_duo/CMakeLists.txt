@@ -70,4 +70,21 @@ if(DREAM_BUILD_TESTS)
             PASS_REGULAR_EXPRESSION
                 "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* .* encrypted=yes .* online_matches=2 .* verified=2 lobby_matches=2 friends=yes chat=yes")
     endif()
+
+    # Through the relay (ADR 0123), with a relay in the program: a host opens a room and a guest
+    # joins it by its code; and a lobby with no free server starts on its owner's room.
+    foreach(check IN ITEMS relay relay_lobby)
+        dream_add_game(dream_arcade_duo_${check}_check SOURCES src/arcade_duo.cpp
+            CONFIG tests/${check}.toml ASSETS assets ../arcade_demo/assets ../assets)
+    endforeach()
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME dream_arcade_duo_relay_check COMMAND dream_arcade_duo_relay_check)
+        set_tests_properties(dream_arcade_duo_relay_check PROPERTIES
+            PASS_REGULAR_EXPRESSION
+                "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 .* relayed=yes")
+        add_test(NAME dream_arcade_duo_relay_lobby_check COMMAND dream_arcade_duo_relay_lobby_check)
+        set_tests_properties(dream_arcade_duo_relay_lobby_check PROPERTIES
+            PASS_REGULAR_EXPRESSION
+                "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* .* encrypted=yes refused_messages=0 .* lobby_matches=2 friends=yes chat=yes .* relayed=yes")
+    endif()
 endif()

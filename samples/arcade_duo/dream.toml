@@ -28,6 +28,13 @@ port = 27015
 url = "http://127.0.0.1:7350"
 server_key = "defaultkey"
 
+# The relay (ADR 0123), for "Host online" and a lobby with no free server: run one with
+# tools/online/docker-compose.yml, beside Nakama, which signs players' tickets for it. A phone
+# reaches it at the computer's address on the network, as Nakama.
+[network.relay]
+address = "127.0.0.1"
+port = 27100
+
 # A worse network than the real one, to try the game on: uncomment to add 150 ms to each round
 # trip, give or take 20 ms each way, and lose 5% of the pictures of the world each way.
 # [network.simulate]

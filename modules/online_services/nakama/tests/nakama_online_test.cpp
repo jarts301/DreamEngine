@@ -56,6 +56,8 @@ struct FakeNakama {
     int refuse_sessions = 0;
     int lobby_status_calls = 0;
     bool down = false;
+    // The lobby starts on the relay rather than a server.
+    bool relay_lobby = false;
 
     static std::string body_of(const platform::HttpRequest& request) {
         return {reinterpret_cast<const char*>(request.body.data()), request.body.size()};
@@ -143,11 +145,19 @@ struct FakeNakama {
             if (lobby_status_calls < 3) {
                 return {200, R"({"lobby":)" + lobby(1, "") + R"(,"messages":[]})"};
             }
+            if (relay_lobby) {
+                return {200, R"({"lobby":)" + lobby(2, "") + R"(,"messages":[],)"
+                             R"("match":{"status":"found","relay":"K7QX2","host":"player-7",)"
+                             R"("key":"ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"}})"};
+            }
             return {200, R"({"lobby":)" +
                              lobby(2, R"(,{"id":"player-10","name":"Cy","ready":true})") +
                              R"(,"messages":[{"seq":1,"from":"player-10","name":"Cy","text":"hi"}],)"
                              R"("match":{"status":"found","address":"203.0.113.5","port":27015,)"
                              R"("key":"ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"}})"};
+        }
+        if (url.find("/v2/rpc/dream_relay_ticket?unwrap=true") != std::string::npos) {
+            return {200, R"({"ticket":"player-7.1900000000000.abcdef"})"};
         }
         if (url.find("/v2/rpc/dream_lobby_") != std::string::npos ||
             url.find("_friend?unwrap=true") != std::string::npos) {
@@ -384,9 +394,13 @@ TEST_CASE("Answers a broken or hostile server gives fail, or make sense") {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         for (const Event& event : events) {
-            if (event.kind == EventKind::MatchFound) {
+            if (event.kind == EventKind::MatchFound && event.match.relay.empty()) {
                 CHECK_FALSE(event.match.address.empty());
                 CHECK(event.match.port > 0);
+            }
+            if (event.kind == EventKind::MatchFound && !event.match.relay.empty()) {
+                CHECK(event.match.relay.size() == 5);
+                CHECK(event.match.address.empty());
             }
             if (event.kind == EventKind::Failed) {
                 CHECK_FALSE(event.message.empty());
@@ -509,6 +523,40 @@ TEST_CASE("A lobby is followed until it starts its match") {
     CHECK(nakama.count("dream_lobby_ready") == 1);
 }
 
+TEST_CASE("A lobby started on the relay gives its room, and tickets come from the module") {
+    FakeNakama nakama;
+    nakama.relay_lobby = true;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    service->create_lobby(LobbyDesc{.mode = "duo"});
+    service->start_lobby_on_relay("K7QX2", std::string(64, 'a'));
+    service->request_relay_ticket();
+    const std::vector<Event> events = poll_until(*service, [](const std::vector<Event>& seen) {
+        return first(seen, EventKind::MatchFound) != nullptr &&
+               first(seen, EventKind::RelayTicket) != nullptr;
+    });
+    REQUIRE(first(events, EventKind::MatchFound) != nullptr);
+    const Match& match = first(events, EventKind::MatchFound)->match;
+    CHECK(match.relay == "K7QX2");
+    CHECK(match.address.empty());
+    CHECK(match.server_key.size() == 64);
+    REQUIRE(first(events, EventKind::RelayTicket) != nullptr);
+    CHECK(first(events, EventKind::RelayTicket)->token == "player-7.1900000000000.abcdef");
+    // The room and key went to the module's lobby_start.
+    bool sent = false;
+    {
+        const std::scoped_lock lock(nakama.mutex);
+        for (const platform::HttpRequest& request : nakama.requests) {
+            if (request.url.find("dream_lobby_start") != std::string::npos) {
+                const std::string body = FakeNakama::body_of(request);
+                sent = body.find("K7QX2") != std::string::npos &&
+                       body.find(std::string(64, 'a')) != std::string::npos;
+            }
+        }
+    }
+    CHECK(sent);
+}
+
 TEST_CASE("A server learns who its players are, refuses the banned, and bans") {
     FakeNakama nakama;
     const auto service = make("http_key = \"secret key\"\n");
@@ -590,6 +638,8 @@ TEST_CASE("Social answers a broken or hostile server gives fail, or make sense")
         service->create_lobby(LobbyDesc{.mode = "duo"});
         service->verify_player(1, k_token);
         service->ban("player-8", "cheating", 5.0);
+        service->request_relay_ticket();
+        nakama.relay_lobby = round % 2 == 0;
         std::vector<Event> events;
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
         while (std::chrono::steady_clock::now() < until) {

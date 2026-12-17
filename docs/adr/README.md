@@ -127,6 +127,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0120](0120-rollback.md) | Rollback: a `net_rollback` interface whose `inputs` backend guesses the other players' inputs and goes back when a guess was wrong, the runtime's `Rollback` that saves, loads and plays the game's frames, and `core::Fixed` numbers that are the same on every machine |
 | [0121](0121-security.md) | Security: limits on what each player sends a host, inputs played at the game's speed and refused by the game when impossible, an `anti_cheat` interface whose `server` backend warns and disconnects, an authoritative `arcade_duo` with a cheating guest in its checks, and every message reader tested with hostile messages |
 | [0122](0122-accounts-friends-lobbies.md) | Accounts, bans, friends and lobbies: `online_services` gains names, friends and what they do, lobbies that start on one server together, player verification for servers and bans, through the Nakama module's RPCs polled over HTTP, and `anti_cheat` bans a kicked player's account |
+| [0123](0123-relay.md) | A relay: `dream_relay` and its container pass on players' messages, encrypted from player to player, in rooms joined by a 5-letter code; online services sign tickets for signed-in players who aren't banned; `[network.relay]` and `RelayTransport` in the runtime; a lobby with no free server starts on its owner's room |
 
 ## Template
 

@@ -7,6 +7,7 @@
 #include "dream/net_crypto/net_crypto.h"
 #include "dream/net_transport/net_transport.h"
 #include "dream/runtime/encrypted_transport.h"
+#include "dream/runtime/relay.h"
 
 #include <array>
 #include <cstddef>
@@ -156,6 +157,10 @@ struct NetworkLimits {
 //     [network.limits]                    # Optional: see NetworkLimits.
 //     messages_per_second = 300
 //
+//     [network.relay]                     # Optional: see RelaySettings and RelayTransport.
+//     address = "relay.example.com"
+//     port = 27100
+//
 //     m_network.initialize(app);
 //     m_network.host({.port = 27015, .game = "arcade"});
 //     ...
@@ -223,6 +228,22 @@ public:
         return m_backend.get();
     }
 
+    // The relay (ADR 0123), part of backend(): hosting with the address "relay", and connecting to
+    // "relay:<code>", go through it. Null before initialize.
+    [[nodiscard]] RelayTransport* relay() {
+        return m_relay;
+    }
+    // Whether [network.relay] says where the game's relay is.
+    [[nodiscard]] bool has_relay() const {
+        return m_relay != nullptr && !m_relay->settings().address.empty();
+    }
+    // The ticket the relay asks for, from online services' request_relay_ticket.
+    void set_relay_ticket(std::string ticket);
+    // While hosting through the relay, the room's code, once the relay gave it; empty until then.
+    [[nodiscard]] std::string relay_room() const;
+    // Why the relay turned this player away or was lost, the last time.
+    [[nodiscard]] std::string relay_problem() const;
+
     // Whether every message is encrypted.
     [[nodiscard]] bool encrypted() const {
         return m_encryption != nullptr;
@@ -275,6 +296,7 @@ private:
 
     std::unique_ptr<net_transport::TransportBackend> m_backend;
     EncryptedTransport* m_encryption = nullptr;
+    RelayTransport* m_relay = nullptr;
     std::vector<net_transport::Event> m_events;
     std::vector<net_transport::PeerId> m_peers;
     NetworkLimits m_limits;

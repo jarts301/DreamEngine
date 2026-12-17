@@ -1,4 +1,5 @@
 #include "dream/core/config.h"
+#include "dream/core/sha256.h"
 #include "dream/core/module_registry.h"
 #include "dream/online_services/online_services.h"
 
@@ -141,12 +142,12 @@ namespace {
 
 // A player of the local services, with what arrived for them.
 struct Someone {
-    std::unique_ptr<OnlineService> service = make();
+    std::unique_ptr<OnlineService> service;
     std::vector<Event> events;
     std::string id;
     std::string token;
 
-    Someone() {
+    explicit Someone(std::string_view settings = "") : service(make(settings)) {
         REQUIRE(service->start({}).has_value());
         service->sign_in();
         take();
@@ -339,4 +340,57 @@ TEST_CASE("A server checks who its players are, and bans them") {
     CHECK(player.find(EventKind::Failed)->message.find("invalid actions") != std::string::npos);
     CHECK(player.find(EventKind::LobbyChanged) == nullptr);
     CHECK(player.find(EventKind::MatchFound) == nullptr);
+}
+
+TEST_CASE("A lobby starts on the relay, and players get tickets for it") {
+    constexpr std::string_view k_settings = "[online_services.local]\nrelay_secret = \"s3cret\"\n";
+    Someone ana(k_settings);
+    Someone ben(k_settings);
+    ana.service->create_lobby(LobbyDesc{.mode = "duo-relay", .max_players = 2});
+    ana.take();
+    REQUIRE(ana.find(EventKind::LobbyChanged) != nullptr);
+    ben.service->join_lobby(ana.find(EventKind::LobbyChanged)->lobby.code);
+    ana.service->set_ready(true);
+    ben.service->set_ready(true);
+    const std::string key(64, 'a');
+    ana.service->start_lobby_on_relay("k7qx!", key);
+    ana.take();
+    CHECK(ana.find(EventKind::Failed) != nullptr);
+    ben.service->start_lobby_on_relay("K7QX2", key);
+    ben.take();
+    CHECK(ben.find(EventKind::Failed) != nullptr);
+    ana.service->start_lobby_on_relay("k7qx2", key);
+    ana.take();
+    ben.take();
+    for (const Someone* who : {&ana, &ben}) {
+        REQUIRE(who->find(EventKind::MatchFound) != nullptr);
+        const Match& match = who->find(EventKind::MatchFound)->match;
+        CHECK(match.relay == "K7QX2");
+        CHECK(match.server_key == key);
+        CHECK(match.address.empty());
+    }
+
+    // Tickets: "<player>.<expiry>.<HMAC-SHA256>", as the relay checks them.
+    ana.service->request_relay_ticket();
+    ana.take();
+    REQUIRE(ana.find(EventKind::RelayTicket) != nullptr);
+    const std::string ticket = ana.find(EventKind::RelayTicket)->token;
+    const std::size_t last = ticket.rfind('.');
+    REQUIRE(last != std::string::npos);
+    CHECK(ticket.starts_with(ana.id + "."));
+    CHECK(ticket.substr(last + 1) == core::hex(core::hmac_sha256("s3cret", ticket.substr(0, last))));
+
+    // Without a secret there is no relay; a banned player gets none.
+    Someone plain;
+    plain.service->request_relay_ticket();
+    plain.take();
+    REQUIRE(plain.find(EventKind::Failed) != nullptr);
+    CHECK(plain.find(EventKind::Failed)->message.find("no relay") != std::string::npos);
+    Someone server;
+    server.service->ban(ben.id, "cheating", 5.0);
+    ben.service->request_relay_ticket();
+    ben.take();
+    CHECK(ben.find(EventKind::RelayTicket) == nullptr);
+    REQUIRE(ben.find(EventKind::Failed) != nullptr);
+    CHECK(ben.find(EventKind::Failed)->message.find("cheating") != std::string::npos);
 }

@@ -24,6 +24,7 @@ add_library(dream_core STATIC
     src/pool_allocator.cpp
     src/process_stats.cpp
     src/profile.cpp
+    src/sha256.cpp
     src/version.cpp
 )
 add_library(dream::core ALIAS dream_core)
@@ -58,6 +59,7 @@ if(DREAM_BUILD_TESTS)
             tests/assert_test.cpp
             tests/clock_test.cpp
             tests/config_test.cpp
+            tests/sha256_test.cpp
             tests/crash_handler_test.cpp
             tests/fixed_test.cpp
             tests/cpp20_baseline_test.cpp
