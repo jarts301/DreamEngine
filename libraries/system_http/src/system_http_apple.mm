@@ -52,11 +52,11 @@ bool post(const Request& request, Response& response, std::string& error) {
         // Answered on the session's own queue, so this may wait on any thread.
         NSURLSessionDataTask* const task =
             [session dataTaskWithRequest:sent
-                       completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
+                       completionHandler:^(NSData* data, NSURLResponse* answer, NSError* problem) {
                          body = data;
-                         failure = error;
-                         if ([response isKindOfClass:NSHTTPURLResponse.class]) {
-                             status = ((NSHTTPURLResponse*)response).statusCode;
+                         failure = problem;
+                         if ([answer isKindOfClass:NSHTTPURLResponse.class]) {
+                             status = ((NSHTTPURLResponse*)answer).statusCode;
                          }
                          dispatch_semaphore_signal(answered);
                        }];

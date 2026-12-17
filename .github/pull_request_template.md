@@ -4,6 +4,13 @@
 
 ## Checked
 
+<!--
+CI builds and tests Windows, Android and the servers. A change to Apple code, the renderer, the
+graphics modules or headers every platform builds is checked on a Mac by hand (ADR 0124): the
+macos-debug workflow, tools/mac_checks.py on Metal and with --backend vulkan, and
+tools/iphone_checks.py --simulator. Say which ran.
+-->
+
 ## Upgrading
 
 <!--

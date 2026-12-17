@@ -128,6 +128,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0121](0121-security.md) | Security: limits on what each player sends a host, inputs played at the game's speed and refused by the game when impossible, an `anti_cheat` interface whose `server` backend warns and disconnects, an authoritative `arcade_duo` with a cheating guest in its checks, and every message reader tested with hostile messages |
 | [0122](0122-accounts-friends-lobbies.md) | Accounts, bans, friends and lobbies: `online_services` gains names, friends and what they do, lobbies that start on one server together, player verification for servers and bans, through the Nakama module's RPCs polled over HTTP, and `anti_cheat` bans a kicked player's account |
 | [0123](0123-relay.md) | A relay: `dream_relay` and its container pass on players' messages, encrypted from player to player, in rooms joined by a 5-letter code; online services sign tickets for signed-in players who aren't banned; `[network.relay]` and `RelayTransport` in the runtime; a lobby with no free server starts on its owner's room |
+| [0124](0124-apple-checks-on-a-mac.md) | Apple checks run on a developer's Mac, not in CI: GitHub's arm64 Macs were often unavailable and their Simulator crashed where a Mac's doesn't, and a self-hosted runner would run a public repository's code on a personal machine. Before merging Apple, renderer or shared changes: `macos-debug`, `tools/mac_checks.py` on Metal and MoltenVK, and `tools/iphone_checks.py --simulator` |
 
 ## Template
 
