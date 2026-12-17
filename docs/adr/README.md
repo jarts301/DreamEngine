@@ -129,6 +129,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0122](0122-accounts-friends-lobbies.md) | Accounts, bans, friends and lobbies: `online_services` gains names, friends and what they do, lobbies that start on one server together, player verification for servers and bans, through the Nakama module's RPCs polled over HTTP, and `anti_cheat` bans a kicked player's account |
 | [0123](0123-relay.md) | A relay: `dream_relay` and its container pass on players' messages, encrypted from player to player, in rooms joined by a 5-letter code; online services sign tickets for signed-in players who aren't banned; `[network.relay]` and `RelayTransport` in the runtime; a lobby with no free server starts on its owner's room |
 | [0124](0124-apple-checks-on-a-mac.md) | Apple checks run on a developer's Mac, not in CI: GitHub's arm64 Macs were often unavailable and their Simulator crashed where a Mac's doesn't, and a self-hosted runner would run a public repository's code on a personal machine. Before merging Apple, renderer or shared changes: `macos-debug`, `tools/mac_checks.py` on Metal and MoltenVK, and `tools/iphone_checks.py --simulator` |
+| [0125](0125-ipv6.md) | Online play over IPv6: the `enet` module on enet6, ENet with dual-stack IPv4 and IPv6, from an overlay port; hosts on `::` take both; connections resolve to IPv4 where the network has it and IPv6 (NAT64's included) where it hasn't; searches stay on IPv4 |
 
 ## Template
 

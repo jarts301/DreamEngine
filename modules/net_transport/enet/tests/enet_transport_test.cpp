@@ -55,3 +55,73 @@ TEST_CASE("An address the network doesn't know is refused") {
                     .has_value());
     CHECK_FALSE(transport->host(HostDesc{.address = "not an address", .port = 40330}).has_value());
 }
+
+namespace {
+
+// A host on `host_address` and a guest connecting to `guest_address`, which exchange a message.
+void check_reaches(const std::string& host_address, const std::string& guest_address,
+                   std::uint16_t port) {
+    checks::Pair pair{.host = make(), .guest = make()};
+    REQUIRE(pair.host->host(HostDesc{.address = host_address, .port = port}).has_value());
+    const core::Result<PeerId> peer =
+        pair.guest->connect(ConnectDesc{.address = guest_address, .port = port});
+    REQUIRE(peer.has_value());
+    REQUIRE(pair.pump([&] {
+        return checks::count(pair.host_heard, Event::Kind::Connected) == 1 &&
+               checks::count(pair.guest_heard, Event::Kind::Connected) == 1;
+    }));
+    REQUIRE(pair.guest->send(peer.value(), 0, Delivery::Reliable, checks::bytes({7})).has_value());
+    REQUIRE(pair.pump(
+        [&] { return checks::count(pair.host_heard, Event::Kind::Received) == 1; }));
+}
+
+} // namespace
+
+// Apple reviews iPhone games on an IPv6-only network (ADR 0125).
+TEST_CASE("A host on IPv6 takes guests over IPv6") {
+    check_reaches("::1", "::1", 40340);
+}
+
+// localhost names ::1 and 127.0.0.1: IPv4 is taken where there is IPv4, so a server whose IPv6
+// isn't forwarded is still reached.
+TEST_CASE("A name with both kinds of address reaches a host on IPv4") {
+    check_reaches("127.0.0.1", "localhost", 40345);
+}
+
+TEST_CASE("An IPv4 end can't reach an IPv6 address, and says so") {
+    const std::unique_ptr<TransportBackend> transport = make();
+    REQUIRE(transport->host(HostDesc{.address = "127.0.0.1", .port = 40350}).has_value());
+    const core::Result<PeerId> peer = transport->connect(ConnectDesc{.address = "::1", .port = 40351});
+    REQUIRE_FALSE(peer.has_value());
+    CHECK(peer.error().message.find("IPv6") != std::string::npos);
+}
+
+// Hosting on every network opens the firewall's question on Windows, so only elsewhere.
+#if !defined(_WIN32)
+TEST_CASE("A host on every network takes guests over IPv4 and IPv6 at once") {
+    checks::Pair pair{.host = make(), .guest = make()};
+    const std::unique_ptr<TransportBackend> second_guest = make();
+    std::vector<Event> second_heard;
+    REQUIRE(pair.host->host(HostDesc{.address = "", .port = 40360}).has_value());
+    REQUIRE(pair.guest->connect(ConnectDesc{.address = "127.0.0.1", .port = 40360}).has_value());
+    REQUIRE(second_guest->connect(ConnectDesc{.address = "::1", .port = 40360}).has_value());
+    REQUIRE(pair.pump([&] {
+        second_guest->poll(second_heard);
+        return checks::count(pair.host_heard, Event::Kind::Connected) == 2 &&
+               checks::count(pair.guest_heard, Event::Kind::Connected) == 1 &&
+               checks::count(second_heard, Event::Kind::Connected) == 1;
+    }));
+}
+
+TEST_CASE("A search finds a host on every network, by its IPv4 address") {
+    checks::Pair pair{.host = make(), .guest = make()};
+    REQUIRE(pair.host->host(HostDesc{.address = "", .port = 40370, .game = "check"}).has_value());
+    REQUIRE(pair.guest->search(SearchDesc{.port = 40370, .game = "check"}).has_value());
+    REQUIRE(pair.pump([&] {
+        return std::ranges::any_of(pair.guest_heard, [](const Event& event) {
+            return event.kind == Event::Kind::Found && event.address == "127.0.0.1" &&
+                   event.port == 40370;
+        });
+    }));
+}
+#endif

@@ -1,10 +1,10 @@
-# UDP through ENet (MIT): connections, reliable and unreliable channels, and searches on the local
-# network (ADR 0114).
+# UDP through ENet (MIT), as enet6, its fork with dual-stack IPv4 and IPv6: connections, reliable
+# and unreliable channels, and searches on the local network (ADR 0114, 0125).
 # GLOBAL because the game's final link needs this target, and it happens in another directory.
-find_package(unofficial-enet CONFIG REQUIRED GLOBAL)
+find_package(enet6 CONFIG REQUIRED GLOBAL)
 
 dream_add_module(net_transport enet SOURCES src/enet_transport.cpp
-    LIBRARIES unofficial::enet::enet
+    LIBRARIES enet6::enet6
     ANDROID_PERMISSIONS INTERNET)
 if(WIN32)
     # ENet's sockets and timers.
