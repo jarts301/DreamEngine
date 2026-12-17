@@ -1,0 +1,38 @@
+# Temporary: what GitHub's macOS runners have, for the Apple CI jobs. Removed before merging.
+name: Apple probe
+on:
+  push:
+    branches: [apple-ci]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Machine, Xcode and tools
+        run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
+          ls -d /Applications/Xcode* || true
+          xcodebuild -version
+          xcrun --find metal || echo "no metal compiler"
+          xcrun metal --version 2>&1 | head -2 || true
+          which ninja cmake python3 brew || true
+          cmake --version | head -1
+          echo "VCPKG_INSTALLATION_ROOT=$VCPKG_INSTALLATION_ROOT"
+          df -h / | tail -1
+      - name: Metal device
+        run: |
+          cat > /tmp/metal.swift <<'SWIFT'
+          import Metal
+          if let d = MTLCreateSystemDefaultDevice() { print("Metal device: \(d.name), unified=\(d.hasUnifiedMemory)") } else { print("No Metal device") }
+          SWIFT
+          swift /tmp/metal.swift || true
+          system_profiler SPDisplaysDataType | head -20
+      - name: Simulators
+        run: |
+          xcrun simctl list runtimes
+          xcrun simctl list devices available | grep -i iphone | head -8
