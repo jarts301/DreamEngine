@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Runs the samples' Metal and Vulkan checks on an iPhone, and compares their pictures (ADR 0092).
+"""Runs the samples' checks on an iPhone: compares the Metal and Vulkan checks' pictures (ADR 0092),
+and reads the online checks' logs (ADR 0126).
 
 Usage: python3 tools/iphone_checks.py --device <udid> [--build build/ios-arm64-debug]
                                       [--out iphone-checks] [--bundle-id <id>] [names...]
@@ -20,10 +21,14 @@ runtime logs with the first frame. Metal keeps compiled shaders in the app's dat
 check shares through the one bundle identifier, so a first run is only cold with --fresh, which
 uninstalls the app before each check and so deletes its saved data on the phone.
 
+A sample's other checks, such as arcade_duo's matches over ENet, a server and the relay in one
+program, are listed in its device_checks.tsv in the build, with the regular expression its log must
+have, as its tests have on a computer. Each runs once, and passes when its log has it.
+
 Writes <out>/<check>.log and <out>/<check>.png for each check, <out>/<check>.crash.txt for one that
-crashed, and <out>/summary.md. Needs Xcode's
-devicectl, and Pillow for the comparison. Exits with status 1 if a check crashed, timed out or
-saved no picture, or a sample's two pictures differ by more than the screenshot checks allow.
+crashed, and <out>/summary.md. Needs Xcode's devicectl, and Pillow for the comparison. Exits with
+status 1 if a check crashed, timed out or saved no picture, a sample's two pictures differ by more
+than the screenshot checks allow, or an online check's log lacks what it must have.
 """
 
 import argparse
@@ -62,6 +67,25 @@ def find_checks(build: Path, names: list[str]) -> list[tuple[str, str, Path]]:
         if names and match["sample"] not in names:
             continue
         checks.append((match["sample"], match["backend"], apps[0]))
+    return checks
+
+
+def find_device_checks(build: Path, names: list[str]) -> list[tuple[str, str, Path]]:
+    """The checks device_checks.tsv lists, built: each one's target, what its log must have, and
+    its app. Names are samples, such as arcade_duo, or checks, such as relay."""
+    checks = []
+    for listing in sorted(build.glob("samples/*/device_checks.tsv")):
+        sample = listing.parent.name
+        for line in listing.read_text().splitlines():
+            if not line.strip():
+                continue
+            target, _, expected = line.partition("\t")
+            short = target.removeprefix(f"dream_{sample}_").removesuffix("_check")
+            if names and sample not in names and short not in names:
+                continue
+            apps = list((listing.parent / f"{target}_package").glob("*.app"))
+            if apps:
+                checks.append((target, expected, apps[0]))
     return checks
 
 
@@ -163,6 +187,30 @@ def run_check(target: Target, bundle_id: str, app: Path, out: Path, name: str, t
     return result
 
 
+def run_device_check(target: Target, bundle_id: str, app: Path, out: Path, name: str,
+                     expected: str, timeout: int) -> dict:
+    """Runs a check once: passed when its log has `expected`, as its test does on a computer."""
+    result = {"name": name, "status": "ran", "seconds": 0.0}
+    installed = target.install(app)
+    if installed.returncode != 0:
+        result["status"] = "not installed"
+        return result
+    start = time.monotonic()
+    log, timed_out = launch(target, bundle_id, timeout)
+    result["seconds"] = time.monotonic() - start
+    (out / f"{name}.log").write_text(log)
+    if timed_out:
+        result["status"] = "timed out"
+    elif "crashed" in log:
+        result["status"] = "crashed"
+        report = CRASH_REPORT.search(log)
+        if report is not None:
+            target.copy_from_data(bundle_id, report[1], out / f"{name}.crash.txt")
+    else:
+        result["status"] = "passed" if re.search(expected, log) else "failed"
+    return result
+
+
 def compare(first: Path, second: Path) -> tuple[float, int]:
     """The share of pixels off by more than TOLERANCE in a channel, and the largest difference."""
     from PIL import Image, ImageChops
@@ -203,7 +251,8 @@ def main() -> int:
                                else "build/ios-arm64-debug")
 
     checks = find_checks(arguments.build, arguments.names)
-    if not checks:
+    device_checks = find_device_checks(arguments.build, arguments.names)
+    if not checks and not device_checks:
         print(f"No check packages in {arguments.build}: build the *_check_package targets.")
         return 1
     arguments.out.mkdir(parents=True, exist_ok=True)
@@ -247,7 +296,21 @@ def main() -> int:
             starts = results.get((sample, backend), {}).get("starts", [])
             cells.append(", ".join("—" if ms is None else f"{ms} ms" for ms in starts) or "—")
         lines.append(f"| {sample} | " + " | ".join(cells) + " |")
-    summary = "\n".join(lines) + "\n"
+    if not checks:
+        lines = []
+
+    device_results = []
+    for target_name, expected, app in device_checks:
+        result = run_device_check(target, arguments.bundle_id, app, arguments.out,
+                                  target_name.removeprefix("dream_"), expected, arguments.timeout)
+        device_results.append(result)
+        failed |= result["status"] != "passed"
+        print(f"{result['name']}: {result['status']}, {result['seconds']:.0f} s", flush=True)
+    if device_results:
+        lines += ["", "| Check | Result | Seconds |", "|---|---|---|"]
+        lines += [f"| {result['name']} | {result['status']} | {result['seconds']:.0f} |"
+                  for result in device_results]
+    summary = "\n".join(lines).lstrip("\n") + "\n"
     (arguments.out / "summary.md").write_text(summary)
     print(summary)
     return 1 if failed else 0

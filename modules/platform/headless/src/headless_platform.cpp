@@ -6,7 +6,9 @@
 // Settings, under [platform.headless]:
 //   assets       the assets: a folder, or an archive whose name ends with .pak. By default
 //                assets.pak next to the program, or else the assets folder there.
-//   data         the folder for user files, such as saves; "data" next to the program by default.
+//   data         the folder for user files, such as saves; "data" next to the program by default,
+//                but on iOS, whose app bundles are read-only, the app's Library/Application Support,
+//                where the sdl3 platform keeps them.
 //   frame_limit  frames to run before quitting, for checks; by default it runs until stopped.
 // Relative paths are from the program's folder.
 
@@ -21,6 +23,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -45,6 +48,7 @@
 #endif
 #include <windows.h>
 #elif defined(__APPLE__)
+#include <TargetConditionals.h>
 #include <mach-o/dyld.h>
 #endif
 
@@ -363,6 +367,17 @@ fs::path path_setting(std::string_view given, const std::optional<fs::path>& pro
     return full.lexically_normal();
 }
 
+// "data" next to the program; on iOS, the app's Library/Application Support, as HOME there is the
+// app's own data folder and the program's is read-only.
+fs::path default_data_folder(const std::optional<fs::path>& program_folder) {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    if (const char* const home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+        return (fs::path(home) / "Library" / "Application Support").lexically_normal();
+    }
+#endif
+    return path_setting("data", program_folder);
+}
+
 core::Result<std::unique_ptr<Platform>> create(const core::Config& config) {
     const std::optional<fs::path> program_folder = find_program_folder();
     fs::path assets;
@@ -380,8 +395,12 @@ core::Result<std::unique_ptr<Platform>> create(const core::Config& config) {
             assets = path_setting("assets", program_folder);
         }
     }
-    const fs::path data =
-        path_setting(config.get_string("platform.headless.data").value_or("data"), program_folder);
+    fs::path data;
+    if (const std::optional<std::string_view> given = config.get_string("platform.headless.data")) {
+        data = path_setting(*given, program_folder);
+    } else {
+        data = default_data_folder(program_folder);
+    }
     const std::int64_t frame_limit = config.get_int("platform.headless.frame_limit").value_or(-1);
     return std::unique_ptr<Platform>{
         std::make_unique<HeadlessPlatform>(program_folder, assets, archive, data, frame_limit)};

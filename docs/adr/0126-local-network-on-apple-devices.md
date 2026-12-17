@@ -38,8 +38,16 @@ iPhone 11 with iOS 27.2.1, built for development, against a Mac on the same Wi-F
   choosing the source address per packet (`IP_PKTINFO`), which would need a change in enet6. The
   networking guide says how to work around it.
 
+- **`arcade_duo`'s online checks run on an iPhone.** Its eight checks, each a match in one program
+  over memory, ENet, a dedicated server, local online services, lobbies and the relay, are listed
+  with the line each must log in `device_checks.tsv` in the build, which its tests on a computer
+  use too; `tools/iphone_checks.py` installs, runs and judges them. They needed the `headless`
+  platform to keep its files in the app's `Library/Application Support` on iOS, as the app bundle,
+  its folder elsewhere, is read-only there. All eight passed on the iPhone 11.
+
 ## Consequences
 
 - iPhone players find matches by address, a dedicated server or the relay, until a game has the
   multicast entitlement; other devices still find an iPhone's host by searching.
-- A refused local network permission couldn't be tried, since iOS never asked; #123 keeps it.
+- A refused local network permission couldn't be tried, since iOS never asked; #123 marks it not
+  applicable until an iOS asks.

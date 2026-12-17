@@ -382,6 +382,16 @@ cmake --build build/ios-simulator-debug --target dream_cube_metal_check_package 
 python3 tools/iphone_checks.py --simulator booted --bundle-id org.dreamengine.checks cube
 ```
 
+`arcade_duo`'s online checks, matches over ENet, through a dedicated server, local online services
+and the relay, each in one program, run on an iPhone the same way: build their check packages and
+name the sample. Each passes when its log has the line its test on a computer requires, which the
+build lists in `samples/arcade_duo/device_checks.tsv`:
+
+```bash
+cmake --build build/ios-arm64-debug --target dream_arcade_duo_enet_check_package dream_arcade_duo_relay_check_package
+python3 tools/iphone_checks.py --device <iPhone UDID> --bundle-id <the same id> arcade_duo
+```
+
 The OpenGL backends are the widest fallback: `opengl` is OpenGL 4.3 on Windows, and `opengles` is
 OpenGL ES 3.1 on Android, and on Windows where the GPU driver offers ES contexts, as NVIDIA's does.
 Their shaders are compiled from the same Slang files, through SPIR-V and SPIRV-Cross. Each sample

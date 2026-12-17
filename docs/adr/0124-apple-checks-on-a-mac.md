@@ -53,7 +53,8 @@ personal machine outweighs what CI would add over the same checks run by hand on
      and `python3 tools/iphone_checks.py --simulator booted`: each sample's Metal picture against
      its MoltenVK one in the Simulator.
   4. For a change iPhones see differently, such as touch, safe areas or the app's lifecycle, the
-     same checks on an iPhone over USB (ADR 0092).
+     same checks on an iPhone over USB (ADR 0092); for a network change, `arcade_duo`'s online
+     checks there too (ADR 0126).
 - **`tools/mac_checks.py`** runs each `dream_<sample>_<backend>_check` program from its own folder,
   where it draws its fixed view in a hidden window and compares frame 60 with its reference. A
   check fails if it fails, crashes, times out, logs an error, or takes a picture it doesn't match;
