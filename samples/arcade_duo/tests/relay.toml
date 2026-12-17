@@ -13,9 +13,9 @@ scripted = true
 relay = true
 run_relay = true
 
+# The relay in the program, on a port the system chooses.
 [network.relay]
 address = "127.0.0.1"
-port = 27191
 
 [online_services.local]
 relay_secret = "relay-check-secret"

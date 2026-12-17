@@ -203,6 +203,11 @@ public:
     [[nodiscard]] const RelaySettings& settings() const {
         return m_settings;
     }
+    // Another relay, from the next host or connect through one on: such as a relay in the same
+    // program, on the port the system gave it.
+    void set_settings(RelaySettings settings) {
+        m_settings = std::move(settings);
+    }
 
     [[nodiscard]] bool available() const override;
     [[nodiscard]] core::Result<void> host(const net_transport::HostDesc& desc) override;

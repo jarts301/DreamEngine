@@ -275,11 +275,6 @@ public:
         m_cheat = config.get_bool("duo.cheat").value_or(false);
         m_lobby_play = config.get_bool("duo.lobby").value_or(false);
         m_relay_check = config.get_bool("duo.relay").value_or(false);
-        if (config.get_bool("duo.run_relay").value_or(false)) {
-            if (core::Result<void> started = start_relay(app); !started.has_value()) {
-                return started;
-            }
-        }
 
         for (core::Result<void> ready :
              {m_renderer.initialize(app), m_physics.initialize(app), m_audio.initialize(app),
@@ -290,6 +285,11 @@ public:
               m_guests[1].replication.initialize(app, m_guests[1].network)}) {
             if (!ready.has_value()) {
                 return ready;
+            }
+        }
+        if (config.get_bool("duo.run_relay").value_or(false)) {
+            if (core::Result<void> started = start_relay(app); !started.has_value()) {
+                return started;
             }
         }
         if (core::Result<void> ready = m_interface.initialize(app, m_renderer);
@@ -813,18 +813,14 @@ private:
 
     // The relay (ADR 0123) ---------------------------------------------------------------------
 
-    // For checks: a relay in this program, at [network.relay]'s port on 127.0.0.1, letting in
-    // tickets signed with [online_services.local] relay_secret.
+    // For checks: a relay in this program on 127.0.0.1, at a port the system chooses so checks
+    // running at once never meet, which this program's ends then use. It lets in tickets signed
+    // with [online_services.local] relay_secret.
     core::Result<void> start_relay(runtime::App& app) {
         core::Result<std::unique_ptr<net_transport::TransportBackend>> backend =
             app.create_module<net_transport::TransportBackend>();
         if (!backend.has_value()) {
             return backend.error();
-        }
-        const core::Result<runtime::RelaySettings> where =
-            runtime::RelaySettings::read(app.config());
-        if (!where.has_value()) {
-            return where.error();
         }
         // Its own settings: none of the game's simulated network or encryption.
         if (core::Result<void> started =
@@ -834,12 +830,19 @@ private:
         }
         if (core::Result<void> hosted = m_relay_network.host(
                 {.address = "127.0.0.1",
-                 .port = where.value().port,
+                 .port = 0,
                  .max_peers = 8,
                  .channels = runtime::relay::k_most_channels + 1,
                  .game = "relay"});
             !hosted.has_value()) {
             return hosted;
+        }
+        for (runtime::Network* network :
+             {&m_host_network, &m_guests[0].network, &m_guests[1].network}) {
+            if (network->relay() != nullptr) {
+                network->relay()->set_settings(
+                    {.address = "127.0.0.1", .port = m_relay_network.port()});
+            }
         }
         m_relay_server.emplace(
             m_relay_network,
