@@ -14,6 +14,8 @@
 #     docker build -f "$DREAM_ENGINE_SDK/tools/server/Dockerfile" \
 #         --build-context engine="$DREAM_ENGINE_SDK" --build-arg TARGET=my_game_server \
 #         --build-arg PORT=27015 -t my-game-server .
+# The image is for the machine building it, x86-64 or arm64, such as a Mac with Apple silicon;
+# --platform linux/amd64 or linux/arm64 picks one.
 # Running it, with settings after the image's name, as on the server's command line:
 #     docker run -d --name server -p 27015:27015/udp arcade-duo-server duo.port=27015
 
@@ -44,14 +46,21 @@ COPY --from=engine . /engine
 COPY . /project
 
 # The server and its assets, packed into assets.pak beside it. vcpkg's built libraries are kept
-# between builds on this machine, so a change to the game doesn't build them again.
+# between builds on this machine, so a change to the game doesn't build them again. TARGETARCH,
+# which Docker gives, is the image's architecture, and picks vcpkg's triplet for it.
 ARG TARGET
 ARG BUILD_TYPE=Release
+ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/vcpkg \
     test -n "$TARGET" || { echo "Give the server's target: --build-arg TARGET=<game>_server"; exit 1; } \
+    && case "${TARGETARCH:-$(uname -m)}" in \
+        amd64|x86_64) triplet=x64-linux ;; \
+        arm64|aarch64) triplet=arm64-linux ;; \
+        *) echo "No vcpkg triplet for ${TARGETARCH:-$(uname -m)}: build for amd64 or arm64"; exit 1 ;; \
+       esac \
     && cmake -S /project -B /build -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE=/opt/vcpkg/scripts/buildsystems/vcpkg.cmake \
-        -DVCPKG_TARGET_TRIPLET=x64-linux \
+        -DVCPKG_TARGET_TRIPLET="$triplet" \
         -DVCPKG_MANIFEST_DIR=/engine/tools/server \
         -DVCPKG_OVERLAY_PORTS=/engine/cmake/ports \
         -DDreamEngine_DIR=/engine/cmake \
