@@ -57,6 +57,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace dream;
@@ -79,6 +80,9 @@ constexpr std::size_t k_most_balls = 20;
 constexpr std::uint16_t k_ball_kind = 1;
 constexpr std::uint16_t k_flight_type = runtime::Replication::k_first_game_type;
 constexpr float k_ball_radius = 0.3f;
+// How much of its speed into what it hits a ball keeps, on the host's physics and in a guest's
+// own flight.
+constexpr float k_ball_restitution = 0.3f;
 constexpr float k_throw_speed = 20.0f;
 constexpr Vec3 k_throw_lift{0.0f, 1.5f, 0.0f};
 constexpr Vec3 k_gravity{0.0f, -9.81f, 0.0f};
@@ -644,7 +648,9 @@ private:
     }
 
     // A thrown ball's flight, as the physics would fly it, but for what it hits: it bounces off
-    // the ground, stops when it has stopped, and the host's own state corrects the rest.
+    // the crates, ground and walls where this guest shows them, stops when it has stopped, and the
+    // host's own state corrects the rest. Without the crates, a ball would fly through one and the
+    // crate fall a moment later, when the host's picture of it arrives.
     void fly_own_balls(GuestEnd& guest, runtime::World& world, float step) {
         runtime::Registry& registry = world.registry();
         for (const auto [entity, flight, transform] :
@@ -657,9 +663,59 @@ private:
             }
             flight.velocity = (flight.velocity + k_gravity * step) * (1.0f / (1.0f + 0.05f * step));
             transform.position = transform.position + flight.velocity * step;
+            bounce_off_boxes(registry, transform.position, flight.velocity);
             if (transform.position.y < k_ball_radius) {
                 transform.position.y = k_ball_radius;
-                flight.velocity.y = -flight.velocity.y * 0.3f;
+                flight.velocity.y = -flight.velocity.y * k_ball_restitution;
+            }
+        }
+    }
+
+    // Moves a ball out of any box body it has gone into, and bounces it off as the host's physics
+    // would, roughly: what it keeps along the box's face, and k_ball_restitution of what it had
+    // into it. The boxes are the guest's own, where it shows them.
+    static void bounce_off_boxes(runtime::Registry& registry, Vec3& position, Vec3& velocity) {
+        for (const auto [box_entity, body, box_transform] :
+             registry.view<runtime::RigidBody3D, runtime::Transform>().each()) {
+            const auto* const box = std::get_if<physics3d::BoxShape>(&body.desc.shape);
+            if (box == nullptr) {
+                continue;
+            }
+            const Quat rotation = box_transform.rotation;
+            const Vec3 local = core::rotate(core::conjugate(rotation),
+                                            position - box_transform.position);
+            const Vec3 half = box->half_extents;
+            const Vec3 nearest{std::clamp(local.x, -half.x, half.x),
+                               std::clamp(local.y, -half.y, half.y),
+                               std::clamp(local.z, -half.z, half.z)};
+            Vec3 apart = local - nearest;
+            float distance = core::length(apart);
+            Vec3 normal;
+            if (distance > 1e-5f) {
+                if (distance >= k_ball_radius) {
+                    continue;
+                }
+                normal = apart * (1.0f / distance);
+            } else {
+                // The ball's middle is inside: out through the nearest face.
+                const Vec3 room{half.x - std::abs(local.x), half.y - std::abs(local.y),
+                                half.z - std::abs(local.z)};
+                if (room.x <= room.y && room.x <= room.z) {
+                    normal = Vec3{local.x < 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f};
+                    distance = -room.x;
+                } else if (room.y <= room.z) {
+                    normal = Vec3{0.0f, local.y < 0.0f ? -1.0f : 1.0f, 0.0f};
+                    distance = -room.y;
+                } else {
+                    normal = Vec3{0.0f, 0.0f, local.z < 0.0f ? -1.0f : 1.0f};
+                    distance = -room.z;
+                }
+            }
+            const Vec3 out = core::rotate(rotation, normal);
+            position = position + out * (k_ball_radius - distance);
+            const float into = core::dot(velocity, out);
+            if (into < 0.0f) {
+                velocity = velocity - out * ((1.0f + k_ball_restitution) * into);
             }
         }
     }
@@ -1642,7 +1698,7 @@ private:
         runtime::RigidBody3D body;
         body.desc.shape = physics3d::SphereShape{k_ball_radius};
         body.desc.mass = 3.0f;
-        body.desc.restitution = 0.3f;
+        body.desc.restitution = k_ball_restitution;
         body.desc.linear_velocity = throw_velocity(direction);
         body.desc.continuous_collision = true;
         registry.emplace<runtime::RigidBody3D>(ball, body);

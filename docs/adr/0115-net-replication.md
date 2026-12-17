@@ -76,7 +76,9 @@ avoids running the physics on guests.
 
 `arcade_duo` moves onto it. The host replicates its crates and balls with a `Flight` component, a
 ball's velocity; a guest's throw is an input, its ball is predicted on a simple flight with gravity
-and a bounce off the ground, and the host's ball takes over. Scores, hits and restarts stay the
+and bounces off the ground and the box bodies where the guest shows them, crates included, and the
+host's ball takes over. (Before December 2026 the flight bounced off the ground alone, and a ball
+flew through a crate the guest saw, which fell when the host's picture of it arrived.) Scores, hits and restarts stay the
 game's own reliable messages; a restart is a new epoch. Its checks, at 150 ms round trips and 5%
 loss over loopback and ENet, require the guest's crates to settle where the host's are and the
 guest's balls to be taken over by the host's. The state stream is about 7 KB a second.
@@ -87,8 +89,8 @@ guest's balls to be taken over by the host's. The state stream is about 7 KB a s
   play alone, as without a transport.
 - What a guest predicts and what the host does must agree, or every state corrects it: the game
   keeps both in its own code, as `arcade_duo` keeps a ball's throw speed in one place. Corrections
-  the guest can't foresee, such as a ball hitting a crate the guest doesn't simulate, are smoothed,
-  and counted in `Replication::Stats`.
+  the guest can't foresee, such as how a crate a ball hit falls, are smoothed, and counted in
+  `Replication::Stats`.
 - A guest's input is applied by the host a round trip after the guest made it, and a little more
   while inputs wait to be spread out: a host's view of a guest is that far behind. Rewinding the
   host's world to judge hits as a guest saw them is not done.
