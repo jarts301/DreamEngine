@@ -228,6 +228,12 @@ jobs:
           docker build -f tools/server/Dockerfile --build-context engine=. \
             --build-arg TARGET=dream_arcade_duo_server -t arcade-duo-server:ci .
 
+      # The relay (ADR 0123), built as games build their servers.
+      - name: Build the relay's image
+        run: |
+          docker build -f tools/server/Dockerfile --build-context engine=. \
+            --build-arg TARGET=dream_relay_server --build-arg PORT=27100 -t dream-relay:ci .
+
       - name: Play a match against it
         run: |
           docker network create duo
@@ -273,11 +279,41 @@ jobs:
           docker logs server
           test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
 
-      # Nakama, its database and two servers, from tools/online (ADR 0119). Two guests ask Nakama
-      # for a match and play it on the server matchmaking gives, checked by the key it gives.
-      - name: Start Nakama and two servers
+      # Nakama and the relay first, from tools/online, with no server yet: the module's own tests,
+      # then players through the relay (ADR 0123). A host opens a room and a guest joins it by its
+      # code, under a bad network; and a lobby with no free server starts on its owner's room. The
+      # relay lets them in by the tickets Nakama signs.
+      - name: Start Nakama and the relay
         env:
           SERVER_IMAGE: arcade-duo-server:ci
+          RELAY_IMAGE: dream-relay:ci
+        run: docker compose -f tools/online/docker-compose.yml up -d --wait database nakama relay
+
+      - name: Test the online services module
+        run: python3 tools/online/test_module.py
+
+      - name: Play through the relay
+        run: |
+          docker run --rm --network host arcade-duo-server:ci \
+            duo.role=both duo.relay=true duo.scripted=true \
+            online_services.nakama.url=http://127.0.0.1:7350 \
+            network.simulate.latency_ms=75 network.simulate.jitter_ms=10 \
+            network.simulate.loss=0.05 | tee "$RUNNER_TEMP/relay.log"
+          grep -E "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 .* relayed=yes" \
+            "$RUNNER_TEMP/relay.log"
+          docker run --rm --network host arcade-duo-server:ci \
+            duo.role=both duo.relay=true duo.lobby=true duo.scripted=true \
+            online_services.nakama.url=http://127.0.0.1:7350 | tee "$RUNNER_TEMP/relay_lobby.log"
+          grep -E "duo: peers=1 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 .* lobby_matches=2 friends=yes chat=yes .* relayed=yes" \
+            "$RUNNER_TEMP/relay_lobby.log"
+          test "$(docker compose -f tools/online/docker-compose.yml logs relay 2>&1 | grep -cE "Room [A-Z0-9]{5} opened")" -ge 2
+
+      # The servers too (ADR 0119). Two guests ask Nakama for a match and play it on the server
+      # matchmaking gives, checked by the key it gives.
+      - name: Start two servers
+        env:
+          SERVER_IMAGE: arcade-duo-server:ci
+          RELAY_IMAGE: dream-relay:ci
           PUBLIC_ADDRESS: 127.0.0.1
         run: |
           docker compose -f tools/online/docker-compose.yml up -d --wait
@@ -320,8 +356,11 @@ jobs:
           grep -E "duo: peers=1 .* told=yes .* banned=yes" "$RUNNER_TEMP/banned.log"
           docker compose -f tools/online/docker-compose.yml logs server-1 server-2 2>&1 | grep -E "Banning [0-9a-f-]+ for 10 minutes"
 
-      - name: Stop Nakama and the servers
+      - name: Stop Nakama, the relay and the servers
         if: always()
+        env:
+          SERVER_IMAGE: arcade-duo-server:ci
+          RELAY_IMAGE: dream-relay:ci
         run: |
           docker compose -f tools/online/docker-compose.yml logs
           docker compose -f tools/online/docker-compose.yml down -v

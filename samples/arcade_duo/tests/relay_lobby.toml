@@ -1,0 +1,114 @@
+# A lobby with no free server, within one program (ADR 0122, 0123): two players become friends and
+# meet in a lobby, whose start finds no server, so its owner opens a room on the program's relay
+# and starts the lobby on it; the other player gets the room and the owner's key, and joins. Under
+# a simulated network, the guest's crates must end where the host's are, and both must score.
+[app]
+max_fps = 120
+fixed_rate = 120
+orientation = "landscape"
+
+[duo]
+role = "both"
+scripted = true
+relay = true
+run_relay = true
+lobby = true
+
+[network.relay]
+address = "127.0.0.1"
+port = 27192
+
+[online_services.local]
+relay_secret = "relay-check-secret"
+
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.05
+
+# A server never draws its textures.
+[cook]
+textures = "none"
+
+[input.actions]
+throw = ["key:space"]
+
+[modules.windows]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.android]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.linux]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.macos]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.ios]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]

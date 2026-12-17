@@ -2,9 +2,10 @@
 
 This guide explains how a game connects players, sends them messages and finds a match on the same
 network, how to keep their worlds in step, and how to test it under a bad network. The design is
-in ADRs [0114](../adr/0114-net-transport.md), [0115](../adr/0115-net-replication.md) and
-[0118](../adr/0118-encrypted-transport.md);
-`samples/arcade_duo` is a whole game built this way.
+in ADRs [0114](../adr/0114-net-transport.md), [0115](../adr/0115-net-replication.md),
+[0118](../adr/0118-encrypted-transport.md) and [0123](../adr/0123-relay.md);
+`samples/arcade_duo` is a whole game built this way. Players on different networks reach each
+other through a dedicated server or a [relay](#through-a-relay).
 
 ## In short
 
@@ -212,6 +213,42 @@ Encryption keeps others from reading or changing a match. It doesn't say who a p
 can still join a server. Online services sign players in and hand them a server with its key, which
 `Network::set_server_key` then insists on ([Online services](online-services.md)).
 
+## Through a relay
+
+Two players at home can't usually reach each other over the internet: their routers take no
+connections from outside. A relay, `dream_relay`, takes connections from both and passes their
+messages on (ADR [0123](../adr/0123-relay.md)). The host opens a **room** on it and gets a code of
+5 letters and digits; the other players join by the code.
+
+```toml
+[network.relay]
+address = "relay.example.com"   # Where the game's relay runs.
+port = 27100
+```
+
+```cpp
+// A ticket from online services lets this signed-in player in: request_relay_ticket(), then
+// EventKind::RelayTicket with the ticket in event.token.
+m_network.set_relay_ticket(event.token);
+
+m_network.host({.address = "relay", .max_peers = 4, .game = "my_game"});
+// ... each frame, once the relay gives it: the code to show the other players.
+const std::string code = m_network.relay_room();
+
+m_network.connect({.address = "relay:" + code});   // On the other players' side.
+```
+
+After that the game sees ordinary peers: `Connected`, messages and `Disconnected`, with every
+channel's delivery kept, and `stats()` giving the round trip through the relay. Encryption works
+from player to player through it, so the relay can't read or change a match, and a guest that
+knows the host's key (from a lobby, below) can insist on it with `set_server_key`.
+`relay_problem()` says why the relay refused a player, such as a ticket that ran out or a room
+that doesn't exist, or that it was lost.
+
+- A game has at most 15 channels through the relay, which keeps one for itself.
+- When the host leaves, the room closes and its guests are disconnected.
+- The relay runs in a container beside Nakama ([Online services](online-services.md#the-relay)).
+
 ## Testing under a bad network
 
 ```toml
@@ -229,4 +266,6 @@ For automatic tests, a game can play both ends in one program, a host and a gues
 `Replication` each, over `loopback` or over `enet` on `127.0.0.1`, as `arcade_duo`'s checks do with
 `[duo] role = "both"`.
 A server and its guests can be played the same way: `[duo] role = "server_and_guests"` is a
-server and two guests, on the server's modules (ADR 0117).
+server and two guests, on the server's modules (ADR 0117). A relay can be in the program too:
+`runtime::RelayServer` over a `Network` of its own, as `[duo] run_relay = true` does in
+`arcade_duo`'s relay checks.

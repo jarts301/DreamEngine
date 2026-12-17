@@ -10,8 +10,8 @@
         <div class="pair"><button id="online">Play online</button><button id="friends">With a friend</button></div>
         <div class="pair"><button id="host">Host a match</button><button id="join">Join a match</button></div>
         <div class="address"><input id="address" type="text" maxlength="64"/><button id="join_address">Join</button></div>
-        <button id="alone">Play alone</button>
-        <p id="status">Play online, host or join on this network, or type an address.</p>
+        <div class="pair"><button id="host_online">Host online</button><button id="alone">Play alone</button></div>
+        <p id="status">Play online, host or join on this network, or type an address or a room's code.</p>
     </div>
 </body>
 </rml>

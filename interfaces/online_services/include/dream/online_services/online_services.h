@@ -40,6 +40,9 @@ struct Match {
     std::uint16_t port = 0;
     // 64 hexadecimal digits; empty when the server doesn't encrypt.
     std::string server_key;
+    // A lobby started on the relay (ADR 0123): the room's code, with no address and port, and the
+    // host's key in `server_key`. Connect to "relay:<code>"; the lobby's owner is the host.
+    std::string relay;
 };
 
 // What a dedicated server tells matchmaking about itself.
@@ -167,6 +170,8 @@ enum class EventKind {
     // For a dedicated server: ban() took effect for `from`, with `ticket` 0; or the player whose
     // token was given to verify_player as `ticket` is banned, `message` saying for how long and why.
     Banned,
+    // request_relay_ticket's answer: `token` is the ticket, for Network::set_relay_ticket.
+    RelayTicket,
 };
 
 struct Event {
@@ -249,6 +254,12 @@ public:
     // The owner's, with every member ready: matchmaking gives the lobby one free server, and
     // every member gets MatchFound.
     virtual void start_lobby() {}
+    // The same, when the owner hosts the match through the relay, in `room`, with `host_key` its
+    // encryption key: every member gets MatchFound with match.relay, the owner too.
+    virtual void start_lobby_on_relay(std::string_view /*room*/, std::string_view /*host_key*/) {}
+    // A ticket that lets this signed-in player use the game's relay for a few minutes: RelayTicket,
+    // or Failed, as for a banned player or a game without one.
+    virtual void request_relay_ticket() {}
 
     // For a dedicated server: who the player who gave `token` is. PlayerVerified, Banned or Failed,
     // with `ticket`, which the server chooses, such as the player's peer.

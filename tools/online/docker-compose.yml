@@ -1,13 +1,17 @@
 # Online services for a game, on one machine (ADR 0119): Nakama with its database and the engine's
-# matchmaking module, and two of the game's dedicated servers, which offer themselves to it.
+# matchmaking module, two of the game's dedicated servers, which offer themselves to it, and the
+# relay (ADR 0123), for players who host for each other when no server is free.
 #
 #   docker build -f tools/server/Dockerfile --build-context engine=. \
 #       --build-arg TARGET=dream_arcade_duo_server -t arcade-duo-server .
+#   docker build -f tools/server/Dockerfile --build-context engine=. \
+#       --build-arg TARGET=dream_relay_server --build-arg PORT=27100 -t dream-relay .
 #   PUBLIC_ADDRESS=192.168.1.20 docker compose -f tools/online/docker-compose.yml up -d
 #
 # PUBLIC_ADDRESS is where players reach the servers: this machine's address. Set
-# DATABASE_PASSWORD, NAKAMA_SERVER_KEY and NAKAMA_HTTP_KEY to secrets of your own for anything but
-# a test; see docs/guides/online-services.md.
+# DATABASE_PASSWORD, NAKAMA_SERVER_KEY, NAKAMA_HTTP_KEY and RELAY_SECRET to secrets of your own for
+# anything but a test; see docs/guides/online-services.md. Services can be started alone, as in
+# `docker compose ... up -d nakama relay`.
 name: dream-online
 
 x-server: &server
@@ -48,12 +52,14 @@ services:
         --database.address "postgres:$${DATABASE_PASSWORD}@database:5432/nakama"
         --socket.server_key "$${NAKAMA_SERVER_KEY}"
         --runtime.http_key "$${NAKAMA_HTTP_KEY}"
+        --runtime.env "DREAM_RELAY_SECRET=$${RELAY_SECRET}"
         --session.token_expiry_sec 7200
         --logger.level INFO
     environment:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-localdb}
       NAKAMA_SERVER_KEY: ${NAKAMA_SERVER_KEY:-defaultkey}
       NAKAMA_HTTP_KEY: ${NAKAMA_HTTP_KEY:-dream-local-http-key}
+      RELAY_SECRET: ${RELAY_SECRET:-dream-local-relay-secret}
     volumes:
       - ./modules:/nakama/data/modules:ro
     ports:
@@ -89,6 +95,16 @@ services:
       - server-2:/server/data
     ports:
       - "27016:27016/udp"
+
+  # Passes on players' encrypted messages, letting in only those with a ticket Nakama signed with
+  # the same secret.
+  relay:
+    image: ${RELAY_IMAGE:-dream-relay}
+    restart: unless-stopped
+    command:
+      - relay.secret=${RELAY_SECRET:-dream-local-relay-secret}
+    ports:
+      - "27100:27100/udp"
 
 volumes:
   database:

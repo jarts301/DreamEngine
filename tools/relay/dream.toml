@@ -1,0 +1,94 @@
+# The relay (ADR 0123): rooms for players who can't reach each other, such as two phones on home
+# networks, passing their messages on. A host opens a room and gets a code; the other players join
+# by it. Messages are encrypted from player to player, so the relay can't read them, and it lists
+# no net_crypto module. Run it where players reach it, on UDP port 27100, with the secret the game's
+# online services sign tickets with:
+#
+#     dream_relay relay.secret=...                       # On a computer.
+#     docker compose -f tools/online/docker-compose.yml up -d    # Or with Nakama, in a container.
+#
+# A game finds it through [network.relay] address and port.
+
+[app]
+organization = "DreamEngine"
+name = "DreamRelay"
+title = "Dream relay"
+# Polls sixty times a second, sleeping between.
+max_fps = 60
+
+[relay]
+port = 27100
+# Players at once, in all rooms: ENet allows up to 4095.
+max_players = 1000
+max_rooms = 500
+# Guests in one room, at most, whatever the host asks.
+max_guests = 16
+# The secret tickets are signed with, as Nakama's DREAM_RELAY_SECRET or
+# [online_services.local] relay_secret. Empty lets anyone in, for a test on one machine only: give
+# the real one on the command line, relay.secret=..., as tools/online does.
+secret = ""
+# A connection that hasn't asked to host or join after this long is dropped.
+hello_seconds = 10
+# How often it logs its rooms, players and messages; 0 never.
+report_seconds = 60
+
+# What one player may send it: a host sends for each guest, so these are a game's own limits several
+# times over (ADR 0121). Messages over them are dropped and counted.
+[network.limits]
+messages_per_second = 2000
+bytes_per_second = 2000000
+largest_message = 65536
+
+[modules.windows]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+audio = ["null"]
+ui = ["null"]
+net_transport = ["enet"]
+
+[modules.android]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+audio = ["null"]
+ui = ["null"]
+net_transport = ["enet"]
+
+[modules.linux]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+audio = ["null"]
+ui = ["null"]
+net_transport = ["enet"]
+
+[modules.macos]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+audio = ["null"]
+ui = ["null"]
+net_transport = ["enet"]
+
+[modules.ios]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+audio = ["null"]
+ui = ["null"]
+net_transport = ["enet"]
+
+[modules.server]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+audio = ["null"]
+ui = ["null"]
+net_transport = ["enet"]

@@ -6,6 +6,7 @@
 //     address = "127.0.0.1"
 //     port = 27015
 //     server_key = ""          # The server's key, when it encrypts.
+//     relay_secret = ""        # Shared with the relay's [relay] secret, to sign its tickets.
 //
 // Names, friends, what players are doing, lobbies, checks of players and bans work between the
 // instances in the program, as the `nakama` backend's do between programs, and arrive at the next
@@ -14,6 +15,7 @@
 #include "dream/core/config.h"
 #include "dream/core/json_text.h"
 #include "dream/core/module_registry.h"
+#include "dream/core/sha256.h"
 #include "dream/online_services/online_services.h"
 
 #include <algorithm>
@@ -107,7 +109,8 @@ std::string lower(std::string_view text) {
 
 class LocalOnline final : public OnlineService {
 public:
-    explicit LocalOnline(std::optional<Match> configured) : m_configured(std::move(configured)) {}
+    LocalOnline(std::optional<Match> configured, std::string relay_secret)
+        : m_configured(std::move(configured)), m_relay_secret(std::move(relay_secret)) {}
 
     ~LocalOnline() override {
         Shared& state = shared();
@@ -466,21 +469,8 @@ public:
     void start_lobby() override {
         Shared& state = shared();
         const std::scoped_lock lock(state.mutex);
-        LobbyState* lobby = my_lobby(state, "Starting the match");
+        LobbyState* lobby = startable(state);
         if (lobby == nullptr) {
-            return;
-        }
-        if (lobby->lobby.owner != m_player) {
-            failed("Starting the match", "Only the lobby's owner starts it");
-            return;
-        }
-        if (lobby->lobby.members.size() < 2) {
-            failed("Starting the match", "A match needs two players or more");
-            return;
-        }
-        if (!std::ranges::all_of(lobby->lobby.members,
-                                 [](const LobbyMember& member) { return member.ready; })) {
-            failed("Starting the match", "Everyone must be ready");
             return;
         }
         const std::optional<Match> match = free_server(state, lobby->lobby.mode);
@@ -491,6 +481,59 @@ public:
         lobby->match = match;
         lobby->match_at = now_seconds();
         ++lobby->version;
+    }
+
+    void start_lobby_on_relay(std::string_view room, std::string_view host_key) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        const bool room_ok = room.size() == 5 && std::ranges::all_of(room, [](char c) {
+                                 return std::isalnum(static_cast<unsigned char>(c)) != 0;
+                             });
+        const bool key_ok = host_key.empty() ||
+                            (host_key.size() == 64 && std::ranges::all_of(host_key, [](char c) {
+                                 return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+                             }));
+        if (!room_ok || !key_ok) {
+            failed("Starting the match", "A relay room's code has 5 letters and digits");
+            return;
+        }
+        LobbyState* lobby = startable(state);
+        if (lobby == nullptr) {
+            return;
+        }
+        std::string code(room);
+        for (char& letter : code) {
+            letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+        }
+        lobby->match = Match{.server_key = std::string(host_key), .relay = code};
+        lobby->match_at = now_seconds();
+        ++lobby->version;
+    }
+
+    void request_relay_ticket() override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (m_player.empty()) {
+            failed("Getting a relay ticket", "Sign in first");
+            return;
+        }
+        if (banned(state, "Getting a relay ticket")) {
+            return;
+        }
+        if (m_relay_secret.empty()) {
+            failed("Getting a relay ticket", "This game's online services have no relay");
+            return;
+        }
+        // As the relay checks them (runtime/relay.h): "<player>.<expiry>.<HMAC-SHA256 in hex>".
+        const auto expires = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::system_clock::now().time_since_epoch())
+                                 .count() +
+                             k_relay_ticket_ms;
+        const std::string signed_part = std::format("{}.{}", m_player, expires);
+        m_pending.push_back(Event{
+            .kind = EventKind::RelayTicket,
+            .player = m_player,
+            .token = signed_part + "." + core::hex(core::hmac_sha256(m_relay_secret, signed_part))});
     }
 
     void verify_player(std::uint32_t ticket, std::string_view token) override {
@@ -586,6 +629,28 @@ private:
 
     Player me(Shared& state) {
         return Player{.id = m_player, .name = state.players[m_player].name};
+    }
+
+    // This player's lobby, when they may start it: Failed when not.
+    LobbyState* startable(Shared& state) {
+        LobbyState* lobby = my_lobby(state, "Starting the match");
+        if (lobby == nullptr) {
+            return nullptr;
+        }
+        if (lobby->lobby.owner != m_player) {
+            failed("Starting the match", "Only the lobby's owner starts it");
+            return nullptr;
+        }
+        if (lobby->lobby.members.size() < 2) {
+            failed("Starting the match", "A match needs two players or more");
+            return nullptr;
+        }
+        if (!std::ranges::all_of(lobby->lobby.members,
+                                 [](const LobbyMember& member) { return member.ready; })) {
+            failed("Starting the match", "Everyone must be ready");
+            return nullptr;
+        }
+        return lobby;
     }
 
     LobbyState* my_lobby(Shared& state, std::string_view what) {
@@ -743,7 +808,10 @@ private:
             Event{.kind = EventKind::MatchFound, .player = m_player, .match = *found});
     }
 
+    static constexpr std::int64_t k_relay_ticket_ms = 120'000;
+
     std::optional<Match> m_configured;
+    std::string m_relay_secret;
     std::string m_device;
     std::string m_player;
     bool m_announced = false;
@@ -774,7 +842,9 @@ core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) 
                 std::string(config.get_string("online_services.local.server_key").value_or("")),
         };
     }
-    return std::unique_ptr<OnlineService>{std::make_unique<LocalOnline>(std::move(configured))};
+    return std::unique_ptr<OnlineService>{std::make_unique<LocalOnline>(
+        std::move(configured),
+        std::string(config.get_string("online_services.local.relay_secret").value_or("")))};
 }
 
 } // namespace

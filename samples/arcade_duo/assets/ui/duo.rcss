@@ -62,7 +62,7 @@
     margin: 0dp;
 }
 
-.pair #join {
+.pair #join, .pair #alone {
     margin-left: 8dp;
 }
 
@@ -72,7 +72,7 @@
 }
 
 /* "Play online", in a build without online services. */
-#online.offline, #friends.offline {
+#online.offline, #friends.offline, #host_online.offline {
     display: none;
 }
 

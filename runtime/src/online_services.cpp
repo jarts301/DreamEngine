@@ -175,6 +175,18 @@ void OnlineServices::start_lobby() {
     }
 }
 
+void OnlineServices::start_lobby_on_relay(std::string_view room, std::string_view host_key) {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->start_lobby_on_relay(room, host_key);
+    }
+}
+
+void OnlineServices::request_relay_ticket() {
+    if (OnlineService* service = social_service(); service != nullptr) {
+        service->request_relay_ticket();
+    }
+}
+
 void OnlineServices::verify_player(std::uint32_t ticket, std::string_view token) {
     if (OnlineService* service = social_service(ticket); service != nullptr) {
         service->verify_player(ticket, token);

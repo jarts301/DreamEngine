@@ -90,6 +90,8 @@ public:
     void set_lobby_data(std::string_view data);
     void send_lobby_message(std::string_view text);
     void start_lobby();
+    void start_lobby_on_relay(std::string_view room, std::string_view host_key);
+    void request_relay_ticket();
     void verify_player(std::uint32_t ticket, std::string_view token);
     void ban(std::string_view player_id, std::string_view reason, double minutes);
 

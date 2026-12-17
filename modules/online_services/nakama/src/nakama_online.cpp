@@ -291,6 +291,15 @@ std::optional<Match> usable_match(yyjson_val* object) {
                                             return std::isxdigit(static_cast<unsigned char>(c)) !=
                                                    0;
                                         }));
+    // A lobby started on the relay: its room, and the host's key.
+    if (const std::string relay = text_at(object, "relay"); !relay.empty()) {
+        if (relay.size() != 5 || !key_ok || !std::ranges::all_of(relay, [](char c) {
+                return std::isalnum(static_cast<unsigned char>(c)) != 0;
+            })) {
+            return std::nullopt;
+        }
+        return Match{.server_key = key, .relay = relay};
+    }
     if (address.empty() || address.size() > 255 || port < 1 || port > 65535 || !key_ok) {
         return std::nullopt;
     }
@@ -526,6 +535,31 @@ public:
 
     void start_lobby() override {
         queue([this] { lobby_call("dream_lobby_start", "{}", "Starting the match"); });
+    }
+
+    void start_lobby_on_relay(std::string_view room, std::string_view host_key) override {
+        queue([this, payload = std::format("{{\"relay\":{},\"key\":{}}}", core::json_string(room),
+                                           core::json_string(host_key))] {
+            lobby_call("dream_lobby_start", payload, "Starting the match");
+        });
+    }
+
+    void request_relay_ticket() override {
+        queue([this] {
+            const core::Result<std::string> answer = rpc("dream_relay_ticket", "{}", false);
+            if (!answer.has_value()) {
+                fail("Getting a relay ticket", answer.error());
+                return;
+            }
+            const Json json(answer.value());
+            const std::string ticket = text_at(json.root(), "ticket");
+            if (ticket.empty() || ticket.size() > 512) {
+                fail("Getting a relay ticket",
+                     core::Error{core::ErrorCode::ParseError, "the answer has no ticket"});
+                return;
+            }
+            push(Event{.kind = EventKind::RelayTicket, .player = m_player, .token = ticket});
+        });
     }
 
     void verify_player(std::uint32_t ticket, std::string_view token) override {
