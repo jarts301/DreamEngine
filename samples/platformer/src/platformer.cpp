@@ -178,11 +178,23 @@ private:
         return controls;
     }
 
+    // Where the physics has the hero now. Fixed steps read this, not the hero's Transform, which
+    // each frame sets between the last two steps: several steps can run in one frame, so the
+    // game, and the scripted check, would depend on frame timing.
+    [[nodiscard]] Vec2 hero_position() const {
+        if (const std::optional<physics2d::BodyState> state = m_physics.body_state(m_hero);
+            state.has_value()) {
+            return state->position;
+        }
+        const Vec3 drawn = m_world->registry().get<runtime::Transform>(m_hero).position;
+        return {drawn.x, drawn.y};
+    }
+
     [[nodiscard]] bool on_ground() const {
-        const runtime::Transform& hero = m_world->registry().get<runtime::Transform>(m_hero);
+        const Vec2 hero = hero_position();
         // Two short rays down from just under the feet, at either side.
         for (const float side : {-0.2f, 0.2f}) {
-            const Vec2 origin{hero.position.x + side, hero.position.y - k_feet - 0.01f};
+            const Vec2 origin{hero.x + side, hero.y - k_feet - 0.01f};
             if (m_physics.cast_ray(origin, Vec2{0.0f, -1.0f}, 0.08f).has_value()) {
                 return true;
             }
@@ -215,7 +227,7 @@ private:
     }
 
     void collect_coins() {
-        const Vec3 hero = m_world->registry().get<runtime::Transform>(m_hero).position;
+        const Vec2 hero = hero_position();
         std::vector<runtime::Entity> taken;
         for (const auto [entity, transform] :
              m_world->registry().view<const Coin, const runtime::Transform>().each()) {
