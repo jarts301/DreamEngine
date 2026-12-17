@@ -1,15 +1,14 @@
 name: CI
 
 # Test CI (release plan, step 1): every pull request, and every push to main and to release
-# branches, checks the layer rules; builds and tests the engine on Windows and on a Mac; runs the
-# samples' picture checks on the Mac and in the iOS Simulator; builds the samples' APKs for
-# Android; and builds a dedicated server's Linux container and plays a match against it. Debug
-# builds only: the release build, the slower one, runs when releasing (release.yml). It can also
-# be run by hand from the Actions tab.
+# branches, checks the layer rules, builds and tests the engine on Windows, builds it and the
+# samples' APKs for Android, and builds a dedicated server's Linux container and plays a match
+# against it. Debug builds only: the release build, the slower one, runs when
+# releasing (release.yml). It can also be run by hand from the Actions tab.
 #
-# A pull request that only changes documentation skips the builds. The one check the rulesets
-# require from here is "CI passed", which waits for the others and fails if any of them failed,
-# so job names can change without touching the rulesets.
+# A pull request that only changes documentation skips the Windows and Android builds. The one
+# check the rulesets require from here is "CI passed", which waits for the others and fails if
+# any of them failed, so job names can change without touching the rulesets.
 on:
   pull_request:
     branches: [main, "release/**"]
@@ -129,113 +128,6 @@ jobs:
         with:
           path: vcpkg-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-
-  macos:
-    name: macOS (macos-debug)
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
-    runs-on: macos-26
-    env:
-      # The runner has 3 cores; the tests run 3 at a time.
-      CTEST_PARALLEL_LEVEL: 3
-      VULKAN_SDK_VERSION: 1.4.370.0
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up the Apple build
-        id: setup
-        uses: ./.github/actions/apple-setup
-        with:
-          cache-name: macos-debug
-
-      - name: Configure, build and test
-        id: build
-        run: cmake --workflow --preset macos-debug
-
-      # Each sample draws its fixed view on the runner's GPU, with Metal and with MoltenVK, and
-      # compares it with its reference picture (ADR 0124). Metal's validation checks every call.
-      - name: Run the samples' Metal checks
-        if: always() && steps.build.outcome == 'success'
-        env:
-          MTL_DEBUG_LAYER: 1
-        run: python3 tools/mac_checks.py --out mac-checks/metal
-
-      - name: Run the samples' MoltenVK checks
-        if: always() && steps.build.outcome == 'success'
-        run: python3 tools/mac_checks.py --backend vulkan --out mac-checks/vulkan
-
-      - name: Keep the checks' pictures and logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mac-checks
-          path: mac-checks
-          if-no-files-found: ignore
-
-      - name: Save vcpkg's built libraries
-        if: always() && steps.setup.outputs.cache-key != '' && steps.setup.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: vcpkg-cache
-          key: ${{ steps.setup.outputs.cache-key }}
-
-  ios:
-    name: iOS Simulator (ios-simulator-debug)
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
-    runs-on: macos-26
-    env:
-      VULKAN_SDK_VERSION: 1.4.370.0
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up the Apple build
-        id: setup
-        uses: ./.github/actions/apple-setup
-        with:
-          cache-name: ios-simulator-debug
-
-      # One bundle identifier for every check, so each installs over the one before (ADR 0092).
-      - name: Configure and build
-        run: |
-          cmake --preset ios-simulator-debug -DDREAM_IOS_TEST_APPLICATION_ID=org.dreamengine.checks
-          cmake --build --preset ios-simulator-debug
-          checks=$(ninja -C build/ios-simulator-debug -t targets all \
-            | sed -n 's/^\(dream_[a-z0-9_]*_check_package\): phony$/\1/p')
-          cmake --build --preset ios-simulator-debug --target $checks
-
-      # Each sample's Metal and MoltenVK pictures, drawn in the Simulator on the runner's GPU,
-      # compared with each other, as on an iPhone (ADR 0092, 0124).
-      - name: Run the samples' checks in the Simulator
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
-          device=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-          runtimes = json.load(sys.stdin)["devices"]
-          ios = sorted((key for key in runtimes if ".iOS-" in key and runtimes[key]),
-                       key=lambda key: [int(part) for part in key.split(".iOS-")[1].split("-")])
-          phones = [d for d in runtimes[ios[-1]] if d["name"].startswith("iPhone")]
-          print(phones[0]["udid"])')
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b > /dev/null
-          "$RUNNER_TEMP/venv/bin/python" tools/iphone_checks.py --simulator "$device" \
-            --bundle-id org.dreamengine.checks --runs 1 --timeout 120 --out simulator-checks
-
-      - name: Keep the checks' pictures and logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: simulator-checks
-          path: simulator-checks
-          if-no-files-found: ignore
-
-      - name: Save vcpkg's built libraries
-        if: always() && steps.setup.outputs.cache-key != '' && steps.setup.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: vcpkg-cache
-          key: ${{ steps.setup.outputs.cache-key }}
 
   android:
     name: Android (android-arm64-debug)
@@ -475,7 +367,7 @@ jobs:
 
   passed:
     name: CI passed
-    needs: [changes, layers, windows, macos, ios, android, server]
+    needs: [changes, layers, windows, android, server]
     if: always()
     runs-on: ubuntu-24.04
     steps:

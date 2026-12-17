@@ -352,8 +352,9 @@ compiles the source as games load it, which makes a game's first start take seco
 sample has a `_metal_check` program on Macs, compared with the same reference picture;
 `MTL_DEBUG_LAYER=1` in the environment turns Metal's validation on. See
 [ADR 0090](docs/adr/0090-metal.md) and [ADR 0091](docs/adr/0091-metal-first.md).
-`tools/mac_checks.py` runs them all, or MoltenVK's with `--backend vulkan`, and CI runs both on
-every pull request ([ADR 0124](docs/adr/0124-apple-builds-in-ci.md)):
+`tools/mac_checks.py` runs them all, or MoltenVK's with `--backend vulkan`. CI has no Mac, so run
+them before merging a change to Apple code or the renderer
+([ADR 0124](docs/adr/0124-apple-checks-on-a-mac.md)):
 
 ```bash
 MTL_DEBUG_LAYER=1 python3 tools/mac_checks.py
@@ -373,7 +374,7 @@ python3 tools/iphone_checks.py --device <iPhone UDID> --build build/ios-arm64-re
 ```
 
 With `--simulator <UDID>` in place of `--device`, the same checks run in a booted Simulator, from
-an `ios-simulator-debug` build, which needs no profile; CI runs them there on every pull request:
+an `ios-simulator-debug` build, which needs no profile:
 
 ```bash
 cmake --preset ios-simulator-debug -DDREAM_IOS_TEST_APPLICATION_ID=org.dreamengine.checks
