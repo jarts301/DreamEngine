@@ -2236,7 +2236,8 @@ private:
         if (const auto* const metal = std::get_if<platform::MetalLayer>(&window)) {
             const VkMetalSurfaceCreateInfoEXT info{
                 .sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
-                .pLayer = static_cast<const CAMetalLayer*>(metal->layer),
+                // const before Vulkan 1.4.370's headers, and not since.
+                .pLayer = static_cast<decltype(VkMetalSurfaceCreateInfoEXT::pLayer)>(metal->layer),
             };
             result = vkCreateMetalSurfaceEXT(m_instance, &info, nullptr, &m_surface);
         } else {
