@@ -90,6 +90,19 @@ On Windows, hosting on every network makes Windows ask the player, once, whether
 game through its firewall. Hosting on `127.0.0.1` keeps a game to the device and asks nothing,
 which suits tests.
 
+On Apple devices (ADR [0126](../adr/0126-local-network-on-apple-devices.md)):
+
+- `enet` declares why the game uses the local network (`NSLocalNetworkUsageDescription`), in its
+  `ios/info.plist` and `macos/info.plist`, for the question iOS and macOS may ask the player.
+- **An iPhone can't search.** iOS lets an app broadcast only with Apple's multicast entitlement,
+  which a developer requests from Apple. Without it, `search` fails with an error that says so:
+  show it, and let the player type the host's address, or use a server or the relay. Joining by
+  address works, and so does hosting: other devices find an iPhone's host by searching.
+- **A host with two connections to one network**, such as a Mac on Wi-Fi and Ethernet at once,
+  answers from the address its system sends by, which may not be the one a player typed: the join
+  then times out. Join at the other address, or host on the one players use (`bind` in
+  `arcade_duo`).
+
 ## Each frame
 
 ```cpp

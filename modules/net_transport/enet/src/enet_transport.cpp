@@ -6,7 +6,8 @@
 // A host also answers searches on the port after its own, over IPv4: a searcher broadcasts
 // "DREAMNET1?<game>" there, and to this device, and each host of that game answers
 // "DREAMNET1!<port>" to the searcher alone. IPv6 has no broadcast, and its link-local addresses
-// need an interface that ENet's addresses don't carry.
+// need an interface that ENet's addresses don't carry. iOS lets an app broadcast only with Apple's
+// multicast entitlement, so without it a search there fails, and says so.
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -23,6 +24,9 @@
 #else
 #include <netdb.h>
 #include <sys/socket.h>
+#endif
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
 #endif
 
 #include "dream/core/log.h"
@@ -247,11 +251,12 @@ ENetSocket open_datagram_socket(const ENetAddress& address, bool broadcast) {
     return socket;
 }
 
-void send_text(ENetSocket socket, const ENetAddress& to, std::string_view text) {
+// Whether the datagram left.
+bool send_text(ENetSocket socket, const ENetAddress& to, std::string_view text) {
     ENetBuffer buffer{};
     buffer.data = const_cast<char*>(text.data());
     buffer.dataLength = text.size();
-    enet_socket_send(socket, &to, &buffer, 1);
+    return enet_socket_send(socket, &to, &buffer, 1) >= 0;
 }
 
 // Reads one datagram, or gives false when none waits.
@@ -392,11 +397,21 @@ public:
         ENetAddress to{};
         enet_address_set_host_ip(&to, "255.255.255.255");
         to.port = static_cast<enet_uint16>(desc.port + 1);
-        send_text(m_search, to, query);
+        const bool broadcast = send_text(m_search, to, query);
         // Broadcasts don't reach a host on this device's own address, so it is asked too.
         enet_address_build_loopback(&to, ENET_ADDRESS_TYPE_IPV4);
         to.port = static_cast<enet_uint16>(desc.port + 1);
         send_text(m_search, to, query);
+        if (!broadcast) {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+            return core::Error{core::ErrorCode::IoError,
+                               "iOS lets a game search the local network only with Apple's "
+                               "multicast entitlement; join by address instead"};
+#else
+            return core::Error{core::ErrorCode::IoError,
+                               "This device couldn't send to the local network"};
+#endif
+        }
         return {};
     }
 
