@@ -20,7 +20,8 @@ runtime logs with the first frame. Metal keeps compiled shaders in the app's dat
 check shares through the one bundle identifier, so a first run is only cold with --fresh, which
 uninstalls the app before each check and so deletes its saved data on the phone.
 
-Writes <out>/<check>.log and <out>/<check>.png for each check, and <out>/summary.md. Needs Xcode's
+Writes <out>/<check>.log and <out>/<check>.png for each check, <out>/<check>.crash.txt for one that
+crashed, and <out>/summary.md. Needs Xcode's
 devicectl, and Pillow for the comparison. Exits with status 1 if a check crashed, timed out or
 saved no picture, or a sample's two pictures differ by more than the screenshot checks allow.
 """
@@ -44,6 +45,7 @@ CHECK = re.compile(r"^dream_(?P<sample>\w+)_(?P<backend>metal|vulkan)_check_pack
 CAPTURE = re.compile(r"capture is in '([^']+)'|Screenshot saved to '([^']+)'")
 PROBLEM = re.compile(r"\[(ERROR|FATAL)\]")
 START = re.compile(r"Started in (\d+) ms")
+CRASH_REPORT = re.compile(r"Crash report: \S.*?(crash_reports/[^/\s]+\.txt)")
 
 
 def run(command, timeout=None):
@@ -148,6 +150,10 @@ def run_check(target: Target, bundle_id: str, app: Path, out: Path, name: str, t
                           if PROBLEM.search(line) and "sizes differ" not in line]
     if "crashed" in log:
         result["status"] = "crashed"
+        # Kept in the app's data, which the next check's install replaces: copied out first.
+        report = CRASH_REPORT.search(log)
+        if report is not None:
+            target.copy_from_data(bundle_id, report[1], out / f"{name}.crash.txt")
     for match in CAPTURE.finditer(log):
         source = match[1] or match[2]
         destination = out / f"{name}.png"

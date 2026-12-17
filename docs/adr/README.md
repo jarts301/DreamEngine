@@ -128,6 +128,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0121](0121-security.md) | Security: limits on what each player sends a host, inputs played at the game's speed and refused by the game when impossible, an `anti_cheat` interface whose `server` backend warns and disconnects, an authoritative `arcade_duo` with a cheating guest in its checks, and every message reader tested with hostile messages |
 | [0122](0122-accounts-friends-lobbies.md) | Accounts, bans, friends and lobbies: `online_services` gains names, friends and what they do, lobbies that start on one server together, player verification for servers and bans, through the Nakama module's RPCs polled over HTTP, and `anti_cheat` bans a kicked player's account |
 | [0123](0123-relay.md) | A relay: `dream_relay` and its container pass on players' messages, encrypted from player to player, in rooms joined by a 5-letter code; online services sign tickets for signed-in players who aren't banned; `[network.relay]` and `RelayTransport` in the runtime; a lobby with no free server starts on its owner's room |
+| [0124](0124-apple-builds-in-ci.md) | Apple builds in CI: a macOS job builds and tests `macos-debug` and runs every sample's Metal and MoltenVK checks with `tools/mac_checks.py`; an iOS Simulator job builds `ios-simulator-debug` and runs the checks in the Simulator with `tools/iphone_checks.py --simulator`; both on GitHub's `macos-26` runners, part of "CI passed" |
 
 ## Template
 

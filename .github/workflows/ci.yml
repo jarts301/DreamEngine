@@ -220,7 +220,7 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b > /dev/null
           "$RUNNER_TEMP/venv/bin/python" tools/iphone_checks.py --simulator "$device" \
-            --bundle-id org.dreamengine.checks --runs 1 --out simulator-checks
+            --bundle-id org.dreamengine.checks --runs 1 --timeout 120 --out simulator-checks
 
       - name: Keep the checks' pictures and logs
         if: always()
