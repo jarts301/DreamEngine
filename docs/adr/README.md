@@ -131,6 +131,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0124](0124-apple-checks-on-a-mac.md) | Apple checks run on a developer's Mac, not in CI: GitHub's arm64 Macs were often unavailable and their Simulator crashed where a Mac's doesn't, and a self-hosted runner would run a public repository's code on a personal machine. Before merging Apple, renderer or shared changes: `macos-debug`, `tools/mac_checks.py` on Metal and MoltenVK, and `tools/iphone_checks.py --simulator` |
 | [0125](0125-ipv6.md) | Online play over IPv6: the `enet` module on enet6, ENet with dual-stack IPv4 and IPv6, from an overlay port; hosts on `::` take both; connections resolve to IPv4 where the network has it and IPv6 (NAT64's included) where it hasn't; searches stay on IPv4 |
 | [0126](0126-local-network-on-apple-devices.md) | The local network on Apple devices: `enet` declares `NSLocalNetworkUsageDescription`; a search that can't broadcast fails and says why, as on iOS without Apple's multicast entitlement; a host with two connections to one network answers from its routes' address; `arcade_duo`'s online checks run on an iPhone |
+| [0127](0127-answering-from-the-address-reached.md) | A host answers each peer from the address the peer reached, through a patch to the enet6 port (`IP_PKTINFO`), so a machine with two connections to one network can be joined at either; not yet on Windows |
 
 ## Template
 

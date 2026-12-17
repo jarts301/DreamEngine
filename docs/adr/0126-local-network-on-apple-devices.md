@@ -36,7 +36,7 @@ iPhone 11 with iOS 27.2.1, built for development, against a Mac on the same Wi-F
   `entitlements.plist` fragment of its own.
 - **A host doesn't answer from the address it was reached at.** ENet sends from one socket without
   choosing the source address per packet (`IP_PKTINFO`), which would need a change in enet6. The
-  networking guide says how to work around it.
+  networking guide says how to work around it. ADR 0127 later made the change, except on Windows.
 
 - **`arcade_duo`'s online checks run on an iPhone.** Its eight checks, each a match in one program
   over memory, ENet, a dedicated server, local online services, lobbies and the relay, are listed
