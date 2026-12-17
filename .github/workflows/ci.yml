@@ -149,17 +149,19 @@ jobs:
           cache-name: macos-debug
 
       - name: Configure, build and test
+        id: build
         run: cmake --workflow --preset macos-debug
 
       # Each sample draws its fixed view on the runner's GPU, with Metal and with MoltenVK, and
       # compares it with its reference picture (ADR 0124). Metal's validation checks every call.
       - name: Run the samples' Metal checks
+        if: always() && steps.build.outcome == 'success'
         env:
           MTL_DEBUG_LAYER: 1
         run: python3 tools/mac_checks.py --out mac-checks/metal
 
       - name: Run the samples' MoltenVK checks
-        if: success() || failure()
+        if: always() && steps.build.outcome == 'success'
         run: python3 tools/mac_checks.py --backend vulkan --out mac-checks/vulkan
 
       - name: Keep the checks' pictures and logs
@@ -171,7 +173,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Save vcpkg's built libraries
-        if: always() && steps.setup.outputs.cache-hit != 'true'
+        if: always() && steps.setup.outputs.cache-key != '' && steps.setup.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: vcpkg-cache
@@ -229,7 +231,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Save vcpkg's built libraries
-        if: always() && steps.setup.outputs.cache-hit != 'true'
+        if: always() && steps.setup.outputs.cache-key != '' && steps.setup.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: vcpkg-cache

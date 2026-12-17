@@ -22,7 +22,8 @@ runs:
       run: brew install --quiet autoconf autoconf-archive automake libtool
 
     # LunarG's installer, unattended (its macOS getting-started guide): the SDK itself, its
-    # system-wide copy of the loader and MoltenVK in /usr/local, and MoltenVK for iOS, which
+    # system-wide copy of the loader and MoltenVK in /usr/local, MoltenVK, an optional part since
+    # 1.4.370, and MoltenVK for iOS, which
     # cmake/DreamGame.cmake and modules/rhi/vulkan find there and in $VULKAN_SDK/../iOS/lib.
     - name: Install the Vulkan SDK
       shell: bash
@@ -37,9 +38,11 @@ runs:
         root="$RUNNER_TEMP/VulkanSDK/$VERSION"
         sudo "$installer" --root "$root" --accept-licenses --default-answer \
           --confirm-command install com.lunarg.vulkan.core com.lunarg.vulkan.usr \
-          com.lunarg.vulkan.ios > "$RUNNER_TEMP/vulkansdk-install.log" 2>&1 \
+          com.lunarg.vulkan.moltenvk com.lunarg.vulkan.ios > "$RUNNER_TEMP/vulkansdk-install.log" 2>&1 \
           || { tail -40 "$RUNNER_TEMP/vulkansdk-install.log"; exit 1; }
         echo "VULKAN_SDK=$root/macOS" >> "$GITHUB_ENV"
+        ls /usr/local/lib | grep -i -e vulkan -e molten || true
+        ls "$root/macOS/lib" "$root/iOS/lib" | grep -i -e vulkan -e molten || true
         ls /usr/local/lib/libvulkan.1.dylib /usr/local/lib/libMoltenVK.dylib
         ls -d "$root/iOS/lib/MoltenVK.xcframework"/*/
 
