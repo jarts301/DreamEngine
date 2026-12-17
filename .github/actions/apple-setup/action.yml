@@ -1,0 +1,66 @@
+name: Apple build setup
+description: >-
+  What a Mac build needs beyond the runner image (ADR 0124): autotools, with which vcpkg builds
+  libsodium; the Vulkan SDK, with MoltenVK for macOS in /usr/local and for iOS in its own folder;
+  and vcpkg at the manifest's baseline, with its built libraries restored from the cache.
+inputs:
+  cache-name:
+    description: The preset whose vcpkg libraries are cached, such as macos-debug
+    required: true
+outputs:
+  cache-hit:
+    description: Whether vcpkg's libraries came from the cache under this run's exact key
+    value: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+  cache-key:
+    description: The key to save vcpkg's libraries under
+    value: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - name: Install autotools
+      shell: bash
+      run: brew install --quiet autoconf autoconf-archive automake libtool
+
+    # LunarG's installer, unattended (its macOS getting-started guide): the SDK itself, its
+    # system-wide copy of the loader and MoltenVK in /usr/local, and MoltenVK for iOS, which
+    # cmake/DreamGame.cmake and modules/rhi/vulkan find there and in $VULKAN_SDK/../iOS/lib.
+    - name: Install the Vulkan SDK
+      shell: bash
+      env:
+        VERSION: ${{ env.VULKAN_SDK_VERSION }}
+      run: |
+        archive="$RUNNER_TEMP/vulkansdk.zip"
+        curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+          "https://sdk.lunarg.com/sdk/download/$VERSION/mac/vulkansdk-macos-$VERSION.zip"
+        unzip -q "$archive" -d "$RUNNER_TEMP/vulkansdk-installer"
+        installer=$(ls -d "$RUNNER_TEMP"/vulkansdk-installer/*.app/Contents/MacOS/* | head -1)
+        root="$RUNNER_TEMP/VulkanSDK/$VERSION"
+        sudo "$installer" --root "$root" --accept-licenses --default-answer \
+          --confirm-command install com.lunarg.vulkan.core com.lunarg.vulkan.usr \
+          com.lunarg.vulkan.ios > "$RUNNER_TEMP/vulkansdk-install.log" 2>&1 \
+          || { tail -40 "$RUNNER_TEMP/vulkansdk-install.log"; exit 1; }
+        echo "VULKAN_SDK=$root/macOS" >> "$GITHUB_ENV"
+        ls /usr/local/lib/libvulkan.1.dylib /usr/local/lib/libMoltenVK.dylib
+        ls -d "$root/iOS/lib/MoltenVK.xcframework"/*/
+
+    # Restored here and saved by the job even when a later step fails, as on Windows.
+    - name: Restore vcpkg's built libraries
+      id: vcpkg-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: vcpkg-cache
+        key: vcpkg-${{ inputs.cache-name }}-${{ hashFiles('vcpkg.json', 'cmake/ports/**', 'cmake/triplets/**') }}
+        restore-keys: |
+          vcpkg-${{ inputs.cache-name }}-
+
+    - name: Set up vcpkg at the pinned baseline
+      shell: bash
+      run: |
+        mkdir -p vcpkg-cache
+        baseline=$(python3 -c "import json; print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+        root="$RUNNER_TEMP/vcpkg"
+        git clone --quiet https://github.com/microsoft/vcpkg "$root"
+        git -C "$root" checkout --quiet "$baseline"
+        "$root/bootstrap-vcpkg.sh" -disableMetrics
+        echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+        echo "VCPKG_DEFAULT_BINARY_CACHE=$GITHUB_WORKSPACE/vcpkg-cache" >> "$GITHUB_ENV"

@@ -3,6 +3,10 @@
 
 Usage: python3 tools/iphone_checks.py --device <udid> [--build build/ios-arm64-debug]
                                       [--out iphone-checks] [--bundle-id <id>] [names...]
+       python3 tools/iphone_checks.py --simulator <udid> [--build build/ios-simulator-debug] ...
+
+With --simulator, the checks run in a booted Simulator, whose GPU is the Mac's, through simctl
+(ADR 0124); its build needs no provisioning profile, since the Simulator takes apps signed ad hoc.
 
 The build folder must be configured with DREAM_IOS_TEST_APPLICATION_ID set to the bundle identifier
 its provisioning profile names, given here as --bundle-id, and its *_check_package targets built:
@@ -59,26 +63,66 @@ def find_checks(build: Path, names: list[str]) -> list[tuple[str, str, Path]]:
     return checks
 
 
-def launch(device: str, bundle_id: str, timeout: int) -> tuple[str, bool]:
+class Target:
+    """Where checks run: an iPhone through devicectl, or a Simulator through simctl."""
+
+    def __init__(self, device: str, simulator: bool):
+        self.device = device
+        self.simulator = simulator
+
+    def uninstall(self, bundle_id: str):
+        if self.simulator:
+            return run(["xcrun", "simctl", "uninstall", self.device, bundle_id])
+        return run(["xcrun", "devicectl", "device", "uninstall", "app", "--device", self.device,
+                    bundle_id])
+
+    def install(self, app: Path):
+        if self.simulator:
+            return run(["xcrun", "simctl", "install", self.device, str(app)])
+        return run(["xcrun", "devicectl", "device", "install", "app", "--device", self.device,
+                    str(app)])
+
+    def launch_command(self, bundle_id: str) -> list[str]:
+        if self.simulator:
+            return ["xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process",
+                    self.device, bundle_id]
+        return ["xcrun", "devicectl", "device", "process", "launch", "--device", self.device,
+                "--console", "--terminate-existing", bundle_id]
+
+    def copy_from_data(self, bundle_id: str, source: str, destination: Path) -> bool:
+        if self.simulator:
+            container = run(["xcrun", "simctl", "get_app_container", self.device, bundle_id,
+                             "data"])
+            path = Path(container.stdout.strip()) / "Library/Application Support" / source
+            if container.returncode != 0 or not path.is_file():
+                return False
+            destination.write_bytes(path.read_bytes())
+            return True
+        copied = run(["xcrun", "devicectl", "device", "copy", "from", "--device", self.device,
+                      "--domain-type", "appDataContainer", "--domain-identifier", bundle_id,
+                      "--source", f"Library/Application Support/{source}",
+                      "--destination", str(destination)])
+        return copied.returncode == 0
+
+
+def launch(target: Target, bundle_id: str, timeout: int) -> tuple[str, bool]:
     """Runs the installed app to its end: its output, and whether it timed out."""
     try:
-        launched = run(["xcrun", "devicectl", "device", "process", "launch", "--device", device,
-                        "--console", "--terminate-existing", bundle_id], timeout=timeout)
+        launched = run(target.launch_command(bundle_id), timeout=timeout)
         return launched.stdout + launched.stderr, False
     except subprocess.TimeoutExpired as expired:
         output = expired.stdout or ""
         return (output.decode(errors="replace") if isinstance(output, bytes) else output), True
 
 
-def run_check(device: str, bundle_id: str, app: Path, out: Path, name: str, timeout: int,
+def run_check(target: Target, bundle_id: str, app: Path, out: Path, name: str, timeout: int,
               runs: int, fresh: bool) -> dict:
     result = {"name": name, "status": "ran", "seconds": 0.0, "capture": None, "problems": [],
               "starts": []}
     if fresh:
         # Takes Metal's shader cache away with the app's data, for a first start.
-        run(["xcrun", "devicectl", "device", "uninstall", "app", "--device", device, bundle_id])
-    installed = run(["xcrun", "devicectl", "device", "install", "app", "--device", device,
-                     str(app)])
+        target.uninstall(bundle_id)
+    installed = target.install(app)
     if installed.returncode != 0:
         result["status"] = "not installed"
         result["problems"] = installed.stderr.strip().splitlines()[-1:]
@@ -89,7 +133,7 @@ def run_check(device: str, bundle_id: str, app: Path, out: Path, name: str, time
             # Launched at once, a run overlaps the last one's ending, and starts slower.
             time.sleep(PAUSE)
         start = time.monotonic()
-        output, timed_out = launch(device, bundle_id, timeout)
+        output, timed_out = launch(target, bundle_id, timeout)
         if attempt == 0:
             log = output
             result["seconds"] = time.monotonic() - start
@@ -107,11 +151,7 @@ def run_check(device: str, bundle_id: str, app: Path, out: Path, name: str, time
     for match in CAPTURE.finditer(log):
         source = match[1] or match[2]
         destination = out / f"{name}.png"
-        copied = run(["xcrun", "devicectl", "device", "copy", "from", "--device", device,
-                      "--domain-type", "appDataContainer", "--domain-identifier", bundle_id,
-                      "--source", f"Library/Application Support/{source}",
-                      "--destination", str(destination)])
-        if copied.returncode == 0:
+        if target.copy_from_data(bundle_id, source, destination):
             result["capture"] = destination
         break
     return result
@@ -136,8 +176,11 @@ def compare(first: Path, second: Path) -> tuple[float, int]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--device", required=True, help="The iPhone's UDID, from devicectl")
-    parser.add_argument("--build", type=Path, default=Path("build/ios-arm64-debug"))
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--device", help="The iPhone's UDID, from devicectl")
+    where.add_argument("--simulator", help="A booted Simulator's UDID, from simctl, or 'booted'")
+    parser.add_argument("--build", type=Path, default=None,
+                        help="build/ios-arm64-debug, or build/ios-simulator-debug with --simulator")
     parser.add_argument("--out", type=Path, default=Path("iphone-checks"))
     parser.add_argument("--bundle-id", default="org.dreamengine.toppler")
     parser.add_argument("--timeout", type=int, default=180, help="Seconds a check may take")
@@ -148,6 +191,10 @@ def main() -> int:
                              "Metal's cache empty. Deletes the app's saved data on the phone")
     parser.add_argument("names", nargs="*", help="Samples to run, such as lights; all by default")
     arguments = parser.parse_args()
+    target = Target(arguments.simulator or arguments.device, arguments.simulator is not None)
+    if arguments.build is None:
+        arguments.build = Path("build/ios-simulator-debug" if target.simulator
+                               else "build/ios-arm64-debug")
 
     checks = find_checks(arguments.build, arguments.names)
     if not checks:
@@ -158,7 +205,7 @@ def main() -> int:
     results = {}
     for sample, backend, app in checks:
         name = f"{sample}_{backend}"
-        result = run_check(arguments.device, arguments.bundle_id, app, arguments.out, name,
+        result = run_check(target, arguments.bundle_id, app, arguments.out, name,
                            arguments.timeout, max(arguments.runs, 1), arguments.fresh)
         results[(sample, backend)] = result
         picture = "picture" if result["capture"] else "no picture"
