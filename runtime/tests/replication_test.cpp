@@ -227,7 +227,9 @@ struct Match {
     bool host_refuses = false;
 
     explicit Match(const std::string& toml = "[replication]\nsend_rate = 60\ndelay_ms = 0\n") {
-        const core::Config config = core::Config::parse(toml).value();
+        // These check what is above the network: its connections are the transport's own.
+        const core::Config config =
+            core::Config::parse(std::string(toml) + "\n[network.reconnect]\nenabled = false\n").value();
         REQUIRE(host_network.initialize(config, std::make_unique<WireTransport>(wires, true))
                     .has_value());
         REQUIRE(guest_network.initialize(config, std::make_unique<WireTransport>(wires, false))
@@ -446,6 +448,34 @@ TEST_CASE("The host uses a guest's inputs no faster than its steps, and reports 
     CHECK(reports[0].kind == dream::anti_cheat::Kind::TooManyInputs);
     // Reported about once a second, not for each.
     CHECK(reports.size() <= 6);
+}
+
+TEST_CASE("A host that was stopped drops the inputs that waited for it, and blames no one") {
+    Match match;
+    double time = 0.0;
+    match.host_network.set_clock([&time] { return time; });
+    std::vector<dream::anti_cheat::Report> reports;
+    match.host.on_report = [&](const dream::anti_cheat::Report& report) {
+        reports.push_back(report);
+    };
+    for (int i = 0; i < 30; ++i) {
+        time += 1.0 / 60.0;
+        match.step(input(k_move, 1));
+    }
+    // The host's phone puts the game in the background for four seconds; its guest plays on.
+    for (int i = 0; i < 240; ++i) {
+        match.guest.guest_step(match.guest_world, input(k_move, 1));
+    }
+    time += 4.0;
+    match.step(input(k_move, 1));
+    CHECK(match.host_network.stalled_seconds() == doctest::Approx(4.0));
+    for (int i = 0; i < 60; ++i) {
+        time += 1.0 / 60.0;
+        match.step(input(k_move, 1));
+    }
+    CHECK(match.host_network.stalled_seconds() == 0.0);
+    CHECK(match.host.stats().inputs_dropped > 0);
+    CHECK(reports.empty());
 }
 
 TEST_CASE("A guest whose inputs come late in a bunch is caught up at once") {

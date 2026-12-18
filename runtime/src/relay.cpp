@@ -202,6 +202,14 @@ core::Result<RelayServerSettings> RelayServerSettings::read(const core::Config& 
         }
         *field = static_cast<std::uint32_t>(*value);
     }
+    if (config.contains("relay.host_grace_seconds")) {
+        const std::optional<double> value = config.get_float("relay.host_grace_seconds");
+        if (!value.has_value() || *value < 0.0 || *value > 600.0) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'relay.host_grace_seconds' must be from 0 to 600"};
+        }
+        settings.host_grace_seconds = *value;
+    }
     if (config.contains("relay.hello_seconds")) {
         const std::optional<double> value = config.get_float("relay.hello_seconds");
         if (!value.has_value() || *value < 1.0 || *value > 600.0) {
@@ -233,6 +241,10 @@ RelayServer::RelayServer(Network& network, RelayServerSettings settings, Clock c
                          std::uint64_t seed)
     : m_network(network), m_settings(std::move(settings)), m_clock(std::move(clock)),
       m_random(seed) {
+    if (m_network.reconnecting() != nullptr) {
+        DREAM_LOG_ERROR("The relay's own network must not reconnect, since players reach it "
+                        "under their sessions: set [network.reconnect] enabled = false");
+    }
     if (m_settings.secret.empty()) {
         DREAM_LOG_WARNING("The relay has no secret, so it takes anyone: set [relay] secret, as "
                           "the game's online services have it, for anything but a test");
@@ -261,6 +273,14 @@ void RelayServer::update() {
     }
     for (const PeerId peer : quiet) {
         refuse(peer, "The relay heard nothing from this player");
+    }
+    for (auto room = m_rooms.begin(); room != m_rooms.end();) {
+        if (room->second.host == 0 && time - room->second.away_since > m_settings.host_grace_seconds) {
+            DREAM_LOG_INFO("Room {} closed: its host didn't come back", room->first);
+            room = m_rooms.erase(room);
+        } else {
+            ++room;
+        }
     }
 }
 
@@ -330,18 +350,29 @@ void RelayServer::on_control(PeerId peer, Client& client, std::span<const std::b
     }
     const std::string ticket = in.text(relay::k_longest_ticket);
     std::string detail;
+    std::string code;
+    std::string key;
     if (message == Message::Host) {
         detail = in.text(relay::k_longest_game);
+        if (in.ok() && !in.done()) {
+            code = in.text(relay::k_code_length);
+            key = in.text(relay::k_key_length);
+        }
     } else {
         detail = in.text(relay::k_code_length);
+    }
+    if (version != relay::k_version && in.ok()) {
+        refuse(peer, std::format("This relay speaks version {} and the game {}: update one",
+                                 relay::k_version, version));
+        return;
     }
     if (!in.done() || channels == 0 || channels > relay::k_most_channels) {
         refuse(peer, "The relay didn't understand that");
         return;
     }
-    if (version != relay::k_version) {
-        refuse(peer, std::format("This relay speaks version {} and the game {}: update one",
-                                 relay::k_version, version));
+    if (!key.empty()) {
+        // The room's key is its host's proof: a ticket may have run out during the drop.
+        take_back(peer, client, channels, upper(code), key);
         return;
     }
     const core::Result<std::string> player =
@@ -370,14 +401,33 @@ void RelayServer::open_room(PeerId peer, Client& client, std::uint8_t channels,
         return;
     }
     m_rooms[code] = Room{.host = peer,
+                         .key = new_key(),
                          .channels = channels,
                          .max_guests = std::clamp<std::uint32_t>(max_guests, 1,
                                                                  m_settings.max_guests)};
     client.role = Role::Host;
     client.room = code;
     ++m_stats.rooms_opened;
-    control(peer, Out(Message::Room).text(code).bytes());
+    control(peer, Out(Message::Room).text(code).text(m_rooms[code].key).bytes());
     DREAM_LOG_INFO("Room {} opened for {}", code, client.player);
+}
+
+void RelayServer::take_back(PeerId peer, Client& client, std::uint8_t channels,
+                            const std::string& code, const std::string& key) {
+    const auto room = m_rooms.find(code);
+    if (room == m_rooms.end() || room->second.host != 0 || channels != room->second.channels ||
+        key.size() != room->second.key.size() ||
+        !core::same_in_constant_time(key, room->second.key)) {
+        refuse(peer, std::format("Room {} is gone: host a new one", readable(code)));
+        return;
+    }
+    room->second.host = peer;
+    client.role = Role::Host;
+    client.room = code;
+    client.player = "its host";
+    control(peer, Out(Message::Room).text(code).text(room->second.key).bytes());
+    DREAM_LOG_INFO("Room {}'s host came back after {:.1f} seconds", code,
+                   now() - room->second.away_since);
 }
 
 void RelayServer::join_room(PeerId peer, Client& client, std::uint8_t channels,
@@ -385,6 +435,10 @@ void RelayServer::join_room(PeerId peer, Client& client, std::uint8_t channels,
     const auto room = m_rooms.find(code);
     if (room == m_rooms.end()) {
         refuse(peer, std::format("There is no room {} on the relay: check the code", code));
+        return;
+    }
+    if (room->second.host == 0) {
+        refuse(peer, "That room's host dropped for a moment: trying again");
         return;
     }
     if (room->second.guests.size() >= room->second.max_guests) {
@@ -406,7 +460,7 @@ void RelayServer::join_room(PeerId peer, Client& client, std::uint8_t channels,
 
 void RelayServer::on_data(PeerId peer, const Client& client, const Event& event) {
     const auto room = m_rooms.find(client.room);
-    if (room == m_rooms.end() || event.channel > room->second.channels) {
+    if (room == m_rooms.end() || room->second.host == 0 || event.channel > room->second.channels) {
         return;
     }
     if (client.role == Role::Host) {
@@ -445,15 +499,25 @@ void RelayServer::left(PeerId peer) {
         return;
     }
     if (gone.role == Role::Host) {
-        // The host is the game: its guests go with it.
+        // The host is the game: its guests go with it, and come back if it does.
         for (const auto& [guest, guest_peer] : room->second.guests) {
             m_network.disconnect(guest_peer);
         }
-        DREAM_LOG_INFO("Room {} closed", gone.room);
-        m_rooms.erase(room);
+        room->second.guests.clear();
+        if (m_settings.host_grace_seconds > 0.0) {
+            room->second.host = 0;
+            room->second.away_since = now();
+            DREAM_LOG_INFO("Room {}'s host dropped: keeping the room {} seconds", gone.room,
+                           m_settings.host_grace_seconds);
+        } else {
+            DREAM_LOG_INFO("Room {} closed", gone.room);
+            m_rooms.erase(room);
+        }
     } else if (gone.role == Role::Guest) {
         room->second.guests.erase(gone.guest);
-        control(room->second.host, Out(Message::GuestOut).u32(gone.guest).bytes());
+        if (room->second.host != 0) {
+            control(room->second.host, Out(Message::GuestOut).u32(gone.guest).bytes());
+        }
     }
 }
 
@@ -469,6 +533,15 @@ void RelayServer::refuse(PeerId peer, std::string_view reason) {
 
 void RelayServer::control(PeerId peer, std::span<const std::byte> data) {
     (void)m_network.send(peer, relay::k_control_channel, Delivery::Reliable, data);
+}
+
+std::string RelayServer::new_key() {
+    std::string key;
+    constexpr std::string_view digits = "0123456789abcdef";
+    for (std::size_t i = 0; i < relay::k_key_length; ++i) {
+        key.push_back(digits[std::uniform_int_distribution<std::size_t>(0, 15)(m_random)]);
+    }
+    return key;
 }
 
 std::string RelayServer::new_code() {
@@ -534,6 +607,9 @@ core::Result<void> RelayTransport::host(const HostDesc& desc) {
     m_max_guests = std::min<std::uint32_t>(desc.max_peers, 255);
     m_game = desc.game.substr(0, relay::k_longest_game);
     m_room.clear();
+    m_room_key.clear();
+    m_taking_back = false;
+    m_take_back_refused = false;
     return {};
 }
 
@@ -601,7 +677,24 @@ void RelayTransport::disconnect(PeerId peer) {
     }
 }
 
+double RelayTransport::now() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
 void RelayTransport::poll(std::vector<Event>& events) {
+    if (m_taking_back && m_link == 0 && now() >= m_retry_at) {
+        core::Result<PeerId> link = m_inner->connect(ConnectDesc{
+            .address = m_settings.address,
+            .port = m_settings.port,
+            .channels = static_cast<std::uint8_t>(m_channels + 1)});
+        if (link.has_value()) {
+            m_link = link.value();
+            m_link_up = false;
+        } else {
+            m_retry_at = now() + k_retry_seconds;
+        }
+    }
     m_raw.clear();
     m_inner->poll(m_raw);
     for (Event& event : m_raw) {
@@ -618,14 +711,16 @@ void RelayTransport::on_link(const Event& event, std::vector<Event>& events) {
     case Event::Kind::Connected: {
         m_link_up = true;
         if (m_mode == Mode::Host) {
-            (void)m_inner->send(m_link, relay::k_control_channel, Delivery::Reliable,
-                                Out(Message::Host)
-                                    .u8(relay::k_version)
-                                    .u8(m_channels)
-                                    .u16(static_cast<std::uint16_t>(m_max_guests))
-                                    .text(m_ticket.substr(0, relay::k_longest_ticket))
-                                    .text(m_game)
-                                    .bytes());
+            Out host(Message::Host);
+            host.u8(relay::k_version)
+                .u8(m_channels)
+                .u16(static_cast<std::uint16_t>(m_max_guests))
+                .text(m_ticket.substr(0, relay::k_longest_ticket))
+                .text(m_game);
+            if (m_taking_back) {
+                host.text(m_room).text(m_room_key);
+            }
+            (void)m_inner->send(m_link, relay::k_control_channel, Delivery::Reliable, host.bytes());
         } else {
             Out join(Message::Join);
             join.u8(relay::k_version)
@@ -682,9 +777,17 @@ void RelayTransport::on_control(std::span<const std::byte> data, std::vector<Eve
     switch (static_cast<Message>(in.u8())) {
     case Message::Room: {
         const std::string code = in.text(relay::k_code_length);
+        const std::string key = in.text(relay::k_key_length);
         if (m_mode == Mode::Host && in.done() && relay::valid_code(code)) {
+            if (m_taking_back) {
+                DREAM_LOG_INFO("Took room {} back on the relay", code);
+            } else {
+                DREAM_LOG_INFO("Hosting through the relay, in room {}", code);
+            }
             m_room = code;
-            DREAM_LOG_INFO("Hosting through the relay, in room {}", code);
+            m_room_key = key;
+            m_taking_back = false;
+            m_problem.clear();
         }
         break;
     }
@@ -700,6 +803,7 @@ void RelayTransport::on_control(std::span<const std::byte> data, std::vector<Eve
         const std::string reason = in.text(relay::k_longest_reason);
         m_problem = in.ok() ? readable(reason) : std::string("The relay refused this player");
         DREAM_LOG_WARNING("The relay refused this player: {}", m_problem);
+        m_take_back_refused = m_taking_back;
         break;
     }
     case Message::GuestIn: {
@@ -741,6 +845,27 @@ void RelayTransport::lose_link(std::string_view why, std::vector<Event>& events)
     }
     m_guests.clear();
     m_guest_of.clear();
+    const double time = now();
+    if (m_mode == Mode::Host && !m_room_key.empty() && !m_take_back_refused &&
+        (!m_taking_back || time < m_take_back_until)) {
+        // Keep the room: connect again, and take it back with its key.
+        if (!m_taking_back) {
+            m_taking_back = true;
+            m_take_back_until = time + k_take_back_seconds;
+            DREAM_LOG_WARNING("Lost the relay: taking room {} back", m_room);
+        }
+        m_link = 0;
+        m_link_up = false;
+        m_retry_at = time + k_retry_seconds;
+        return;
+    }
+    forget_link();
+}
+
+void RelayTransport::forget_link() {
+    m_room_key.clear();
+    m_taking_back = false;
+    m_take_back_refused = false;
     m_mode = Mode::None;
     m_link = 0;
     m_link_up = false;
@@ -764,12 +889,7 @@ void RelayTransport::close() {
     m_inner->close();
     m_guests.clear();
     m_guest_of.clear();
-    m_mode = Mode::None;
-    m_link = 0;
-    m_link_up = false;
-    m_host = 0;
-    m_host_up = false;
-    m_room.clear();
+    forget_link();
 }
 
 } // namespace dream::runtime

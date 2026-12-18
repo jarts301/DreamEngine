@@ -94,7 +94,9 @@ struct Host {
     std::vector<Report> reports;
 
     explicit Host(const std::string& toml = "", bool hosting = true) {
-        const core::Config config = core::Config::parse(toml).value();
+        // These check what is above the network: its connections are the transport's own.
+        const core::Config config =
+            core::Config::parse(std::string(toml) + "\n[network.reconnect]\nenabled = false\n").value();
         REQUIRE(network.initialize(config, std::make_unique<LineTransport>(line)).has_value());
         network.set_clock([this] { return time; });
         network.on_report = [this](const Report& report) { reports.push_back(report); };

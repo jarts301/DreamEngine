@@ -1,0 +1,91 @@
+# A drop in the middle of a fight (ADR 0128): as enet.toml, but at frame 300 the second player's
+# network goes for three seconds. The fight waits, the player connects again, and both fights must
+# still have every checksum alike, and be alike at frame 900.
+[app]
+window = "hidden"
+max_fps = 120
+fixed_rate = 60
+orientation = "landscape"
+
+[duel]
+role = "both"
+scripted = true
+bind = "127.0.0.1"
+port = 0
+interrupt_at = 300
+interrupt_seconds = 3
+
+# Both ends simulate it, so a message crosses each one's: 150 ms a round trip between them, and
+# about 5% of the messages lost each way, the phase's pass condition. Each end reports its own
+# half of the round trip.
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.025
+
+# The duel has no textures.
+[cook]
+textures = "none"
+
+[input.actions]
+left = ["key:a", "key:left", "gamepad:left_stick_left", "gamepad:dpad_left"]
+right = ["key:d", "key:right", "gamepad:left_stick_right", "gamepad:dpad_right"]
+jump = ["key:w", "key:up", "key:space", "gamepad:south"]
+punch = ["key:j", "key:enter", "gamepad:west"]
+touch = ["touch"]
+quit = ["key:escape", "gamepad:back"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+ui = ["rmlui"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_rollback = ["inputs"]

@@ -63,6 +63,17 @@ if(DREAM_BUILD_TESTS)
     _duo_check(relay_lobby
         "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* .* encrypted=yes refused_messages=0 .* lobby_matches=2 friends=yes chat=yes .* relayed=yes")
 
+    # A drop in the middle of a match (ADR 0128): the guest's network, or the host's, goes for three
+    # seconds, the guest's end connects again and is taken back, and the match goes on to match.
+    _duo_check(reconnect
+        "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* .* encrypted=yes refused_messages=0 .* returns=[1-9][0-9]* waited=yes states_after_return=[1-9][0-9]+"
+        ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
+    _duo_check(reconnect_host
+        "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* .* encrypted=yes refused_messages=0 .* returns=[1-9][0-9]* waited=yes states_after_return=[1-9][0-9]+"
+        ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
+    _duo_check(relay_reconnect
+        "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* .* encrypted=yes refused_messages=0 .* relayed=yes returns=[1-9][0-9]* waited=yes states_after_return=[1-9][0-9]+")
+
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/device_checks.tsv"
         CONTENT "${_duo_device_checks}")
 endif()

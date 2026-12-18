@@ -204,7 +204,8 @@ TEST_CASE("Without a backend the network has none, and says so") {
 
     Wire wire;
     REQUIRE(network
-                .initialize(core::Config::parse("").value(), std::make_unique<FakeTransport>(wire))
+                .initialize(core::Config::parse("[network.reconnect]\nenabled = false\n").value(),
+                            std::make_unique<FakeTransport>(wire))
                 .has_value());
     CHECK(network.available());
     wire.to_hear.push_back(Event{.kind = Event::Kind::Connected, .peer = 1});

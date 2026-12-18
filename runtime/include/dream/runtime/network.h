@@ -7,6 +7,7 @@
 #include "dream/net_crypto/net_crypto.h"
 #include "dream/net_transport/net_transport.h"
 #include "dream/runtime/encrypted_transport.h"
+#include "dream/runtime/reconnecting_transport.h"
 #include "dream/runtime/relay.h"
 
 #include <array>
@@ -161,6 +162,9 @@ struct NetworkLimits {
 //     address = "relay.example.com"
 //     port = 27100
 //
+//     [network.reconnect]                 # Optional: see ReconnectSettings.
+//     grace_seconds = 15
+//
 //     m_network.initialize(app);
 //     m_network.host({.port = 27015, .game = "arcade"});
 //     ...
@@ -244,6 +248,34 @@ public:
     // Why the relay turned this player away or was lost, the last time.
     [[nodiscard]] std::string relay_problem() const;
 
+    // The relay's peer under `peer`: whether it is through the relay.
+    [[nodiscard]] bool relayed(net_transport::PeerId peer) const;
+
+    // Connections that survive a drop (ADR 0128), part of backend(); null when
+    // [network.reconnect] enabled = false.
+    [[nodiscard]] ReconnectingTransport* reconnecting() {
+        return m_reconnecting;
+    }
+    using Change = ReconnectingTransport::Change;
+    // Peers that dropped or came back during the last update. A peer that dropped stays in peers():
+    // reliable messages to it wait for it, and unreliable ones are lost.
+    [[nodiscard]] std::span<const Change> changes() const {
+        return m_changes;
+    }
+    // Whether `peer` dropped and hasn't come back yet.
+    [[nodiscard]] bool waiting(net_transport::PeerId peer) const;
+    // While it waits, the seconds before it is let go; otherwise 0.
+    [[nodiscard]] double seconds_left(net_transport::PeerId peer) const;
+    // For checks: as if this device lost its network for `seconds`.
+    void interrupt(double seconds);
+    // How long this device was stopped before the last update, as a phone stops a game in the
+    // background, or 0 when it wasn't. What waited for it then arrives at once, through no
+    // player's fault: the limits start again, and Replication drops the inputs that piled up.
+    [[nodiscard]] double stalled_seconds() const {
+        return m_stalled_seconds;
+    }
+    static constexpr double k_stall_seconds = 1.0;
+
     // Whether every message is encrypted.
     [[nodiscard]] bool encrypted() const {
         return m_encryption != nullptr;
@@ -297,13 +329,17 @@ private:
     std::unique_ptr<net_transport::TransportBackend> m_backend;
     EncryptedTransport* m_encryption = nullptr;
     RelayTransport* m_relay = nullptr;
+    ReconnectingTransport* m_reconnecting = nullptr;
     std::vector<net_transport::Event> m_events;
+    std::vector<Change> m_changes;
     std::vector<net_transport::PeerId> m_peers;
     NetworkLimits m_limits;
     Clock m_clock;
     bool m_hosting = false;
     std::map<net_transport::PeerId, Allowance> m_allowances;
     std::uint64_t m_refused = 0;
+    std::optional<double> m_last_update;
+    double m_stalled_seconds = 0.0;
 };
 
 } // namespace dream::runtime

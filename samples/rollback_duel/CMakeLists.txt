@@ -24,6 +24,19 @@ if(DREAM_BUILD_TESTS)
         endif()
     endforeach()
 
+    # The second player's network goes for three seconds in the middle of the fight (ADR 0128): it
+    # connects again, and the fights go on alike.
+    dream_add_game(dream_rollback_duel_reconnect_check SOURCES src/rollback_duel.cpp
+        CONFIG tests/reconnect.toml ASSETS assets ../assets)
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME dream_rollback_duel_reconnect_check
+            COMMAND dream_rollback_duel_reconnect_check)
+        set_tests_properties(dream_rollback_duel_reconnect_check PROPERTIES
+            PASS_REGULAR_EXPRESSION
+                "duel: frames=[1-9][0-9][0-9]+ .* checksums=[1-9][0-9]* desyncs=0 same_state=yes .* hits=[1-9][0-9]* .* encrypted=yes cheat_reports=0 returns=[1-9][0-9]* waited=yes"
+            ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
+    endif()
+
     # One player's fight drifts, as one that isn't deterministic would: the checksums must say so.
     dream_add_game(dream_rollback_duel_desync_check SOURCES src/rollback_duel.cpp
         CONFIG tests/desync.toml ASSETS assets ../assets)

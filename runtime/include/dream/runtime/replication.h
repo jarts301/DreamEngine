@@ -344,6 +344,8 @@ private:
 
     // The host.
     std::uint16_t m_tick_rate = 60;
+    // More inputs waiting for a guest than an honest one sends: the oldest are dropped.
+    [[nodiscard]] std::size_t most_queued_inputs() const;
     std::uint32_t m_tick = 0;
     std::uint32_t m_next_id = 1;
     std::uint32_t m_ticks_since_state = 0;

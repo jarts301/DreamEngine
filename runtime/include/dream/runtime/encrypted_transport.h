@@ -58,6 +58,10 @@ public:
     [[nodiscard]] core::Result<void> host(const net_transport::HostDesc& desc) override;
     [[nodiscard]] core::Result<net_transport::PeerId>
     connect(const net_transport::ConnectDesc& desc) override;
+    // As connect, expecting the host to have `identity`, or any with none; server_key() aside.
+    [[nodiscard]] core::Result<net_transport::PeerId>
+    connect_expecting(const net_transport::ConnectDesc& desc,
+                      std::optional<net_crypto::Key> identity);
     [[nodiscard]] core::Result<void> search(const net_transport::SearchDesc& desc) override;
     // Fails for a peer this end hasn't been told is connected.
     [[nodiscard]] core::Result<void> send(net_transport::PeerId peer, std::uint8_t channel,

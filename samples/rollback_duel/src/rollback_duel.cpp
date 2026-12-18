@@ -313,6 +313,9 @@ public:
         if (const std::optional<std::int64_t> at = config.get_int("duel.desync_at")) {
             m_ends[1].desync_at = static_cast<std::uint32_t>(*at);
         }
+        // For checks: the second player's network goes at this frame for a while (ADR 0128).
+        m_interrupt_at = static_cast<std::uint32_t>(config.get_int("duel.interrupt_at").value_or(0));
+        m_interrupt_seconds = config.get_float("duel.interrupt_seconds").value_or(3.0);
 
         for (core::Result<void> ready :
              {m_renderer.initialize(app), m_ends[0].network.initialize(app),
@@ -389,6 +392,19 @@ public:
             end.network.update();
             end.rollback.update();
             end.anti_cheat.update();
+            for (const runtime::Network::Change& change : end.network.changes()) {
+                // The fight waits by itself: rollback plays no further ahead than its inputs.
+                if (change.kind == runtime::Network::Change::Kind::Waiting) {
+                    m_waited = true;
+                    set_status("The other player dropped: waiting for them");
+                } else {
+                    set_status("The other player is back");
+                }
+            }
+        }
+        if (m_interrupt_at > 0 && !m_interrupted && m_ends[1].rollback.frame() >= m_interrupt_at) {
+            m_interrupted = true;
+            m_ends[1].network.interrupt(m_interrupt_seconds);
         }
         for (std::size_t i = 0; i < m_ends.size(); ++i) {
             for (const Event& event : m_ends[i].network.events()) {
@@ -424,7 +440,8 @@ public:
         const runtime::Rollback::Stats b = guest.rollback.stats();
         const std::string report = std::format(
             "duel: frames={} rollbacks={} replayed={} waits={} paced={} checksums={} desyncs={} "
-            "same_state={} wins={}:{} hits={} round_trip_ms={:.0f} encrypted={} cheat_reports={}",
+            "same_state={} wins={}:{} hits={} round_trip_ms={:.0f} encrypted={} cheat_reports={} "
+            "returns={} waited={}",
             std::min(host.rollback.frame(), m_both ? guest.rollback.frame() : host.rollback.frame()),
             a.backend.rollbacks + b.backend.rollbacks,
             a.backend.replayed_frames + b.backend.replayed_frames,
@@ -434,12 +451,17 @@ public:
             host.fight.wins[0], host.fight.wins[1], host.fight.hits,
             host.other != 0 ? host.network.stats(host.other).round_trip_ms : 0.0,
             host.network.encrypted() ? "yes" : "no",
-            host.anti_cheat.stats().reports + guest.anti_cheat.stats().reports);
+            host.anti_cheat.stats().reports + guest.anti_cheat.stats().reports,
+            returns(host) + returns(guest), m_waited ? "yes" : "no");
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }
 
 private:
+    static std::uint64_t returns(End& end) {
+        return end.network.reconnecting() != nullptr ? end.network.reconnecting()->returns() : 0;
+    }
+
     void attach(End& end) {
         end.rollback.on_save = [&end](runtime::NetWriter& writer) { end.fight.save(writer); };
         end.rollback.on_load = [&end](runtime::NetReader& reader) { return end.fight.load(reader); };
@@ -776,6 +798,10 @@ private:
     bool m_practice = false;
     bool m_scripted = false;
     bool m_both = false;
+    std::uint32_t m_interrupt_at = 0;
+    double m_interrupt_seconds = 3.0;
+    bool m_interrupted = false;
+    bool m_waited = false;
     bool m_same_state = false;
     std::uint32_t m_script_frames = 900;
     double m_script_seconds = 0.0;

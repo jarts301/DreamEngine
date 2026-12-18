@@ -275,6 +275,12 @@ public:
         m_cheat = config.get_bool("duo.cheat").value_or(false);
         m_lobby_play = config.get_bool("duo.lobby").value_or(false);
         m_relay_check = config.get_bool("duo.relay").value_or(false);
+        m_interrupt = std::string(config.get_string("duo.interrupt").value_or(""));
+        m_interrupt_seconds = config.get_float("duo.interrupt_seconds").value_or(3.0);
+        if (!m_interrupt.empty() && m_interrupt != "guest" && m_interrupt != "host") {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "[duo] interrupt must be \"guest\" or \"host\""};
+        }
 
         for (core::Result<void> ready :
              {m_renderer.initialize(app), m_physics.initialize(app), m_audio.initialize(app),
@@ -462,6 +468,7 @@ public:
                 guest.replication.update(*guest.side.world, time.delta_seconds);
             }
         }
+        watch_drops();
         for (const Event& event : m_host_network.events()) {
             on_host_event(app, event);
         }
@@ -527,7 +534,8 @@ public:
             "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f} "
             "encrypted={} refused_messages={} online_matches={} kicked={} told={} rules_broken={} "
             "refused_throws={} limited={} dropped_inputs={} honest_score={} verified={} "
-            "lobby_matches={} friends={} chat={} banned={} relayed={}",
+            "lobby_matches={} friends={} chat={} banned={} relayed={} returns={} waited={} "
+            "states_after_return={}",
             peers, first.replication.stats().backend.states_received,
             m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], balls, guests.adopted,
             guests.refused, guests.corrections, guests.largest_correction,
@@ -540,7 +548,11 @@ public:
             m_rules_broken.size(), host.inputs_rejected, m_host_network.refused(),
             host.inputs_dropped, m_scores[static_cast<std::size_t>(first.seat)], m_verified,
             m_lobby_matches, m_friends_made ? "yes" : "no", m_chat_heard ? "yes" : "no",
-            m_ban_refused ? "yes" : "no", relayed(first) ? "yes" : "no");
+            m_ban_refused ? "yes" : "no", relayed(first) ? "yes" : "no", returns(),
+            m_saw_wait ? "yes" : "no",
+            m_states_at_return > 0
+                ? first.replication.stats().backend.states_received - m_states_at_return
+                : 0);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -824,7 +836,9 @@ private:
         }
         // Its own settings: none of the game's simulated network or encryption.
         if (core::Result<void> started =
-                m_relay_network.initialize(core::Config::parse("").value(), std::move(backend).value());
+                m_relay_network.initialize(
+                    core::Config::parse("[network.reconnect]\nenabled = false\n").value(),
+                    std::move(backend).value());
             !started.has_value()) {
             return started;
         }
@@ -858,8 +872,58 @@ private:
     }
 
     [[nodiscard]] bool relayed(GuestEnd& guest) {
-        return guest.host != 0 && guest.network.relay() != nullptr &&
-               guest.network.relay()->relayed(guest.host);
+        return guest.host != 0 && guest.network.relayed(guest.host);
+    }
+
+    // Players who dropped (ADR 0128): the match goes on for the others, with a countdown, and
+    // the dropped player's end connects again by itself.
+    void watch_drops() {
+        for (const runtime::Network::Change& change : m_host_network.changes()) {
+            m_saw_wait = m_saw_wait || change.kind == runtime::Network::Change::Kind::Waiting;
+            if (change.kind == runtime::Network::Change::Kind::Back) {
+                set_status(std::format("Player {} is back", seat_of(change.peer) + 1));
+            }
+        }
+        for (GuestEnd& guest : m_guests) {
+            for (const runtime::Network::Change& change : guest.network.changes()) {
+                m_saw_wait = m_saw_wait || change.kind == runtime::Network::Change::Kind::Waiting;
+                if (change.kind == runtime::Network::Change::Kind::Back && &guest == &m_guests[0]) {
+                    m_states_at_return = guest.replication.stats().backend.states_received;
+                    if (m_role == Role::Guest) {
+                        set_status("Connected again");
+                    }
+                }
+            }
+        }
+        // A countdown while someone is away, once a second.
+        int left = -1;
+        std::string who;
+        for (const net_transport::PeerId peer : m_host_network.peers()) {
+            if (m_host_network.waiting(peer)) {
+                left = static_cast<int>(std::ceil(m_host_network.seconds_left(peer)));
+                who = std::format("Player {} dropped", seat_of(peer) + 1);
+            }
+        }
+        if (m_role == Role::Guest && m_guests[0].host != 0 &&
+            m_guests[0].network.waiting(m_guests[0].host)) {
+            left = static_cast<int>(std::ceil(m_guests[0].network.seconds_left(m_guests[0].host)));
+            who = "Connection lost: connecting again";
+        }
+        if (left >= 0 && left != m_countdown_shown) {
+            set_status(std::format("{}: waiting up to {} s", who, left));
+        }
+        m_countdown_shown = left;
+    }
+
+    // Times a peer came back to any end of this program.
+    [[nodiscard]] std::uint64_t returns() {
+        std::uint64_t total = 0;
+        for (runtime::Network* network : {&m_host_network, &m_guests[0].network, &m_guests[1].network}) {
+            if (network->reconnecting() != nullptr) {
+                total += network->reconnecting()->returns();
+            }
+        }
+        return total;
     }
 
     // Asks player `i`'s online services for a ticket to the relay, signing in first, and then
@@ -1455,8 +1519,9 @@ private:
             DREAM_LOG_INFO("Player {} left", seat_of(event.peer) + 1);
             m_seats.erase(event.peer);
             m_server_online.set_server_players(static_cast<std::uint32_t>(m_seats.size()));
-            set_status(serves() ? std::format("{} players here", m_seats.size())
-                                : std::string("The other player left"));
+            set_status(serves()                          ? std::format("{} players here", m_seats.size())
+                       : m_host_network.waiting(event.peer) ? std::string("The other player didn't come back: you win")
+                                                            : std::string("The other player left"));
             // A server's next players get a fresh round.
             if (serves() && m_seats.empty()) {
                 if (core::Result<void> restarted = restart_host(app); !restarted.has_value()) {
@@ -1530,10 +1595,12 @@ private:
                     DREAM_LOG_ERROR("{}", restarted.error().message);
                 }
                 show_lobby(true);
-                set_status(guest.kicked.empty() ? std::string("The host left") : guest.kicked);
+                set_status(!guest.kicked.empty() ? guest.kicked
+                           : guest.network.waiting(event.peer) ? std::string("The host didn't come back")
+                                                               : std::string("The host left"));
             } else if (playing_one) {
                 const bool through_relay = guest.network.relay() != nullptr &&
-                                           guest.network.relay()->relayed(event.peer) &&
+                                           guest.network.relayed(event.peer) &&
                                            !guest.network.relay_problem().empty();
                 set_status(through_relay ? guest.network.relay_problem()
                            : m_joining   ? std::string("Looking for a match on this network")
@@ -1833,7 +1900,20 @@ private:
                 guest_throw(m_guests[1], camera, to);
             }
         }
-        if (at(7.0)) {
+        // A drop in the middle of the match: the player's end, or the host's, loses its network,
+        // connects again, and the match goes on.
+        if (!m_interrupt.empty() && at(2.0)) {
+            runtime::Network& network = m_interrupt == "host" ? m_host_network : m_guests[0].network;
+            network.interrupt(m_interrupt_seconds);
+        }
+        if (!m_interrupt.empty() && at(4.0 + m_interrupt_seconds)) {
+            if (const std::optional<runtime::CameraRay> ray = runtime::camera_ray(
+                    *m_guests[0].side.world, size, {middle_x * 0.7f, aim_y});
+                ray.has_value()) {
+                guest_throw(m_guests[0], ray->origin, ray->direction);
+            }
+        }
+        if (at(m_interrupt.empty() ? 7.0 : 10.0 + m_interrupt_seconds)) {
             switch (m_role) {
             case Role::Both:
                 m_crates_match = crates_match(*m_host.world, m_guests[0]);
@@ -2028,6 +2108,12 @@ private:
     int m_fast_throws = 0;
     // The relay (ADR 0123): what waits for each player's ticket, and the room this program hosts.
     bool m_relay_check = false;
+    // For checks: whose network drops in the middle of the match, and for how long.
+    std::string m_interrupt;
+    double m_interrupt_seconds = 3.0;
+    bool m_saw_wait = false;
+    std::uint64_t m_states_at_return = 0;
+    int m_countdown_shown = -1;
     std::array<RelayWait, k_seats> m_relay_wait;
     bool m_relay_hosting = false;
     // Whether the lobby starts on the room, once the relay gives it.
