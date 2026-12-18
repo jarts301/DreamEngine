@@ -29,3 +29,18 @@ TEST_CASE("versions order by major, then minor, then patch") {
     CHECK(base < Version{.major_number = 1, .minor_number = 2, .patch_number = 4});
     CHECK(base == Version{.major_number = 1, .minor_number = 2, .patch_number = 3});
 }
+
+TEST_CASE("compare_versions orders versions written as text") {
+    using dream::core::compare_versions;
+    CHECK(compare_versions("1.4.2", "1.4.2") == 0);
+    CHECK(compare_versions("1.4", "1.4.0") == 0);
+    CHECK(compare_versions("1.9", "1.10") < 0);
+    CHECK(compare_versions("2.0", "1.99.99") > 0);
+    CHECK(compare_versions("1.02", "1.2") == 0);
+    CHECK(compare_versions("1.0.0-beta.2", "1.0.0") < 0);
+    CHECK(compare_versions("1.0.0-beta.10", "1.0.0-beta.2") > 0);
+    CHECK(compare_versions("1.0.0", "1.0.0-rc.1") > 0);
+    CHECK(compare_versions("", "0") == 0);
+    CHECK(compare_versions("1.a", "1.b") < 0);
+    CHECK(compare_versions("99999999999999999999.1", "100000000000000000000") < 0);
+}

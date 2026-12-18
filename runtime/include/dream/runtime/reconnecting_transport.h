@@ -60,7 +60,9 @@ public:
     // Seconds from any start; the steady clock when empty.
     using Clock = std::function<double()>;
 
-    static constexpr std::uint8_t k_version = 1;
+    static constexpr std::uint8_t k_version = 2;
+    // A game's version, at most, in bytes.
+    static constexpr std::size_t k_longest_game_version = 64;
     static constexpr std::size_t k_token_size = 16;
     // A player's end gives up on one try to connect again after this long.
     static constexpr double k_try_seconds = 6.0;
@@ -126,6 +128,16 @@ public:
     // For checks: as if this device lost its network for `seconds`. Its connections drop at once,
     // without a word to the other ends, and it neither connects nor takes connections until then.
     void interrupt(double seconds);
+    // The game's network version (ADR 0129). A host turns away a player of another one, which
+    // then hears Disconnected, with problem() saying why.
+    void set_game_version(std::string version);
+    [[nodiscard]] const std::string& game_version() const {
+        return m_game_version;
+    }
+    // Why the last host this player connected to turned it away; empty when none did.
+    [[nodiscard]] const std::string& problem() const {
+        return m_problem;
+    }
 
 private:
     enum class Kind : std::uint8_t {
@@ -143,6 +155,8 @@ private:
         Confirm,
         // The end is leaving on purpose.
         Bye,
+        // A host to a player that can't play here: the host's protocol version and game version.
+        Refused,
     };
 
     using Token = std::array<std::byte, k_token_size>;
@@ -204,6 +218,7 @@ private:
     // Forgets the messages the peer confirmed.
     void confirm(Session& session, const std::map<std::uint8_t, std::uint64_t>& confirmed);
     void send_again(Session& session);
+    void on_refused(std::span<const std::byte> data);
     void send_control(net_transport::PeerId inner, std::span<const std::byte> data,
                       net_transport::Delivery delivery = net_transport::Delivery::Reliable);
     void try_again(net_transport::PeerId id, Session& session);
@@ -233,6 +248,8 @@ private:
     std::optional<double> m_last_poll;
     std::uint64_t m_returns = 0;
     std::uint64_t m_refused = 0;
+    std::string m_game_version;
+    std::string m_problem;
 };
 
 } // namespace dream::runtime

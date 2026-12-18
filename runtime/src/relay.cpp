@@ -2,6 +2,7 @@
 
 #include "dream/core/log.h"
 #include "dream/core/sha256.h"
+#include "dream/core/version.h"
 #include "dream/runtime/network.h"
 
 #include <algorithm>
@@ -128,6 +129,34 @@ std::string relay::make_ticket(std::string_view player, std::int64_t expires_ms,
                                std::string_view secret) {
     const std::string signed_part = std::format("{}.{}", player, expires_ms);
     return signed_part + "." + core::hex(core::hmac_sha256(secret, signed_part));
+}
+
+bool relay::same_game(std::string_view room_game, std::string_view game) {
+    const std::size_t room_at = room_game.rfind('@');
+    const std::size_t at = game.rfind('@');
+    if (room_at == std::string_view::npos || at == std::string_view::npos) {
+        return room_game == game;
+    }
+    // A guest that didn't name the game, as connect() needn't, is checked by its version.
+    return room_game.substr(room_at + 1) == game.substr(at + 1) &&
+           (at == 0 || room_game.substr(0, room_at) == game.substr(0, at));
+}
+
+std::string relay::other_game(std::string_view room_game, std::string_view game) {
+    const std::size_t room_at = room_game.rfind('@');
+    const std::size_t at = game.rfind('@');
+    if (room_at == std::string_view::npos || at == std::string_view::npos ||
+        (at != 0 && room_game.substr(0, room_at) != game.substr(0, at))) {
+        return "That room plays another game";
+    }
+    const std::string_view room_version = room_game.substr(room_at + 1);
+    const std::string_view version = game.substr(at + 1);
+    return std::format("That room plays version {} and this game is version {}: {}",
+                       room_version.empty() ? std::string_view("(none)") : room_version,
+                       version.empty() ? std::string_view("(none)") : version,
+                       core::compare_versions(version, room_version) < 0
+                           ? "update this game"
+                           : "the room's host needs an update");
 }
 
 core::Result<std::string> relay::check_ticket(std::string_view ticket, std::string_view secret,
@@ -349,17 +378,18 @@ void RelayServer::on_control(PeerId peer, Client& client, std::span<const std::b
         max_guests = in.u16();
     }
     const std::string ticket = in.text(relay::k_longest_ticket);
-    std::string detail;
+    std::string game;
     std::string code;
     std::string key;
     if (message == Message::Host) {
-        detail = in.text(relay::k_longest_game);
+        game = in.text(relay::k_longest_game);
         if (in.ok() && !in.done()) {
             code = in.text(relay::k_code_length);
             key = in.text(relay::k_key_length);
         }
     } else {
-        detail = in.text(relay::k_code_length);
+        code = in.text(relay::k_code_length);
+        game = in.text(relay::k_longest_game);
     }
     if (version != relay::k_version && in.ok()) {
         refuse(peer, std::format("This relay speaks version {} and the game {}: update one",
@@ -383,14 +413,14 @@ void RelayServer::on_control(PeerId peer, Client& client, std::span<const std::b
     }
     client.player = player.value();
     if (message == Message::Host) {
-        open_room(peer, client, channels, max_guests);
+        open_room(peer, client, channels, max_guests, game);
     } else {
-        join_room(peer, client, channels, upper(detail));
+        join_room(peer, client, channels, upper(code), game);
     }
 }
 
 void RelayServer::open_room(PeerId peer, Client& client, std::uint8_t channels,
-                            std::uint32_t max_guests) {
+                            std::uint32_t max_guests, const std::string& game) {
     if (m_rooms.size() >= m_settings.max_rooms) {
         refuse(peer, "The relay is full: try again soon");
         return;
@@ -400,11 +430,12 @@ void RelayServer::open_room(PeerId peer, Client& client, std::uint8_t channels,
         refuse(peer, "The relay is full: try again soon");
         return;
     }
-    m_rooms[code] = Room{.host = peer,
-                         .key = new_key(),
-                         .channels = channels,
-                         .max_guests = std::clamp<std::uint32_t>(max_guests, 1,
-                                                                 m_settings.max_guests)};
+    m_rooms[code] =
+        Room{.host = peer,
+             .key = new_key(),
+             .channels = channels,
+             .max_guests = std::clamp<std::uint32_t>(max_guests, 1, m_settings.max_guests),
+             .game = game};
     client.role = Role::Host;
     client.room = code;
     ++m_stats.rooms_opened;
@@ -431,7 +462,7 @@ void RelayServer::take_back(PeerId peer, Client& client, std::uint8_t channels,
 }
 
 void RelayServer::join_room(PeerId peer, Client& client, std::uint8_t channels,
-                            const std::string& code) {
+                            const std::string& code, const std::string& game) {
     const auto room = m_rooms.find(code);
     if (room == m_rooms.end()) {
         refuse(peer, std::format("There is no room {} on the relay: check the code", code));
@@ -443,6 +474,10 @@ void RelayServer::join_room(PeerId peer, Client& client, std::uint8_t channels,
     }
     if (room->second.guests.size() >= room->second.max_guests) {
         refuse(peer, "That room is full");
+        return;
+    }
+    if (!relay::same_game(room->second.game, game)) {
+        refuse(peer, relay::other_game(room->second.game, game));
         return;
     }
     if (channels != room->second.channels) {
@@ -628,6 +663,7 @@ core::Result<PeerId> RelayTransport::connect(const ConnectDesc& desc) {
     }
     m_mode = Mode::Guest;
     m_code = code;
+    m_game = desc.game.substr(0, relay::k_longest_game);
     m_host = m_next++;
     m_host_up = false;
     return m_host;
@@ -726,7 +762,8 @@ void RelayTransport::on_link(const Event& event, std::vector<Event>& events) {
             join.u8(relay::k_version)
                 .u8(m_channels)
                 .text(m_ticket.substr(0, relay::k_longest_ticket))
-                .text(m_code);
+                .text(m_code)
+                .text(m_game);
             (void)m_inner->send(m_link, relay::k_control_channel, Delivery::Reliable, join.bytes());
         }
         break;

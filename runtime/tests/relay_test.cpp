@@ -310,6 +310,45 @@ TEST_CASE("Room codes are 5 letters and digits that don't look alike") {
     CHECK_FALSE(runtime::relay::valid_code("K7 X2"));
 }
 
+TEST_CASE("A room takes only players of its game's version, and says which update") {
+    using runtime::relay::other_game;
+    using runtime::relay::same_game;
+    CHECK(same_game("duo@1.4", "duo@1.4"));
+    CHECK(same_game("duo@1.4", "@1.4"));
+    CHECK_FALSE(same_game("duo@1.4", "@1.3"));
+    CHECK_FALSE(same_game("duo@1.4", "golf@1.4"));
+    CHECK(other_game("duo@1.4", "@1.3") ==
+          "That room plays version 1.4 and this game is version 1.3: update this game");
+    CHECK(other_game("duo@1.4", "duo@2.0") == "That room plays version 1.4 and this game is "
+                                              "version 2.0: the room's host needs an update");
+    CHECK(other_game("duo@1.4", "golf@1.4") == "That room plays another game");
+
+    Hub hub;
+    Relay relay(hub, {.secret = k_secret});
+    Player host(hub, ticket("host-v"));
+    host.network.set_version("1.4");
+    REQUIRE(host.network.host({.address = "relay", .channels = 2, .game = "duo"}).has_value());
+    settle(relay, {&host});
+    const std::string code = host.network.relay_room();
+    REQUIRE(runtime::relay::valid_code(code));
+
+    Player old_guest(hub, ticket("guest-old"));
+    old_guest.network.set_version("1.3");
+    REQUIRE(old_guest.network.connect({.address = "relay:" + code, .channels = 2}).has_value());
+    settle(relay, {&host, &old_guest});
+    CHECK(old_guest.find(Event::Kind::Connected) == nullptr);
+    CHECK(old_guest.find(Event::Kind::Disconnected) != nullptr);
+    CHECK(old_guest.network.relay_problem() ==
+          "That room plays version 1.4 and this game is version 1.3: update this game");
+
+    Player guest(hub, ticket("guest-new"));
+    guest.network.set_version("1.4");
+    REQUIRE(guest.network.connect({.address = "relay:" + code, .channels = 2}).has_value());
+    settle(relay, {&host, &guest});
+    CHECK(guest.find(Event::Kind::Connected) != nullptr);
+    CHECK(host.network.peers().size() == 1);
+}
+
 TEST_CASE("A host opens a room, and a guest joins it by its code and plays") {
     Hub hub;
     Relay relay(hub, {.secret = k_secret});

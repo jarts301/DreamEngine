@@ -31,6 +31,10 @@ struct Context {
     // The user file that keeps this device's id: one per player, when one program has several,
     // as tests do.
     std::string device_file = "online_device.txt";
+    // The game's version (ADR 0129), which sign_in tells the services: one they find too old is
+    // UpdateRequired. Modes, lobbies and servers carry it too, from the runtime, as
+    // "<mode>@<version>", so matchmaking puts together only players of one version.
+    std::string version;
 };
 
 // Where to play: a dedicated server, and the key it shows (ADR 0118), which the player insists
@@ -168,10 +172,14 @@ enum class EventKind {
     // same ticket: the server decides whether such a player plays.
     PlayerVerified,
     // For a dedicated server: ban() took effect for `from`, with `ticket` 0; or the player whose
-    // token was given to verify_player as `ticket` is banned, `message` saying for how long and why.
+    // token was given to verify_player as `ticket` is banned, `message` saying for how long and
+    // why.
     Banned,
     // request_relay_ticket's answer: `token` is the ticket, for Network::set_relay_ticket.
     RelayTicket,
+    // sign_in found this version of the game too old to play online (ADR 0129): `text` is the
+    // oldest the services take. The game asks the player to update, as through its store's page.
+    UpdateRequired,
 };
 
 struct Event {

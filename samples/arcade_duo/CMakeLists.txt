@@ -74,6 +74,12 @@ if(DREAM_BUILD_TESTS)
     _duo_check(relay_reconnect
         "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* .* encrypted=yes refused_messages=0 .* relayed=yes returns=[1-9][0-9]* waited=yes states_after_return=[1-9][0-9]+")
 
+    # Another version (ADR 0129): the host turns away a guest of an older one, saying why, and the
+    # online services tell it to update.
+    _duo_check(versions
+        "duo: peers=0 .* crates_match=no .* update_required=1.0 version_problem=The host plays version 1.0 and this game is version 0.9: update this game"
+        ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
+
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/device_checks.tsv"
         CONTENT "${_duo_device_checks}")
 endif()

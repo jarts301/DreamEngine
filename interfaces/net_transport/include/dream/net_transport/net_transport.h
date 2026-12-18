@@ -46,6 +46,8 @@ struct ConnectDesc {
     std::uint16_t port = 0;
     // As many as the host takes.
     std::uint8_t channels = 2;
+    // The game, as the host gave it: a relay turns away a player whose game isn't its room's.
+    std::string game;
 };
 
 struct SearchDesc {

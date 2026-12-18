@@ -2,7 +2,10 @@
 """Tests of the engine's Nakama module, modules/dream.lua, against a running Nakama (ADRs 0119, 0122).
 
     docker compose -f tools/online/docker-compose.yml up -d --wait database nakama
-    python3 tools/online/test_module.py [--url http://127.0.0.1:7350]
+    python3 tools/online/test_module.py [--url http://127.0.0.1:7350] [--oldest-version 0.0.5]
+
+--oldest-version is Nakama's DREAM_OLDEST_VERSION (OLDEST_VERSION in the compose file), as CI sets
+it: given, the versions it takes and turns away are checked too (ADR 0129).
 
 Each run uses new device ids, so it can run again on the same Nakama. Only the standard library.
 """
@@ -12,6 +15,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import sys
 import urllib.error
 import urllib.parse
@@ -225,11 +229,31 @@ def test_relay(nakama, secret):
     refused("a banned player gets no ticket", lambda: banned.rpc("dream_relay_ticket"), "Banned")
 
 
+def test_versions(nakama, oldest):
+    """A game older than the oldest version is told to update; others aren't, nor one with none."""
+    if not oldest:
+        print("skip versions: no --oldest-version")
+        return
+    player = nakama.player()
+    if oldest != "0.0.5":
+        print(f"skip versions: they are written for 0.0.5, not {oldest}")
+        return
+    for version in ["0.0.4", "0.0.5-beta.1", "0.0.4.9"]:
+        answer = player.rpc("dream_hello", {"version": version})
+        check(f"version {version} is told to update to {oldest}",
+              answer.get("update_required") == oldest)
+    for version in ["0.0.5", "0.0.5.0", "0.0.10", "0.1.0-beta.1", "1.0"]:
+        answer = player.rpc("dream_hello", {"version": version})
+        check(f"version {version} plays", "update_required" not in answer)
+    check("a game that gives no version plays", "update_required" not in player.rpc("dream_hello"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://127.0.0.1:7350")
     parser.add_argument("--http-key", default=HTTP_KEY)
     parser.add_argument("--relay-secret", default=RELAY_SECRET)
+    parser.add_argument("--oldest-version", default=os.environ.get("OLDEST_VERSION", ""))
     arguments = parser.parse_args()
     nakama = Nakama(arguments.url, arguments.http_key)
     ana, ben = test_names(nakama)
@@ -237,6 +261,7 @@ def main():
     test_lobby(nakama, ana, ben)
     test_bans(nakama)
     test_relay(nakama, arguments.relay_secret)
+    test_versions(nakama, arguments.oldest_version)
     if failures:
         print(f"{len(failures)} failed")
         return 1

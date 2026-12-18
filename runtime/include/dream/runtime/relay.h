@@ -27,7 +27,7 @@
 // from, as 4 bytes; a guest's carry only the game's bytes, since a guest has only the host.
 namespace dream::runtime::relay {
 
-constexpr std::uint8_t k_version = 2;
+constexpr std::uint8_t k_version = 3;
 constexpr std::uint8_t k_control_channel = 0;
 // A game's channels, at most, so that with the relay's own the transport's limit of 16 holds.
 constexpr std::uint8_t k_most_channels = 15;
@@ -44,7 +44,7 @@ enum class Message : std::uint8_t {
     // A player to the relay: open a room. version, channels, most guests, ticket, game; and to
     // take its room back after a drop, the room's code and key.
     Host = 1,
-    // A player to the relay: join a room. version, channels, ticket, code.
+    // A player to the relay: join a room. version, channels, ticket, code, game (ADR 0129).
     Join,
     // The relay to a host: its room's code, and the key that takes it back after a drop.
     Room,
@@ -70,6 +70,12 @@ enum class Message : std::uint8_t {
                                                      std::string_view secret, std::int64_t now_ms);
 // Milliseconds since 1970, as tickets count them.
 [[nodiscard]] std::int64_t now_ms();
+// Whether a player of `game` may join a room of `room_game`: the same version, and the same game
+// unless the player didn't name one.
+[[nodiscard]] bool same_game(std::string_view room_game, std::string_view game);
+// Why a player of `game` can't join a room of `room_game`, each "<game>@<version>" as Network
+// writes them (ADR 0129): which versions they are, and which side needs an update.
+[[nodiscard]] std::string other_game(std::string_view room_game, std::string_view game);
 // Whether `code` could be a room's code: 5 of k_code_letters, after upper-casing.
 [[nodiscard]] bool valid_code(std::string_view code);
 
@@ -134,6 +140,8 @@ private:
         std::uint8_t channels = 0;
         std::uint32_t max_guests = 0;
         std::uint32_t next_guest = 1;
+        // The host's game and its version: only players of the same join.
+        std::string game;
         // A guest's number in the room, and its connection.
         std::map<std::uint32_t, net_transport::PeerId> guests;
     };
@@ -152,9 +160,9 @@ private:
     void on_data(net_transport::PeerId peer, const Client& client,
                  const net_transport::Event& event);
     void open_room(net_transport::PeerId peer, Client& client, std::uint8_t channels,
-                   std::uint32_t max_guests);
+                   std::uint32_t max_guests, const std::string& game);
     void join_room(net_transport::PeerId peer, Client& client, std::uint8_t channels,
-                   const std::string& code);
+                   const std::string& code, const std::string& game);
     void take_back(net_transport::PeerId peer, Client& client, std::uint8_t channels,
                    const std::string& code, const std::string& key);
     void left(net_transport::PeerId peer);

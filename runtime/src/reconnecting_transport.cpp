@@ -1,6 +1,7 @@
 #include "dream/runtime/reconnecting_transport.h"
 
 #include "dream/core/log.h"
+#include "dream/core/version.h"
 #include "dream/runtime/encrypted_transport.h"
 
 #include <algorithm>
@@ -49,6 +50,13 @@ public:
     }
     Writer& raw(std::span<const std::byte> bytes) {
         m_bytes.insert(m_bytes.end(), bytes.begin(), bytes.end());
+        return *this;
+    }
+    Writer& text(std::string_view value) {
+        const std::size_t size = std::min(value.size(), std::size_t{255});
+        u8(static_cast<std::uint8_t>(size));
+        const auto* data = reinterpret_cast<const std::byte*>(value.data());
+        m_bytes.insert(m_bytes.end(), data, data + size);
         return *this;
     }
     Writer& confirmations(const std::map<std::uint8_t, std::uint64_t>& received) {
@@ -101,6 +109,17 @@ public:
         std::copy_n(m_data.begin() + static_cast<std::ptrdiff_t>(m_at), N, out.begin());
         m_at += N;
         return out;
+    }
+    // At most `longest` bytes of text; empty, and not ok, when longer or cut off.
+    std::string text(std::size_t longest) {
+        const std::size_t size = u8();
+        if (!m_ok || size > longest || m_data.size() - std::min(m_at, m_data.size()) < size) {
+            m_ok = false;
+            return {};
+        }
+        std::string value(reinterpret_cast<const char*>(m_data.data() + m_at), size);
+        m_at += size;
+        return value;
     }
     // Up to 16 channels' confirmations; nothing when they're broken.
     std::optional<std::map<std::uint8_t, std::uint64_t>> confirmations() {
@@ -387,6 +406,7 @@ void ReconnectingTransport::on_connected(Event& event) {
         hello.raw(session.reported ? std::span<const std::byte>(session.token)
                                    : std::span<const std::byte>(none));
         hello.confirmations(session.received);
+        hello.text(m_game_version);
         send_control(event.peer, hello.bytes());
         return;
     }
@@ -443,18 +463,33 @@ void ReconnectingTransport::on_hello(PeerId inner, std::span<const std::byte> da
     Reader reader(data);
     (void)reader.u8();
     const std::uint8_t version = reader.u8();
+    // Told why, before anything else is read: the rest of an older hello may differ.
+    const auto turn_away = [&] {
+        send_control(inner, Writer(static_cast<std::uint8_t>(Kind::Refused))
+                                .u8(k_version)
+                                .text(m_game_version)
+                                .bytes());
+        m_inner->disconnect(inner);
+    };
+    if (reader.ok() && version != k_version) {
+        DREAM_LOG_WARNING("A player's network speaks version {} and this one {}: turned away",
+                          version, k_version);
+        turn_away();
+        return;
+    }
     const Token token = reader.fixed<k_token_size>();
     const std::optional<std::map<std::uint8_t, std::uint64_t>> confirmed = reader.confirmations();
+    const std::string game_version = reader.text(k_longest_game_version);
     if (!reader.done() || !confirmed.has_value()) {
         ++m_refused;
         m_inner->disconnect(inner);
         return;
     }
-    if (version != k_version) {
-        DREAM_LOG_WARNING("A player's game reconnects with version {} and this one with {}: "
-                          "update one",
-                          version, k_version);
-        m_inner->disconnect(inner);
+    if (game_version != m_game_version) {
+        DREAM_LOG_INFO("A player of version {} was turned away: this match plays version {}",
+                       game_version.empty() ? std::string_view("(none)") : game_version,
+                       m_game_version.empty() ? std::string_view("(none)") : m_game_version);
+        turn_away();
         return;
     }
     const double time = now();
@@ -529,6 +564,13 @@ void ReconnectingTransport::on_message(PeerId id, Session& session, Event& event
         switch (kind) {
         case Kind::Welcome:
             on_welcome(id, session, event.data, events);
+            return;
+        case Kind::Refused:
+            on_refused(event.data);
+            session.leaving = true;
+            m_inner->disconnect(session.inner);
+            detach(session);
+            end(id, events);
             return;
         case Kind::Unknown:
             DREAM_LOG_INFO("The host no longer knows this player: the wait ran out");
@@ -606,6 +648,35 @@ void ReconnectingTransport::on_message(PeerId id, Session& session, Event& event
         ++m_refused;
         return;
     }
+}
+
+void ReconnectingTransport::on_refused(std::span<const std::byte> data) {
+    Reader reader(data);
+    (void)reader.u8();
+    const std::uint8_t version = reader.u8();
+    const std::string host_version = reader.text(k_longest_game_version);
+    if (!reader.ok()) {
+        m_problem = "The host turned this player away";
+    } else if (version != k_version) {
+        m_problem = std::format(
+            "The host's network is version {} and this game's {}: {}", version, k_version,
+            version > k_version ? "update this game" : "the host needs an update");
+    } else {
+        const int order = core::compare_versions(m_game_version, host_version);
+        m_problem =
+            std::format("The host plays version {} and this game is version {}: {}",
+                        host_version.empty() ? std::string_view("(none)") : host_version,
+                        m_game_version.empty() ? std::string_view("(none)") : m_game_version,
+                        order < 0 ? "update this game" : "the host needs an update");
+    }
+    DREAM_LOG_WARNING("{}", m_problem);
+}
+
+void ReconnectingTransport::set_game_version(std::string version) {
+    if (version.size() > k_longest_game_version) {
+        version.resize(k_longest_game_version);
+    }
+    m_game_version = std::move(version);
 }
 
 void ReconnectingTransport::on_welcome(PeerId id, Session& session,

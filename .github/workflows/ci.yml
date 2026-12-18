@@ -220,6 +220,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
+    env:
+      # Nakama tells games older than this to update (ADR 0129); the samples play the engine's
+      # version, newer, and tools/online/test_module.py checks those it turns away.
+      OLDEST_VERSION: 0.0.5
     steps:
       - uses: actions/checkout@v5
 

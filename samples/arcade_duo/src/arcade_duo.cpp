@@ -277,6 +277,8 @@ public:
         m_relay_check = config.get_bool("duo.relay").value_or(false);
         m_interrupt = std::string(config.get_string("duo.interrupt").value_or(""));
         m_interrupt_seconds = config.get_float("duo.interrupt_seconds").value_or(3.0);
+        // The guests play another version, as an old build of the game would (ADR 0129).
+        m_guest_version = std::string(config.get_string("duo.guest_version").value_or(""));
         if (!m_interrupt.empty() && m_interrupt != "guest" && m_interrupt != "host") {
             return core::Error{core::ErrorCode::InvalidArgument,
                                "[duo] interrupt must be \"guest\" or \"host\""};
@@ -320,6 +322,12 @@ public:
                                       writer.bytes());
         };
         // Each end of the program is a player of its own, with a device id of its own.
+        if (!m_guest_version.empty()) {
+            for (std::size_t i = 0; i < m_guests.size(); ++i) {
+                m_guests[i].network.set_version(m_guest_version);
+                m_online[i].set_version(m_guest_version);
+            }
+        }
         for (core::Result<void> ready :
              {m_server_online.initialize(app, "online_device_server.txt"),
               m_online[0].initialize(app, "online_device.txt"),
@@ -374,6 +382,10 @@ public:
                 return {};
             }
             m_role = Role::Both;
+            if (!m_guest_version.empty()) {
+                // An old version signing in is told to update, where the services say how old.
+                m_online[0].sign_in();
+            }
             connect_guest(m_guests[0], local, m_host_network.port());
         } else if (role == "server_and_guests") {
             if (!start_hosting(Role::Server)) {
@@ -531,28 +543,31 @@ public:
                               : first.balls;
         const std::string report = std::format(
             "duo: peers={} states={} crates_match={} scores={}:{} balls={} adopted={} refused={} "
-            "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} round_trip_ms={:.0f} "
+            "corrections={} largest_correction={:.2f} state_bytes_per_second={:.0f} "
+            "round_trip_ms={:.0f} "
             "encrypted={} refused_messages={} online_matches={} kicked={} told={} rules_broken={} "
             "refused_throws={} limited={} dropped_inputs={} honest_score={} verified={} "
             "lobby_matches={} friends={} chat={} banned={} relayed={} returns={} waited={} "
-            "states_after_return={}",
-            peers, first.replication.stats().backend.states_received,
-            m_crates_match ? "yes" : "no", m_scores[0], m_scores[1], balls, guests.adopted,
-            guests.refused, guests.corrections, guests.largest_correction,
+            "states_after_return={} update_required={} version_problem={}",
+            peers, first.replication.stats().backend.states_received, m_crates_match ? "yes" : "no",
+            m_scores[0], m_scores[1], balls, guests.adopted, guests.refused, guests.corrections,
+            guests.largest_correction,
             m_simulated_seconds > 0.0
                 ? static_cast<double>(host.backend.state_bytes_sent) / m_simulated_seconds
                 : 0.0,
-            first.network.stats(first.host).round_trip_ms,
-            first.network.encrypted() ? "yes" : "no", refused_messages(), m_online_matches,
-            m_anti_cheat.stats().backend.kicks, m_guests[1].kicked.empty() ? "no" : "yes",
-            m_rules_broken.size(), host.inputs_rejected, m_host_network.refused(),
-            host.inputs_dropped, m_scores[static_cast<std::size_t>(first.seat)], m_verified,
-            m_lobby_matches, m_friends_made ? "yes" : "no", m_chat_heard ? "yes" : "no",
+            first.network.stats(first.host).round_trip_ms, first.network.encrypted() ? "yes" : "no",
+            refused_messages(), m_online_matches, m_anti_cheat.stats().backend.kicks,
+            m_guests[1].kicked.empty() ? "no" : "yes", m_rules_broken.size(), host.inputs_rejected,
+            m_host_network.refused(), host.inputs_dropped,
+            m_scores[static_cast<std::size_t>(first.seat)], m_verified, m_lobby_matches,
+            m_friends_made ? "yes" : "no", m_chat_heard ? "yes" : "no",
             m_ban_refused ? "yes" : "no", relayed(first) ? "yes" : "no", returns(),
             m_saw_wait ? "yes" : "no",
             m_states_at_return > 0
                 ? first.replication.stats().backend.states_received - m_states_at_return
-                : 0);
+                : 0,
+            m_update_required.empty() ? "no" : m_update_required,
+            m_version_problem.empty() ? "no" : m_version_problem);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -1482,6 +1497,10 @@ private:
         case EventKind::Cancelled:
             set_status("Stopped looking for a match");
             break;
+        case EventKind::UpdateRequired:
+            m_update_required = event.text;
+            set_status(std::format("Version {} or newer is needed: update the game", event.text));
+            break;
         default:
             break;
         }
@@ -1582,6 +1601,9 @@ private:
         case Event::Kind::Disconnected:
             guest.host = 0;
             guest.replication.stop();
+            if (const std::string problem = guest.network.version_problem(); !problem.empty()) {
+                m_version_problem = problem;
+            }
             // A cheater kicked from a server with online services is banned: matchmaking refuses.
             if (m_cheat && &guest == &m_guests[1] && !guest.kicked.empty() &&
                 m_online[1].available()) {
@@ -1602,9 +1624,11 @@ private:
                 const bool through_relay = guest.network.relay() != nullptr &&
                                            guest.network.relayed(event.peer) &&
                                            !guest.network.relay_problem().empty();
-                set_status(through_relay ? guest.network.relay_problem()
-                           : m_joining   ? std::string("Looking for a match on this network")
-                                         : std::string("No host answered there"));
+                set_status(!guest.network.version_problem().empty()
+                               ? guest.network.version_problem()
+                           : through_relay ? guest.network.relay_problem()
+                           : m_joining     ? std::string("Looking for a match on this network")
+                                           : std::string("No host answered there"));
             }
             break;
         case Event::Kind::Received:
@@ -1858,6 +1882,11 @@ private:
     void run_script(runtime::App& app) {
         if (!m_script_started) {
             if (!all_joined()) {
+                if (!m_guest_version.empty() && !m_version_problem.empty() &&
+                    (!m_online[0].available() || !m_update_required.empty())) {
+                    m_script_done = true;
+                    return;
+                }
                 // A server that never answers ends the check, failing it. Friends and a lobby take
                 // longer: what friends do is told each few seconds.
                 const double limit = m_lobby_play ? 60.0 : 20.0;
@@ -2111,6 +2140,9 @@ private:
     // For checks: whose network drops in the middle of the match, and for how long.
     std::string m_interrupt;
     double m_interrupt_seconds = 3.0;
+    std::string m_guest_version;
+    std::string m_version_problem;
+    std::string m_update_required;
     bool m_saw_wait = false;
     std::uint64_t m_states_at_return = 0;
     int m_countdown_shown = -1;

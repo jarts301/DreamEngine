@@ -32,6 +32,9 @@ other through a dedicated server or a [relay](#through-a-relay).
 - A player who drops, as a phone does when it shows another app, comes back to the same match by
   itself within 15 seconds; meanwhile the game hears Waiting, and Back: see
   [When a player drops](#when-a-player-drops).
+- Players play only with the **same version** of the game: searches find only its hosts, and a
+  host or a relay room turns away another, saying which side should update: see
+  [Game versions](#game-versions).
 
 ## Setting up
 
@@ -316,6 +319,39 @@ To try it, `m_network.interrupt(3.0)` drops this device's connections for three 
 leaving its network would; `arcade_duo`'s and `rollback_duel`'s `reconnect` checks do. Through the
 relay, a host that drops takes its room back by its key, keeping its code, and its guests join
 again; the relay keeps the room for `[relay] host_grace_seconds`.
+
+## Game versions
+
+Two versions of a game may simulate differently or send what the other doesn't read, so players
+play only with their own version (ADR [0129](../adr/0129-game-versions.md)). It is the game's own
+version, `runtime::game_version()`, which `project(my_game VERSION 1.4.2)` or a release's tag sets,
+unless the project names another:
+
+```toml
+[network]
+version = "1.4"     # Builds that play together, such as 1.4.0 and a fix only Android needed.
+```
+
+- **A search** of the local network finds only hosts of the same version.
+- **A host** turns away a player of another version. The player hears `Disconnected`, and
+  `version_problem()` says why: "The host plays version 1.4 and this game is version 1.3: update
+  this game". This check runs in the reconnecting layer's hello, so it needs
+  `[network.reconnect]` on, as it is by default.
+- **A relay room** takes only players of its host's version, and `relay_problem()` says why.
+- **Matchmaking and lobbies** match only players of one version: see
+  [Online services](online-services.md#game-versions).
+
+```cpp
+for (const Event& event : m_network.events()) {
+    if (event.kind == Event::Kind::Disconnected && !m_network.version_problem().empty()) {
+        show(m_network.version_problem());
+    }
+}
+```
+
+`set_version()` gives one end another version, as `arcade_duo`'s `versions` check does with
+`[duo] guest_version`. Versions compare as `core::compare_versions` does, dotted numbers with a
+prerelease before its release, only to say which side should update.
 
 ## Testing under a bad network
 

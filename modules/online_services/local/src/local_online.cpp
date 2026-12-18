@@ -7,6 +7,7 @@
 //     port = 27015
 //     server_key = ""          # The server's key, when it encrypts.
 //     relay_secret = ""        # Shared with the relay's [relay] secret, to sign its tickets.
+//     oldest_version = ""      # Older games are UpdateRequired at sign-in (ADR 0129).
 //
 // Names, friends, what players are doing, lobbies, checks of players and bans work between the
 // instances in the program, as the `nakama` backend's do between programs, and arrive at the next
@@ -16,6 +17,7 @@
 #include "dream/core/json_text.h"
 #include "dream/core/module_registry.h"
 #include "dream/core/sha256.h"
+#include "dream/core/version.h"
 #include "dream/online_services/online_services.h"
 
 #include <algorithm>
@@ -109,8 +111,9 @@ std::string lower(std::string_view text) {
 
 class LocalOnline final : public OnlineService {
 public:
-    LocalOnline(std::optional<Match> configured, std::string relay_secret)
-        : m_configured(std::move(configured)), m_relay_secret(std::move(relay_secret)) {}
+    LocalOnline(std::optional<Match> configured, std::string relay_secret, std::string oldest)
+        : m_configured(std::move(configured)), m_relay_secret(std::move(relay_secret)),
+          m_oldest(std::move(oldest)) {}
 
     ~LocalOnline() override {
         Shared& state = shared();
@@ -127,6 +130,7 @@ public:
     }
 
     core::Result<void> start(const Context& context) override {
+        m_version = context.version;
         core::Result<std::string> kept = context.files.read
                                              ? context.files.read(context.device_file)
                                              : core::Result<std::string>{core::Error{
@@ -592,6 +596,14 @@ private:
             failed("Signing in", *ban);
             return false;
         }
+        if (!m_oldest.empty() && !m_version.empty() &&
+            core::compare_versions(m_version, m_oldest) < 0) {
+            if (!m_update_told) {
+                m_update_told = true;
+                m_pending.push_back(Event{.kind = EventKind::UpdateRequired, .text = m_oldest});
+            }
+            return false;
+        }
         if (!m_announced) {
             m_announced = true;
             m_pending.push_back(Event{.kind = EventKind::SignedIn,
@@ -812,6 +824,9 @@ private:
 
     std::optional<Match> m_configured;
     std::string m_relay_secret;
+    std::string m_oldest;
+    std::string m_version;
+    bool m_update_told = false;
     std::string m_device;
     std::string m_player;
     bool m_announced = false;
@@ -844,7 +859,8 @@ core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) 
     }
     return std::unique_ptr<OnlineService>{std::make_unique<LocalOnline>(
         std::move(configured),
-        std::string(config.get_string("online_services.local.relay_secret").value_or("")))};
+        std::string(config.get_string("online_services.local.relay_secret").value_or("")),
+        std::string(config.get_string("online_services.local.oldest_version").value_or("")))};
 }
 
 } // namespace

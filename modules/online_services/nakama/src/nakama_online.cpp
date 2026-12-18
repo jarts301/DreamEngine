@@ -336,6 +336,7 @@ public:
 
     core::Result<void> start(const Context& context) override {
         m_send = context.send;
+        m_version = context.version;
         if (!m_send) {
             return core::Error{core::ErrorCode::InvalidArgument,
                                "Nakama needs a way to send HTTP requests"};
@@ -732,7 +733,8 @@ private:
         if (core::Result<void> signed_in = authenticate(); !signed_in.has_value()) {
             return signed_in;
         }
-        core::Result<std::string> answer = rpc("dream_hello", "{}", false);
+        core::Result<std::string> answer = rpc(
+            "dream_hello", std::format("{{\"version\":{}}}", core::json_string(m_version)), false);
         if (!answer.has_value()) {
             m_token.clear();
             return answer.error();
@@ -741,6 +743,16 @@ private:
         if (yyjson_val* banned = value_at(json.root(), "banned"); banned != nullptr) {
             m_token.clear();
             return core::Error{core::ErrorCode::InvalidArgument, banned_text(banned)};
+        }
+        if (const std::string oldest = text_at(json.root(), "update_required"); !oldest.empty()) {
+            m_token.clear();
+            if (!m_update_told) {
+                m_update_told = true;
+                push(Event{.kind = EventKind::UpdateRequired, .text = oldest});
+            }
+            return core::Error{
+                core::ErrorCode::InvalidArgument,
+                std::format("version {} or newer is needed: update the game", oldest)};
         }
         m_name = text_at(json.root(), "name");
         if (!m_announced) {
@@ -1083,6 +1095,8 @@ private:
     Settings m_settings;
     Sender m_send;
     std::string m_device;
+    std::string m_version;
+    bool m_update_told = false;
     // Only the worker thread uses these.
     std::string m_token;
     std::string m_player;

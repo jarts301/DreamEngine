@@ -2,8 +2,10 @@
 
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
+#include "dream/runtime/program.h"
 #include "dream/runtime/virtual_file_system.h"
 
+#include <format>
 #include <string>
 #include <utility>
 
@@ -35,6 +37,11 @@ core::Result<void> OnlineServices::initialize(App& app, std::unique_ptr<OnlineSe
         return platform.post_http(request);
     };
     context.device_file = std::string(device_file);
+    if (!m_version_set) {
+        m_version =
+            std::string(app.config().get_string("network.version").value_or(game_version()));
+    }
+    context.version = m_version;
     if (const core::Result<void> started = service->start(context); !started.has_value()) {
         return started.error();
     }
@@ -48,7 +55,45 @@ void OnlineServices::update() {
     if (m_service != nullptr) {
         m_service->poll(m_events);
     }
-    for (const Event& event : m_events) {
+    for (Event& event : m_events) {
+        switch (event.kind) {
+        case EventKind::LobbyChanged:
+        case EventKind::Invited: {
+            auto [mode, ours] = unversioned(event.lobby.mode);
+            if (event.kind == EventKind::LobbyChanged && !ours && !event.lobby.mode.empty()) {
+                // Joined by its code, but it plays another version: left at once.
+                const std::size_t at = event.lobby.mode.rfind('@');
+                const std::string theirs = at == std::string::npos
+                                               ? std::string("(none)")
+                                               : event.lobby.mode.substr(at + 1);
+                DREAM_LOG_WARNING("Lobby {} plays version {}, not {}: left", event.lobby.code,
+                                  theirs, m_version);
+                if (m_service != nullptr) {
+                    m_service->leave_lobby();
+                }
+                event = Event{.kind = EventKind::Failed,
+                              .message = std::format("That lobby plays version {} and this game is "
+                                                     "version {}",
+                                                     theirs, m_version)};
+                continue;
+            }
+            event.lobby.mode = std::move(mode);
+            break;
+        }
+        case EventKind::LobbiesFound:
+            for (LobbySummary& lobby : event.lobbies) {
+                lobby.mode = unversioned(lobby.mode).first;
+            }
+            break;
+        case EventKind::UpdateRequired:
+            m_oldest = event.text;
+            DREAM_LOG_WARNING("This game's version {} is too old to play online: {} or newer is "
+                              "needed",
+                              m_version, event.text);
+            break;
+        default:
+            break;
+        }
         switch (event.kind) {
         case EventKind::SignedIn:
             m_player = event.player;
@@ -71,6 +116,18 @@ void OnlineServices::update() {
             break;
         }
     }
+}
+
+std::string OnlineServices::versioned(std::string_view mode) const {
+    return std::format("{}@{}", mode, m_version);
+}
+
+std::pair<std::string, bool> OnlineServices::unversioned(std::string_view mode) const {
+    const std::size_t at = mode.rfind('@');
+    if (at == std::string_view::npos) {
+        return {std::string(mode), false};
+    }
+    return {std::string(mode.substr(0, at)), mode.substr(at + 1) == m_version};
 }
 
 void OnlineServices::unanswered(std::uint32_t ticket) {
@@ -123,7 +180,9 @@ void OnlineServices::block(std::string_view player_id) {
 
 void OnlineServices::create_lobby(const LobbyDesc& desc) {
     if (OnlineService* service = social_service(); service != nullptr) {
-        service->create_lobby(desc);
+        LobbyDesc versioned_desc = desc;
+        versioned_desc.mode = versioned(desc.mode);
+        service->create_lobby(versioned_desc);
     }
 }
 
@@ -141,7 +200,7 @@ void OnlineServices::leave_lobby() {
 
 void OnlineServices::find_lobbies(std::string_view mode) {
     if (OnlineService* service = social_service(); service != nullptr) {
-        service->find_lobbies(mode);
+        service->find_lobbies(versioned(mode));
     }
 }
 
@@ -209,7 +268,7 @@ void OnlineServices::sign_in() {
 
 void OnlineServices::find_match(std::string_view mode) {
     if (m_service != nullptr) {
-        m_service->find_match(mode);
+        m_service->find_match(versioned(mode));
     } else {
         unanswered();
     }
@@ -223,7 +282,9 @@ void OnlineServices::cancel_match() {
 
 void OnlineServices::offer_server(const Server& server) {
     if (m_service != nullptr) {
-        m_service->offer_server(server);
+        Server versioned_server = server;
+        versioned_server.mode = versioned(server.mode);
+        m_service->offer_server(versioned_server);
     } else {
         unanswered();
     }

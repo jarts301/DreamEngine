@@ -2,6 +2,7 @@
 
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
+#include "dream/runtime/program.h"
 #include "dream/runtime/virtual_file_system.h"
 
 #include <algorithm>
@@ -396,7 +397,14 @@ core::Result<void> Network::initialize(const core::Config& config,
     if (!reconnect.has_value()) {
         return reconnect.error();
     }
+    std::string version(config.get_string("network.version").value_or(game_version()));
+    if (version.size() > ReconnectingTransport::k_longest_game_version) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           std::format("Setting 'network.version' has at most {} characters",
+                                       ReconnectingTransport::k_longest_game_version)};
+    }
     close();
+    m_version = std::move(version);
     m_limits = limits.value();
     m_encryption = nullptr;
     m_reconnecting = nullptr;
@@ -434,9 +442,25 @@ core::Result<void> Network::initialize(const core::Config& config,
         auto reconnecting = std::make_unique<ReconnectingTransport>(
             std::move(m_backend), reconnect.value(), m_encryption);
         m_reconnecting = reconnecting.get();
+        m_reconnecting->set_game_version(m_version);
         m_backend = std::move(reconnecting);
     }
     return {};
+}
+
+void Network::set_version(std::string version) {
+    m_version = std::move(version);
+    if (m_reconnecting != nullptr) {
+        m_reconnecting->set_game_version(m_version);
+    }
+}
+
+std::string Network::version_problem() const {
+    return m_reconnecting != nullptr ? m_reconnecting->problem() : std::string();
+}
+
+std::string Network::versioned(std::string_view game) const {
+    return std::format("{}@{}", game, m_version);
 }
 
 bool Network::relayed(PeerId peer) const {
@@ -507,7 +531,9 @@ core::Result<void> Network::host(const HostDesc& desc) {
     if (core::Result<void> usable = ready(); !usable.has_value()) {
         return usable;
     }
-    if (core::Result<void> hosting = m_backend->host(desc); !hosting.has_value()) {
+    HostDesc versioned_desc = desc;
+    versioned_desc.game = versioned(desc.game);
+    if (core::Result<void> hosting = m_backend->host(versioned_desc); !hosting.has_value()) {
         return hosting;
     }
     m_hosting = true;
@@ -524,14 +550,18 @@ core::Result<PeerId> Network::connect(const ConnectDesc& desc) {
         return usable.error();
     }
     DREAM_LOG_INFO("Connecting to {} on port {}", desc.address, desc.port);
-    return m_backend->connect(desc);
+    ConnectDesc versioned_desc = desc;
+    versioned_desc.game = versioned(desc.game);
+    return m_backend->connect(versioned_desc);
 }
 
 core::Result<void> Network::search(const SearchDesc& desc) {
     if (core::Result<void> usable = ready(); !usable.has_value()) {
         return usable;
     }
-    return m_backend->search(desc);
+    SearchDesc versioned_desc = desc;
+    versioned_desc.game = versioned(desc.game);
+    return m_backend->search(versioned_desc);
 }
 
 core::Result<void> Network::send(PeerId peer, std::uint8_t channel, Delivery delivery,

@@ -1,0 +1,113 @@
+# Another version (ADR 0129): both ends in one program over loopback, the host on version 1.0 and
+# the guest on 0.9, as an old build of the game would be. The host turns the guest away and the
+# guest is told why; and signing in, the local online services, which take 1.0 or newer, tell it to
+# update.
+[app]
+window = "hidden"
+max_fps = 120
+fixed_rate = 120
+orientation = "landscape"
+
+[duo]
+role = "both"
+scripted = true
+bind = "127.0.0.1"
+port = 27100
+guest_version = "0.9"
+
+[network]
+version = "1.0"
+
+[online_services.local]
+oldest_version = "1.0"
+
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.05
+
+[audio.miniaudio]
+device = false
+
+[input.actions]
+throw = ["key:space"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["loopback"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
