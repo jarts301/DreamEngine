@@ -10,6 +10,7 @@
 #include <memory>
 #include <ostream> // Needed for doctest to print std::string.
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
