@@ -22,4 +22,10 @@ struct Version {
 // "0.3.0-beta.2". The numbers are engine_version()'s. See docs/release-plan.md.
 [[nodiscard]] std::string_view engine_version_text() noexcept;
 
+// Orders two versions written as text, such as a game's "1.4.2" and "1.10": part by part between
+// the dots, numbers as numbers and other parts as text, a missing part counting as 0. Anything
+// after a '-', such as "-beta.2", comes before the same version without it. Negative when `a`
+// comes first, 0 when they are the same version, positive when `b` does.
+[[nodiscard]] int compare_versions(std::string_view a, std::string_view b) noexcept;
+
 } // namespace dream::core

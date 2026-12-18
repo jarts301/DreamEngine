@@ -444,6 +444,43 @@ TEST_CASE("A player gets back in while its old connection still holds its place"
     CHECK(Pair::count(pair.host_heard, Event::Kind::Connected) == 1);
 }
 
+TEST_CASE("A host turns away a player of another version, which is told why") {
+    Net net;
+    double time = 0.0;
+    const auto clock = [&time] { return time; };
+    ReconnectingTransport host(std::make_unique<NetTransport>(net), {}, nullptr, clock, 1);
+    host.set_game_version("1.4");
+    REQUIRE(host.host({.port = 7000, .channels = 4}).has_value());
+    std::vector<Event> host_heard;
+    const auto play = [&](std::string version) {
+        ReconnectingTransport player(std::make_unique<NetTransport>(net), {}, nullptr, clock, 2);
+        player.set_game_version(std::move(version));
+        REQUIRE(player.connect({.address = "x", .port = 7000}).has_value());
+        std::vector<Event> heard;
+        for (int i = 0; i < 6; ++i) {
+            time += 0.1;
+            player.poll(heard);
+            host.poll(host_heard);
+        }
+        return std::pair{heard, player.problem()};
+    };
+    const auto [older, older_problem] = play("1.3");
+    CHECK(Pair::count(older, Event::Kind::Disconnected) == 1);
+    CHECK(Pair::count(older, Event::Kind::Connected) == 0);
+    CHECK(older_problem ==
+          "The host plays version 1.4 and this game is version 1.3: update this game");
+    const auto [newer, newer_problem] = play("1.10");
+    CHECK(Pair::count(newer, Event::Kind::Disconnected) == 1);
+    CHECK(newer_problem ==
+          "The host plays version 1.4 and this game is version 1.10: the host needs an update");
+    CHECK(Pair::count(host_heard, Event::Kind::Connected) == 0);
+    // The same version plays.
+    const auto [same, same_problem] = play("1.4");
+    CHECK(Pair::count(same, Event::Kind::Connected) == 1);
+    CHECK(same_problem.empty());
+    CHECK(Pair::count(host_heard, Event::Kind::Connected) == 1);
+}
+
 TEST_CASE("A host that was away itself gets its players back") {
     Pair pair;
     // The host's own network goes for two seconds, as when its phone shows another app.

@@ -18,7 +18,8 @@ object, written only when unchanged since it was read, so calls at the same time
 Names, friends, what players are doing, lobbies and bans (ADR 0122) are a second object, kept the
 same way:
 
-  dream_hello            a player, after signing in: {} -> {"id", "name", "banned"?}
+  dream_hello            a player, after signing in: {"version"?} -> {"id", "name", "banned"?,
+                         "update_required"?: the oldest version taken, when the game's is older}
                          The name is "Player-" and digits until the player chooses one. A banned
                          player is told {"until": ms, "reason"}. A server calls it with the
                          player's own session, to learn who they are.
@@ -32,6 +33,10 @@ same way:
   dream_lobby_message {"text"}, dream_lobby_invite {"id"}, dream_lobby_start {}
   dream_lobby_find       {"mode"} -> {"lobbies": [...]}
   dream_ban              a server, with the runtime's HTTP key: {"player", "reason", "minutes"}
+
+Game versions (ADR 0129): the engine sends modes as "<mode>@<version>", so players of different
+versions are never matched or listed together. A version older than Nakama's runtime setting
+DREAM_OLDEST_VERSION (--runtime.env "DREAM_OLDEST_VERSION=1.2") is told to update at sign-in.
 
 A relay (ADR 0123) forwards players' messages when neither can reach the other. It takes players
 with a ticket the module signs with the secret both know, Nakama's runtime setting
@@ -319,10 +324,76 @@ local function player(state, user)
   return { id = user, name = name_of(state, user) }
 end
 
-local function hello(context, _)
+-- Orders two versions as the engine's core::compare_versions does: part by part between the dots,
+-- numbers as numbers, a missing part as 0, and "-beta.2" and the like before the release.
+local function compare_parts(a, b)
+  if a:match("^%d+$") and b:match("^%d+$") then
+    a = a:gsub("^0+", "")
+    b = b:gsub("^0+", "")
+    if #a ~= #b then
+      return #a < #b and -1 or 1
+    end
+  end
+  if a == b then
+    return 0
+  end
+  return a < b and -1 or 1
+end
+
+local function compare_dotted(a, b)
+  local left = {}
+  local right = {}
+  for part in (a .. "."):gmatch("([^.]*)%.") do table.insert(left, part) end
+  for part in (b .. "."):gmatch("([^.]*)%.") do table.insert(right, part) end
+  for i = 1, math.max(#left, #right) do
+    local x = (left[i] ~= nil and left[i] ~= "") and left[i] or "0"
+    local y = (right[i] ~= nil and right[i] ~= "") and right[i] or "0"
+    local order = compare_parts(x, y)
+    if order ~= 0 then
+      return order
+    end
+  end
+  return 0
+end
+
+local function compare_versions(a, b)
+  local a_dash = a:find("-", 1, true)
+  local b_dash = b:find("-", 1, true)
+  local a_main = a_dash and a:sub(1, a_dash - 1) or a
+  local b_main = b_dash and b:sub(1, b_dash - 1) or b
+  local order = compare_dotted(a_main, b_main)
+  if order ~= 0 then
+    return order
+  end
+  if (a_dash ~= nil) ~= (b_dash ~= nil) then
+    return a_dash and -1 or 1
+  end
+  if a_dash == nil then
+    return 0
+  end
+  return compare_dotted(a:sub(a_dash + 1), b:sub(b_dash + 1))
+end
+
+-- The oldest version that plays, from DREAM_OLDEST_VERSION, when a game's `version` is older. A
+-- game that gives none can't be told.
+local function update_required(context, version)
+  local oldest = context.env ~= nil and context.env["DREAM_OLDEST_VERSION"] or nil
+  if oldest == nil or oldest == "" or type(version) ~= "string" or version == "" then
+    return nil
+  end
+  if compare_versions(version, oldest) < 0 then
+    return oldest
+  end
+  return nil
+end
+
+local function hello(context, payload)
   local user = player_of(context)
+  local request = request_of(payload)
+  local oldest = update_required(context, request.version)
   return nk.json_encode(update_social(function(state, now)
     local answer = player(state, user)
+    answer.update_required = oldest
     local ban = ban_of(state, user, now)
     if ban ~= nil then
       answer.banned = { ["until"] = ban["until"], reason = ban.reason }

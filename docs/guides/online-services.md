@@ -306,6 +306,34 @@ can't sign in, find a match or use lobbies until the ban ends, and is told why.
 `samples/arcade_duo` does all of this: "With a friend" opens its friends and lobby panel, and its
 server verifies every player and bans cheaters for 10 minutes.
 
+## Game versions
+
+Online services send each mode as `<mode>@<version>`, the version being `[network] version` or the
+game's own (ADR [0129](../adr/0129-game-versions.md)). So matchmaking pairs only players of one
+version, servers are offered to players of theirs, and a list of lobbies shows only theirs. The game
+sees modes as it named them. A lobby of another version joined by its code is left at once, and
+the game hears `Failed`: "That lobby plays version 1.3 and this game is version 1.4".
+
+The services can also turn away versions too old to play at all. Signing in, such a game hears
+`UpdateRequired`, with the oldest version taken in `event.text`, and doesn't sign in:
+
+```cpp
+case online_services::EventKind::UpdateRequired:
+    show(std::format("Version {} or newer is needed: update the game", event.text));
+    break;
+```
+
+`update_required()` keeps it for the menu. The local services take
+`[online_services.local] oldest_version = "1.4"`. Nakama takes the runtime setting
+`DREAM_OLDEST_VERSION`, which `docker-compose.yml` fills from `OLDEST_VERSION`:
+
+```sh
+OLDEST_VERSION=1.4 docker compose -f tools/online/docker-compose.yml up -d
+```
+
+A game that gives no version, and a server checking a player, are never told. A Nakama module of
+your own that reads modes gets them with `@<version>`.
+
 ## What is not here yet
 
 - Lobby and presence changes arrive by polling, within a second and a few seconds; a WebSocket

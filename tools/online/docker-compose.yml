@@ -53,6 +53,7 @@ services:
         --socket.server_key "$${NAKAMA_SERVER_KEY}"
         --runtime.http_key "$${NAKAMA_HTTP_KEY}"
         --runtime.env "DREAM_RELAY_SECRET=$${RELAY_SECRET}"
+        --runtime.env "DREAM_OLDEST_VERSION=$${OLDEST_VERSION}"
         --session.token_expiry_sec 7200
         --logger.level INFO
     environment:
@@ -60,6 +61,8 @@ services:
       NAKAMA_SERVER_KEY: ${NAKAMA_SERVER_KEY:-defaultkey}
       NAKAMA_HTTP_KEY: ${NAKAMA_HTTP_KEY:-dream-local-http-key}
       RELAY_SECRET: ${RELAY_SECRET:-dream-local-relay-secret}
+      # Older games are told to update at sign-in (ADR 0129); empty takes every version.
+      OLDEST_VERSION: ${OLDEST_VERSION:-}
     volumes:
       - ./modules:/nakama/data/modules:ro
     ports:

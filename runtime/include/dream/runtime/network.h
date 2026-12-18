@@ -165,6 +165,13 @@ struct NetworkLimits {
 //     [network.reconnect]                 # Optional: see ReconnectSettings.
 //     grace_seconds = 15
 //
+//     [network]
+//     version = "1.4"                     # Optional: the game's version, runtime::game_version().
+//
+// Players play only with the same version (ADR 0129): searches find only its hosts, a host turns
+// away a player of another one, and so does a relay's room, saying why in version_problem() or
+// relay_problem().
+//
 //     m_network.initialize(app);
 //     m_network.host({.port = 27015, .game = "arcade"});
 //     ...
@@ -247,6 +254,17 @@ public:
     [[nodiscard]] std::string relay_room() const;
     // Why the relay turned this player away or was lost, the last time.
     [[nodiscard]] std::string relay_problem() const;
+    // The version this end plays: [network] version, or else the game's.
+    [[nodiscard]] const std::string& version() const {
+        return m_version;
+    }
+    // For checks, as two builds of a game would be: plays `version` from now on.
+    void set_version(std::string version);
+    // Why the last host this player connected to turned it away for its version; empty when none
+    // did. The connection then ends with Disconnected.
+    [[nodiscard]] std::string version_problem() const;
+    // `game`, as this end tells hosts, searches and relays: the game and its version.
+    [[nodiscard]] std::string versioned(std::string_view game) const;
 
     // The relay's peer under `peer`: whether it is through the relay.
     [[nodiscard]] bool relayed(net_transport::PeerId peer) const;
@@ -339,6 +357,7 @@ private:
     std::map<net_transport::PeerId, Allowance> m_allowances;
     std::uint64_t m_refused = 0;
     std::optional<double> m_last_update;
+    std::string m_version;
     double m_stalled_seconds = 0.0;
 };
 

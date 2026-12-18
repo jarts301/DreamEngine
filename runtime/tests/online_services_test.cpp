@@ -55,7 +55,101 @@ private:
     std::vector<Event> m_events;
 };
 
+// Records the modes it is sent, and gives the events a test hands it.
+class LobbyFake final : public OnlineService {
+public:
+    bool available() const override {
+        return true;
+    }
+    bool social() const override {
+        return true;
+    }
+    core::Result<void> start(const Context& context) override {
+        version = context.version;
+        return {};
+    }
+    void sign_in() override {}
+    void find_match(std::string_view mode) override {
+        sent.emplace_back(mode);
+    }
+    void cancel_match() override {}
+    void offer_server(const Server& server) override {
+        sent.push_back(server.mode);
+    }
+    void set_server_players(std::uint32_t /*players*/) override {}
+    void create_lobby(const LobbyDesc& desc) override {
+        sent.push_back(desc.mode);
+    }
+    void find_lobbies(std::string_view mode) override {
+        sent.emplace_back(mode);
+    }
+    void leave_lobby() override {
+        ++left;
+    }
+    void poll(std::vector<Event>& events) override {
+        events.insert(events.end(), coming.begin(), coming.end());
+        coming.clear();
+    }
+
+    std::string version;
+    std::vector<std::string> sent;
+    std::vector<Event> coming;
+    int left = 0;
+};
+
 } // namespace
+
+TEST_CASE("Online services send modes with the game's version, and leave a lobby of another") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    OnlineServices online;
+    online.set_version("1.4");
+    auto owned = std::make_unique<LobbyFake>();
+    LobbyFake& fake = *owned;
+    REQUIRE(online.initialize(app, std::move(owned)).has_value());
+    CHECK(fake.version == "1.4");
+    online.find_match("duo");
+    online.find_lobbies("duo");
+    online.create_lobby({.mode = "duo"});
+    online.offer_server({.id = "s", .mode = "duo"});
+    CHECK(fake.sent == std::vector<std::string>{"duo@1.4", "duo@1.4", "duo@1.4", "duo@1.4"});
+
+    // The game sees modes as it named them.
+    fake.coming.push_back(Event{.kind = EventKind::LobbiesFound,
+                                .lobbies = {LobbySummary{.id = "a", .mode = "duo@1.4"}}});
+    fake.coming.push_back(Event{.kind = EventKind::LobbyChanged,
+                                .lobby = {.id = "b", .code = "K7QX2", .mode = "duo@1.4"}});
+    online.update();
+    REQUIRE(online.events().size() == 2);
+    CHECK(online.events()[0].lobbies[0].mode == "duo");
+    REQUIRE(online.lobby().has_value());
+    CHECK(online.lobby()->mode == "duo");
+
+    // Joined by its code, but another version's: left, and Failed says why.
+    fake.coming.push_back(Event{.kind = EventKind::LobbyChanged,
+                                .lobby = {.id = "c", .code = "M4RT8", .mode = "duo@1.3"}});
+    online.update();
+    REQUIRE(online.events().size() == 1);
+    CHECK(online.events()[0].kind == EventKind::Failed);
+    CHECK(online.events()[0].message ==
+          "That lobby plays version 1.3 and this game is version 1.4");
+    CHECK(fake.left == 1);
+    CHECK(online.lobby()->id == "b");
+
+    fake.coming.push_back(Event{.kind = EventKind::UpdateRequired, .text = "1.5"});
+    online.update();
+    CHECK(online.update_required() == "1.5");
+}
+
+TEST_CASE("Online services play [network] version, or else the game's") {
+    FakeState state;
+    const core::Config config =
+        core::Config::parse("[network]\nversion = \"2.0-beta.1\"\n").value();
+    App app{std::make_unique<FakePlatform>(state), config};
+    OnlineServices online;
+    REQUIRE(online.initialize(app, std::make_unique<LobbyFake>()).has_value());
+    CHECK(online.version() == "2.0-beta.1");
+}
 
 TEST_CASE("Online services without a module are unavailable, and every request fails") {
     FakeState state;
@@ -89,7 +183,8 @@ TEST_CASE("Online services keep the device id in the file given, and send throug
     REQUIRE(online.events().size() == 1);
     CHECK(online.events()[0].kind == EventKind::MatchFound);
     REQUIRE(state.http_urls.size() == 1);
-    CHECK(state.http_urls[0] == "https://services.example.com/duo");
+    // The mode carries the game's version, so only players of one version meet (ADR 0129).
+    CHECK(state.http_urls[0] == "https://services.example.com/duo@" + online.version());
 
     state.http_offline = true;
     online.find_match("duo");

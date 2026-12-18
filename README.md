@@ -656,6 +656,12 @@ Games play over a network through six modules, each listed only by the games tha
   or the relay, whose rooms wait for a host that dropped
   ([Networking](docs/guides/networking.md#when-a-player-drops),
   [ADR 0128](docs/adr/0128-reconnecting.md)).
+- **Game versions**: players meet only players of their own version, `[network] version` or the
+  game's own. Searches, matchmaking, lobbies and relay rooms match it, and a host turns away a
+  player of another version, saying which side should update. The services can name the oldest
+  version they take, and an older game hears UpdateRequired when it signs in
+  ([Networking](docs/guides/networking.md#game-versions),
+  [ADR 0129](docs/adr/0129-game-versions.md)).
 
 A game's host can be one of the players or a dedicated server: `dream_add_game(... SERVER)` builds
 `<game>_server` with the modules in `[modules.server]`, such as the `headless` platform, and
@@ -668,7 +674,8 @@ on a server, "With a friend" has names, friends and a lobby, "Host online" opens
 whose code the other player types, "Host a match" and "Join a match" play on the local network, and
 an address joins a server directly. `dream_arcade_duo_server` is its dedicated server. Its checks
 play whole matches under a simulated network, one through friends and a lobby, two through a relay,
-three where a player drops for three seconds and comes back, and one with a cheating guest that the server refuses, disconnects and bans while the honest one
+three where a player drops for three seconds and comes back, one where a host turns away a guest
+of an older version, and one with a cheating guest that the server refuses, disconnects and bans while the honest one
 plays on; CI plays one against its server in a container, and others found through Nakama, by
 matchmaking and by a lobby, through the relay's container, with a cheater banned. `samples/rollback_duel` is a duel for two players kept alike by rollback, on the
 local network or at an address; its checks play both players at 150 ms and 5% loss and compare the

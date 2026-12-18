@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace dream::runtime {
@@ -37,6 +38,12 @@ class App;
 //
 // It keeps what the events said: the player's id, name and session, their friends, and the lobby
 // they are in.
+//
+// Players meet only players of the same version (ADR 0129): [network] version, or else the game's.
+// The modes find_match, offer_server, create_lobby and find_lobbies send carry it, so matchmaking
+// and lobby lists put together only one version; a lobby joined by its code that plays another is
+// left, with Failed saying which. Events give modes as the game named them. A version the services
+// find too old is UpdateRequired at sign-in.
 class OnlineServices {
 public:
     OnlineServices() = default;
@@ -54,6 +61,19 @@ public:
 
     // Gathers the results that arrived since the last call into events().
     void update();
+    // The version this player plays.
+    [[nodiscard]] const std::string& version() const noexcept {
+        return m_version;
+    }
+    // For checks, as two builds of a game would be: before initialize, plays `version`.
+    void set_version(std::string version) {
+        m_version = std::move(version);
+        m_version_set = true;
+    }
+    // After UpdateRequired: the oldest version the services take; empty until then.
+    [[nodiscard]] const std::string& update_required() const noexcept {
+        return m_oldest;
+    }
 
     // What arrived at the last update.
     [[nodiscard]] std::span<const online_services::Event> events() const noexcept {
@@ -132,6 +152,14 @@ private:
     std::string m_token;
     std::vector<online_services::Friend> m_friends;
     std::optional<online_services::Lobby> m_lobby;
+    std::string m_version;
+    bool m_version_set = false;
+    std::string m_oldest;
+
+    // `mode` as sent: "<mode>@<version>".
+    [[nodiscard]] std::string versioned(std::string_view mode) const;
+    // A mode as the game named it, and whether it is this version's.
+    [[nodiscard]] std::pair<std::string, bool> unversioned(std::string_view mode) const;
 };
 
 } // namespace dream::runtime

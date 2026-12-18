@@ -82,6 +82,35 @@ TEST_CASE("Signing in keeps the device's id, so the player is the same next time
     CHECK(poll(*other)[0].player != first);
 }
 
+TEST_CASE("A version older than oldest_version is told to update, and doesn't sign in") {
+    const char* settings = "[online_services.local]\noldest_version = \"1.4\"";
+    Files files;
+    const auto old_game = make(settings);
+    REQUIRE(
+        old_game->start({.files = files.user_files(), .device_file = "old.txt", .version = "1.3.9"})
+            .has_value());
+    old_game->sign_in();
+    std::vector<Event> events = poll(*old_game);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].kind == EventKind::UpdateRequired);
+    CHECK(events[0].text == "1.4");
+    // Told once; it stays signed out.
+    old_game->sign_in();
+    CHECK(poll(*old_game).empty());
+
+    for (const char* version : {"1.4", "1.10", ""}) {
+        const auto game = make(settings);
+        REQUIRE(game->start({.files = files.user_files(),
+                             .device_file = std::string(version) + ".txt",
+                             .version = version})
+                    .has_value());
+        game->sign_in();
+        events = poll(*game);
+        REQUIRE(events.size() == 1);
+        CHECK(events[0].kind == EventKind::SignedIn);
+    }
+}
+
 TEST_CASE("Matchmaking hands out the server offered in the program, of the mode asked") {
     Files files;
     const auto server = make();

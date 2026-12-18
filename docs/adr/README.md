@@ -133,6 +133,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0126](0126-local-network-on-apple-devices.md) | The local network on Apple devices: `enet` declares `NSLocalNetworkUsageDescription`; a search that can't broadcast fails and says why, as on iOS without Apple's multicast entitlement; a host with two connections to one network answers from its routes' address; `arcade_duo`'s online checks run on an iPhone |
 | [0127](0127-answering-from-the-address-reached.md) | A host answers each peer from the address the peer reached, through a patch to the enet6 port (`IP_PKTINFO`), so a machine with two connections to one network can be joined at either; not yet on Windows |
 | [0128](0128-reconnecting.md) | Reconnecting to a running match: `ReconnectingTransport` above the encryption gives each player a session, numbers reliable messages and keeps them until confirmed, and takes a player who dropped back within `[network.reconnect]`'s grace period, checking the host's identity; games see Waiting and Back; relay rooms wait for a host that dropped, which takes its room back with the room's key |
+| [0129](0129-game-versions.md) | Playing only with the same game version: `[network] version`, or the game's own; searches, matchmaking, lobbies and relay rooms carry `<game>@<version>`; a host turns away a player of another version with Refused, saying which side should update; the services name the oldest version they take, and older games hear UpdateRequired at sign-in |
 
 ## Template
 
