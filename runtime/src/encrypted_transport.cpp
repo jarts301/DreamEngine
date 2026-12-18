@@ -128,6 +128,11 @@ core::Result<void> EncryptedTransport::host(const HostDesc& desc) {
 }
 
 core::Result<PeerId> EncryptedTransport::connect(const ConnectDesc& desc) {
+    return connect_expecting(desc, m_server_key);
+}
+
+core::Result<PeerId> EncryptedTransport::connect_expecting(const ConnectDesc& desc,
+                                                          std::optional<Key> identity) {
     core::Result<PeerId> id = m_inner->connect(desc);
     if (id.has_value()) {
         Peer& peer = m_peers[id.value()];
@@ -135,7 +140,7 @@ core::Result<PeerId> EncryptedTransport::connect(const ConnectDesc& desc) {
         peer.side = Side::Client;
         peer.stage = Stage::Connecting;
         peer.since = now();
-        peer.expected = m_server_key;
+        peer.expected = identity;
     }
     return id;
 }

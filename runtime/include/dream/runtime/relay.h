@@ -27,7 +27,7 @@
 // from, as 4 bytes; a guest's carry only the game's bytes, since a guest has only the host.
 namespace dream::runtime::relay {
 
-constexpr std::uint8_t k_version = 1;
+constexpr std::uint8_t k_version = 2;
 constexpr std::uint8_t k_control_channel = 0;
 // A game's channels, at most, so that with the relay's own the transport's limit of 16 holds.
 constexpr std::uint8_t k_most_channels = 15;
@@ -37,13 +37,16 @@ constexpr std::size_t k_code_length = 5;
 constexpr std::size_t k_longest_ticket = 512;
 constexpr std::size_t k_longest_reason = 200;
 constexpr std::size_t k_longest_game = 64;
+// The key that takes a room back after its host drops (ADR 0128), as hexadecimal digits.
+constexpr std::size_t k_key_length = 32;
 
 enum class Message : std::uint8_t {
-    // A player to the relay: open a room. version, channels, most guests, ticket, game.
+    // A player to the relay: open a room. version, channels, most guests, ticket, game; and to
+    // take its room back after a drop, the room's code and key.
     Host = 1,
     // A player to the relay: join a room. version, channels, ticket, code.
     Join,
-    // The relay to a host: its room's code.
+    // The relay to a host: its room's code, and the key that takes it back after a drop.
     Room,
     // The relay to a guest: it is in the room, connected to the host.
     Joined,
@@ -86,12 +89,16 @@ struct RelayServerSettings {
     std::uint32_t max_guests = 16;
     // A connection that hasn't asked to host or join in this long is dropped.
     double hello_seconds = 10.0;
+    // How long a room waits for a host that dropped to take it back (ADR 0128); 0 closes it at
+    // once. Its guests are let go meanwhile, and join again when it's back.
+    double host_grace_seconds = 30.0;
 
     [[nodiscard]] static core::Result<RelayServerSettings> read(const core::Config& config);
 };
 
 // The relay's side: rooms, and passing messages on. It hosts on a Network of its own, whose
-// [network.limits] bound what each player sends it.
+// [network.limits] bound what each player sends it, and with [network.reconnect] enabled = false:
+// players' sessions run through it, from player to player.
 class RelayServer {
 public:
     // Seconds from any start; the steady clock when empty.
@@ -120,7 +127,10 @@ public:
 
 private:
     struct Room {
+        // 0 while the host is away.
         net_transport::PeerId host = 0;
+        std::string key;
+        double away_since = 0.0;
         std::uint8_t channels = 0;
         std::uint32_t max_guests = 0;
         std::uint32_t next_guest = 1;
@@ -145,10 +155,13 @@ private:
                    std::uint32_t max_guests);
     void join_room(net_transport::PeerId peer, Client& client, std::uint8_t channels,
                    const std::string& code);
+    void take_back(net_transport::PeerId peer, Client& client, std::uint8_t channels,
+                   const std::string& code, const std::string& key);
     void left(net_transport::PeerId peer);
     void refuse(net_transport::PeerId peer, std::string_view reason);
     void control(net_transport::PeerId peer, std::span<const std::byte> data);
     [[nodiscard]] std::string new_code();
+    [[nodiscard]] std::string new_key();
     [[nodiscard]] double now() const;
 
     Network& m_network;
@@ -179,9 +192,16 @@ struct RelaySettings {
 //
 // Peers through the relay are numbered from 0x40000000, so they never meet the transport's own.
 // Everything else passes to the transport as it is.
+//
+// A host that loses the relay connects again for up to a minute and takes its room back with the
+// room's key, keeping its code (ADR 0128). Its guests are Disconnected meanwhile; above it,
+// ReconnectingTransport brings them back.
 class RelayTransport final : public net_transport::TransportBackend {
 public:
     static constexpr net_transport::PeerId k_first_relayed = 0x40000000;
+    // How long a host tries to take its room back, and how often.
+    static constexpr double k_take_back_seconds = 60.0;
+    static constexpr double k_retry_seconds = 1.0;
 
     RelayTransport(std::unique_ptr<net_transport::TransportBackend> inner, RelaySettings settings);
     ~RelayTransport() override;
@@ -192,6 +212,10 @@ public:
     // While hosting through the relay, the room's code, once the relay gave it.
     [[nodiscard]] const std::string& room() const {
         return m_room;
+    }
+    // Whether this host lost the relay and is taking its room back.
+    [[nodiscard]] bool taking_back() const {
+        return m_taking_back;
     }
     // Why the relay turned this player away or was lost, the last time; empty when it wasn't.
     [[nodiscard]] const std::string& problem() const {
@@ -230,6 +254,8 @@ private:
     void on_link(const net_transport::Event& event, std::vector<net_transport::Event>& events);
     void on_control(std::span<const std::byte> data, std::vector<net_transport::Event>& events);
     void lose_link(std::string_view why, std::vector<net_transport::Event>& events);
+    void forget_link();
+    [[nodiscard]] static double now();
 
     std::unique_ptr<net_transport::TransportBackend> m_inner;
     RelaySettings m_settings;
@@ -242,6 +268,11 @@ private:
     std::string m_game;
     std::string m_code;
     std::string m_room;
+    std::string m_room_key;
+    bool m_taking_back = false;
+    bool m_take_back_refused = false;
+    double m_retry_at = 0.0;
+    double m_take_back_until = 0.0;
     std::string m_problem;
     net_transport::PeerId m_next = k_first_relayed;
     // A guest's host, through the relay.

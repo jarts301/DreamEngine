@@ -35,6 +35,7 @@ add_library(dream_runtime STATIC
     src/model_parse.cpp
     src/encrypted_transport.cpp
     src/network.cpp
+    src/reconnecting_transport.cpp
     src/relay.cpp
     src/online_services.cpp
     src/replication.cpp
@@ -110,6 +111,7 @@ if(DREAM_BUILD_TESTS)
             tests/model_loader_test.cpp
             tests/encrypted_transport_test.cpp
             tests/network_test.cpp
+            tests/reconnecting_transport_test.cpp
             tests/relay_test.cpp
             tests/online_services_test.cpp
             tests/replication_test.cpp

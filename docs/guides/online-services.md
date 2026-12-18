@@ -274,7 +274,10 @@ docker compose -f tools/online/docker-compose.yml up -d nakama relay
 ```
 
 Its settings are in `tools/relay/dream.toml`: its port, how many players, rooms and guests in a
-room it takes, and `[network.limits]` on what each player sends it. Open its UDP port to the
+room it takes, `[network.limits]` on what each player sends it, and `host_grace_seconds`, how long
+a room waits for a host that dropped to take it back by its key (ADR
+[0128](../adr/0128-reconnecting.md)). Its `[network.reconnect] enabled` stays `false`: players'
+sessions run through it, from player to player. Open its UDP port to the
 internet. It logs its rooms, players and messages each minute.
 
 ## Who a player is, and bans

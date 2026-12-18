@@ -1,0 +1,113 @@
+# A drop through the relay (ADR 0123, 0128): as relay.toml, but two seconds in the guest's end
+# loses its network for three seconds, joins the room again by its code, and the match goes on.
+[app]
+max_fps = 120
+fixed_rate = 120
+orientation = "landscape"
+
+[duo]
+role = "both"
+scripted = true
+relay = true
+run_relay = true
+interrupt = "guest"
+interrupt_seconds = 3
+
+# The relay in the program, on a port the system chooses.
+[network.relay]
+address = "127.0.0.1"
+
+[online_services.local]
+relay_secret = "relay-check-secret"
+
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.05
+
+# A server never draws its textures.
+[cook]
+textures = "none"
+
+[input.actions]
+throw = ["key:space"]
+
+[modules.windows]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.android]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.linux]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.macos]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.ios]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]

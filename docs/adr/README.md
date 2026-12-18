@@ -132,6 +132,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0125](0125-ipv6.md) | Online play over IPv6: the `enet` module on enet6, ENet with dual-stack IPv4 and IPv6, from an overlay port; hosts on `::` take both; connections resolve to IPv4 where the network has it and IPv6 (NAT64's included) where it hasn't; searches stay on IPv4 |
 | [0126](0126-local-network-on-apple-devices.md) | The local network on Apple devices: `enet` declares `NSLocalNetworkUsageDescription`; a search that can't broadcast fails and says why, as on iOS without Apple's multicast entitlement; a host with two connections to one network answers from its routes' address; `arcade_duo`'s online checks run on an iPhone |
 | [0127](0127-answering-from-the-address-reached.md) | A host answers each peer from the address the peer reached, through a patch to the enet6 port (`IP_PKTINFO`), so a machine with two connections to one network can be joined at either; not yet on Windows |
+| [0128](0128-reconnecting.md) | Reconnecting to a running match: `ReconnectingTransport` above the encryption gives each player a session, numbers reliable messages and keeps them until confirmed, and takes a player who dropped back within `[network.reconnect]`'s grace period, checking the host's identity; games see Waiting and Back; relay rooms wait for a host that dropped, which takes its room back with the room's key |
 
 ## Template
 

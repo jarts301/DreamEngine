@@ -11,7 +11,7 @@ are not part of a shipped game.
 | `model_cook/` | `dream_model_cook`, which makes models' levels of detail at build time (ADR 0042). |
 | `atlas_cook/` | `dream_atlas_cook`, which packs folders of sprite images into atlases at build time (ADR 0052). |
 | `shader_relax/` | `dream_shader_relax`, which turns compiled SPIR-V shaders' 16-bit floats into 32-bit ones marked RelaxedPrecision at build time (ADR 0078). |
-| `relay/` | `dream_relay`, the relay that passes on players' encrypted messages when they can't reach each other, in rooms joined by a code (ADR 0123). `dream_relay_server` is the same for a container, built with `server/Dockerfile`. |
+| `relay/` | `dream_relay`, the relay that passes on players' encrypted messages when they can't reach each other, in rooms joined by a code (ADR 0123). A room waits `host_grace_seconds` for a host that dropped to take it back (ADR 0128). `dream_relay_server` is the same for a container, built with `server/Dockerfile`. |
 | `check_layers.py` | Fails if code breaks the layer rules. Needs Python 3 and runs in CI. |
 | `test_check_layers.py` | Tests for `check_layers.py`. |
 | `check_release_label.py` | The **Release label** check: a pull request carries exactly one `release:` label, and a `release: breaking` one raises the version line in `CMakeLists.txt` (docs/release-plan.md). Runs in CI. |

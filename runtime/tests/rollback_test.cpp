@@ -181,7 +181,9 @@ struct End {
     Game game;
 
     explicit End(const std::string& toml = "") {
-        const core::Config config = core::Config::parse(toml).value();
+        // These check what is above the network: its connections are the transport's own.
+        const core::Config config =
+            core::Config::parse(std::string(toml) + "\n[network.reconnect]\nenabled = false\n").value();
         REQUIRE(network.initialize(config, std::make_unique<WireTransport>(wire)).has_value());
         REQUIRE(rollback.initialize(config, std::make_unique<ScriptBackend>(script), network)
                     .has_value());

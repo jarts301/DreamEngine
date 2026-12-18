@@ -1,0 +1,102 @@
+# A drop of the host's own (ADR 0128), as when its phone shows another app: both ends in one
+# program, over ENet on 127.0.0.1 at a port the system chooses, under a simulated network. The
+# host loses its network for three seconds; its player connects again once it's back.
+[app]
+window = "hidden"
+max_fps = 120
+fixed_rate = 120
+orientation = "landscape"
+
+[duo]
+role = "both"
+scripted = true
+bind = "127.0.0.1"
+port = 0
+interrupt = "host"
+interrupt_seconds = 3
+
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.05
+
+[audio.miniaudio]
+device = false
+
+[input.actions]
+throw = ["key:space"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["forward"]
+mesh_simplifier = ["meshoptimizer"]
+tangent_generator = ["mikktspace"]
+physics3d = ["jolt"]
+audio = ["miniaudio"]
+ui = ["rmlui"]
+texture_decoder = ["ktx", "null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]

@@ -29,6 +29,9 @@ max_guests = 16
 secret = ""
 # A connection that hasn't asked to host or join after this long is dropped.
 hello_seconds = 10
+# How long a room waits for a host that dropped to take it back with the room's key (ADR 0128); 0
+# closes it at once. Its guests join again when it's back.
+host_grace_seconds = 30
 # How often it logs its rooms, players and messages; 0 never.
 report_seconds = 60
 
@@ -38,6 +41,11 @@ report_seconds = 60
 messages_per_second = 2000
 bytes_per_second = 2000000
 largest_message = 65536
+
+# Players' sessions (ADR 0128) run from player to player through the relay, so its own connections
+# don't reconnect.
+[network.reconnect]
+enabled = false
 
 [modules.windows]
 platform = ["headless"]

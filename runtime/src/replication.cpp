@@ -228,7 +228,22 @@ void Replication::update(World& world, double frame_seconds) {
     read_messages();
     if (m_role == Role::Guest) {
         guest_update(world, frame_seconds);
+    } else if (m_role == Role::Host && m_network->stalled_seconds() > 0.0) {
+        // This host was stopped, as in the background, while its guests played on: the inputs
+        // that waited for it are too old to use, and no guest's fault, so none is reported.
+        for (auto& [peer, queued] : m_inputs) {
+            while (queued.size() > most_queued_inputs()) {
+                m_backend->host_applied(peer, queued.front().tick);
+                queued.pop_front();
+                ++m_stats.inputs_dropped;
+            }
+        }
     }
+}
+
+std::size_t Replication::most_queued_inputs() const {
+    const std::size_t most_waiting = std::max<std::size_t>(2, m_tick_rate / 12);
+    return std::max<std::size_t>(most_waiting * 2, m_tick_rate);
 }
 
 void Replication::host_apply_inputs(World& world) {
@@ -246,7 +261,7 @@ void Replication::host_apply_inputs(World& world) {
     // step. More than a second's worth waiting is more than any honest guest sends: the oldest
     // are dropped.
     const double most_credit = std::max(4.0, static_cast<double>(m_tick_rate));
-    const std::size_t most_queued = std::max<std::size_t>(most_waiting * 2, m_tick_rate);
+    const std::size_t most_queued = most_queued_inputs();
     for (auto& [peer, queued] : m_inputs) {
         const auto credit = m_input_credit.try_emplace(peer, most_credit).first;
         credit->second = std::min(most_credit, credit->second + 1.02);

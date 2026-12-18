@@ -29,6 +29,9 @@ other through a dedicated server or a [relay](#through-a-relay).
   in a container: see [Dedicated servers](dedicated-servers.md).
 - A `net_crypto` module, `sodium`, encrypts every message, and lets a player check a server is the
   one they meant: see [Encryption](#encryption).
+- A player who drops, as a phone does when it shows another app, comes back to the same match by
+  itself within 15 seconds; meanwhile the game hears Waiting, and Back: see
+  [When a player drops](#when-a-player-drops).
 
 ## Setting up
 
@@ -266,8 +269,53 @@ knows the host's key (from a lobby, below) can insist on it with `set_server_key
 that doesn't exist, or that it was lost.
 
 - A game has at most 15 channels through the relay, which keeps one for itself.
-- When the host leaves, the room closes and its guests are disconnected.
+- When the host leaves, the room closes and its guests are disconnected. When it only drops, the
+  room waits for it, and it takes the room back by itself (next section).
 - The relay runs in a container beside Nakama ([Online services](online-services.md#the-relay)).
+
+## When a player drops
+
+Phones lose their connection all the time: a call puts the game in the background, Wi-Fi gives
+way to mobile data. A match waits for a player who drops, and takes them back where they were
+(ADR [0128](../adr/0128-reconnecting.md)):
+
+- The player's end connects again by itself, to the same host, every second. It checks the host has
+  the identity it had, and shows a token the host gave it, encrypted.
+- Peers keep their numbers. **Reliable messages** sent meanwhile arrive once, in order, when it's
+  back; **unreliable** ones are lost, as on any bad network. Replication sends the whole world to a
+  player who comes back, and rollback waits for their inputs.
+- A game in a phone's background stops; when it resumes, its end connects again at once, and a
+  host's limits and inputs start afresh, blaming no player for what waited
+  (`stalled_seconds()`). A host takes twice as many connections as players, so a player's new one
+  gets in while its old one still holds a place.
+- After `grace_seconds` without them, both ends get `Disconnected`, as before. Leaving on purpose,
+  with `disconnect` or `close`, or a kick, is never a drop: the other end hears it at once.
+
+```toml
+[network.reconnect]
+grace_seconds = 15      # How long a match waits; 0 lets a player go at once.
+silence_seconds = 3     # Nothing heard this long counts as a drop.
+retry_seconds = 1       # How often a player's end tries to connect again.
+# enabled = false       # Each connection is the transport's own. Both ends must agree.
+```
+
+```cpp
+for (const runtime::Network::Change& change : m_network.changes()) {
+    if (change.kind == runtime::Network::Change::Kind::Waiting) {
+        // Pause, or play on: change.peer stays in peers() while it's away.
+    } else {
+        // Kind::Back: it's here again.
+    }
+}
+if (m_network.waiting(peer)) {
+    show(std::format("Waiting for the other player: {:.0f} s", m_network.seconds_left(peer)));
+}
+```
+
+To try it, `m_network.interrupt(3.0)` drops this device's connections for three seconds, as a phone
+leaving its network would; `arcade_duo`'s and `rollback_duel`'s `reconnect` checks do. Through the
+relay, a host that drops takes its room back by its key, keeping its code, and its guests join
+again; the relay keeps the room for `[relay] host_grace_seconds`.
 
 ## Testing under a bad network
 

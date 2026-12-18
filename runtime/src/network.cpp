@@ -392,9 +392,14 @@ core::Result<void> Network::initialize(const core::Config& config,
     if (!relay.has_value()) {
         return relay.error();
     }
+    const core::Result<ReconnectSettings> reconnect = ReconnectSettings::read(config);
+    if (!reconnect.has_value()) {
+        return reconnect.error();
+    }
     close();
     m_limits = limits.value();
     m_encryption = nullptr;
+    m_reconnecting = nullptr;
     // Under the simulation and the encryption: the relay passes on what is already encrypted.
     auto relayed = std::make_unique<RelayTransport>(std::move(backend), relay.value());
     m_relay = relayed.get();
@@ -412,18 +417,48 @@ core::Result<void> Network::initialize(const core::Config& config,
     if (crypto == nullptr || !crypto->available()) {
         DREAM_LOG_WARNING("The network's messages aren't encrypted: list net_crypto = "
                           "[\"sodium\"] to encrypt them");
-        return {};
+    } else {
+        core::Result<net_crypto::KeyPair> own = identity(*crypto, encryption.value(), files);
+        if (!own.has_value()) {
+            return own.error();
+        }
+        auto encrypted = std::make_unique<EncryptedTransport>(
+            std::move(m_backend), std::move(crypto), own.value(), encryption.value().server_key);
+        m_encryption = encrypted.get();
+        m_backend = std::move(encrypted);
+        DREAM_LOG_INFO("Encrypting the network's messages");
     }
-    core::Result<net_crypto::KeyPair> own = identity(*crypto, encryption.value(), files);
-    if (!own.has_value()) {
-        return own.error();
+    // Above the encryption, so a session's token travels encrypted and a player checks the host
+    // it connects to again.
+    if (reconnect.value().enabled) {
+        auto reconnecting = std::make_unique<ReconnectingTransport>(
+            std::move(m_backend), reconnect.value(), m_encryption);
+        m_reconnecting = reconnecting.get();
+        m_backend = std::move(reconnecting);
     }
-    auto encrypted = std::make_unique<EncryptedTransport>(
-        std::move(m_backend), std::move(crypto), own.value(), encryption.value().server_key);
-    m_encryption = encrypted.get();
-    m_backend = std::move(encrypted);
-    DREAM_LOG_INFO("Encrypting the network's messages");
     return {};
+}
+
+bool Network::relayed(PeerId peer) const {
+    if (m_relay == nullptr) {
+        return false;
+    }
+    const PeerId inner = m_reconnecting != nullptr ? m_reconnecting->inner_peer(peer) : peer;
+    return inner != 0 && m_relay->relayed(inner);
+}
+
+bool Network::waiting(PeerId peer) const {
+    return m_reconnecting != nullptr && m_reconnecting->waiting(peer);
+}
+
+double Network::seconds_left(PeerId peer) const {
+    return m_reconnecting != nullptr ? m_reconnecting->seconds_left(peer) : 0.0;
+}
+
+void Network::interrupt(double seconds) {
+    if (m_reconnecting != nullptr) {
+        m_reconnecting->interrupt(seconds);
+    }
 }
 
 void Network::set_relay_ticket(std::string ticket) {
@@ -528,6 +563,7 @@ void Network::close() {
         m_backend->close();
     }
     m_events.clear();
+    m_changes.clear();
     m_peers.clear();
     m_hosting = false;
     m_allowances.clear();
@@ -538,7 +574,28 @@ void Network::update() {
     if (m_backend == nullptr) {
         return;
     }
+    const double time = now();
+    m_stalled_seconds = m_last_update.has_value() && time - *m_last_update > k_stall_seconds
+                            ? time - *m_last_update
+                            : 0.0;
+    m_last_update = time;
+    if (m_stalled_seconds > 0.0) {
+        if (m_hosting || !m_peers.empty()) {
+            DREAM_LOG_INFO("The network wasn't updated for {:.1f} seconds", m_stalled_seconds);
+        }
+        m_allowances.clear();
+    }
     m_backend->poll(m_events);
+    m_changes.clear();
+    if (m_reconnecting != nullptr) {
+        m_changes = m_reconnecting->take_changes();
+        for (const Change& change : m_changes) {
+            if (change.kind == Change::Kind::Back) {
+                // What it sends again after a drop comes at once: a fresh allowance.
+                m_allowances.erase(change.peer);
+            }
+        }
+    }
     for (const Event& event : m_events) {
         if (event.kind == Event::Kind::Connected) {
             DREAM_LOG_INFO("Peer {} connected", event.peer);
