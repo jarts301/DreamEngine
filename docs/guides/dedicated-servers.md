@@ -116,6 +116,11 @@ docker build -f tools/server/Dockerfile --build-context engine=. \
     --build-arg TARGET=dream_arcade_duo_server -t arcade-duo-server .
 ```
 
+The image is for the machine that builds it: x86-64 on most PCs and servers, arm64 on a Mac with
+Apple silicon or an Arm server. To build for the other, add `--platform linux/amd64` or
+`--platform linux/arm64`; Docker runs the other architecture's build in emulation, which is much
+slower.
+
 The first build takes a while, for vcpkg; later ones reuse its libraries. Add a `.dockerignore`
 beside the game that leaves out `build/` and `.git`, as the engine's does, or the build sends them
 to Docker too.
