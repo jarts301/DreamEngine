@@ -1,0 +1,404 @@
+diff --git a/include/enet6/enet.h b/include/enet6/enet.h
+index 919a45e..02f1fb1 100644
+--- a/include/enet6/enet.h
++++ b/include/enet6/enet.h
+@@ -329,6 +329,7 @@ typedef struct _ENetPeer
+    enet_uint32   unsequencedWindow [ENET_PEER_UNSEQUENCED_WINDOW_SIZE / 32]; 
+    enet_uint32   eventData;
+    size_t        totalWaitingData;
++   ENetAddress   localAddress;    /**< this end's address the peer's datagrams arrived at, which replies are sent from; ENET_ADDRESS_TYPE_ANY when unknown */
+ } ENetPeer;
+ 
+ /** An ENet packet compressor for compressing UDP packets before socket sends or receives.
+@@ -422,6 +423,7 @@ typedef struct _ENetHost
+    size_t               maximumWaitingData;          /**< the maximum aggregate amount of buffer space a peer may use waiting for packets to be delivered */
+    /* enet6 fields start here */
+    ENetEncryptor        encryptor;
++   ENetAddress          receivedLocalAddress;        /**< this end's address the last datagram arrived at; ENET_ADDRESS_TYPE_ANY when unknown */
+ } ENetHost;
+ 
+ /**
+@@ -539,6 +541,16 @@ ENET_API ENetSocket enet_socket_accept (ENetSocket, ENetAddress *);
+ ENET_API int        enet_socket_connect (ENetSocket, const ENetAddress *);
+ ENET_API int        enet_socket_send (ENetSocket, const ENetAddress *, const ENetBuffer *, size_t);
+ ENET_API int        enet_socket_receive (ENetSocket, ENetAddress *, ENetBuffer *, size_t);
++/** Asks a datagram socket to report each datagram's destination address, for
++    enet_socket_receive_local. Returns 0 if it will, for at least one address type. */
++ENET_API int        enet_socket_enable_local_address (ENetSocket);
++/** As enet_socket_receive, and puts the datagram's destination address, this end's, in the third
++    argument, or ENET_ADDRESS_TYPE_ANY when unknown. */
++ENET_API int        enet_socket_receive_local (ENetSocket, ENetAddress *, ENetAddress *, ENetBuffer *, size_t);
++/** As enet_socket_send, from the source address in the third argument, unless it is NULL or of
++    ENET_ADDRESS_TYPE_ANY: a socket bound to every address of a machine on two connections to one
++    network then answers from the address it was reached at. */
++ENET_API int        enet_socket_send_local (ENetSocket, const ENetAddress *, const ENetAddress *, const ENetBuffer *, size_t);
+ ENET_API int        enet_socket_wait (ENetSocket, enet_uint32 *, enet_uint32);
+ ENET_API int        enet_socket_set_option (ENetSocket, ENetSocketOption, int);
+ ENET_API int        enet_socket_get_option (ENetSocket, ENetSocketOption, int *);
+diff --git a/src/host.c b/src/host.c
+index e8708d1..fb90f36 100644
+--- a/src/host.c
++++ b/src/host.c
+@@ -71,6 +71,7 @@ enet_host_create (ENetAddressType type, const ENetAddress * address, size_t peer
+     enet_socket_set_option (host -> socket, ENET_SOCKOPT_BROADCAST, 1);
+     enet_socket_set_option (host -> socket, ENET_SOCKOPT_RCVBUF, ENET_HOST_RECEIVE_BUFFER_SIZE);
+     enet_socket_set_option (host -> socket, ENET_SOCKOPT_SNDBUF, ENET_HOST_SEND_BUFFER_SIZE);
++    enet_socket_enable_local_address (host -> socket);
+ 
+     if (address != NULL && enet_socket_get_address (host -> socket, & host -> address) < 0)   
+       host -> address = * address;
+@@ -96,6 +97,8 @@ enet_host_create (ENetAddressType type, const ENetAddress * address, size_t peer
+     host -> checksum = NULL;
+     host -> receivedAddress.type = ENET_ADDRESS_TYPE_ANY;
+     host -> receivedAddress.port = 0;
++    memset (& host -> receivedLocalAddress, 0, sizeof (ENetAddress));
++    host -> receivedLocalAddress.type = ENET_ADDRESS_TYPE_ANY;
+     host -> receivedData = NULL;
+     host -> receivedDataLength = 0;
+      
+@@ -244,6 +247,8 @@ enet_host_connect (ENetHost * host, const ENetAddress * address, size_t channelC
+     currentPeer -> channelCount = channelCount;
+     currentPeer -> state = ENET_PEER_STATE_CONNECTING;
+     currentPeer -> address = * address;
++    memset (& currentPeer -> localAddress, 0, sizeof (ENetAddress));
++    currentPeer -> localAddress.type = ENET_ADDRESS_TYPE_ANY;
+     currentPeer -> connectID = enet_host_random (host);
+     currentPeer -> mtu = host -> mtu;
+ 
+diff --git a/src/peer.c b/src/peer.c
+index 971a5a9..f51b548 100644
+--- a/src/peer.c
++++ b/src/peer.c
+@@ -392,6 +392,8 @@ enet_peer_reset (ENetPeer * peer)
+         
+     peer -> outgoingPeerID = ENET_PROTOCOL_MAXIMUM_PEER_ID;
+     peer -> connectID = 0;
++    memset (& peer -> localAddress, 0, sizeof (ENetAddress));
++    peer -> localAddress.type = ENET_ADDRESS_TYPE_ANY;
+ 
+     peer -> state = ENET_PEER_STATE_DISCONNECTED;
+ 
+diff --git a/src/protocol.c b/src/protocol.c
+index 074de4d..a037924 100644
+--- a/src/protocol.c
++++ b/src/protocol.c
+@@ -372,6 +372,7 @@ enet_protocol_handle_connect (ENetHost * host, ENetProtocolHeader * header, ENet
+     peer -> state = ENET_PEER_STATE_ACKNOWLEDGING_CONNECT;
+     peer -> connectID = command -> connect.connectID;
+     peer -> address = host -> receivedAddress;
++    peer -> localAddress = host -> receivedLocalAddress;
+     peer -> mtu = host -> mtu;
+     peer -> outgoingPeerID = ENET_NET_TO_HOST_16 (command -> connect.outgoingPeerID);
+     peer -> incomingBandwidth = ENET_NET_TO_HOST_32 (command -> connect.incomingBandwidth);
+@@ -1173,6 +1174,8 @@ enet_protocol_handle_incoming_commands (ENetHost * host, ENetEvent * event)
+     {
+        peer -> address.host = host -> receivedAddress.host;
+        peer -> address.port = host -> receivedAddress.port;
++       if (host -> receivedLocalAddress.type != ENET_ADDRESS_TYPE_ANY)
++         peer -> localAddress = host -> receivedLocalAddress;
+        peer -> incomingDataTotal += host -> receivedDataLength;
+     }
+     
+@@ -1323,10 +1326,11 @@ enet_protocol_receive_incoming_commands (ENetHost * host, ENetEvent * event)
+        buffer.data = host -> packetData [0];
+        buffer.dataLength = sizeof (host -> packetData [0]);
+ 
+-       receivedLength = enet_socket_receive (host -> socket,
+-                                             & host -> receivedAddress,
+-                                             & buffer,
+-                                             1);
++       receivedLength = enet_socket_receive_local (host -> socket,
++                                                   & host -> receivedAddress,
++                                                   & host -> receivedLocalAddress,
++                                                   & buffer,
++                                                   1);
+ 
+        if (receivedLength == -2)
+          continue;
+@@ -1852,7 +1856,7 @@ enet_protocol_send_outgoing_commands (ENetHost * host, ENetEvent * event, int ch
+ 
+         currentPeer -> lastSendTime = host -> serviceTime;
+ 
+-        sentLength = enet_socket_send (host -> socket, & currentPeer -> address, host -> buffers, host -> bufferCount);
++        sentLength = enet_socket_send_local (host -> socket, & currentPeer -> address, & currentPeer -> localAddress, host -> buffers, host -> bufferCount);
+ 
+         enet_protocol_remove_sent_unreliable_commands (currentPeer, & sentUnreliableCommands);
+ 
+diff --git a/src/unix.c b/src/unix.c
+index a312878..f937a37 100644
+--- a/src/unix.c
++++ b/src/unix.c
+@@ -4,11 +4,21 @@
+ */
+ #ifndef _WIN32
+ 
++/* For the datagram address options, IPV6_PKTINFO and struct in6_pktinfo: glibc shows them only to
++   GNU code, and Apple's headers give RFC 3542's numbers only when asked. */
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#ifndef __APPLE_USE_RFC_3542
++#define __APPLE_USE_RFC_3542
++#endif
++
+ #include <sys/types.h>
+ #include <sys/socket.h>
+ #include <sys/ioctl.h>
+ #include <sys/time.h>
+ #include <netinet/tcp.h>
++#include <netinet/in.h>
+ #include <netdb.h>
+ #include <unistd.h>
+ #include <string.h>
+@@ -613,6 +623,208 @@ enet_socket_receive (ENetSocket socket,
+     return recvLength;
+ }
+ 
++int
++enet_socket_enable_local_address (ENetSocket socket)
++{
++    int on = 1, result = -1;
++
++#if defined(IP_RECVPKTINFO)
++    if (setsockopt (socket, IPPROTO_IP, IP_RECVPKTINFO, (char *) & on, sizeof (int)) == 0)
++      result = 0;
++#elif defined(IP_PKTINFO)
++    if (setsockopt (socket, IPPROTO_IP, IP_PKTINFO, (char *) & on, sizeof (int)) == 0)
++      result = 0;
++#endif
++#if defined(IPV6_RECVPKTINFO)
++    if (setsockopt (socket, IPPROTO_IPV6, IPV6_RECVPKTINFO, (char *) & on, sizeof (int)) == 0)
++      result = 0;
++#endif
++    return result;
++}
++
++int
++enet_socket_receive_local (ENetSocket socket,
++                           ENetAddress * address,
++                           ENetAddress * local,
++                           ENetBuffer * buffers,
++                           size_t bufferCount)
++{
++    unsigned char sockAddrBuf[sizeof(struct sockaddr_in6)] = { 0 };
++    union
++    {
++        struct cmsghdr align;
++        unsigned char data[256];
++    } control;
++    struct msghdr msgHdr;
++    struct cmsghdr * cmsg;
++    int recvLength;
++
++    memset (& msgHdr, 0, sizeof (struct msghdr));
++    memset (local, 0, sizeof (ENetAddress));
++    local -> type = ENET_ADDRESS_TYPE_ANY;
++
++    if (address != NULL)
++    {
++        msgHdr.msg_name = (struct sockaddr*) &sockAddrBuf;
++        msgHdr.msg_namelen = sizeof (sockAddrBuf);
++    }
++
++    msgHdr.msg_iov = (struct iovec *) buffers;
++    msgHdr.msg_iovlen = bufferCount;
++    msgHdr.msg_control = control.data;
++    msgHdr.msg_controllen = sizeof (control.data);
++
++    recvLength = recvmsg (socket, & msgHdr, MSG_NOSIGNAL);
++
++    if (recvLength == -1)
++    {
++        switch (errno)
++        {
++            case EWOULDBLOCK:
++                return 0;
++            case EINTR:
++            case EMSGSIZE:
++                return -2;
++            default:
++                return -1;
++        }
++    }
++
++#ifdef HAS_MSGHDR_FLAGS
++    if (msgHdr.msg_flags & MSG_TRUNC)
++      return -2;
++#endif
++
++    if (address != NULL)
++    {
++        if (enet_address_from_sock_addr(address, (struct sockaddr*) sockAddrBuf) != 0)
++            return -1;
++    }
++
++    if (! (msgHdr.msg_flags & MSG_CTRUNC))
++    {
++        for (cmsg = CMSG_FIRSTHDR (& msgHdr); cmsg != NULL; cmsg = CMSG_NXTHDR (& msgHdr, cmsg))
++        {
++#if defined(IP_PKTINFO)
++            if (cmsg -> cmsg_level == IPPROTO_IP && cmsg -> cmsg_type == IP_PKTINFO)
++            {
++                struct in_pktinfo info;
++                memcpy (& info, CMSG_DATA (cmsg), sizeof (info));
++                local -> type = ENET_ADDRESS_TYPE_IPV4;
++                memcpy (& local -> host.v4[0], & info.ipi_addr.s_addr, 4);
++            }
++#endif
++#if defined(IPV6_PKTINFO)
++            if (cmsg -> cmsg_level == IPPROTO_IPV6 && cmsg -> cmsg_type == IPV6_PKTINFO)
++            {
++                struct in6_pktinfo info;
++                int i;
++                memcpy (& info, CMSG_DATA (cmsg), sizeof (info));
++                local -> type = ENET_ADDRESS_TYPE_IPV6;
++                for (i = 0; i < 8; ++i)
++                    local -> host.v6[i] = ((enet_uint16) info.ipi6_addr.s6_addr[i * 2]) << 8 | info.ipi6_addr.s6_addr[i * 2 + 1];
++            }
++#endif
++        }
++    }
++
++    return recvLength;
++}
++
++int
++enet_socket_send_local (ENetSocket socket,
++                        const ENetAddress * address,
++                        const ENetAddress * local,
++                        const ENetBuffer * buffers,
++                        size_t bufferCount)
++{
++    unsigned char sockAddrBuf[sizeof(struct sockaddr_in6)];
++    union
++    {
++        struct cmsghdr align;
++        unsigned char data[CMSG_SPACE (sizeof (struct in6_pktinfo))];
++    } control;
++    struct msghdr msgHdr;
++    struct cmsghdr * cmsg;
++    int sentLength;
++    int mapped;
++
++    if (local == NULL || local -> type == ENET_ADDRESS_TYPE_ANY || address == NULL)
++      return enet_socket_send (socket, address, buffers, bufferCount);
++
++    memset (& msgHdr, 0, sizeof (struct msghdr));
++    memset (& control, 0, sizeof (control));
++
++    msgHdr.msg_namelen = enet_address_to_sock_addr(address, sockAddrBuf);
++    if (msgHdr.msg_namelen == 0)
++        return -1;
++
++    msgHdr.msg_name = (struct sockaddr *) sockAddrBuf;
++    msgHdr.msg_iov = (struct iovec *) buffers;
++    msgHdr.msg_iovlen = bufferCount;
++    msgHdr.msg_control = control.data;
++
++    cmsg = (struct cmsghdr *) control.data;
++    /* An IPv4 address, plain or mapped as ::ffff:a.b.c.d, leaves through IPv4. */
++    mapped = local -> type == ENET_ADDRESS_TYPE_IPV6 &&
++             local -> host.v6[0] == 0 && local -> host.v6[1] == 0 && local -> host.v6[2] == 0 &&
++             local -> host.v6[3] == 0 && local -> host.v6[4] == 0 && local -> host.v6[5] == 0xFFFF;
++
++    if (local -> type == ENET_ADDRESS_TYPE_IPV4 || mapped)
++    {
++#if defined(IP_PKTINFO)
++        struct in_pktinfo info;
++        memset (& info, 0, sizeof (info));
++        if (mapped)
++        {
++            info.ipi_spec_dst.s_addr = htonl (((enet_uint32) local -> host.v6[6] << 16) | local -> host.v6[7]);
++        }
++        else
++            memcpy (& info.ipi_spec_dst.s_addr, & local -> host.v4[0], 4);
++        cmsg -> cmsg_level = IPPROTO_IP;
++        cmsg -> cmsg_type = IP_PKTINFO;
++        cmsg -> cmsg_len = CMSG_LEN (sizeof (info));
++        memcpy (CMSG_DATA (cmsg), & info, sizeof (info));
++        msgHdr.msg_controllen = CMSG_SPACE (sizeof (info));
++#else
++        return enet_socket_send (socket, address, buffers, bufferCount);
++#endif
++    }
++    else
++    {
++#if defined(IPV6_PKTINFO)
++        struct in6_pktinfo info;
++        int i;
++        memset (& info, 0, sizeof (info));
++        for (i = 0; i < 8; ++i)
++        {
++            info.ipi6_addr.s6_addr[i * 2] = (enet_uint8) (local -> host.v6[i] >> 8);
++            info.ipi6_addr.s6_addr[i * 2 + 1] = (enet_uint8) (local -> host.v6[i] & 0xFF);
++        }
++        cmsg -> cmsg_level = IPPROTO_IPV6;
++        cmsg -> cmsg_type = IPV6_PKTINFO;
++        cmsg -> cmsg_len = CMSG_LEN (sizeof (info));
++        memcpy (CMSG_DATA (cmsg), & info, sizeof (info));
++        msgHdr.msg_controllen = CMSG_SPACE (sizeof (info));
++#else
++        return enet_socket_send (socket, address, buffers, bufferCount);
++#endif
++    }
++
++    sentLength = sendmsg (socket, & msgHdr, MSG_NOSIGNAL);
++
++    if (sentLength == -1)
++    {
++       if (errno == EWOULDBLOCK)
++         return 0;
++
++       /* A source the system won't send from, such as one that has gone: as without one. */
++       return enet_socket_send (socket, address, buffers, bufferCount);
++    }
++
++    return sentLength;
++}
++
+ int
+ enet_socketset_select (ENetSocket maxSocket, ENetSocketSet * readSet, ENetSocketSet * writeSet, enet_uint32 timeout)
+ {
+diff --git a/src/win32.c b/src/win32.c
+index 4d2632a..290e0fa 100644
+--- a/src/win32.c
++++ b/src/win32.c
+@@ -507,6 +507,38 @@ enet_socket_receive (ENetSocket socket,
+     return (int) recvLength;
+ }
+ 
++/* Windows reports and chooses a datagram's addresses through WSARecvMsg and WSASendMsg, which
++   these don't use yet: they behave as enet_socket_receive and enet_socket_send. */
++int
++enet_socket_enable_local_address (ENetSocket socket)
++{
++    (void) socket;
++    return -1;
++}
++
++int
++enet_socket_receive_local (ENetSocket socket,
++                           ENetAddress * address,
++                           ENetAddress * local,
++                           ENetBuffer * buffers,
++                           size_t bufferCount)
++{
++    memset (local, 0, sizeof (ENetAddress));
++    local -> type = ENET_ADDRESS_TYPE_ANY;
++    return enet_socket_receive (socket, address, buffers, bufferCount);
++}
++
++int
++enet_socket_send_local (ENetSocket socket,
++                        const ENetAddress * address,
++                        const ENetAddress * local,
++                        const ENetBuffer * buffers,
++                        size_t bufferCount)
++{
++    (void) local;
++    return enet_socket_send (socket, address, buffers, bufferCount);
++}
++
+ int
+ enet_socketset_select (ENetSocket maxSocket, ENetSocketSet * readSet, ENetSocketSet * writeSet, enet_uint32 timeout)
+ {

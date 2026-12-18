@@ -125,3 +125,14 @@ TEST_CASE("A search finds a host on every network, by its IPv4 address") {
     }));
 }
 #endif
+
+// On Linux every 127.x.x.x address is this machine's: a guest joining 127.0.0.2 sends from
+// 127.0.0.1, so a host on every network would answer from 127.0.0.1, the address its routes send
+// by, and the guest, which ignores answers from an address it didn't connect to, would never join.
+// So it answers from the address it was reached at, as a machine on Wi-Fi and Ethernet must
+// (ADR 0127).
+#if defined(__linux__)
+TEST_CASE("A host on every network answers from the address a guest reached") {
+    check_reaches("", "127.0.0.2", 40380);
+}
+#endif

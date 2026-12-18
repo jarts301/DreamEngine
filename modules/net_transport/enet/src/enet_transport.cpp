@@ -1,4 +1,4 @@
-// UDP through enet6, ENet with IPv6 (ADR 0114, 0125): connections, and reliable and unreliable
+// UDP through enet6, ENet with IPv6 (ADR 0114, 0125, 0127): connections, and reliable and unreliable
 // channels, over IPv4 and IPv6. A host takes both on one dual-stack socket; a connection goes to
 // the name's IPv4 address where the network has IPv4, and to IPv6 otherwise, so an iPhone on an
 // IPv6-only network with NAT64 reaches IPv4 servers through the addresses its system makes up.

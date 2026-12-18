@@ -99,9 +99,10 @@ On Apple devices (ADR [0126](../adr/0126-local-network-on-apple-devices.md)):
   show it, and let the player type the host's address, or use a server or the relay. Joining by
   address works, and so does hosting: other devices find an iPhone's host by searching.
 - **A host with two connections to one network**, such as a Mac on Wi-Fi and Ethernet at once,
-  answers from the address its system sends by, which may not be the one a player typed: the join
-  then times out. Join at the other address, or host on the one players use (`bind` in
-  `arcade_duo`).
+  answers each player from the address the player reached (ADR
+  [0127](../adr/0127-answering-from-the-address-reached.md)), so either address joins. On Windows
+  it still answers from the address its system sends by, and a join to the other times out: join
+  at that one, or host on the one players use (`bind` in `arcade_duo`).
 
 ## Each frame
 

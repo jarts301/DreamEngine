@@ -1,6 +1,7 @@
 {
   "name": "enet6",
   "version": "6.1.4",
+  "port-version": 1,
   "description": "ENet with dual-stack IPv4 and IPv6, as DreamEngine's enet transport uses it (ADR 0125)",
   "homepage": "https://github.com/SirLynix/enet6",
   "license": "MIT",
