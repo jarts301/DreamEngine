@@ -72,10 +72,13 @@ public:
         if (m_report_seconds > 0.0 && m_since_report >= m_report_seconds) {
             m_since_report = 0.0;
             const runtime::RelayServer::Stats stats = m_server->stats();
-            DREAM_LOG_INFO("relay: rooms={} players={} opened={} messages={} bytes={} refused={} "
-                           "limited={}",
-                           stats.rooms, stats.players, stats.rooms_opened, stats.messages,
-                           stats.bytes, stats.refused, m_network.refused());
+            const runtime::ConnectionGate* const gate = m_network.gate();
+            DREAM_LOG_INFO(
+                "relay: rooms={} players={} opened={} messages={} bytes={} refused={} "
+                "limited={} connecting={} turned_away={} timed_out={}",
+                stats.rooms, stats.players, stats.rooms_opened, stats.messages, stats.bytes,
+                stats.refused, m_network.refused(), gate != nullptr ? gate->handshaking() : 0,
+                gate != nullptr ? gate->turned_away() : 0, gate != nullptr ? gate->timed_out() : 0);
         }
     }
 

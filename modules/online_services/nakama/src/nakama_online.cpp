@@ -545,9 +545,10 @@ public:
         });
     }
 
-    void request_relay_ticket() override {
-        queue([this] {
-            const core::Result<std::string> answer = rpc("dream_relay_ticket", "{}", false);
+    void request_relay_ticket(std::string_view region, std::string_view room) override {
+        queue([this, payload = std::format("{{\"region\":{},\"room\":{}}}",
+                                           core::json_string(region), core::json_string(room))] {
+            const core::Result<std::string> answer = rpc("dream_relay_ticket", payload, false);
             if (!answer.has_value()) {
                 fail("Getting a relay ticket", answer.error());
                 return;
@@ -559,7 +560,20 @@ public:
                      core::Error{core::ErrorCode::ParseError, "the answer has no ticket"});
                 return;
             }
-            push(Event{.kind = EventKind::RelayTicket, .player = m_player, .token = ticket});
+            Event event{.kind = EventKind::RelayTicket, .player = m_player, .token = ticket};
+            // The relay to use, when the services hand them out (ADR 0130).
+            const std::string address = text_at(json.root(), "address");
+            const std::int64_t port = number_at(json.root(), "port");
+            if (!address.empty()) {
+                if (address.size() > 255 || port < 1 || port > 65535) {
+                    fail("Getting a relay ticket",
+                         core::Error{core::ErrorCode::ParseError, "the answer's relay is broken"});
+                    return;
+                }
+                event.match = Match{.address = address, .port = static_cast<std::uint16_t>(port)};
+                event.text = text_at(json.root(), "region");
+            }
+            push(std::move(event));
         });
     }
 

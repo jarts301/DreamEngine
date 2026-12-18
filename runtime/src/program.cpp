@@ -13,9 +13,13 @@
 #include "dream/runtime/game.h"
 #include "dream/runtime/profiling.h"
 
+#include <cctype>
 #include <cstddef>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -43,12 +47,57 @@ std::optional<std::string> environment_variable(const char* name) {
 #endif
 }
 
+// Whether a setting's value is a secret, which logs don't show: any key, secret, password or token
+// (ADR 0130), such as relay.secret or online_services.nakama.http_key.
+bool secret_setting(std::string_view key) {
+    std::string lower(key);
+    for (char& c : lower) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return lower.find("key") != std::string::npos || lower.find("secret") != std::string::npos ||
+           lower.find("password") != std::string::npos || lower.find("token") != std::string::npos;
+}
+
 // Settings given when the program starts (ADR 0117), put over its configuration: those in the
-// DREAM_SETTINGS environment variable, separated by semicolons or new lines, then those on the
-// command line, which win. An argument without `=` is the program's own, such as the editor's
-// project folder; one with `=` that isn't a setting stops the program, rather than leave a
-// misspelt setting unseen.
+// files DREAM_SETTINGS_FILES names, separated by semicolons, such as secrets a container is given
+// (ADR 0130); then those in the DREAM_SETTINGS environment variable, separated by semicolons or new
+// lines; then those on the command line, which win. An argument without `=` is the program's own,
+// such as the editor's project folder; one with `=` that isn't a setting stops the program, rather
+// than leave a misspelt setting unseen. Logs name every setting, but show no secret's value.
 core::Result<void> apply_startup_settings(core::ModuleProject& project) {
+    if (const std::optional<std::string> files = environment_variable("DREAM_SETTINGS_FILES");
+        files.has_value()) {
+        std::string_view rest(*files);
+        while (!rest.empty()) {
+            const std::size_t end = rest.find(';');
+            std::string_view name = rest.substr(0, end);
+            while (!name.empty() && (name.back() == ' ' || name.back() == '\r')) {
+                name.remove_suffix(1);
+            }
+            while (!name.empty() && name.front() == ' ') {
+                name.remove_prefix(1);
+            }
+            rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+            if (name.empty()) {
+                continue;
+            }
+            std::ifstream file{std::filesystem::path(std::u8string(name.begin(), name.end())),
+                               std::ios::binary};
+            if (!file) {
+                return core::Error{core::ErrorCode::NotFound,
+                                   std::format("Could not read settings file '{}'", name)};
+            }
+            const std::string text{std::istreambuf_iterator<char>(file),
+                                   std::istreambuf_iterator<char>()};
+            const core::Result<core::Config> parsed = core::Config::parse(text);
+            if (!parsed.has_value()) {
+                return core::Error{parsed.error().code, std::format("Settings file '{}': {}", name,
+                                                                    parsed.error().message)};
+            }
+            project.override_settings(parsed.value());
+            DREAM_LOG_INFO("Settings from '{}'", name);
+        }
+    }
     std::vector<std::string> settings;
     const std::optional<std::string> variable = environment_variable("DREAM_SETTINGS");
     if (variable.has_value()) {
@@ -82,7 +131,12 @@ core::Result<void> apply_startup_settings(core::ModuleProject& project) {
             return parsed.error();
         }
         project.override_settings(parsed.value());
-        DREAM_LOG_INFO("Setting {}", setting);
+        const std::string_view key = std::string_view(setting).substr(0, setting.find('='));
+        if (secret_setting(key)) {
+            DREAM_LOG_INFO("Setting {}=(hidden)", key);
+        } else {
+            DREAM_LOG_INFO("Setting {}", setting);
+        }
     }
     return {};
 }

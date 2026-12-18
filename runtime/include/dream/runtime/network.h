@@ -6,6 +6,7 @@
 #include "dream/core/user_files.h"
 #include "dream/net_crypto/net_crypto.h"
 #include "dream/net_transport/net_transport.h"
+#include "dream/runtime/connection_gate.h"
 #include "dream/runtime/encrypted_transport.h"
 #include "dream/runtime/reconnecting_transport.h"
 #include "dream/runtime/relay.h"
@@ -158,6 +159,9 @@ struct NetworkLimits {
 //     [network.limits]                    # Optional: see NetworkLimits.
 //     messages_per_second = 300
 //
+//     [network.connections]               # Optional: see ConnectionLimits.
+//     attempts_per_minute = 60
+//
 //     [network.relay]                     # Optional: see RelaySettings and RelayTransport.
 //     address = "relay.example.com"
 //     port = 27100
@@ -250,6 +254,9 @@ public:
     }
     // The ticket the relay asks for, from online services' request_relay_ticket.
     void set_relay_ticket(std::string ticket);
+    // Uses the relay at `address` and `port` from the next host or join, instead of
+    // [network.relay]'s: the one online services handed out with the ticket (ADR 0130).
+    void use_relay(std::string address, std::uint16_t port);
     // While hosting through the relay, the room's code, once the relay gave it; empty until then.
     [[nodiscard]] std::string relay_room() const;
     // Why the relay turned this player away or was lost, the last time.
@@ -316,6 +323,28 @@ public:
     [[nodiscard]] std::uint64_t refused() const {
         return m_refused;
     }
+
+    // [network.connections]'s limits on players still connecting to this host (ADR 0130).
+    [[nodiscard]] ConnectionLimits connection_limits() const {
+        return m_gate != nullptr ? m_gate->limits() : ConnectionLimits{};
+    }
+    // The gate keeping them, part of backend(); null before initialize.
+    [[nodiscard]] ConnectionGate* gate() {
+        return m_gate;
+    }
+    // Who decides a player who connected to this host has finished connecting.
+    enum class Admission : std::uint8_t {
+        // The network, when the player connects as the layers above the transport report it.
+        OnConnected,
+        // The game, with admit(), as the relay does once a player asked to host or join.
+        ByGame,
+    };
+    void set_admission(Admission admission) {
+        m_admission = admission;
+    }
+    // With Admission::ByGame: `peer` finished connecting, and no longer counts against
+    // [network.connections]. A peer the game never admits is dropped after handshake_seconds.
+    void admit(net_transport::PeerId peer);
     // For tests: the clock the limits count seconds by.
     void set_clock(Clock clock) {
         m_clock = std::move(clock);
@@ -348,6 +377,8 @@ private:
     EncryptedTransport* m_encryption = nullptr;
     RelayTransport* m_relay = nullptr;
     ReconnectingTransport* m_reconnecting = nullptr;
+    ConnectionGate* m_gate = nullptr;
+    Admission m_admission = Admission::OnConnected;
     std::vector<net_transport::Event> m_events;
     std::vector<Change> m_changes;
     std::vector<net_transport::PeerId> m_peers;

@@ -1,0 +1,120 @@
+# A game's online services for real players (ADR 0130, docs/guides/hosting.md): Nakama with its
+# database behind HTTPS, and its backups. Relays and game servers run on machines of their own,
+# where players are, from relay.yml and servers.yml.
+#
+#   cp example.env .env                   # Then fill it in.
+#   sh make-secrets.sh                    # Once: the secrets, in ./secrets, never in the repository.
+#   docker compose -f services.yml up -d
+#
+# Players reach Nakama at https://$DOMAIN, through Caddy, which gets and renews its certificate.
+# Only ports 80 and 443 are open: Nakama's console, on 7351, is reached through an SSH tunnel.
+name: dream-services
+
+x-logging: &logging
+  # Logs kept by Docker, read with `docker compose logs`, up to 50 MB for each service.
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  database:
+    image: postgres:16.16-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: nakama
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_password
+    secrets:
+      - database_password
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "nakama"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  nakama:
+    image: heroiclabs/nakama:3.43.0
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      database:
+        condition: service_healthy
+    # Its configuration and keys are in ./secrets, which make-secrets.sh writes; nakama.sh joins
+    # them with what is in .env.
+    entrypoint: ["/bin/sh", "/nakama.sh"]
+    environment:
+      # Older games are told to update at sign-in (ADR 0129); empty takes every version.
+      OLDEST_VERSION: ${OLDEST_VERSION:-}
+      # The relays tickets hand out (ADR 0130): "<region> <prefix> <address>:<port>", separated by
+      # semicolons, one for each relay.yml running somewhere.
+      RELAYS: ${RELAYS:-}
+    secrets:
+      - database_password
+      - nakama.yml
+      - nakama_http_key
+      - relay_secret
+    volumes:
+      - ./nakama.sh:/nakama.sh:ro
+      - ../modules:/nakama/data/modules:ro
+    # Only on this machine: Caddy is the way in.
+    ports:
+      - "127.0.0.1:7351:7351"
+    healthcheck:
+      test: ["CMD", "/nakama/nakama", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # HTTPS in front of Nakama, with a certificate from Let's Encrypt for $DOMAIN, which must point at
+  # this machine before it starts.
+  https:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      nakama:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    command: ["caddy", "reverse-proxy", "--from", "${DOMAIN}", "--to", "nakama:7350"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certificates:/data
+
+  # A copy of the database every few hours, kept for some days, in ./backups; copy them off this
+  # machine too. restore.sh puts one back.
+  backup:
+    image: postgres:16.16-alpine
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      BACKUP_HOURS: ${BACKUP_HOURS:-6}
+      BACKUP_DAYS: ${BACKUP_DAYS:-14}
+    secrets:
+      - database_password
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "/backup.sh"]
+
+secrets:
+  database_password:
+    file: ./secrets/database_password
+  nakama.yml:
+    file: ./secrets/nakama.yml
+  nakama_http_key:
+    file: ./secrets/nakama_http_key
+  relay_secret:
+    file: ./secrets/relay_secret
+
+volumes:
+  database:
+  certificates:

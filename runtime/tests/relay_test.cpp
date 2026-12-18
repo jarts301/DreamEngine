@@ -155,7 +155,7 @@ struct Relay {
     runtime::Network network;
     std::unique_ptr<runtime::RelayServer> server;
 
-    Relay(Hub& hub, runtime::RelayServerSettings settings) {
+    Relay(Hub& hub, runtime::RelayServerSettings settings, std::uint16_t port = k_relay_port) {
         // A relay passes on a whole room's messages, so its limits are a host's many times over.
         REQUIRE(network
                     .initialize(config("[network.limits]\nmessages_per_second = 0\n"
@@ -163,7 +163,7 @@ struct Relay {
                                        "[network.reconnect]\nenabled = false\n"),
                                 std::make_unique<HubTransport>(hub))
                     .has_value());
-        REQUIRE(network.host({.port = k_relay_port, .max_peers = 64, .channels = 16}).has_value());
+        REQUIRE(network.host({.port = port, .max_peers = 64, .channels = 16}).has_value());
         server = std::make_unique<runtime::RelayServer>(network, std::move(settings));
     }
 
@@ -395,6 +395,77 @@ TEST_CASE("A host opens a room, and a guest joins it by its code and plays") {
     settle(relay, {&host, &guest});
     CHECK(host.find(Event::Kind::Disconnected) != nullptr);
     CHECK(host.network.peers().empty());
+}
+
+TEST_CASE("Each relay's codes start with its prefix, and players use the relay they're given") {
+    Hub hub;
+    Relay europe(hub, {.secret = k_secret, .code_prefix = "E"});
+    Relay americas(hub, {.secret = k_secret, .code_prefix = "A"}, k_relay_port + 1);
+    Player host(hub, ticket("host-1"));
+    Player guest(hub, ticket("guest-1"));
+    // As online services hand out, instead of [network.relay]'s.
+    host.network.use_relay("relay-us", k_relay_port + 1);
+    REQUIRE(host.network.host({.address = "relay", .max_peers = 4, .channels = 2, .game = "duo"})
+                .has_value());
+    settle(americas, {&host});
+    const std::string code = host.network.relay_room();
+    REQUIRE(runtime::relay::valid_code(code));
+    CHECK(code.starts_with("A"));
+    CHECK(americas.server->stats().rooms == 1);
+    CHECK(europe.server->stats().rooms == 0);
+
+    guest.network.use_relay("relay-us", k_relay_port + 1);
+    REQUIRE(guest.network.connect({.address = "relay:" + code, .channels = 2}).has_value());
+    settle(americas, {&host, &guest});
+    CHECK(guest.find(Event::Kind::Connected) != nullptr);
+    CHECK(host.find(Event::Kind::Connected) != nullptr);
+
+    // A prefix is up to 2 of the code's letters.
+    CHECK(runtime::RelayServerSettings::read(config("[relay]\ncode_prefix = \"e\"\n"))
+              .value()
+              .code_prefix == "E");
+    CHECK_FALSE(
+        runtime::RelayServerSettings::read(config("[relay]\ncode_prefix = \"I\"\n")).has_value());
+    CHECK_FALSE(
+        runtime::RelayServerSettings::read(config("[relay]\ncode_prefix = \"ABC\"\n")).has_value());
+}
+
+TEST_CASE("A relay's players count as connecting until they host or join") {
+    Hub hub;
+    double now = 0.0;
+    runtime::Network network;
+    REQUIRE(network
+                .initialize(config("[network.reconnect]\nenabled = false\n"
+                                   "[network.connections]\nhandshakes = 2\n"),
+                            std::make_unique<HubTransport>(hub))
+                .has_value());
+    REQUIRE(network.host({.port = k_relay_port, .channels = 16}).has_value());
+    runtime::RelayServer server(network, {.secret = k_secret, .hello_seconds = 5.0},
+                                [&now] { return now; });
+    Player host(hub, ticket("host-1"));
+    REQUIRE(host.network.host({.address = "relay", .max_peers = 4, .channels = 2, .game = "duo"})
+                .has_value());
+    for (int round = 0; round < 6; ++round) {
+        host.update();
+        network.update();
+        server.update();
+    }
+    REQUIRE_FALSE(host.network.relay_room().empty());
+    REQUIRE(network.gate() != nullptr);
+    CHECK(network.gate()->handshaking() == 0);
+    // Two that say nothing fill the places for players connecting, so a third is turned away
+    // before the relay hears of it.
+    HubTransport quiet_1(hub);
+    HubTransport quiet_2(hub);
+    HubTransport quiet_3(hub);
+    for (HubTransport* quiet : {&quiet_1, &quiet_2, &quiet_3}) {
+        REQUIRE(quiet->connect({.port = k_relay_port, .channels = 3}).has_value());
+    }
+    network.update();
+    server.update();
+    CHECK(network.gate()->handshaking() == 2);
+    CHECK(network.gate()->turned_away() == 1);
+    CHECK(server.stats().players == 3);
 }
 
 TEST_CASE("When the host leaves, its guests go, and the room closes") {

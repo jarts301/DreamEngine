@@ -42,8 +42,13 @@ A relay (ADR 0123) forwards players' messages when neither can reach the other. 
 with a ticket the module signs with the secret both know, Nakama's runtime setting
 DREAM_RELAY_SECRET (--runtime.env "DREAM_RELAY_SECRET=..."):
 
-  dream_relay_ticket     a player: {} -> {"ticket"}, good for two minutes:
+  dream_relay_ticket     a player: {"region"?, "room"?} -> {"ticket", "address"?, "port"?,
+                         "region"?}, good for two minutes:
                          "<player>.<expiry in ms>.<HMAC-SHA256 of the two, in hexadecimal>"
+                         With relays in DREAM_RELAYS (ADR 0130), as "<region> <prefix>
+                         <address>:<port>" separated by semicolons, the answer names one: the relay
+                         whose prefix starts "room", to join that room; else the one in "region";
+                         else the first. Each relay's codes start with its [relay] code_prefix.
   dream_lobby_start      {"relay": room code, "key": the host's key} starts a lobby on its owner's
                          relay room instead of a dedicated server.
 
@@ -893,17 +898,75 @@ end
 -- A ticket for the relay: who the player is and until when, signed with the relay's secret.
 local RELAY_TICKET_MS = 120000
 
-local function relay_ticket(context, _)
+-- The game's relays (ADR 0130), from DREAM_RELAYS: "<region> <prefix> <address>:<port>" for each,
+-- separated by semicolons, with "-" for a relay without a prefix. None: players use the relay their
+-- game names. No commas, which Nakama's --runtime.env would split at.
+local function relays_of(context)
+  local text = context.env ~= nil and context.env["DREAM_RELAYS"] or nil
+  local relays = {}
+  if text == nil then
+    return relays
+  end
+  for entry in string.gmatch(text, "[^;]+") do
+    -- Blank entries, as after a last semicolon, are nothing.
+    if string.find(entry, "%S") then
+      local region, prefix, address, port =
+        string.match(entry, "^%s*(%S+)%s+(%S+)%s+(%S+):(%d+)%s*$")
+      if region == nil then
+        error("DREAM_RELAYS has a relay that isn't \"<region> <prefix> <address>:<port>\": " .. entry)
+      end
+      table.insert(relays, { region = region, prefix = prefix ~= "-" and prefix or "",
+                             address = address, port = tonumber(port) })
+    end
+  end
+  return relays
+end
+
+-- The one whose prefix starts `room`, when joining; else the one in `region`; else the first. As
+-- online_services::pick_relay does.
+local function pick_relay(relays, region, room)
+  if #relays == 0 then
+    return nil
+  end
+  if room ~= "" then
+    for _, relay in ipairs(relays) do
+      local prefix = relay.prefix or ""
+      if prefix ~= "" and string.sub(room, 1, #prefix) == prefix then
+        return relay
+      end
+    end
+    if #relays == 1 and (relays[1].prefix or "") == "" then
+      return relays[1]
+    end
+    error("No relay has room " .. room)
+  end
+  for _, relay in ipairs(relays) do
+    if relay.region == region then
+      return relay
+    end
+  end
+  return relays[1]
+end
+
+local function relay_ticket(context, payload)
   local user = player_of(context)
   local secret = context.env ~= nil and context.env["DREAM_RELAY_SECRET"] or nil
   if secret == nil or secret == "" then
     error("This game's online services have no relay")
   end
+  local request = request_of(payload)
+  local region = type(request.region) == "string" and string.sub(request.region, 1, 64) or ""
+  local room = type(request.room) == "string" and string.sub(request.room, 1, 5) or ""
+  local relay = pick_relay(relays_of(context), region, room)
   local state = load_social()
   refuse_banned(state, user, nk.time())
   local signed = user .. "." .. string.format("%d", nk.time() + RELAY_TICKET_MS)
   local signature = string.lower(nk.base16_encode(nk.hmac_sha256_hash(signed, secret)))
-  return nk.json_encode({ ticket = signed .. "." .. signature })
+  local answer = { ticket = signed .. "." .. signature }
+  if relay ~= nil then
+    answer.address, answer.port, answer.region = relay.address, relay.port, relay.region or ""
+  end
+  return nk.json_encode(answer)
 end
 
 nk.register_rpc(relay_ticket, "dream_relay_ticket")

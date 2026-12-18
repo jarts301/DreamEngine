@@ -239,6 +239,21 @@ core::Result<RelayServerSettings> RelayServerSettings::read(const core::Config& 
         }
         settings.host_grace_seconds = *value;
     }
+    if (const std::optional<std::string_view> prefix = config.get_string("relay.code_prefix");
+        prefix.has_value()) {
+        std::string upper(*prefix);
+        for (char& c : upper) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        if (upper.size() > 2 || !std::ranges::all_of(upper, [](char c) {
+                return relay::k_code_letters.find(c) != std::string_view::npos;
+            })) {
+            return core::Error{
+                core::ErrorCode::InvalidArgument,
+                std::format("Setting 'relay.code_prefix' is up to 2 of {}", relay::k_code_letters)};
+        }
+        settings.code_prefix = std::move(upper);
+    }
     if (config.contains("relay.hello_seconds")) {
         const std::optional<double> value = config.get_float("relay.hello_seconds");
         if (!value.has_value() || *value < 1.0 || *value > 600.0) {
@@ -278,6 +293,8 @@ RelayServer::RelayServer(Network& network, RelayServerSettings settings, Clock c
         DREAM_LOG_WARNING("The relay has no secret, so it takes anyone: set [relay] secret, as "
                           "the game's online services have it, for anything but a test");
     }
+    // A player has finished connecting once it asked to host or join (ADR 0130).
+    m_network.set_admission(Network::Admission::ByGame);
 }
 
 double RelayServer::now() const {
@@ -439,6 +456,7 @@ void RelayServer::open_room(PeerId peer, Client& client, std::uint8_t channels,
     client.role = Role::Host;
     client.room = code;
     ++m_stats.rooms_opened;
+    m_network.admit(peer);
     control(peer, Out(Message::Room).text(code).text(m_rooms[code].key).bytes());
     DREAM_LOG_INFO("Room {} opened for {}", code, client.player);
 }
@@ -456,6 +474,7 @@ void RelayServer::take_back(PeerId peer, Client& client, std::uint8_t channels,
     client.role = Role::Host;
     client.room = code;
     client.player = "its host";
+    m_network.admit(peer);
     control(peer, Out(Message::Room).text(code).text(room->second.key).bytes());
     DREAM_LOG_INFO("Room {}'s host came back after {:.1f} seconds", code,
                    now() - room->second.away_since);
@@ -489,6 +508,7 @@ void RelayServer::join_room(PeerId peer, Client& client, std::uint8_t channels,
     client.role = Role::Guest;
     client.room = code;
     client.guest = guest;
+    m_network.admit(peer);
     control(room->second.host, Out(Message::GuestIn).u32(guest).bytes());
     control(peer, Out(Message::Joined).bytes());
 }
@@ -581,8 +601,8 @@ std::string RelayServer::new_key() {
 
 std::string RelayServer::new_code() {
     for (int attempt = 0; attempt < 100; ++attempt) {
-        std::string code;
-        for (std::size_t i = 0; i < relay::k_code_length; ++i) {
+        std::string code = m_settings.code_prefix;
+        while (code.size() < relay::k_code_length) {
             code.push_back(relay::k_code_letters[std::uniform_int_distribution<std::size_t>(
                 0, relay::k_code_letters.size() - 1)(m_random)]);
         }

@@ -1,0 +1,4 @@
+# What make-secrets.sh, backup.sh and each machine write: never committed.
+/secrets/
+/backups/
+/.env

@@ -7,9 +7,12 @@
 //   assets       the assets: a folder, or an archive whose name ends with .pak. By default
 //                assets.pak next to the program, or else the assets folder there.
 //   data         the folder for user files, such as saves; "data" next to the program by default,
-//                but on iOS, whose app bundles are read-only, the app's Library/Application Support,
-//                where the sdl3 platform keeps them.
+//                but on iOS, whose app bundles are read-only, the app's Library/Application
+//                Support, where the sdl3 platform keeps them.
 //   frame_limit  frames to run before quitting, for checks; by default it runs until stopped.
+//   health_file  a file written every few seconds while the main loop runs, for a container's
+//                health check (ADR 0130): a server whose loop stopped, or hangs, stops writing it.
+//                None by default; tools/server/Dockerfile gives "/tmp/dream-health".
 // Relative paths are from the program's folder.
 
 #include "dream/core/archive.h"
@@ -169,10 +172,10 @@ class HeadlessPlatform final : public Platform {
 public:
     // `archive` is the assets' archive, or empty to read them from the `assets` folder.
     HeadlessPlatform(std::optional<fs::path> program_folder, fs::path assets, fs::path archive,
-                     fs::path data, std::int64_t frame_limit)
+                     fs::path data, std::int64_t frame_limit, fs::path health_file)
         : m_program_folder(std::move(program_folder)), m_assets(std::move(assets)),
-          m_archive_path(std::move(archive)), m_data(std::move(data)),
-          m_frames_left(frame_limit) {
+          m_archive_path(std::move(archive)), m_data(std::move(data)), m_frames_left(frame_limit),
+          m_health_file(std::move(health_file)) {
         listen_for_stop();
     }
 
@@ -247,6 +250,7 @@ public:
             --m_frames_left;
         }
         std::fflush(stdout);
+        write_health();
         return std::nullopt;
     }
 
@@ -331,6 +335,27 @@ public:
     }
 
 private:
+    static constexpr std::chrono::seconds k_health_interval{5};
+
+    // Says the main loop is running, at most every k_health_interval.
+    void write_health() {
+        if (m_health_file.empty()) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (m_health_written.has_value() && now - *m_health_written < k_health_interval) {
+            return;
+        }
+        m_health_written = now;
+        std::ofstream file(m_health_file, std::ios::binary | std::ios::trunc);
+        file << "running\n";
+        if (!file && !m_health_failed) {
+            m_health_failed = true;
+            DREAM_LOG_WARNING("Could not write the health file '{}'",
+                              m_health_file.generic_string());
+        }
+    }
+
     // Opened once, at the first asset read.
     core::ArchiveReader* asset_archive() {
         if (!m_archive_checked && !m_archive_path.empty()) {
@@ -354,6 +379,9 @@ private:
     fs::path m_data;
     SurfaceSize m_size;
     std::int64_t m_frames_left;
+    fs::path m_health_file;
+    std::optional<std::chrono::steady_clock::time_point> m_health_written;
+    bool m_health_failed = false;
     std::optional<core::ArchiveReader> m_archive;
     bool m_archive_checked = false;
     bool m_quit_sent = false;
@@ -402,8 +430,14 @@ core::Result<std::unique_ptr<Platform>> create(const core::Config& config) {
         data = default_data_folder(program_folder);
     }
     const std::int64_t frame_limit = config.get_int("platform.headless.frame_limit").value_or(-1);
-    return std::unique_ptr<Platform>{
-        std::make_unique<HeadlessPlatform>(program_folder, assets, archive, data, frame_limit)};
+    fs::path health_file;
+    if (const std::optional<std::string_view> given =
+            config.get_string("platform.headless.health_file");
+        given.has_value() && !given->empty()) {
+        health_file = path_setting(*given, program_folder);
+    }
+    return std::unique_ptr<Platform>{std::make_unique<HeadlessPlatform>(
+        program_folder, assets, archive, data, frame_limit, std::move(health_file))};
 }
 
 } // namespace

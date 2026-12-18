@@ -1,0 +1,35 @@
+# One relay (ADR 0123, 0130), on a machine of its own in a region where players are. Each relay
+# makes room codes that start with its prefix, so Nakama knows which one a room is on: give every
+# relay a different RELAY_CODE_PREFIX, and list it in Nakama's RELAYS.
+#
+#   docker build -f tools/server/Dockerfile --build-context engine=. \
+#       --build-arg TARGET=dream_relay_server --build-arg PORT=27100 -t dream-relay .
+#   cp example.env .env                   # RELAY_CODE_PREFIX, and RELAY_IMAGE if it's elsewhere.
+#   # secrets/relay.toml, from the machine that ran make-secrets.sh.
+#   docker compose -f relay.yml up -d
+#
+# Players reach it on UDP port 27100.
+name: dream-relay
+
+services:
+  relay:
+    image: ${RELAY_IMAGE:-dream-relay}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    # Its secret, which Nakama signs tickets with, from a file: never on the command line.
+    environment:
+      DREAM_SETTINGS_FILES: /run/secrets/relay.toml
+    command:
+      - relay.code_prefix=${RELAY_CODE_PREFIX:?Set RELAY_CODE_PREFIX in .env}
+    secrets:
+      - relay.toml
+    ports:
+      - "27100:27100/udp"
+
+secrets:
+  relay.toml:
+    file: ./secrets/relay.toml

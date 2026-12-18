@@ -389,6 +389,10 @@ core::Result<void> Network::initialize(const core::Config& config,
     if (!limits.has_value()) {
         return limits.error();
     }
+    const core::Result<ConnectionLimits> connections = ConnectionLimits::read(config);
+    if (!connections.has_value()) {
+        return connections.error();
+    }
     const core::Result<RelaySettings> relay = RelaySettings::read(config);
     if (!relay.has_value()) {
         return relay.error();
@@ -408,8 +412,12 @@ core::Result<void> Network::initialize(const core::Config& config,
     m_limits = limits.value();
     m_encryption = nullptr;
     m_reconnecting = nullptr;
+    // Next to the transport, so a player still connecting is counted from its first packet, and
+    // one turned away costs no keys (ADR 0130).
+    auto gate = std::make_unique<ConnectionGate>(std::move(backend), connections.value());
+    m_gate = gate.get();
     // Under the simulation and the encryption: the relay passes on what is already encrypted.
-    auto relayed = std::make_unique<RelayTransport>(std::move(backend), relay.value());
+    auto relayed = std::make_unique<RelayTransport>(std::move(gate), relay.value());
     m_relay = relayed.get();
     m_backend = std::move(relayed);
     if (conditions.value().any()) {
@@ -471,6 +479,16 @@ bool Network::relayed(PeerId peer) const {
     return inner != 0 && m_relay->relayed(inner);
 }
 
+void Network::admit(PeerId peer) {
+    if (m_gate == nullptr || relayed(peer)) {
+        return;
+    }
+    const PeerId inner = m_reconnecting != nullptr ? m_reconnecting->inner_peer(peer) : peer;
+    if (inner != 0) {
+        m_gate->admit(inner);
+    }
+}
+
 bool Network::waiting(PeerId peer) const {
     return m_reconnecting != nullptr && m_reconnecting->waiting(peer);
 }
@@ -489,6 +507,16 @@ void Network::set_relay_ticket(std::string ticket) {
     if (m_relay != nullptr) {
         m_relay->set_ticket(std::move(ticket));
     }
+}
+
+void Network::use_relay(std::string address, std::uint16_t port) {
+    if (m_relay == nullptr || address.empty() || port == 0) {
+        return;
+    }
+    RelaySettings settings = m_relay->settings();
+    settings.address = std::move(address);
+    settings.port = port;
+    m_relay->set_settings(std::move(settings));
 }
 
 std::string Network::relay_room() const {
@@ -623,6 +651,10 @@ void Network::update() {
             if (change.kind == Change::Kind::Back) {
                 // What it sends again after a drop comes at once: a fresh allowance.
                 m_allowances.erase(change.peer);
+                // Its new connection finished connecting when it showed its session's token.
+                if (m_admission == Admission::OnConnected) {
+                    admit(change.peer);
+                }
             }
         }
     }
@@ -630,6 +662,9 @@ void Network::update() {
         if (event.kind == Event::Kind::Connected) {
             DREAM_LOG_INFO("Peer {} connected", event.peer);
             m_peers.push_back(event.peer);
+            if (m_admission == Admission::OnConnected) {
+                admit(event.peer);
+            }
         } else if (event.kind == Event::Kind::Disconnected) {
             DREAM_LOG_INFO("Peer {} disconnected", event.peer);
             std::erase(m_peers, event.peer);

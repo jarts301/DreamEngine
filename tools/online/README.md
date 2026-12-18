@@ -9,6 +9,7 @@ Compose (ADRs [0119](../../docs/adr/0119-online-services.md),
 | `docker-compose.yml` | Postgres, Nakama 3.43 with `modules/`, two of `arcade_duo`'s servers, and the relay, `dream_relay` |
 | `modules/dream.lua` | Matchmaking: puts two players of a mode, or a lobby, on a free server or its owner's room on the relay, and gives them its address and key; names, friends and what they do, lobbies with chat, bans, and tickets for the relay |
 | `test_module.py` | Tests the module's calls against a running Nakama, with Python alone: `python tools/online/test_module.py` |
+| `production/` | For real players ([Hosting](../../docs/guides/hosting.md), ADR [0130](../../docs/adr/0130-running-the-services.md)): `services.yml` with Postgres, Nakama and Caddy for HTTPS, `relay.yml` and `servers.yml` for machines in each region, `make-secrets.sh`, `backup.sh`, `restore.sh` and `check.sh` |
 
 From the engine's folder, with the server and relay images built
 ([Dedicated servers](../../docs/guides/dedicated-servers.md#in-a-container),
@@ -22,4 +23,5 @@ Services can be started alone, such as `up -d database nakama relay` for players
 the relay with no server.
 
 [Online services](../../docs/guides/online-services.md) explains using it from a game, the
-settings, and hosting it with your own secrets behind HTTPS.
+settings, and relays in several regions. [Hosting the online services](../../docs/guides/hosting.md)
+runs `production/` for real players.
