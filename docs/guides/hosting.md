@@ -15,7 +15,7 @@ and CI ([Online services](online-services.md#running-nakama)).
 |---|---|---|---|
 | One, for the services | `services.yml` | Postgres, Nakama with `tools/online/modules`, Caddy for HTTPS, backups | TCP 80 and 443 |
 | One or more for each region, for relays | `relay.yml` | `dream_relay` | UDP 27100 |
-| One or more for each region, for servers | `servers.yml` | The game's dedicated servers | Their UDP ports, 27015 and 27016 for `arcade_duo` |
+| One or more for each region, for servers | `servers.yml` | The game's dedicated servers | Their UDP ports, 27015 and 27016 for `arcade_duo`, and 27017 for its ranked matches |
 
 A small game can run everything on one machine: start all three files there. Nakama's console,
 on TCP 7351, listens only on its own machine. Reach it through an SSH tunnel,

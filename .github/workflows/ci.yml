@@ -228,9 +228,11 @@ jobs:
       # checks join rooms through it, and tools/online/test_module.py checks the hand-out.
       RELAYS: "ci C 127.0.0.1:27100"
       RELAY_CODE_PREFIX: C
-      # A ranked mode (ADR 0131), whose matches, results, rematches, history and leaderboard
-      # tools/online/test_module.py checks.
-      RANKED_MODES: "ranked-check"
+      # Ranked modes (ADR 0131): one whose matches, results, rematches, history and leaderboard
+      # tools/online/test_module.py checks, and the arcade's (ADR 0132), whose server ends its
+      # matches after ten seconds for the check.
+      RANKED_MODES: "ranked-check; duo_ranked"
+      RANKED_MATCH_SECONDS: 10
     steps:
       - uses: actions/checkout@v5
 
@@ -321,8 +323,8 @@ jobs:
           grep -q "handed out the relay at 127.0.0.1:27100, in ci" "$RUNNER_TEMP/relay.log"
 
       # The servers too (ADR 0119). Two guests ask Nakama for a match and play it on the server
-      # matchmaking gives, checked by the key it gives.
-      - name: Start two servers
+      # matchmaking gives, checked by the key it gives. The third plays ranked matches.
+      - name: Start the servers
         env:
           SERVER_IMAGE: arcade-duo-server:ci
           RELAY_IMAGE: dream-relay:ci
@@ -330,11 +332,11 @@ jobs:
         run: |
           docker compose -f tools/online/docker-compose.yml up -d --wait
           for attempt in $(seq 60); do
-            known=$(docker compose -f tools/online/docker-compose.yml logs server-1 server-2 2>&1 | grep -c "Matchmaking knows this server" || true)
-            [ "$known" -ge 2 ] && break
+            known=$(docker compose -f tools/online/docker-compose.yml logs server-1 server-2 server-ranked 2>&1 | grep -c "Matchmaking knows this server" || true)
+            [ "$known" -ge 3 ] && break
             sleep 1
           done
-          test "$known" -ge 2
+          test "$known" -ge 3
 
       - name: Play a match found through Nakama
         run: |
@@ -357,6 +359,18 @@ jobs:
           grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes .* online_matches=2 .* lobby_matches=2 friends=yes chat=yes" \
             "$RUNNER_TEMP/lobby.log"
           docker compose -f tools/online/docker-compose.yml logs server-1 server-2 2>&1 | grep -E "Player [12] is Ana-"
+
+      # Ranked play through Nakama (ADR 0132): two new guests are paired by rating on the ranked
+      # server, which reports each match's scores; both see their ratings change, play a rematch on
+      # the same server, and the first reads its two matches and the leaderboard.
+      - name: Play ranked matches through Nakama
+        run: |
+          docker run --name ranked-guests --network host arcade-duo-server:ci \
+            duo.role=guests duo.online=true duo.ranked=true duo.scripted=true \
+            online_services.nakama.url=http://127.0.0.1:7350 | tee "$RUNNER_TEMP/ranked.log"
+          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 online_matches=2 .* ranked_results=4 rematches=1 history=2 leaderboard=[2-9] around_me=yes " \
+            "$RUNNER_TEMP/ranked.log"
+          docker compose -f tools/online/docker-compose.yml logs server-ranked 2>&1 | grep -E "scored -?[0-9]+: rated [0-9]+, was 1500"
 
       # A cheater on a server found through Nakama: the server disconnects it and bans its
       # account, and Nakama then refuses it a match.

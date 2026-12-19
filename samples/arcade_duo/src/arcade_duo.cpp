@@ -23,6 +23,14 @@
 // joins. A lobby with no free server starts on its owner's room. Online services sign each player's
 // ticket for the relay. [duo] relay = true has the check "both" play that way, and run_relay = true
 // runs a relay in the program too.
+//
+// Ranked (ADR 0132): "Play ranked" asks for a match of k_ranked_mode, which servers started with
+// [duo] mode = "duo_ranked" play, and which the online services rank when their settings list it.
+// A ranked match ends after [duo] match_seconds, or once every crate is down, and its server
+// reports both players' scores by their accounts; the players see each one's rating before and
+// after, and may ask for a rematch, which starts on the same server once both have. A player who
+// leaves a running match loses it. "Standings" shows the player's recent ranked matches and the
+// leaderboard. [duo] ranked = true has the checks' guests play two ranked matches that way.
 
 #include "dream/core/json_text.h"
 #include "dream/core/log.h"
@@ -53,6 +61,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -72,6 +81,12 @@ constexpr std::uint16_t k_default_port = 27015;
 constexpr const char* k_game = "dream_arcade_duo";
 // What matchmaking calls this game's matches.
 constexpr std::string_view k_mode = "duo";
+// Ranked matches' mode (ADR 0132): the online services decide whether they rank it.
+constexpr std::string_view k_ranked_mode = "duo_ranked";
+// How long a ranked match lasts, unless [duo] match_seconds says otherwise.
+constexpr double k_match_seconds = 90.0;
+// How many of a player's matches, and of the leaderboard, the standings show.
+constexpr std::uint32_t k_standings_shown = 10;
 // The game's own messages; replication has its channel.
 constexpr std::uint8_t k_game_channel = 0;
 static_assert(k_game_channel != runtime::Replication::k_channel);
@@ -93,7 +108,23 @@ constexpr float k_eye_reach = 0.25f;
 constexpr std::size_t k_longest_reason = 200;
 
 // Hello: a guest's session token, which a server with online services checks (ADR 0122).
-enum class Message : std::uint8_t { Scores = 1, Restart, Hit, Kicked, Hello };
+// MatchStart, MatchOver and Results: a ranked match's length, its final scores, and each player's
+// rating before and after (ADR 0132). Rematch: a guest asks for one, and the server tells the
+// players who asked.
+enum class Message : std::uint8_t {
+    Scores = 1,
+    Restart,
+    Hit,
+    Kicked,
+    Hello,
+    MatchStart,
+    MatchOver,
+    Results,
+    Rematch,
+};
+
+// What the server waits for from its online services, about a ranked match.
+enum class ServicesAsked : std::uint8_t { None, Report, Rematch };
 
 // What this program is: practising alone, a host that plays too, a guest, or a server without a
 // player of its own; and for checks, several of those in one program.
@@ -235,6 +266,36 @@ std::pair<std::string, std::uint16_t> split_address(std::string_view text, std::
     return {std::string(host), given};
 }
 
+// A short text in a message: its length, then its letters, at most 255.
+void put_text(Writer& writer, std::string_view text) {
+    const std::string_view told = text.substr(0, 255);
+    writer.put(static_cast<std::uint8_t>(told.size()));
+    const auto* bytes = reinterpret_cast<const std::byte*>(told.data());
+    writer.buffer().insert(writer.buffer().end(), bytes, bytes + told.size());
+}
+
+// A text put_text wrote, kept to letters a screen can show.
+std::string read_text(Reader& reader) {
+    const auto size = reader.get<std::uint8_t>();
+    std::string text;
+    for (std::uint8_t i = 0; i < size && reader.ok(); ++i) {
+        const auto letter = static_cast<char>(reader.get<std::uint8_t>());
+        text.push_back(letter >= ' ' && letter <= '~' ? letter : '?');
+    }
+    return text;
+}
+
+// "You won 3 to 2", from the scores and the player's seat.
+std::string outcome(const std::array<std::int32_t, 2>& scores, int seat) {
+    const std::int32_t mine = scores[static_cast<std::size_t>(seat)];
+    const std::int32_t theirs = scores[static_cast<std::size_t>(1 - seat)];
+    return std::format("{} {} to {}",
+                       mine > theirs   ? "You won"
+                       : mine < theirs ? "You lost"
+                                       : "A draw,",
+                       mine, theirs);
+}
+
 // One end's world.
 struct Side {
     std::unique_ptr<runtime::World> world;
@@ -258,6 +319,14 @@ struct GuestEnd {
     int balls = 0;
     // Whether it told the host who it is.
     bool said_hello = false;
+    // Its ranked match (ADR 0132): when it ends, in the program's simulated seconds, 0 for none;
+    // whether it has, and with what scores; and how many matches started and results came.
+    double match_ends_at = 0.0;
+    bool match_over = false;
+    std::array<std::int32_t, k_seats> final_scores{0, 0};
+    int matches_started = 0;
+    int results_seen = 0;
+    int rematches_asked = 0;
 };
 
 class ArcadeDuo final : public runtime::Game {
@@ -281,6 +350,15 @@ public:
         m_interrupt_seconds = config.get_float("duo.interrupt_seconds").value_or(3.0);
         // The guests play another version, as an old build of the game would (ADR 0129).
         m_guest_version = std::string(config.get_string("duo.guest_version").value_or(""));
+        // A server's mode, as matchmaking names its matches, and a ranked match's length.
+        m_mode = std::string(config.get_string("duo.mode").value_or(k_mode));
+        m_match_seconds = config.get_float("duo.match_seconds").value_or(k_match_seconds);
+        // The checks' guests play ranked matches.
+        m_ranked_play = config.get_bool("duo.ranked").value_or(false);
+        if (m_mode.empty() || m_match_seconds <= 0.0) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "[duo] mode must have a name, and match_seconds be more than 0"};
+        }
         if (!m_interrupt.empty() && m_interrupt != "guest" && m_interrupt != "host") {
             return core::Error{core::ErrorCode::InvalidArgument,
                                "[duo] interrupt must be \"guest\" or \"host\""};
@@ -495,11 +573,14 @@ public:
         search_again(delta);
         update_online();
         watch_relay();
+        watch_match(app);
+        show_clock();
 
         if (m_scripted) {
             run_script(app);
         } else if (app.input().was_pressed("throw") && !m_interface.wants_pointer() &&
-                   !m_lobby_shown && m_role != Role::Server) {
+                   !m_lobby_shown && !m_standings_shown && !m_results_shown &&
+                   m_role != Role::Server) {
             const auto pointer = app.input().pointer_position();
             throw_from(app, pointer.x, pointer.y);
         }
@@ -550,7 +631,8 @@ public:
             "encrypted={} refused_messages={} online_matches={} kicked={} told={} rules_broken={} "
             "refused_throws={} limited={} dropped_inputs={} honest_score={} verified={} "
             "lobby_matches={} friends={} chat={} banned={} relayed={} returns={} waited={} "
-            "states_after_return={} relay_room={} update_required={} version_problem={}",
+            "states_after_return={} relay_room={} ranked_results={} rematches={} history={} "
+            "leaderboard={} around_me={} update_required={} version_problem={}",
             peers, first.replication.stats().backend.states_received, m_crates_match ? "yes" : "no",
             m_scores[0], m_scores[1], balls, guests.adopted, guests.refused, guests.corrections,
             guests.largest_correction,
@@ -568,8 +650,9 @@ public:
             m_states_at_return > 0
                 ? first.replication.stats().backend.states_received - m_states_at_return
                 : 0,
-            m_relay_room_told.empty() ? "no" : m_relay_room_told,
-            m_update_required.empty() ? "no" : m_update_required,
+            m_relay_room_told.empty() ? "no" : m_relay_room_told, m_ranked_results,
+            std::max(0, first.matches_started - 1), std::max(0, m_history_count), m_board_count,
+            m_around_me ? "yes" : "no", m_update_required.empty() ? "no" : m_update_required,
             m_version_problem.empty() ? "no" : m_version_problem);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
@@ -615,7 +698,8 @@ private:
                                                                         .read = &read_flight});
         m_host_replication.on_input = [this](runtime::World& /*world*/, net_transport::PeerId peer,
                                              std::span<const std::byte> bytes) {
-            if (bytes.empty()) {
+            // After a ranked match ends, throws wait for the rematch.
+            if (bytes.empty() || (ranked_server() && m_match_over)) {
                 return;
             }
             const std::optional<ThrowInput> input = read_throw(bytes);
@@ -725,14 +809,27 @@ private:
         if (!friends.has_value()) {
             return friends.error();
         }
+        core::Result<ui::DocumentHandle> standings =
+            ui.load_document("assets:/ui/duo_standings.rml");
+        if (!standings.has_value()) {
+            return standings.error();
+        }
+        core::Result<ui::DocumentHandle> results = ui.load_document("assets:/ui/duo_results.rml");
+        if (!results.has_value()) {
+            return results.error();
+        }
         m_hud = hud.value();
         m_lobby = lobby.value();
         m_friends = friends.value();
+        m_standings = standings.value();
+        m_results = results.value();
         ui.show(m_hud);
         show_lobby(!m_scripted);
         (void)ui.set_value(m_lobby, "address", m_address);
         // Without online services, as a build whose project lists none, the button isn't there.
         (void)ui.set_class(m_lobby, "online", "offline", !m_online[0].available());
+        // Ranked play needs online services that have it (ADR 0132).
+        (void)ui.set_class(m_lobby, "ranked_row", "offline", !m_online[0].ranked());
         // Friends and lobbies need online services that have them.
         (void)ui.set_class(m_lobby, "friends", "offline", !m_online[0].social());
         (void)ui.set_class(m_lobby, "host_online", "offline",
@@ -770,6 +867,9 @@ private:
     void show_lobby(bool shown) {
         if (shown || m_friends_shown) {
             show_friends(false);
+        }
+        if (shown || m_standings_shown) {
+            show_standings(false);
         }
         m_lobby_shown = shown;
         if (shown) {
@@ -1096,7 +1196,7 @@ private:
                                                              .address = address,
                                                              .port = m_host_network.port(),
                                                              .server_key = m_host_network.key(),
-                                                             .mode = std::string(k_mode)});
+                                                             .mode = m_mode});
         DREAM_LOG_INFO("Offering this server to matchmaking as '{}' at {}:{}", m_server_id, address,
                        m_host_network.port());
     }
@@ -1105,20 +1205,21 @@ private:
     void find_online_matches() {
         const std::size_t ends = m_role == Role::ServerAndGuests || m_role == Role::Guests ? 2 : 1;
         for (std::size_t i = 0; i < ends; ++i) {
-            m_online[i].find_match(k_mode);
+            m_online[i].find_match(m_ranked_play ? k_ranked_mode : k_mode);
         }
         set_status("Looking for a match online");
     }
 
-    // A player's "Play online".
-    void play_online() {
+    // A player's "Play online", or "Play ranked".
+    void play_online(std::string_view mode) {
         if (m_guests[0].host != 0) {
             return;
         }
+        show_lobby(true);
         m_role = Role::Alone;
         m_joining = false;
-        m_online[0].find_match(k_mode);
-        set_status("Signing in");
+        m_online[0].find_match(mode);
+        set_status(mode == k_ranked_mode ? "Looking for a ranked match" : "Signing in");
     }
 
     void update_online() {
@@ -1135,6 +1236,7 @@ private:
                 }
                 if (i == 0) {
                     show_social(event);
+                    show_ranked(event);
                 }
             }
         }
@@ -1165,14 +1267,42 @@ private:
         case EventKind::PlayerVerified:
             if (m_seats.contains(event.ticket)) {
                 m_anti_cheat.set_account(event.ticket, event.from.id);
+                // Whose score a ranked match's report gives (ADR 0132).
+                m_accounts[event.ticket] = event.from;
                 ++m_verified;
                 DREAM_LOG_INFO("Player {} is {}", seat_of(event.ticket) + 1, event.from.name);
             }
             break;
         case EventKind::Failed:
             // A session that isn't one, or online services out of reach: the player plays on,
-            // though a ban couldn't reach their account.
+            // though a ban couldn't reach their account. Or a ranked match's report or rematch
+            // refused: the players see why, or play the rematch unrated.
             DREAM_LOG_WARNING("{}", event.message);
+            switch (std::exchange(m_services_asked, ServicesAsked::None)) {
+            case ServicesAsked::Report:
+                send_results({}, "Not rated: " + event.message);
+                maybe_rematch();
+                break;
+            case ServicesAsked::Rematch:
+                m_start_rematch = true;
+                break;
+            case ServicesAsked::None:
+                break;
+            }
+            break;
+        case EventKind::ResultRecorded:
+            m_services_asked = ServicesAsked::None;
+            m_rated = true;
+            for (const online_services::PlayerResult& result : event.results) {
+                DREAM_LOG_INFO("{} scored {}: rated {:.0f}, was {:.0f}", result.player.name,
+                               result.score, result.after.value, result.before.value);
+            }
+            send_results(event.results, {});
+            maybe_rematch();
+            break;
+        case EventKind::RematchReady:
+            m_services_asked = ServicesAsked::None;
+            m_start_rematch = true;
             break;
         case EventKind::Banned:
             if (event.ticket == 0) {
@@ -1289,6 +1419,306 @@ private:
             DREAM_LOG_WARNING("Guest {}: {}", i + 1, event.message);
             if (i == 0 && no_free_server(event.message)) {
                 begin_relay(0, RelayPlan::LobbyHost);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    // Ranked matches (ADR 0132) ----------------------------------------------------------------
+
+    // Whether this program serves ranked matches, which end, and whose results its online
+    // services rate: a server of the ranked mode.
+    [[nodiscard]] bool ranked_server() const {
+        return serves() && m_mode == k_ranked_mode;
+    }
+
+    // A ranked match starts once both players are here, and again at a rematch.
+    void begin_match() {
+        m_match_ends_at = m_simulated_seconds + m_match_seconds;
+        m_match_over = false;
+        m_rated = false;
+        m_rematch_asked.clear();
+        m_services_asked = ServicesAsked::None;
+        m_host_network.send_to_all(
+            k_game_channel, Delivery::Reliable,
+            Writer().put(Message::MatchStart).put(static_cast<float>(m_match_seconds)).bytes());
+        DREAM_LOG_INFO("A ranked match of {:.0f} seconds starts", m_match_seconds);
+    }
+
+    // Each frame on a ranked server: the match ends when its time is up or every crate is down,
+    // and a rematch both players asked for starts.
+    void watch_match(runtime::App& app) {
+        if (!ranked_server()) {
+            return;
+        }
+        if (std::exchange(m_start_rematch, false)) {
+            if (core::Result<void> restarted = restart_host(app); !restarted.has_value()) {
+                DREAM_LOG_ERROR("{}", restarted.error().message);
+            }
+            if (m_seats.size() == k_seats) {
+                begin_match();
+            }
+            return;
+        }
+        if (m_match_ends_at > 0.0 &&
+            (m_simulated_seconds >= m_match_ends_at || all_crates_down())) {
+            end_match(0);
+        }
+    }
+
+    [[nodiscard]] bool all_crates_down() const {
+        bool any = false;
+        for (const auto [entity, target] : m_host.world->registry().view<Target>().each()) {
+            if (!target.hit) {
+                return false;
+            }
+            any = true;
+        }
+        return any;
+    }
+
+    // Ends the ranked match: the players see the scores, and the server reports them, each
+    // player's by their account. One who left, `leaver`, loses: their score counts as -1.
+    void end_match(net_transport::PeerId leaver) {
+        m_match_ends_at = 0.0;
+        m_match_over = true;
+        m_host_network.send_to_all(
+            k_game_channel, Delivery::Reliable,
+            Writer().put(Message::MatchOver).put(m_scores[0]).put(m_scores[1]).bytes());
+        DREAM_LOG_INFO("The ranked match ended {} to {}{}", m_scores[0], m_scores[1],
+                       leaver != 0 ? std::format(": player {} left", seat_of(leaver) + 1)
+                                   : std::string());
+        std::vector<online_services::Score> scores;
+        for (const auto& [peer, seat] : m_seats) {
+            const auto account = m_accounts.find(peer);
+            if (account == m_accounts.end()) {
+                send_results({}, "Not rated: the server doesn't know who each player is");
+                return;
+            }
+            scores.push_back(online_services::Score{
+                .player = account->second.id,
+                .score = peer == leaver ? -1 : m_scores[static_cast<std::size_t>(seat)]});
+        }
+        m_services_asked = ServicesAsked::Report;
+        m_server_online.report_result(scores);
+    }
+
+    // Tells the players each one's rating before and after, by seat, or why the match wasn't rated.
+    void send_results(std::span<const online_services::PlayerResult> results,
+                      std::string_view note) {
+        std::vector<std::pair<int, const online_services::PlayerResult*>> seated;
+        for (const auto& [peer, seat] : m_seats) {
+            const auto account = m_accounts.find(peer);
+            for (const online_services::PlayerResult& result : results) {
+                if (account != m_accounts.end() && result.player.id == account->second.id) {
+                    seated.emplace_back(seat, &result);
+                }
+            }
+        }
+        Writer writer;
+        writer.put(Message::Results).put(static_cast<std::uint8_t>(seated.size()));
+        for (const auto& [seat, result] : seated) {
+            writer.put(static_cast<std::uint8_t>(seat))
+                .put(static_cast<float>(result->before.value))
+                .put(static_cast<float>(result->after.value));
+            put_text(writer, result->player.name);
+        }
+        put_text(writer, note);
+        m_host_network.send_to_all(k_game_channel, Delivery::Reliable, writer.bytes());
+    }
+
+    // A player asks for a rematch: the other is told, and once both have, it starts.
+    void ask_rematch(net_transport::PeerId peer) {
+        if (!ranked_server() || !m_match_over || !m_seats.contains(peer)) {
+            return;
+        }
+        m_rematch_asked.insert(peer);
+        m_host_network.send_to_all(
+            k_game_channel, Delivery::Reliable,
+            Writer().put(Message::Rematch).put(static_cast<std::uint8_t>(seat_of(peer))).bytes());
+        maybe_rematch();
+    }
+
+    // Once both players asked, and the report is answered: the services make the rematch, rated
+    // as the first was, or without them the next match isn't rated.
+    void maybe_rematch() {
+        if (m_rematch_asked.size() < k_seats || m_services_asked != ServicesAsked::None ||
+            m_start_rematch) {
+            return;
+        }
+        if (!m_rated) {
+            m_start_rematch = true;
+            return;
+        }
+        std::vector<std::string> players;
+        for (const net_transport::PeerId peer : m_rematch_asked) {
+            players.push_back(m_accounts[peer].id);
+        }
+        m_services_asked = ServicesAsked::Rematch;
+        m_server_online.request_rematch(players);
+    }
+
+    // A guest's "Rematch".
+    void ask_for_rematch(GuestEnd& guest) {
+        if (guest.host == 0 || !guest.match_over) {
+            return;
+        }
+        (void)guest.network.send(guest.host, k_game_channel, Delivery::Reliable,
+                                 Writer().put(Message::Rematch).bytes());
+        if (plays_on_screen(guest)) {
+            (void)m_interface.ui().set_text(m_results, "result_status",
+                                            "Asked for a rematch: waiting for the other player");
+        }
+    }
+
+    // The seconds a player's ranked match has left, in the corner, once a second.
+    void show_clock() {
+        const GuestEnd& guest = m_guests[0];
+        if (!plays_on_screen(guest) || guest.match_ends_at <= 0.0) {
+            m_clock_shown = -1;
+            return;
+        }
+        const int left =
+            std::max(0, static_cast<int>(std::ceil(guest.match_ends_at - m_simulated_seconds)));
+        if (left != m_clock_shown) {
+            m_clock_shown = left;
+            (void)m_interface.ui().set_text(m_hud, "hint", std::format("{} s left", left));
+        }
+    }
+
+    void show_results(bool shown) {
+        m_results_shown = shown;
+        if (shown) {
+            m_interface.ui().show(m_results);
+        } else {
+            m_interface.ui().hide(m_results);
+        }
+    }
+
+    // The standings: the player's recent ranked matches, and the leaderboard.
+    void show_standings(bool shown) {
+        m_standings_shown = shown;
+        if (!shown) {
+            m_interface.ui().hide(m_standings);
+            return;
+        }
+        m_lobby_shown = false;
+        m_interface.ui().hide(m_lobby);
+        m_interface.ui().show(m_standings);
+        if (m_online[0].player().empty()) {
+            m_standings_after_sign_in = true;
+            m_online[0].sign_in();
+            standings_status("Signing in");
+        } else {
+            m_online[0].request_match_history(k_standings_shown);
+            request_board(m_board_range);
+        }
+    }
+
+    void request_board(online_services::LeaderboardRange range) {
+        m_board_range = range;
+        m_online[0].request_leaderboard(k_ranked_mode, range, k_standings_shown);
+    }
+
+    void standings_status(const std::string& text) {
+        DREAM_LOG_INFO("{}", text);
+        (void)m_interface.ui().set_text(m_standings, "standings_status", text);
+    }
+
+    // A click on the standings or the results: whether it was one.
+    bool on_ranked_click(const std::string& id) {
+        if (id == "ranked" || id == "ranked_play") {
+            play_online(k_ranked_mode);
+        } else if (id == "standings") {
+            show_standings(true);
+        } else if (id == "standings_back") {
+            show_lobby(true);
+        } else if (id == "board_top") {
+            request_board(online_services::LeaderboardRange::Top);
+        } else if (id == "board_around") {
+            request_board(online_services::LeaderboardRange::AroundMe);
+        } else if (id == "rematch") {
+            ask_for_rematch(m_guests[0]);
+        } else if (id == "leave_match") {
+            show_results(false);
+            if (m_guests[0].host != 0) {
+                m_guests[0].network.disconnect(m_guests[0].host);
+            }
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    // What the player's online services said of ranked play: their matches and the leaderboard.
+    void show_ranked(const online_services::Event& event) {
+        using online_services::EventKind;
+        const std::string& me = m_online[0].player();
+        switch (event.kind) {
+        case EventKind::SignedIn:
+            if (std::exchange(m_standings_after_sign_in, false)) {
+                standings_status("");
+                m_online[0].request_match_history(k_standings_shown);
+                request_board(m_board_range);
+            }
+            break;
+        case EventKind::MatchHistory: {
+            m_history_count = static_cast<int>(event.history.size());
+            std::string lines;
+            for (const online_services::PastMatch& past : event.history) {
+                const auto mine = std::ranges::find_if(
+                    past.players, [&](const auto& player) { return player.player.id == me; });
+                const auto theirs = std::ranges::find_if(
+                    past.players, [&](const auto& player) { return player.player.id != me; });
+                if (mine == past.players.end() || theirs == past.players.end()) {
+                    continue;
+                }
+                lines += std::format("{} {} to {} against {}: {:.0f}\n",
+                                     mine->score > theirs->score   ? "Won"
+                                     : mine->score < theirs->score ? "Lost"
+                                                                   : "Drew",
+                                     std::max(mine->score, 0), std::max(theirs->score, 0),
+                                     theirs->player.name, mine->after.value);
+            }
+            (void)m_interface.ui().set_text(m_standings, "history",
+                                            lines.empty() ? std::string("No ranked matches yet")
+                                                          : lines);
+            m_script_done = m_script_done || (m_scripted && m_board_done);
+            break;
+        }
+        case EventKind::LeaderboardFound: {
+            m_board_count = static_cast<int>(event.leaderboard.size());
+            std::string lines;
+            for (const online_services::LeaderboardEntry& entry : event.leaderboard) {
+                m_around_me =
+                    m_around_me || (m_board_range == online_services::LeaderboardRange::AroundMe &&
+                                    entry.player.id == me);
+                lines += std::format("{}. {} {:.0f}{}\n", entry.rank, entry.player.name,
+                                     entry.rating.value, entry.player.id == me ? " (you)" : "");
+            }
+            (void)m_interface.ui().set_text(
+                m_standings, "board", lines.empty() ? std::string("No one is ranked yet") : lines);
+            DREAM_LOG_INFO("Leaderboard:\n{}", lines);
+            // The check asks for the top, then the part around the player, and ends once it has
+            // that and the history.
+            if (m_scripted && m_standings_asked) {
+                if (m_board_range == online_services::LeaderboardRange::Top) {
+                    request_board(online_services::LeaderboardRange::AroundMe);
+                } else {
+                    m_board_done = true;
+                    m_script_done = m_history_count >= 0;
+                }
+            }
+            break;
+        }
+        case EventKind::Failed:
+            if (m_standings_shown) {
+                standings_status(event.message);
+            }
+            if (m_scripted && m_standings_asked) {
+                m_script_done = true;
             }
             break;
         default:
@@ -1557,10 +1987,20 @@ private:
                            ? "One player here: waiting for another"
                            : "Two players: knock the crates down first");
             send_scores();
+            if (ranked_server() && m_seats.size() == k_seats && m_match_ends_at == 0.0 &&
+                !m_match_over) {
+                begin_match();
+            }
             break;
         }
         case Event::Kind::Disconnected:
             DREAM_LOG_INFO("Player {} left", seat_of(event.peer) + 1);
+            // Leaving a running ranked match loses it.
+            if (ranked_server() && m_match_ends_at > 0.0 && m_seats.contains(event.peer)) {
+                end_match(event.peer);
+            }
+            m_accounts.erase(event.peer);
+            m_rematch_asked.erase(event.peer);
             m_seats.erase(event.peer);
             m_server_online.set_server_players(static_cast<std::uint32_t>(m_seats.size()));
             set_status(serves()                          ? std::format("{} players here", m_seats.size())
@@ -1571,6 +2011,8 @@ private:
                 if (core::Result<void> restarted = restart_host(app); !restarted.has_value()) {
                     DREAM_LOG_ERROR("{}", restarted.error().message);
                 }
+                m_match_over = false;
+                m_start_rematch = false;
             }
             break;
         case Event::Kind::Received: {
@@ -1579,7 +2021,10 @@ private:
             }
             Reader reader(event.data);
             const auto message = reader.get<Message>();
-            if (message == Message::Restart) {
+            // A ranked match's scores aren't for a player to clear: a restart is for others.
+            if (message == Message::Rematch) {
+                ask_rematch(event.peer);
+            } else if (message == Message::Restart && !ranked_server()) {
                 if (core::Result<void> restarted = restart_host(app); !restarted.has_value()) {
                     DREAM_LOG_ERROR("{}", restarted.error().message);
                 }
@@ -1626,6 +2071,12 @@ private:
         case Event::Kind::Disconnected:
             guest.host = 0;
             guest.replication.stop();
+            guest.match_ends_at = 0.0;
+            guest.match_over = false;
+            if (&guest == &m_guests[0]) {
+                show_results(false);
+                (void)m_interface.ui().set_class(m_hud, "restart", "ranked", false);
+            }
             if (const std::string problem = guest.network.version_problem(); !problem.empty()) {
                 m_version_problem = problem;
             }
@@ -1697,9 +2148,93 @@ private:
             }
             break;
         }
+        case Message::MatchStart: {
+            const auto seconds = reader.get<float>();
+            if (!reader.ok() || !(seconds > 0.0f)) {
+                break;
+            }
+            guest.match_ends_at = m_simulated_seconds + seconds;
+            guest.match_over = false;
+            ++guest.matches_started;
+            if (plays_on_screen(guest)) {
+                show_results(false);
+                (void)m_interface.ui().set_class(m_hud, "restart", "ranked", true);
+                set_status(std::format(
+                    "A ranked match of {:.0f} seconds: knock the most crates down", seconds));
+            }
+            break;
+        }
+        case Message::MatchOver: {
+            const auto first = reader.get<std::int32_t>();
+            const auto second = reader.get<std::int32_t>();
+            if (!reader.ok()) {
+                break;
+            }
+            guest.match_ends_at = 0.0;
+            guest.match_over = true;
+            guest.final_scores = {first, second};
+            DREAM_LOG_INFO("The ranked match ended: {}", outcome(guest.final_scores, guest.seat));
+            if (plays_on_screen(guest)) {
+                show_results(true);
+                auto& ui = m_interface.ui();
+                (void)ui.set_text(m_results, "result_title",
+                                  outcome(guest.final_scores, guest.seat));
+                (void)ui.set_text(m_results, "result_lines", "Rating the match");
+                (void)ui.set_text(m_results, "result_status", "");
+            }
+            break;
+        }
+        case Message::Results:
+            on_results(guest, reader);
+            break;
+        case Message::Rematch: {
+            const auto seat = reader.get<std::uint8_t>();
+            if (reader.ok() && seat != guest.seat && plays_on_screen(guest)) {
+                (void)m_interface.ui().set_text(m_results, "result_status",
+                                                "The other player wants a rematch");
+            }
+            break;
+        }
         case Message::Restart:
         case Message::Hello:
             break;
+        }
+    }
+
+    // Whether `guest` is the one a player plays on this screen.
+    [[nodiscard]] bool plays_on_screen(const GuestEnd& guest) const {
+        return m_role == Role::Guest && &guest == &m_guests[0];
+    }
+
+    // Each player's rating before and after the match, or why it wasn't rated.
+    void on_results(GuestEnd& guest, Reader& reader) {
+        const auto count = reader.get<std::uint8_t>();
+        std::string lines;
+        int rated = 0;
+        for (std::uint8_t i = 0; i < count && i < k_seats && reader.ok(); ++i) {
+            const auto seat = reader.get<std::uint8_t>();
+            const auto before = reader.get<float>();
+            const auto after = reader.get<float>();
+            const std::string name = read_text(reader);
+            if (!reader.ok()) {
+                break;
+            }
+            const long change = std::lround(after) - std::lround(before);
+            lines += std::format("{}: {:.0f} to {:.0f}, {}{}\n", seat == guest.seat ? "You" : name,
+                                 before, after, change >= 0 ? "+" : "", change);
+            ++rated;
+        }
+        const std::string note = read_text(reader);
+        if (!reader.ok()) {
+            return;
+        }
+        ++guest.results_seen;
+        if (rated > 0) {
+            ++m_ranked_results;
+        }
+        DREAM_LOG_INFO("Results: {}", rated > 0 ? lines : note);
+        if (plays_on_screen(guest)) {
+            (void)m_interface.ui().set_text(m_results, "result_lines", rated > 0 ? lines : note);
         }
     }
 
@@ -1789,8 +2324,9 @@ private:
         }
         const runtime::Entity other = ball_of(contact.a) != nullptr ? contact.b : contact.a;
         if (registry.valid(other)) {
+            // After a ranked match ends, the scores stay as they were.
             if (Target* const target = registry.try_get<Target>(other);
-                target != nullptr && !target->hit) {
+                target != nullptr && !target->hit && !(ranked_server() && m_match_over)) {
                 target->hit = true;
                 ++m_scores[static_cast<std::size_t>(thrown->seat)];
                 send_scores();
@@ -1867,9 +2403,9 @@ private:
                 start_joining(address);
             }
         } else if (event.element_id == "online") {
-            play_online();
-        } else if (on_friends_click(event.element_id)) {
-            // The friends panel's.
+            play_online(k_mode);
+        } else if (on_friends_click(event.element_id) || on_ranked_click(event.element_id)) {
+            // The friends panel's, or the standings' and the results'.
         } else if (event.element_id == "alone") {
             show_lobby(false);
         } else if (event.element_id == "restart") {
@@ -1982,9 +2518,38 @@ private:
                 m_crates_match = m_cheat || crates_match(*m_guests[0].side.world, m_guests[1]);
                 break;
             }
-            m_script_done = true;
+            m_crates_compared = true;
+            m_script_done = !m_ranked_play;
+        }
+        if (m_ranked_play) {
+            ranked_script(now);
         }
         m_script_seconds = now;
+    }
+
+    // For the ranked check (ADR 0132): once the crates are compared, each guest asks for a rematch
+    // after the first match's results; after the second's, the first guest asks for its history,
+    // and the leaderboard's top, then the part around it.
+    void ranked_script(double now) {
+        if (now > 120.0) {
+            DREAM_LOG_ERROR("The ranked matches didn't end within 120 seconds");
+            m_script_done = true;
+            return;
+        }
+        if (!m_crates_compared) {
+            return;
+        }
+        for (GuestEnd& guest : m_guests) {
+            if (guest.results_seen == 1 && guest.rematches_asked == 0 && guest.host != 0) {
+                ++guest.rematches_asked;
+                ask_for_rematch(guest);
+            }
+        }
+        if (!m_standings_asked && m_guests[0].results_seen >= 2 && m_guests[1].results_seen >= 2) {
+            m_standings_asked = true;
+            m_online[0].request_match_history(k_standings_shown);
+            request_board(online_services::LeaderboardRange::Top);
+        }
     }
 
     // The second guest cheats, as a changed program could (ADR 0121): from 0.3 to 1.3 seconds it
@@ -2181,6 +2746,35 @@ private:
     // For checks, a relay in the program.
     runtime::Network m_relay_network;
     std::optional<runtime::RelayServer> m_relay_server;
+    // Ranked matches (ADR 0132). A server's: its mode, a match's length, when it ends (0 while
+    // none runs), whether it has, its players' accounts, who asked for a rematch, and what it
+    // waits for from its online services.
+    std::string m_mode{k_mode};
+    double m_match_seconds = k_match_seconds;
+    double m_match_ends_at = 0.0;
+    bool m_match_over = false;
+    bool m_rated = false;
+    bool m_start_rematch = false;
+    std::map<net_transport::PeerId, online_services::Player> m_accounts;
+    std::set<net_transport::PeerId> m_rematch_asked;
+    ServicesAsked m_services_asked = ServicesAsked::None;
+    // A player's: the results and the standings, and the clock shown.
+    ui::DocumentHandle m_results{};
+    ui::DocumentHandle m_standings{};
+    bool m_results_shown = false;
+    bool m_standings_shown = false;
+    bool m_standings_after_sign_in = false;
+    online_services::LeaderboardRange m_board_range = online_services::LeaderboardRange::Top;
+    int m_clock_shown = -1;
+    // For the ranked check: what its guests saw.
+    bool m_ranked_play = false;
+    bool m_crates_compared = false;
+    bool m_standings_asked = false;
+    bool m_board_done = false;
+    int m_ranked_results = 0;
+    int m_history_count = -1;
+    int m_board_count = 0;
+    bool m_around_me = false;
 };
 
 } // namespace
