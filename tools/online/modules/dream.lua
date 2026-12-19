@@ -52,6 +52,26 @@ DREAM_RELAY_SECRET (--runtime.env "DREAM_RELAY_SECRET=..."):
   dream_lobby_start      {"relay": room code, "key": the host's key} starts a lobby on its owner's
                          relay room instead of a dedicated server.
 
+Ranked play (ADR 0131): the modes in DREAM_RANKED_MODES ("duo; versus", as the game names them,
+without versions) pair players by their Glicko-2 ratings, which may be DREAM_RATING_GAP apart
+("<at first> <more each second waiting>", "100 25" when unset), and only on dedicated servers. Each
+such match is recorded, for its server to report once:
+
+  dream_report_result    a server, with the runtime's HTTP key: {"server": its id, "scores":
+                         [{"player", "score"}]} -> {"mode", "results": [{"player": {"id", "name"},
+                         "score", "before", "after"}]}, ratings being {"value", "deviation",
+                         "volatility", "matches"}. Only for a match made on that server for
+                         exactly those players, within three hours, and once.
+  dream_rematch          a server: {"server", "players": [ids]} -> {"mode"}: another match for
+                         the players of its last reported one.
+  dream_match_history    a player: {"count"} -> {"matches": [{"mode", "ended", "players"}]}, the
+                         newest first, at most 20.
+  dream_leaderboard      a player: {"mode", "range": "top" or "around", "count"} -> {"mode",
+                         "entries": [{"rank", "player", "rating"}]}, at most 50.
+
+Each ranked mode's ratings are one object, as the social one is, and each player's history an
+object of their own.
+
 The social object holds every player's name and friends, so it suits a game of a few thousand
 players; a bigger one would keep each player's in an object of their own.
 ]]
@@ -72,12 +92,13 @@ local WAITING_MS = 10000
 local function load()
   local objects = nk.storage_read({ { collection = COLLECTION, key = KEY } })
   if #objects == 0 then
-    return { servers = {}, waiting = {}, assigned = {} }, "*"
+    return { servers = {}, waiting = {}, assigned = {}, matches = {} }, "*"
   end
   local state = objects[1].value
   state.servers = state.servers or {}
   state.waiting = state.waiting or {}
   state.assigned = state.assigned or {}
+  state.matches = state.matches or {}
   return state, objects[1].version
 end
 
@@ -105,11 +126,202 @@ local function free_server(state, mode, now)
       best_id, best = id, server
     end
   end
-  return best
+  return best, best_id
 end
 
--- Matches waiting players with free servers, oldest first.
-local function pair(state, now)
+-- Ranked play (ADR 0131) ------------------------------------------------------------------------
+
+local RATINGS_COLLECTION = "dream_ratings"
+local HISTORY_COLLECTION = "dream_history"
+local HISTORY_KEY = "recent"
+-- A ranked match is reported within this long of being made.
+local RANKED_MATCH_MS = 3 * 60 * 60 * 1000
+local MOST_HISTORY = 20
+local MOST_LEADERBOARD = 50
+-- As online_services/ratings.h: Glicko-2, a new player 1500 and unsure.
+local NEW_RATING = { value = 1500, deviation = 350, volatility = 0.06, matches = 0 }
+local LEAST_DEVIATION = 30
+local MOST_DEVIATION = 350
+local TAU = 0.5
+local SCALE = 173.7178
+
+-- A mode as the game names it, without the version the engine adds (ADR 0129).
+local function base_mode(mode)
+  return string.match(mode, "^(.*)@[^@]*$") or mode
+end
+
+-- The ranked modes, from DREAM_RANKED_MODES, as a set.
+local function ranked_modes(context)
+  local text = context.env ~= nil and context.env["DREAM_RANKED_MODES"] or nil
+  local modes = {}
+  for mode in string.gmatch(text or "", "[^;%s]+") do
+    modes[mode] = true
+  end
+  return modes
+end
+
+-- How far apart two ranked players' ratings may be, from DREAM_RATING_GAP.
+local function rating_gap(context)
+  local text = context.env ~= nil and context.env["DREAM_RATING_GAP"] or nil
+  local start, per_second = string.match(text or "", "^%s*([%d.]+)%s+([%d.]+)%s*$")
+  return { start = tonumber(start) or 100, per_second = tonumber(per_second) or 25 }
+end
+
+-- As online_services::close_enough: each player's gap, widening as they wait, must reach the
+-- other's rating.
+local function close_enough(gap, a, b, now)
+  local waited = math.max(0, math.min(now - a.since, now - b.since) / 1000)
+  return math.abs(a.rating - b.rating) <= gap.start + gap.per_second * waited
+end
+
+local function copy_rating(rating)
+  rating = rating or NEW_RATING
+  return { value = rating.value, deviation = rating.deviation, volatility = rating.volatility,
+           matches = rating.matches or 0 }
+end
+
+-- As online_services::rate: `player` after `games`, each {opponent, score}, as one period.
+local function rate(player, games)
+  local mu = (player.value - 1500) / SCALE
+  local phi = player.deviation / SCALE
+  local sigma = player.volatility
+  local after = copy_rating(player)
+  after.matches = after.matches + 1
+  if #games == 0 then
+    return after
+  end
+  local function g(deviation)
+    return 1 / math.sqrt(1 + 3 * deviation * deviation / (math.pi * math.pi))
+  end
+  local inverse_v, sum = 0, 0
+  for _, game in ipairs(games) do
+    local mu_j = (game.opponent.value - 1500) / SCALE
+    local g_j = g(game.opponent.deviation / SCALE)
+    local expected = 1 / (1 + math.exp(-g_j * (mu - mu_j)))
+    inverse_v = inverse_v + g_j * g_j * expected * (1 - expected)
+    sum = sum + g_j * (game.score - expected)
+  end
+  local v = 1 / inverse_v
+  local delta = v * sum
+  local a = math.log(sigma * sigma)
+  local function f(x)
+    local ex = math.exp(x)
+    local d = phi * phi + v + ex
+    return ex * (delta * delta - d) / (2 * d * d) - (x - a) / (TAU * TAU)
+  end
+  local low, high = a, 0
+  if delta * delta > phi * phi + v then
+    high = math.log(delta * delta - phi * phi - v)
+  else
+    local k = 1
+    while f(a - k * TAU) < 0 do
+      k = k + 1
+    end
+    high = a - k * TAU
+  end
+  local f_low, f_high = f(low), f(high)
+  local step = 0
+  while step < 100 and math.abs(high - low) > 1e-6 do
+    local c = low + (low - high) * f_low / (f_high - f_low)
+    local f_c = f(c)
+    if f_c * f_high <= 0 then
+      low, f_low = high, f_high
+    else
+      f_low = f_low / 2
+    end
+    high, f_high = c, f_c
+    step = step + 1
+  end
+  local new_sigma = math.exp(low / 2)
+  local phi_star = math.sqrt(phi * phi + new_sigma * new_sigma)
+  local new_phi = 1 / math.sqrt(1 / (phi_star * phi_star) + 1 / v)
+  local new_mu = mu + new_phi * new_phi * sum
+  after.value = new_mu * SCALE + 1500
+  after.deviation = math.min(MOST_DEVIATION, math.max(LEAST_DEVIATION, new_phi * SCALE))
+  after.volatility = new_sigma
+  return after
+end
+
+-- As online_services::rate_match: each player against each other, from the ratings before.
+local function rate_match(before, scores)
+  local after = {}
+  for i = 1, #before do
+    local games = {}
+    for j = 1, #before do
+      if j ~= i then
+        local score = scores[i] > scores[j] and 1 or (scores[i] == scores[j] and 0.5 or 0)
+        table.insert(games, { opponent = before[j], score = score })
+      end
+    end
+    after[i] = rate(before[i], games)
+  end
+  return after
+end
+
+local function load_ratings(mode)
+  local objects = nk.storage_read({ { collection = RATINGS_COLLECTION, key = mode } })
+  local ratings = #objects > 0 and objects[1].value or {}
+  ratings.players = ratings.players or {}
+  return ratings, #objects > 0 and objects[1].version or "*"
+end
+
+local function rating_of(mode, user)
+  local ratings = load_ratings(mode)
+  return copy_rating(ratings.players[user])
+end
+
+local function same_players(a, b)
+  if #a ~= #b then
+    return false
+  end
+  for i = 1, #a do
+    if a[i] ~= b[i] then
+      return false
+    end
+  end
+  return true
+end
+
+-- Pairs a ranked mode's waiting players, the longest waiting first, each with the longest
+-- waiting one close enough to their rating, on a free server of the mode, and records the match.
+local function pair_ranked(state, mode, players, now, gap)
+  local taken = {}
+  for i = 1, #players do
+    for j = i + 1, #players do
+      local a, b = players[i], players[j]
+      if not taken[i] and not taken[j] and close_enough(gap, a, b, now) then
+        local server, server_id = free_server(state, mode, now)
+        if server == nil then
+          return
+        end
+        server.reserved_until = now + RESERVED_MS
+        local ids = { a.id, b.id }
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+          state.waiting[id] = nil
+          state.assigned[id] = {
+            address = server.address, port = server.port, key = server.key, at = now,
+          }
+        end
+        state.next_match = (state.next_match or 0) + 1
+        state.matches[tostring(state.next_match)] = {
+          mode = base_mode(mode), server = server_id, players = ids, at = now,
+        }
+        taken[i], taken[j] = true, true
+      end
+    end
+  end
+end
+
+-- Matches waiting players with free servers, oldest first: by rating in ranked modes.
+local function pair(state, now, context)
+  local ranked = ranked_modes(context)
+  local gap = rating_gap(context)
+  for id, match in pairs(state.matches) do
+    if now - match.at > RANKED_MATCH_MS then
+      state.matches[id] = nil
+    end
+  end
   for id, player in pairs(state.waiting) do
     if now - player.seen > WAITING_MS then
       state.waiting[id] = nil
@@ -123,11 +335,15 @@ local function pair(state, now)
   local by_mode = {}
   for id, player in pairs(state.waiting) do
     by_mode[player.mode] = by_mode[player.mode] or {}
-    table.insert(by_mode[player.mode], { id = id, since = player.since })
+    table.insert(by_mode[player.mode], { id = id, since = player.since,
+                                         rating = player.rating or NEW_RATING.value })
   end
   for mode, players in pairs(by_mode) do
     table.sort(players, function(a, b) return a.since < b.since end)
-    while #players >= PLAYERS_PER_MATCH do
+    if ranked[base_mode(mode)] then
+      pair_ranked(state, mode, players, now, gap)
+    end
+    while not ranked[base_mode(mode)] and #players >= PLAYERS_PER_MATCH do
       local server = free_server(state, mode, now)
       if server == nil then
         break
@@ -168,13 +384,23 @@ local function mode_of(payload)
   return request.mode
 end
 
+-- A ranked player's rating in `mode`, which matchmaking pairs by; nil for other modes.
+local function waiting_rating(context, user, mode)
+  local base = base_mode(mode)
+  if not ranked_modes(context)[base] then
+    return nil
+  end
+  return rating_of(base, user).value
+end
+
 local function find_match(context, payload)
   local user = player_of(context)
   local mode = mode_of(payload)
+  local rating = waiting_rating(context, user, mode)
   return nk.json_encode(update(function(state, now)
     state.assigned[user] = nil
-    state.waiting[user] = { mode = mode, since = now, seen = now }
-    pair(state, now)
+    state.waiting[user] = { mode = mode, since = now, seen = now, rating = rating }
+    pair(state, now, context)
     return answer(state, user)
   end))
 end
@@ -188,9 +414,10 @@ local function match_status(context, payload)
       waiting.seen = now
     elseif state.assigned[user] == nil then
       -- Dropped from the queue while away: back in, at the end.
-      state.waiting[user] = { mode = mode, since = now, seen = now }
+      state.waiting[user] = { mode = mode, since = now, seen = now,
+                              rating = waiting_rating(context, user, mode) }
     end
-    pair(state, now)
+    pair(state, now, context)
     return answer(state, user)
   end))
 end
@@ -223,7 +450,7 @@ local function server_heartbeat(context, payload)
       -- Players arriving end the hold; until then it stands.
       reserved_until = server.players > 0 and 0 or (before.reserved_until or 0),
     }
-    pair(state, now)
+    pair(state, now, context)
   end)
   return nk.json_encode({ ok = true })
 end
@@ -894,6 +1121,209 @@ local function ban(context, payload)
     return { player = user, ["until"] = state.bans[user]["until"] }
   end))
 end
+
+-- Ranked results (ADR 0131) ---------------------------------------------------------------------
+
+local function only_servers(context, what)
+  if context.user_id ~= nil and context.user_id ~= "" then
+    error("Only servers " .. what)
+  end
+end
+
+local function players_field(request)
+  if type(request.players) ~= "table" or #request.players < 2 or #request.players > MOST_PLAYERS then
+    error("Give the players' ids")
+  end
+  local ids = {}
+  for _, id in ipairs(request.players) do
+    if type(id) ~= "string" or id == "" or #id > 64 then
+      error("Give the players' ids")
+    end
+    table.insert(ids, id)
+  end
+  table.sort(ids)
+  return ids
+end
+
+-- Writes `user`'s history with `entry` first, keeping the newest MOST_HISTORY.
+local function add_history(user, entry)
+  for _ = 1, 20 do
+    local objects = nk.storage_read({ { collection = HISTORY_COLLECTION, key = HISTORY_KEY,
+                                        user_id = user } })
+    local history = #objects > 0 and objects[1].value or {}
+    local matches = { entry }
+    for _, past in ipairs(history.matches or {}) do
+      if #matches < MOST_HISTORY then
+        table.insert(matches, past)
+      end
+    end
+    local written = pcall(nk.storage_write, { {
+      collection = HISTORY_COLLECTION, key = HISTORY_KEY, user_id = user,
+      value = { matches = matches }, version = #objects > 0 and objects[1].version or "*",
+      permission_read = 1, permission_write = 0,
+    } })
+    if written then
+      return
+    end
+  end
+end
+
+local function report_result(context, payload)
+  only_servers(context, "report results")
+  local request = request_of(payload)
+  local server = string_field(request, "server", 128)
+  if type(request.scores) ~= "table" then
+    error("Give the players' scores")
+  end
+  local scores = {}
+  local ids = {}
+  for _, entry in ipairs(request.scores) do
+    if type(entry) ~= "table" or type(entry.player) ~= "string" or entry.player == ""
+        or type(entry.score) ~= "number" then
+      error("Give each player's id and score")
+    end
+    scores[entry.player] = math.floor(entry.score)
+    table.insert(ids, entry.player)
+  end
+  table.sort(ids)
+  local mode = update(function(state, now)
+    local found_id, found = nil, nil
+    for id, match in pairs(state.matches) do
+      if match.server == server and not match.reported and same_players(match.players, ids)
+          and now - match.at < RANKED_MATCH_MS and (found == nil or match.at > found.at) then
+        found_id, found = id, match
+      end
+    end
+    if found == nil then
+      error("No ranked match on this server is waiting for these players' result")
+    end
+    found.reported, found.at = true, now
+    return found.mode
+  end)
+  -- In the order reported, as the server gave them.
+  local order = {}
+  for _, entry in ipairs(request.scores) do
+    table.insert(order, entry.player)
+  end
+  local before, after = {}, {}
+  for _ = 1, 20 do
+    local ratings, version = load_ratings(mode)
+    local points = {}
+    for i, id in ipairs(order) do
+      before[i] = copy_rating(ratings.players[id])
+      points[i] = scores[id]
+    end
+    after = rate_match(before, points)
+    for i, id in ipairs(order) do
+      ratings.players[id] = after[i]
+    end
+    local written = pcall(nk.storage_write, { {
+      collection = RATINGS_COLLECTION, key = mode, value = ratings, version = version,
+      permission_read = 0, permission_write = 0,
+    } })
+    if written then
+      break
+    end
+  end
+  local social = load_social()
+  local results = {}
+  for i, id in ipairs(order) do
+    table.insert(results, { player = player(social, id), score = scores[id], before = before[i],
+                            after = after[i] })
+  end
+  local entry = { mode = mode, ended = nk.time(), players = results }
+  for _, id in ipairs(order) do
+    add_history(id, entry)
+  end
+  return nk.json_encode({ mode = mode, results = results })
+end
+
+local function rematch(context, payload)
+  only_servers(context, "make rematches")
+  local request = request_of(payload)
+  local server = string_field(request, "server", 128)
+  local ids = players_field(request)
+  return nk.json_encode(update(function(state, now)
+    local last = nil
+    for _, match in pairs(state.matches) do
+      if match.server == server and match.reported and not match.rematched
+          and same_players(match.players, ids) and now - match.at < RANKED_MATCH_MS
+          and (last == nil or match.at > last.at) then
+        last = match
+      end
+    end
+    if last == nil then
+      error("These players' last ranked match here hasn't been reported")
+    end
+    last.rematched = true
+    state.next_match = (state.next_match or 0) + 1
+    state.matches[tostring(state.next_match)] = {
+      mode = last.mode, server = server, players = ids, at = now,
+    }
+    return { mode = last.mode }
+  end))
+end
+
+local function match_history(context, payload)
+  local user = player_of(context)
+  local count = request_of(payload).count
+  count = math.max(1, math.min(MOST_HISTORY, type(count) == "number" and math.floor(count) or 10))
+  local objects = nk.storage_read({ { collection = HISTORY_COLLECTION, key = HISTORY_KEY,
+                                      user_id = user } })
+  local matches = {}
+  for _, past in ipairs(#objects > 0 and objects[1].value.matches or {}) do
+    if #matches < count then
+      table.insert(matches, past)
+    end
+  end
+  return nk.json_encode({ matches = matches })
+end
+
+local function leaderboard(context, payload)
+  local user = player_of(context)
+  local request = request_of(payload)
+  local mode = base_mode(string_field(request, "mode", 128))
+  local count = type(request.count) == "number" and math.floor(request.count) or 10
+  count = math.max(1, math.min(MOST_LEADERBOARD, count))
+  local ratings = load_ratings(mode)
+  local board = {}
+  for id, rating in pairs(ratings.players) do
+    if (rating.matches or 0) > 0 then
+      table.insert(board, { id = id, rating = rating })
+    end
+  end
+  table.sort(board, function(a, b)
+    if a.rating.value ~= b.rating.value then
+      return a.rating.value > b.rating.value
+    end
+    return a.id < b.id
+  end)
+  local first = 1
+  if request.range == "around" then
+    local mine = nil
+    for i, entry in ipairs(board) do
+      if entry.id == user then
+        mine = i
+      end
+    end
+    if mine == nil then
+      return nk.json_encode({ mode = mode, entries = {} })
+    end
+    first = math.max(1, math.min(mine - math.floor(count / 2), #board - count + 1))
+  end
+  local social = load_social()
+  local entries = {}
+  for i = first, math.min(#board, first + count - 1) do
+    table.insert(entries, { rank = i, player = player(social, board[i].id),
+                            rating = copy_rating(board[i].rating) })
+  end
+  return nk.json_encode({ mode = mode, entries = entries })
+end
+
+nk.register_rpc(report_result, "dream_report_result")
+nk.register_rpc(rematch, "dream_rematch")
+nk.register_rpc(match_history, "dream_match_history")
+nk.register_rpc(leaderboard, "dream_leaderboard")
 
 -- A ticket for the relay: who the player is and until when, signed with the relay's secret.
 local RELAY_TICKET_MS = 120000

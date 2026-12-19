@@ -51,6 +51,9 @@ services:
       # The relays tickets hand out (ADR 0130): "<region> <prefix> <address>:<port>", separated by
       # semicolons, one for each relay.yml running somewhere.
       RELAYS: ${RELAYS:-}
+      # Modes matched by skill rating (ADR 0131), and how far apart ratings may be.
+      RANKED_MODES: ${RANKED_MODES:-}
+      RATING_GAP: ${RATING_GAP:-100 25}
     secrets:
       - database_password
       - nakama.yml

@@ -228,6 +228,9 @@ jobs:
       # checks join rooms through it, and tools/online/test_module.py checks the hand-out.
       RELAYS: "ci C 127.0.0.1:27100"
       RELAY_CODE_PREFIX: C
+      # A ranked mode (ADR 0131), whose matches, results, rematches, history and leaderboard
+      # tools/online/test_module.py checks.
+      RANKED_MODES: "ranked-check"
     steps:
       - uses: actions/checkout@v5
 

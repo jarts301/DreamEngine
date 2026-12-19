@@ -2,10 +2,12 @@
 
 #include "dream/core/result.h"
 #include "dream/core/user_files.h"
+#include "dream/online_services/ratings.h"
 #include "dream/platform/platform.h"
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,8 +16,10 @@ namespace dream::online_services {
 
 // Online services: signing a player in, and matchmaking that hands out a dedicated server to play
 // on (ADR 0119); names, friends and what they are doing, lobbies that start a match together, and
-// a dedicated server's checks of who its players are, and bans (ADR 0122). As with the store's services (ADR 0094), nothing waits: a game starts requests,
-// and the results arrive as events, gathered once a frame by poll.
+// a dedicated server's checks of who its players are, and bans (ADR 0122); and ranked play: results
+// that dedicated servers report, skill ratings that matchmaking pairs by, match history and
+// leaderboards (ADR 0131). As with the store's services (ADR 0094), nothing waits: a game starts
+// requests, and the results arrive as events, gathered once a frame by poll.
 //
 // A dedicated server takes part too: it offers itself to matchmaking, and says how many play on
 // it, so a busy server isn't handed out. The engine's backends are `nakama`, for Nakama servers,
@@ -173,6 +177,51 @@ struct LobbySummary {
     std::uint32_t max_players = 2;
 };
 
+// Ranked play (ADR 0131) ----------------------------------------------------------------------
+
+// What a dedicated server reports of a ranked match: each player's account and score.
+struct Score {
+    std::string player;
+    std::int32_t score = 0;
+};
+
+// A player in a ranked match that ended: their score, and their rating before and after it.
+struct PlayerResult {
+    Player player;
+    std::int32_t score = 0;
+    Rating before;
+    Rating after;
+
+    friend bool operator==(const PlayerResult&, const PlayerResult&) = default;
+};
+
+// One of a player's ranked matches, as their history keeps it.
+struct PastMatch {
+    // As the game names it, without a version.
+    std::string mode;
+    // When it ended: milliseconds since 1970.
+    std::int64_t ended_ms = 0;
+    std::vector<PlayerResult> players;
+
+    friend bool operator==(const PastMatch&, const PastMatch&) = default;
+};
+
+struct LeaderboardEntry {
+    // 1 for the best.
+    std::uint32_t rank = 0;
+    Player player;
+    Rating rating;
+
+    friend bool operator==(const LeaderboardEntry&, const LeaderboardEntry&) = default;
+};
+
+enum class LeaderboardRange {
+    // The best players.
+    Top,
+    // This player and those around them; nothing before their first ranked match.
+    AroundMe,
+};
+
 enum class EventKind {
     // The player signed in, as `player`, with `name`; `token` proves it to dedicated servers.
     SignedIn,
@@ -217,6 +266,16 @@ enum class EventKind {
     // sign_in found this version of the game too old to play online (ADR 0129): `text` is the
     // oldest the services take. The game asks the player to update, as through its store's page.
     UpdateRequired,
+    // For a dedicated server: report_result recorded a ranked match of `text`, its mode: `results`
+    // has each player's score and rating, before and after, for the server to tell its players.
+    ResultRecorded,
+    // For a dedicated server: request_rematch made a new ranked match of `text` for the same
+    // players, to play on the same server without matchmaking; report its result as the first's.
+    RematchReady,
+    // request_match_history's answer: `history`, the newest first.
+    MatchHistory,
+    // request_leaderboard's answer, for the mode in `text`: `leaderboard`, the best first.
+    LeaderboardFound,
 };
 
 struct Event {
@@ -233,6 +292,9 @@ struct Event {
     std::vector<LobbySummary> lobbies;
     std::string text;
     std::uint32_t ticket = 0;
+    std::vector<PlayerResult> results;
+    std::vector<PastMatch> history;
+    std::vector<LeaderboardEntry> leaderboard;
 };
 
 class OnlineService {
@@ -314,6 +376,27 @@ public:
     // `minutes`, saying why when they sign in. Banned or Failed.
     virtual void ban(std::string_view /*player_id*/, std::string_view /*reason*/,
                      double /*minutes*/) {}
+
+    // Ranked play (ADR 0131). Which modes are ranked is the services' setting, never the game's:
+    // find_match pairs players of those by their ratings, on dedicated servers only. Whether the
+    // calls below are there; each has a default that does nothing, which the runtime answers with
+    // Failed.
+    [[nodiscard]] virtual bool ranked() const {
+        return false;
+    }
+    // For a dedicated server, once a ranked match on it ends: each player's score, a higher one
+    // winning. The services rate only a match they made on this server for exactly these players,
+    // and only once. ResultRecorded or Failed.
+    virtual void report_result(std::span<const Score> /*scores*/) {}
+    // For a dedicated server, after report_result: another ranked match for the same players.
+    // RematchReady or Failed.
+    virtual void request_rematch(std::span<const std::string> /*players*/) {}
+    // This player's last `count` ranked matches, at most 20. MatchHistory or Failed.
+    virtual void request_match_history(std::uint32_t /*count*/) {}
+    // `count` players of `mode`'s leaderboard, at most 50, ordered by rating. LeaderboardFound or
+    // Failed.
+    virtual void request_leaderboard(std::string_view /*mode*/, LeaderboardRange /*range*/,
+                                     std::uint32_t /*count*/) {}
 };
 
 } // namespace dream::online_services

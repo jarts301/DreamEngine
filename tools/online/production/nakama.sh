@@ -17,6 +17,8 @@ config=/tmp/nakama.yml
     echo "    - 'DREAM_RELAY_SECRET=$(cat /run/secrets/relay_secret)'"
     echo "    - 'DREAM_OLDEST_VERSION=${OLDEST_VERSION:-}'"
     echo "    - 'DREAM_RELAYS=${RELAYS:-}'"
+    echo "    - 'DREAM_RANKED_MODES=${RANKED_MODES:-}'"
+    echo "    - 'DREAM_RATING_GAP=${RATING_GAP:-100 25}'"
 } > "$config"
 /nakama/nakama migrate up --database.address "postgres:${password}@database:5432/nakama"
 exec /nakama/nakama --config "$config"

@@ -81,7 +81,9 @@ docker compose -f services.yml logs -f nakama
 Then check `https://online.example.com/healthcheck` answers `{}`.
 
 `OLDEST_VERSION` in `.env` turns away games too old to play
-([Game versions](online-services.md#game-versions)). Change it, then `up -d` again.
+([Game versions](online-services.md#game-versions)), and `RANKED_MODES` names the modes matched by
+skill rating, whose servers report results ([Ranked play](online-services.md#ranked-play)). Change
+them, then `up -d` again.
 
 ## 4. Relays, one in each region
 

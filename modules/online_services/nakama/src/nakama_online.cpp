@@ -5,7 +5,8 @@
 // offers itself through the same module, with the server's HTTP key. Names, friends, what players
 // are doing, lobbies, checks of players and bans (ADR 0122) are RPCs of the same module, asked
 // again while the game wants them: what players are doing every presence_seconds, and the lobby
-// this player is in every poll_seconds.
+// this player is in every poll_seconds. So are ranked results, rematches, match history and
+// leaderboards (ADR 0131); which modes are ranked is the module's DREAM_RANKED_MODES.
 //
 //     [online_services.nakama]
 //     url = "https://nakama.example.com"   # Its API; port 7350 by default.
@@ -28,6 +29,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -38,6 +40,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -226,6 +229,38 @@ std::uint32_t count_at(yyjson_val* object, const char* key) {
 
 Player player_from(yyjson_val* object, const char* id = "id", const char* name = "name") {
     return Player{.id = text_at(object, id), .name = text_at(object, name)};
+}
+
+double real_at(yyjson_val* object, const char* key, double otherwise) {
+    yyjson_val* value = value_at(object, key);
+    if (value == nullptr || !yyjson_is_num(value)) {
+        return otherwise;
+    }
+    const double number = yyjson_get_num(value);
+    return std::isfinite(number) ? number : otherwise;
+}
+
+// A rating as the module gives it (ADR 0131): {"value", "deviation", "volatility", "matches"}.
+Rating rating_from(yyjson_val* object) {
+    const Rating fresh;
+    return Rating{.value = real_at(object, "value", fresh.value),
+                  .deviation = real_at(object, "deviation", fresh.deviation),
+                  .volatility = real_at(object, "volatility", fresh.volatility),
+                  .matches = static_cast<std::uint32_t>(
+                      std::clamp<std::int64_t>(number_at(object, "matches"), 0, 1'000'000'000))};
+}
+
+// {"player", "score", "before", "after"} for each player of a ranked match.
+std::vector<PlayerResult> results_from(yyjson_val* object, const char* key) {
+    std::vector<PlayerResult> results;
+    for (yyjson_val* entry : objects_at(object, key, 16)) {
+        results.push_back(PlayerResult{.player = player_from(value_at(entry, "player")),
+                                       .score = static_cast<std::int32_t>(std::clamp<std::int64_t>(
+                                           number_at(entry, "score"), INT32_MIN, INT32_MAX)),
+                                       .before = rating_from(value_at(entry, "before")),
+                                       .after = rating_from(value_at(entry, "after"))});
+    }
+    return results;
 }
 
 Activity activity_from(std::string_view text) {
@@ -632,7 +667,104 @@ public:
         });
     }
 
+    bool ranked() const override {
+        return true;
+    }
+
+    void report_result(std::span<const Score> scores) override {
+        std::string payload = "{\"server\":" + core::json_string(offered_id()) + ",\"scores\":[";
+        for (std::size_t i = 0; i < scores.size(); ++i) {
+            payload += std::format("{}{{\"player\":{},\"score\":{}}}", i == 0 ? "" : ",",
+                                   core::json_string(scores[i].player), scores[i].score);
+        }
+        payload += "]}";
+        server_call("dream_report_result", std::move(payload), "Reporting the result",
+                    [this](const Json& json) {
+                        push(Event{.kind = EventKind::ResultRecorded,
+                                   .text = text_at(json.root(), "mode"),
+                                   .results = results_from(json.root(), "results")});
+                    });
+    }
+
+    void request_rematch(std::span<const std::string> players) override {
+        std::string payload = "{\"server\":" + core::json_string(offered_id()) + ",\"players\":[";
+        for (std::size_t i = 0; i < players.size(); ++i) {
+            payload += (i == 0 ? "" : ",") + core::json_string(players[i]);
+        }
+        payload += "]}";
+        server_call(
+            "dream_rematch", std::move(payload), "Making a rematch", [this](const Json& json) {
+                push(Event{.kind = EventKind::RematchReady, .text = text_at(json.root(), "mode")});
+            });
+    }
+
+    void request_match_history(std::uint32_t count) override {
+        queue([this, payload = std::format("{{\"count\":{}}}", count)] {
+            const core::Result<std::string> answer = rpc("dream_match_history", payload, false);
+            if (!answer.has_value()) {
+                fail("Reading the match history", answer.error());
+                return;
+            }
+            const Json json(answer.value());
+            Event event{.kind = EventKind::MatchHistory};
+            for (yyjson_val* entry : objects_at(json.root(), "matches", 20)) {
+                event.history.push_back(PastMatch{.mode = text_at(entry, "mode"),
+                                                  .ended_ms = number_at(entry, "ended"),
+                                                  .players = results_from(entry, "players")});
+            }
+            push(std::move(event));
+        });
+    }
+
+    void request_leaderboard(std::string_view mode, LeaderboardRange range,
+                             std::uint32_t count) override {
+        queue([this, payload = std::format(
+                         "{{\"mode\":{},\"range\":\"{}\",\"count\":{}}}", core::json_string(mode),
+                         range == LeaderboardRange::AroundMe ? "around" : "top", count)] {
+            const core::Result<std::string> answer = rpc("dream_leaderboard", payload, false);
+            if (!answer.has_value()) {
+                fail("Reading the leaderboard", answer.error());
+                return;
+            }
+            const Json json(answer.value());
+            Event event{.kind = EventKind::LeaderboardFound, .text = text_at(json.root(), "mode")};
+            for (yyjson_val* entry : objects_at(json.root(), "entries", 50)) {
+                event.leaderboard.push_back(
+                    LeaderboardEntry{.rank = static_cast<std::uint32_t>(std::clamp<std::int64_t>(
+                                         number_at(entry, "rank"), 0, UINT32_MAX)),
+                                     .player = player_from(value_at(entry, "player")),
+                                     .rating = rating_from(value_at(entry, "rating"))});
+            }
+            push(std::move(event));
+        });
+    }
+
 private:
+    // The id of the server this program offered; empty when it offered none.
+    std::string offered_id() {
+        const std::scoped_lock lock(m_mutex);
+        return m_server.has_value() ? m_server->id : std::string();
+    }
+
+    // A dedicated server's call with the HTTP key, answered by `done` with the module's JSON.
+    void server_call(std::string_view rpc_name, std::string payload, std::string_view what,
+                     std::function<void(const Json&)> done) {
+        queue([this, rpc_name = std::string(rpc_name), payload = std::move(payload),
+               what = std::string(what), done = std::move(done)] {
+            if (m_settings.http_key.empty()) {
+                fail(what, core::Error{core::ErrorCode::InvalidArgument,
+                                       "it needs online_services.nakama.http_key"});
+                return;
+            }
+            const core::Result<std::string> answer = rpc(rpc_name, payload, true);
+            if (!answer.has_value()) {
+                fail(what, answer.error());
+                return;
+            }
+            done(Json(answer.value()));
+        });
+    }
+
     struct Search {
         std::string mode;
         Clock::time_point since;

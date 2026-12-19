@@ -258,6 +258,42 @@ void OnlineServices::ban(std::string_view player_id, std::string_view reason, do
     }
 }
 
+OnlineService* OnlineServices::ranked_service() {
+    if (m_service != nullptr && m_service->ranked()) {
+        return m_service.get();
+    }
+    m_unanswered.push_back(
+        Event{.kind = EventKind::Failed,
+              .message = m_service == nullptr ? "This game has no online services"
+                                              : "This game's online services have no ranked play"});
+    return nullptr;
+}
+
+void OnlineServices::report_result(std::span<const Score> scores) {
+    if (OnlineService* service = ranked_service(); service != nullptr) {
+        service->report_result(scores);
+    }
+}
+
+void OnlineServices::request_rematch(std::span<const std::string> players) {
+    if (OnlineService* service = ranked_service(); service != nullptr) {
+        service->request_rematch(players);
+    }
+}
+
+void OnlineServices::request_match_history(std::uint32_t count) {
+    if (OnlineService* service = ranked_service(); service != nullptr) {
+        service->request_match_history(count);
+    }
+}
+
+void OnlineServices::request_leaderboard(std::string_view mode, LeaderboardRange range,
+                                         std::uint32_t count) {
+    if (OnlineService* service = ranked_service(); service != nullptr) {
+        service->request_leaderboard(mode, range, count);
+    }
+}
+
 void OnlineServices::sign_in() {
     if (m_service != nullptr) {
         m_service->sign_in();
