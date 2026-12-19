@@ -60,6 +60,10 @@ if(DREAM_BUILD_TESTS)
     # joins it by its code; and a lobby with no free server starts on its owner's room.
     _duo_check(relay
         "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 .* relayed=yes")
+    # Relays in regions (ADR 0130): the services list two, and hand out the one in duo.relay_region,
+    # the program's own, whose codes start with R; the guest gets the same one by the room's code.
+    _duo_check(relay_regions
+        "duo: peers=1 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 .* relayed=yes .* relay_room=R[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9] ")
     _duo_check(relay_lobby
         "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* .* encrypted=yes refused_messages=0 .* lobby_matches=2 friends=yes chat=yes .* relayed=yes")
 

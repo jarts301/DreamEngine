@@ -9,6 +9,11 @@
 //     relay_secret = ""        # Shared with the relay's [relay] secret, to sign its tickets.
 //     oldest_version = ""      # Older games are UpdateRequired at sign-in (ADR 0129).
 //
+//     [online_services.local.relays.europe]   # Relays handed out with tickets (ADR 0130); none
+//     prefix = "E"                            # by default, and the game uses its own.
+//     address = "127.0.0.1"
+//     port = 27100
+//
 // Names, friends, what players are doing, lobbies, checks of players and bans work between the
 // instances in the program, as the `nakama` backend's do between programs, and arrive at the next
 // poll.
@@ -111,9 +116,10 @@ std::string lower(std::string_view text) {
 
 class LocalOnline final : public OnlineService {
 public:
-    LocalOnline(std::optional<Match> configured, std::string relay_secret, std::string oldest)
+    LocalOnline(std::optional<Match> configured, std::string relay_secret, std::string oldest,
+                std::vector<Relay> relays)
         : m_configured(std::move(configured)), m_relay_secret(std::move(relay_secret)),
-          m_oldest(std::move(oldest)) {}
+          m_oldest(std::move(oldest)), m_relays(std::move(relays)) {}
 
     ~LocalOnline() override {
         Shared& state = shared();
@@ -514,7 +520,7 @@ public:
         ++lobby->version;
     }
 
-    void request_relay_ticket() override {
+    void request_relay_ticket(std::string_view region, std::string_view room) override {
         Shared& state = shared();
         const std::scoped_lock lock(state.mutex);
         if (m_player.empty()) {
@@ -533,11 +539,20 @@ public:
                                  std::chrono::system_clock::now().time_since_epoch())
                                  .count() +
                              k_relay_ticket_ms;
+        Event answer{.kind = EventKind::RelayTicket, .player = m_player};
+        if (!m_relays.empty()) {
+            const Relay* const relay = pick_relay(m_relays, region, room);
+            if (relay == nullptr) {
+                failed("Getting a relay ticket", std::format("No relay has room {}", room));
+                return;
+            }
+            answer.match = Match{.address = relay->address, .port = relay->port};
+            answer.text = relay->region;
+        }
         const std::string signed_part = std::format("{}.{}", m_player, expires);
-        m_pending.push_back(Event{
-            .kind = EventKind::RelayTicket,
-            .player = m_player,
-            .token = signed_part + "." + core::hex(core::hmac_sha256(m_relay_secret, signed_part))});
+        answer.token =
+            signed_part + "." + core::hex(core::hmac_sha256(m_relay_secret, signed_part));
+        m_pending.push_back(std::move(answer));
     }
 
     void verify_player(std::uint32_t ticket, std::string_view token) override {
@@ -825,6 +840,7 @@ private:
     std::optional<Match> m_configured;
     std::string m_relay_secret;
     std::string m_oldest;
+    std::vector<Relay> m_relays;
     std::string m_version;
     bool m_update_told = false;
     std::string m_device;
@@ -857,10 +873,28 @@ core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) 
                 std::string(config.get_string("online_services.local.server_key").value_or("")),
         };
     }
+    std::vector<Relay> relays;
+    for (const std::string_view region : config.tables_in("online_services.local.relays")) {
+        const std::string table = std::format("online_services.local.relays.{}", region);
+        const std::int64_t port = config.get_int(table + ".port").value_or(0);
+        const std::optional<std::string_view> address = config.get_string(table + ".address");
+        if (!address.has_value() || address->empty() || port <= 0 || port > 65535) {
+            return core::Error{
+                core::ErrorCode::InvalidArgument,
+                std::format("[{}] needs an address and a port from 1 to 65535", table)};
+        }
+        relays.push_back(Relay{
+            .region = std::string(region),
+            .prefix = std::string(config.get_string(table + ".prefix").value_or("")),
+            .address = std::string(*address),
+            .port = static_cast<std::uint16_t>(port),
+        });
+    }
     return std::unique_ptr<OnlineService>{std::make_unique<LocalOnline>(
         std::move(configured),
         std::string(config.get_string("online_services.local.relay_secret").value_or("")),
-        std::string(config.get_string("online_services.local.oldest_version").value_or("")))};
+        std::string(config.get_string("online_services.local.oldest_version").value_or("")),
+        std::move(relays))};
 }
 
 } // namespace

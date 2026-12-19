@@ -49,6 +49,40 @@ struct Match {
     std::string relay;
 };
 
+// One of the game's relays (ADR 0130), as online services hand them out: in a region, and making
+// room codes that start with `prefix`, so a room's code says which relay it is on.
+struct Relay {
+    std::string region;
+    // One of runtime::relay::k_code_letters, as the relay's [relay] code_prefix.
+    std::string prefix;
+    std::string address;
+    std::uint16_t port = 0;
+};
+
+// The relay a ticket is for: the one whose prefix starts `room`, when joining a room; else the
+// one in `region`; else the first. Null when there are none, or no relay has `room`.
+[[nodiscard]] inline const Relay* pick_relay(const std::vector<Relay>& relays,
+                                             std::string_view region, std::string_view room) {
+    if (relays.empty()) {
+        return nullptr;
+    }
+    if (!room.empty()) {
+        for (const Relay& relay : relays) {
+            if (!relay.prefix.empty() && room.starts_with(relay.prefix)) {
+                return &relay;
+            }
+        }
+        // A relay without a prefix makes any code, so only it can have the room.
+        return relays.size() == 1 && relays.front().prefix.empty() ? &relays.front() : nullptr;
+    }
+    for (const Relay& relay : relays) {
+        if (relay.region == region) {
+            return &relay;
+        }
+    }
+    return &relays.front();
+}
+
 // What a dedicated server tells matchmaking about itself.
 struct Server {
     // Unique among the game's servers; the same after a restart.
@@ -175,7 +209,10 @@ enum class EventKind {
     // token was given to verify_player as `ticket` is banned, `message` saying for how long and
     // why.
     Banned,
-    // request_relay_ticket's answer: `token` is the ticket, for Network::set_relay_ticket.
+    // request_relay_ticket's answer: `token` is the ticket, for Network::set_relay_ticket. When the
+    // services hand out relays (ADR 0130), match.address and match.port say which, for
+    // Network::use_relay, and `text` its region; when they're empty, the game's own
+    // [network.relay].
     RelayTicket,
     // sign_in found this version of the game too old to play online (ADR 0129): `text` is the
     // oldest the services take. The game asks the player to update, as through its store's page.
@@ -266,8 +303,9 @@ public:
     // encryption key: every member gets MatchFound with match.relay, the owner too.
     virtual void start_lobby_on_relay(std::string_view /*room*/, std::string_view /*host_key*/) {}
     // A ticket that lets this signed-in player use the game's relay for a few minutes: RelayTicket,
-    // or Failed, as for a banned player or a game without one.
-    virtual void request_relay_ticket() {}
+    // or Failed, as for a banned player or a game without one. With several relays (ADR 0130), the
+    // one in `region` to host, or the one with room `room` to join it; either may be empty.
+    virtual void request_relay_ticket(std::string_view /*region*/, std::string_view /*room*/) {}
 
     // For a dedicated server: who the player who gave `token` is. PlayerVerified, Banned or Failed,
     // with `ticket`, which the server chooses, such as the player's peer.

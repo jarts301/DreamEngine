@@ -11,7 +11,8 @@
 # PUBLIC_ADDRESS is where players reach the servers: this machine's address. Set
 # DATABASE_PASSWORD, NAKAMA_SERVER_KEY, NAKAMA_HTTP_KEY and RELAY_SECRET to secrets of your own for
 # anything but a test; see docs/guides/online-services.md. Services can be started alone, as in
-# `docker compose ... up -d nakama relay`.
+# `docker compose ... up -d nakama relay`. This file is for development and CI; for real players,
+# see tools/online/production and docs/guides/hosting.md (ADR 0130).
 name: dream-online
 
 x-server: &server
@@ -54,6 +55,7 @@ services:
         --runtime.http_key "$${NAKAMA_HTTP_KEY}"
         --runtime.env "DREAM_RELAY_SECRET=$${RELAY_SECRET}"
         --runtime.env "DREAM_OLDEST_VERSION=$${OLDEST_VERSION}"
+        --runtime.env "DREAM_RELAYS=$${RELAYS}"
         --session.token_expiry_sec 7200
         --logger.level INFO
     environment:
@@ -63,6 +65,9 @@ services:
       RELAY_SECRET: ${RELAY_SECRET:-dream-local-relay-secret}
       # Older games are told to update at sign-in (ADR 0129); empty takes every version.
       OLDEST_VERSION: ${OLDEST_VERSION:-}
+      # Relays handed out with tickets (ADR 0130), as "<region> <prefix> <address>:<port>"
+      # separated by semicolons; empty: players use the relay their game names.
+      RELAYS: ${RELAYS:-}
     volumes:
       - ./modules:/nakama/data/modules:ro
     ports:
@@ -106,6 +111,8 @@ services:
     restart: unless-stopped
     command:
       - relay.secret=${RELAY_SECRET:-dream-local-relay-secret}
+      # What its rooms' codes start with, matching its entry in RELAYS.
+      - relay.code_prefix=${RELAY_CODE_PREFIX:-}
     ports:
       - "27100:27100/udp"
 

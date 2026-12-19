@@ -150,7 +150,11 @@ address too.
 
 ## Hosting
 
-On a Linux machine with Docker, as for a dedicated server:
+For real players, follow [Hosting the online services](hosting.md), which runs
+`tools/online/production`: Nakama behind HTTPS, secrets in files of their own, backups, health
+checks and alerts, and relays and servers in several regions (ADR
+[0130](../adr/0130-running-the-services.md)). In short, on a Linux machine with Docker, with the
+development compose file:
 
 1. Set your own secrets, in an `.env` file beside the compose file, never in the repository:
 
@@ -274,11 +278,39 @@ docker compose -f tools/online/docker-compose.yml up -d nakama relay
 ```
 
 Its settings are in `tools/relay/dream.toml`: its port, how many players, rooms and guests in a
-room it takes, `[network.limits]` on what each player sends it, and `host_grace_seconds`, how long
-a room waits for a host that dropped to take it back by its key (ADR
-[0128](../adr/0128-reconnecting.md)). Its `[network.reconnect] enabled` stays `false`: players'
+room it takes, `[network.limits]` on what each player sends it, `[network.connections]` on players
+still connecting, `code_prefix`, and `host_grace_seconds`, how long a room waits for a host that
+dropped to take it back by its key (ADR [0128](../adr/0128-reconnecting.md)). Its `[network.reconnect] enabled` stays `false`: players'
 sessions run through it, from player to player. Open its UDP port to the
 internet. It logs its rooms, players and messages each minute.
+
+### Relays in several regions
+
+A game with players far apart runs a relay near each group of them (ADR
+[0130](../adr/0130-running-the-services.md)). Each relay's room codes start with its own
+`[relay] code_prefix`, so a room's code says which relay it is on. The services list the relays,
+and a ticket says which to use:
+
+```cpp
+m_online.request_relay_ticket("europe");          // To host: the relay in a region.
+m_online.request_relay_ticket({}, code);          // To join: the relay with that room.
+
+case online_services::EventKind::RelayTicket:
+    if (!event.match.address.empty()) {           // Empty: the game's own [network.relay].
+        m_network.use_relay(event.match.address, event.match.port);
+    }
+    m_network.set_relay_ticket(event.token);
+```
+
+A region without a relay gets the first. Nakama's module reads its relays from `DREAM_RELAYS`,
+which the compose files fill from `RELAYS`:
+
+```sh
+RELAYS=europe E relay-eu.example.com:27100; americas A relay-us.example.com:27100
+```
+
+The `local` backend reads them from `[online_services.local.relays.<region>]`, with `prefix`,
+`address` and `port`. `arcade_duo` hosts in `duo.relay_region`.
 
 ## Who a player is, and bans
 
@@ -340,5 +372,4 @@ your own that reads modes gets them with `@<version>`.
   backend would make them instant.
 - Names, friends and lobbies live in one storage object, for a game of a few thousand players.
 - Connecting players directly first, through NAT hole punching, before falling back to the relay.
-- More than one relay, handed out as matchmaking hands out servers.
 - Store accounts (Steam, Epic, Google Play, Game Center), as game modules of this interface.

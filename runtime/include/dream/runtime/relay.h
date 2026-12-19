@@ -98,6 +98,9 @@ struct RelayServerSettings {
     // How long a room waits for a host that dropped to take it back (ADR 0128); 0 closes it at
     // once. Its guests are let go meanwhile, and join again when it's back.
     double host_grace_seconds = 30.0;
+    // What every room's code starts with, up to 2 of relay::k_code_letters, so that online services
+    // with several relays know which one a room is on (ADR 0130); empty for any code.
+    std::string code_prefix;
 
     [[nodiscard]] static core::Result<RelayServerSettings> read(const core::Config& config);
 };

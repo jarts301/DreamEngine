@@ -133,6 +133,20 @@ TEST_CASE("The headless platform reads assets from an archive") {
     CHECK_FALSE(platform->file_version(platform::FileRoot::Assets, "ui/hud.rml").has_value());
 }
 
+TEST_CASE("The headless platform writes a health file while its main loop runs") {
+    const Folder folder("health");
+    const fs::path health = folder.path / "health";
+    const std::unique_ptr<platform::Platform> platform =
+        create(std::format("[platform.headless]\nhealth_file = \"{}\"\n", toml_path(health)));
+    CHECK_FALSE(fs::exists(health));
+    CHECK_FALSE(platform->poll_event().has_value());
+    CHECK(fs::is_regular_file(health));
+    // Not again until a few seconds passed, so a fast loop doesn't write all the time.
+    fs::remove(health);
+    CHECK_FALSE(platform->poll_event().has_value());
+    CHECK_FALSE(fs::exists(health));
+}
+
 TEST_CASE("The headless platform runs for its frame limit, or until it is stopped") {
     SUBCASE("a frame limit") {
         const std::unique_ptr<platform::Platform> platform =

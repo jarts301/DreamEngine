@@ -42,6 +42,13 @@ messages_per_second = 2000
 bytes_per_second = 2000000
 largest_message = 65536
 
+# Players still connecting (ADR 0130): one is admitted once it asks to host or join. Phones behind a
+# carrier's NAT share addresses, so the relay takes more from one address than a game's server.
+[network.connections]
+attempts_per_minute = 600
+handshakes = 256
+handshake_seconds = 15
+
 # Players' sessions (ADR 0128) run from player to player through the relay, so its own connections
 # don't reconnect.
 [network.reconnect]

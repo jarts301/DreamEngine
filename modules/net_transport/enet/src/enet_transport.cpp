@@ -553,7 +553,11 @@ private:
                     event.peer->data = reinterpret_cast<void*>(static_cast<std::uintptr_t>(id));
                     m_peers.emplace(id, event.peer);
                 }
-                events.push_back(Event{.kind = Event::Kind::Connected, .peer = id});
+                // Where it is, so a host can limit connections from one address (ADR 0130).
+                events.push_back(Event{.kind = Event::Kind::Connected,
+                                       .peer = id,
+                                       .address = address_text(event.peer->address),
+                                       .port = event.peer->address.port});
                 break;
             }
             case ENET_EVENT_TYPE_RECEIVE: {

@@ -21,9 +21,10 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
 | [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, root motion, events, and making animated models |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
-| [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, and testing under a bad network |
-| [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker, and hosting it |
-| [Online services](docs/guides/online-services.md) | Sign-in, matchmaking, names, friends, lobbies and bans through Nakama, the relay and its tickets, and hosting them |
+| [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, limits on new connections, and testing under a bad network |
+| [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker with its secrets and health check, and hosting it |
+| [Online services](docs/guides/online-services.md) | Sign-in, matchmaking, names, friends, lobbies and bans through Nakama, the relay and its tickets, and relays in several regions |
+| [Hosting the online services](docs/guides/hosting.md) | Running Nakama behind HTTPS, relays and servers in several regions for real players, with secrets, backups, health checks and alerts |
 | [Security](docs/guides/security.md) | Trusting no player: limits on what players send, checking their inputs on the host, and warning and disconnecting cheaters |
 | [Rollback](docs/guides/rollback.md) | Fights kept alike to the frame from inputs alone: saving, loading and playing frames, and keeping a game deterministic with fixed-point numbers |
 
@@ -662,6 +663,13 @@ Games play over a network through six modules, each listed only by the games tha
   version they take, and an older game hears UpdateRequired when it signs in
   ([Networking](docs/guides/networking.md#game-versions),
   [ADR 0129](docs/adr/0129-game-versions.md)).
+- **Running it for real players**: hosts drop floods of new connections before spending anything
+  on them (`[network.connections]`). Servers read secrets from files and keep them out of their
+  logs, and their containers report their health. Relays can run in several regions, with tickets
+  saying which to use. `tools/online/production` runs Nakama behind HTTPS with backups, and relays
+  and servers on machines in each region, with checks that post alerts
+  ([Hosting the online services](docs/guides/hosting.md),
+  [ADR 0130](docs/adr/0130-running-the-services.md)).
 
 A game's host can be one of the players or a dedicated server: `dream_add_game(... SERVER)` builds
 `<game>_server` with the modules in `[modules.server]`, such as the `headless` platform, and
@@ -673,11 +681,13 @@ A game's host can be one of the players or a dedicated server: `dream_add_game(.
 on a server, "With a friend" has names, friends and a lobby, "Host online" opens a room on the relay
 whose code the other player types, "Host a match" and "Join a match" play on the local network, and
 an address joins a server directly. `dream_arcade_duo_server` is its dedicated server. Its checks
-play whole matches under a simulated network, one through friends and a lobby, two through a relay,
+play whole matches under a simulated network, one through friends and a lobby, three through a relay,
+one of them handed out for a region,
 three where a player drops for three seconds and comes back, one where a host turns away a guest
 of an older version, and one with a cheating guest that the server refuses, disconnects and bans while the honest one
 plays on; CI plays one against its server in a container, and others found through Nakama, by
-matchmaking and by a lobby, through the relay's container, with a cheater banned. `samples/rollback_duel` is a duel for two players kept alike by rollback, on the
+matchmaking and by a lobby, through the relay's container, which Nakama hands out as a relay of
+its own, with a cheater banned. `samples/rollback_duel` is a duel for two players kept alike by rollback, on the
 local network or at an address; its checks play both players at 150 ms and 5% loss and compare the
 two fights to the frame, one with a player dropping for three seconds in the middle.
 

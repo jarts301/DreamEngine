@@ -5,7 +5,8 @@
     python3 tools/online/test_module.py [--url http://127.0.0.1:7350] [--oldest-version 0.0.5]
 
 --oldest-version is Nakama's DREAM_OLDEST_VERSION (OLDEST_VERSION in the compose file), as CI sets
-it: given, the versions it takes and turns away are checked too (ADR 0129).
+it: given, the versions it takes and turns away are checked too (ADR 0129). --relays is Nakama's
+DREAM_RELAYS (RELAYS in the compose file): given, the relays tickets hand out are checked (ADR 0130).
 
 Each run uses new device ids, so it can run again on the same Nakama. Only the standard library.
 """
@@ -229,6 +230,35 @@ def test_relay(nakama, secret):
     refused("a banned player gets no ticket", lambda: banned.rpc("dream_relay_ticket"), "Banned")
 
 
+def test_relays(nakama, relays):
+    """Tickets name the relay of a region to host, or the one a room is on to join it."""
+    if not relays:
+        print("skip relays: no --relays")
+        return
+    parsed = []
+    for entry in relays.split(";"):
+        region, prefix, place = entry.split()
+        address, port = place.rsplit(":", 1)
+        parsed.append((region, "" if prefix == "-" else prefix, address, int(port)))
+    player = nakama.player()
+    for region, prefix, address, port in parsed:
+        answer = player.rpc("dream_relay_ticket", {"region": region})
+        check(f"hosting in {region} gets {address}:{port}",
+              (answer.get("address"), answer.get("port"), answer.get("region")) ==
+              (address, port, region))
+        if prefix:
+            answer = player.rpc("dream_relay_ticket", {"room": (prefix + "QQQQQ")[:5]})
+            check(f"joining a room starting with {prefix} gets {address}:{port}",
+                  (answer.get("address"), answer.get("port")) == (address, port))
+    first = parsed[0]
+    answer = player.rpc("dream_relay_ticket", {"region": "nowhere"})
+    check("a region without a relay gets the first",
+          (answer.get("address"), answer.get("port")) == (first[2], first[3]))
+    if all(prefix for _, prefix, _, _ in parsed):
+        refused("a room no relay has is refused",
+                lambda: player.rpc("dream_relay_ticket", {"room": "99999"}), "No relay has room")
+
+
 def test_versions(nakama, oldest):
     """A game older than the oldest version is told to update; others aren't, nor one with none."""
     if not oldest:
@@ -254,6 +284,7 @@ def main():
     parser.add_argument("--http-key", default=HTTP_KEY)
     parser.add_argument("--relay-secret", default=RELAY_SECRET)
     parser.add_argument("--oldest-version", default=os.environ.get("OLDEST_VERSION", ""))
+    parser.add_argument("--relays", default=os.environ.get("RELAYS", ""))
     arguments = parser.parse_args()
     nakama = Nakama(arguments.url, arguments.http_key)
     ana, ben = test_names(nakama)
@@ -262,6 +293,7 @@ def main():
     test_bans(nakama)
     test_relay(nakama, arguments.relay_secret)
     test_versions(nakama, arguments.oldest_version)
+    test_relays(nakama, arguments.relays)
     if failures:
         print(f"{len(failures)} failed")
         return 1

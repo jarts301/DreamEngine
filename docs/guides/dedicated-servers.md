@@ -81,7 +81,23 @@ or in the `DREAM_SETTINGS` environment variable, separated by semicolons:
 DREAM_SETTINGS="duo.port=27016;app.max_fps=30" ./my_game_server
 ```
 
-The command line wins over the variable, and both over `dream.toml`. A value is read as TOML, so
+Secrets go in files instead, which `DREAM_SETTINGS_FILES` names, separated by semicolons: TOML,
+as `dream.toml`. A container is given its secrets as files, so they never appear on a command line
+or in its configuration (ADR [0130](../adr/0130-running-the-services.md)):
+
+```sh
+DREAM_SETTINGS_FILES=/run/secrets/server.toml ./my_game_server
+```
+
+```toml
+# /run/secrets/server.toml
+[online_services.nakama]
+http_key = "..."
+```
+
+The command line wins over the variable, the variable over the files, and all of them over
+`dream.toml`. The log names each setting given, but not the value of one whose key has "key",
+"secret", "password" or "token" in it. A value is read as TOML, so
 `27016` is a number and `true` a boolean, and as text when it isn't, so `duo.address=10.0.0.5`
 needs no quotes. One server image can then run several matches, each on its port.
 
@@ -162,9 +178,17 @@ Back up the key file: a new key means players must be given the new one.
 A game whose own modules need more libraries adds them to a copy of `tools/server/vcpkg.json`
 and points the build at it, with `-DVCPKG_MANIFEST_DIR` in the Dockerfile's configure step.
 
+### Health
+
+The headless platform writes `[platform.headless] health_file` every 5 seconds while the server's
+main loop runs. The image sets it to `/tmp/dream-health`, and its `HEALTHCHECK` fails when the file
+is 30 seconds old, so a server that hangs or stops is unhealthy in `docker ps` within half a minute,
+and a container service can replace it.
+
 ## Hosting
 
-Any Linux machine with Docker runs the image: a virtual server from a cloud provider is the usual
+[Hosting the online services](hosting.md) runs servers beside Nakama and the relay in several
+regions. For a server alone, any Linux machine with Docker runs the image: a virtual server from a cloud provider is the usual
 choice. On it:
 
 1. Copy the image there, through a registry (`docker push` to one, `docker pull` there) or as a

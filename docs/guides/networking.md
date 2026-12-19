@@ -275,6 +275,9 @@ that doesn't exist, or that it was lost.
 - When the host leaves, the room closes and its guests are disconnected. When it only drops, the
   room waits for it, and it takes the room back by itself (next section).
 - The relay runs in a container beside Nakama ([Online services](online-services.md#the-relay)).
+- With relays in several regions, the ticket says which to use, and
+  `m_network.use_relay(event.match.address, event.match.port)` uses it from the next host or join
+  ([Online services](online-services.md#relays-in-several-regions)).
 
 ## When a player drops
 
@@ -319,6 +322,26 @@ To try it, `m_network.interrupt(3.0)` drops this device's connections for three 
 leaving its network would; `arcade_duo`'s and `rollback_duel`'s `reconnect` checks do. Through the
 relay, a host that drops takes its room back by its key, keeping its code, and its guests join
 again; the relay keeps the room for `[relay] host_grace_seconds`.
+
+## Limits on new connections
+
+A host drops floods of new connections before spending anything on them: no key exchange, no
+session, no message to the game (ADR [0130](../adr/0130-running-the-services.md)). A player
+counts as connecting until the game hears Connected, and it is dropped if that takes too long:
+
+```toml
+[network.connections]
+attempts_per_minute = 60   # New connections from one address, a minute's worth at once; 0: any.
+handshakes = 64            # Players connecting at once; 0: any.
+handshake_seconds = 15     # Dropped when connecting takes longer; 0: never.
+```
+
+An IPv6 address counts by its first 64 bits, the network a home or a phone is given. Many phones
+can share one IPv4 address behind a carrier's NAT, so a server for many players, like the relay,
+takes more. Connections a game opens itself are never limited. `m_network.gate()` counts what it
+turned away (`turned_away()`) and dropped (`timed_out()`). A game that decides itself when a
+player has finished connecting, as the relay does once one asks to host or join, calls
+`set_admission(runtime::Network::Admission::ByGame)` and then `admit(peer)`.
 
 ## Game versions
 

@@ -224,6 +224,10 @@ jobs:
       # Nakama tells games older than this to update (ADR 0129); the samples play the engine's
       # version, newer, and tools/online/test_module.py checks those it turns away.
       OLDEST_VERSION: 0.0.5
+      # The relay Nakama hands out with tickets (ADR 0130), whose codes start with C: the relay
+      # checks join rooms through it, and tools/online/test_module.py checks the hand-out.
+      RELAYS: "ci C 127.0.0.1:27100"
+      RELAY_CODE_PREFIX: C
     steps:
       - uses: actions/checkout@v5
 
@@ -310,7 +314,8 @@ jobs:
             online_services.nakama.url=http://127.0.0.1:7350 | tee "$RUNNER_TEMP/relay_lobby.log"
           grep -E "duo: peers=1 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 .* lobby_matches=2 friends=yes chat=yes .* relayed=yes" \
             "$RUNNER_TEMP/relay_lobby.log"
-          test "$(docker compose -f tools/online/docker-compose.yml logs relay 2>&1 | grep -cE "Room [A-Z0-9]{5} opened")" -ge 2
+          test "$(docker compose -f tools/online/docker-compose.yml logs relay 2>&1 | grep -cE "Room C[A-Z0-9]{4} opened")" -ge 2
+          grep -q "handed out the relay at 127.0.0.1:27100, in ci" "$RUNNER_TEMP/relay.log"
 
       # The servers too (ADR 0119). Two guests ask Nakama for a match and play it on the server
       # matchmaking gives, checked by the key it gives.

@@ -96,4 +96,9 @@ ARG PORT=27015
 EXPOSE ${PORT}/udp
 # docker stop sends SIGTERM, which the server takes as a request to quit.
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/server/server"]
+# Healthy while its main loop runs (ADR 0130): the headless platform writes the health file every
+# 5 seconds, so a server that stopped or hangs is unhealthy within half a minute, and a container
+# platform can replace it. Settings given after the image's name come after this one.
+HEALTHCHECK --interval=5s --timeout=3s --start-period=30s --retries=3 \
+    CMD ["/bin/sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/dream-health) )) -lt 30"]
+ENTRYPOINT ["/server/server", "platform.headless.health_file=/tmp/dream-health"]

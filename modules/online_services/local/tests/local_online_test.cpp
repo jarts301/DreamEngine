@@ -400,7 +400,7 @@ TEST_CASE("A lobby starts on the relay, and players get tickets for it") {
     }
 
     // Tickets: "<player>.<expiry>.<HMAC-SHA256>", as the relay checks them.
-    ana.service->request_relay_ticket();
+    ana.service->request_relay_ticket({}, {});
     ana.take();
     REQUIRE(ana.find(EventKind::RelayTicket) != nullptr);
     const std::string ticket = ana.find(EventKind::RelayTicket)->token;
@@ -411,15 +411,48 @@ TEST_CASE("A lobby starts on the relay, and players get tickets for it") {
 
     // Without a secret there is no relay; a banned player gets none.
     Someone plain;
-    plain.service->request_relay_ticket();
+    plain.service->request_relay_ticket({}, {});
     plain.take();
     REQUIRE(plain.find(EventKind::Failed) != nullptr);
     CHECK(plain.find(EventKind::Failed)->message.find("no relay") != std::string::npos);
     Someone server;
     server.service->ban(ben.id, "cheating", 5.0);
-    ben.service->request_relay_ticket();
+    ben.service->request_relay_ticket({}, {});
     ben.take();
     CHECK(ben.find(EventKind::RelayTicket) == nullptr);
     REQUIRE(ben.find(EventKind::Failed) != nullptr);
     CHECK(ben.find(EventKind::Failed)->message.find("cheating") != std::string::npos);
+}
+
+TEST_CASE("Tickets hand out the relay of a region, or the one a room is on") {
+    Someone ana("[online_services.local]\nrelay_secret = \"s3cret\"\n"
+                "[online_services.local.relays.europe]\nprefix = \"E\"\n"
+                "address = \"relay-eu.example.com\"\nport = 27100\n"
+                "[online_services.local.relays.americas]\nprefix = \"A\"\n"
+                "address = \"relay-us.example.com\"\nport = 27101\n");
+    const auto relay_of = [&](std::string_view region, std::string_view room) {
+        ana.service->request_relay_ticket(region, room);
+        ana.take();
+        const Event* const ticket = ana.find(EventKind::RelayTicket);
+        return ticket != nullptr ? ticket->match.address + ":" +
+                                       std::to_string(ticket->match.port) + " " + ticket->text
+                                 : std::string("none");
+    };
+    // Hosting in a region, or in the first when it has none there.
+    CHECK(relay_of("europe", "") == "relay-eu.example.com:27100 europe");
+    CHECK(relay_of("americas", "") == "relay-us.example.com:27101 americas");
+    CHECK(relay_of("", "") == "relay-us.example.com:27101 americas");
+    // Joining: the room's first letter says which relay it is on, whatever the region.
+    CHECK(relay_of("americas", "E4KQ7") == "relay-eu.example.com:27100 europe");
+    CHECK(relay_of("", "ZZZZZ") == "none");
+    REQUIRE(ana.find(EventKind::Failed) != nullptr);
+    CHECK(ana.find(EventKind::Failed)->message.find("ZZZZZ") != std::string::npos);
+
+    // A relay needs an address and a port.
+    static core::ModuleRegistry registry;
+    REQUIRE(modules::register_online_services_local(registry).has_value());
+    const core::Config config =
+        core::Config::parse("[online_services.local.relays.x]\naddress = \"r\"\n").value();
+    CHECK_FALSE(
+        registry.create<OnlineService>(std::vector<std::string>{"local"}, config).has_value());
 }

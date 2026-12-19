@@ -111,7 +111,8 @@ public:
     void send_lobby_message(std::string_view text);
     void start_lobby();
     void start_lobby_on_relay(std::string_view room, std::string_view host_key);
-    void request_relay_ticket();
+    // See OnlineService::request_relay_ticket: the region to host in, or the room to join.
+    void request_relay_ticket(std::string_view region = {}, std::string_view room = {});
     void verify_player(std::uint32_t ticket, std::string_view token);
     void ban(std::string_view player_id, std::string_view reason, double minutes);
 

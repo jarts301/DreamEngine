@@ -275,6 +275,8 @@ public:
         m_cheat = config.get_bool("duo.cheat").value_or(false);
         m_lobby_play = config.get_bool("duo.lobby").value_or(false);
         m_relay_check = config.get_bool("duo.relay").value_or(false);
+        // Where to host through the relay, when the services hand out relays by region.
+        m_relay_region = std::string(config.get_string("duo.relay_region").value_or(""));
         m_interrupt = std::string(config.get_string("duo.interrupt").value_or(""));
         m_interrupt_seconds = config.get_float("duo.interrupt_seconds").value_or(3.0);
         // The guests play another version, as an old build of the game would (ADR 0129).
@@ -548,7 +550,7 @@ public:
             "encrypted={} refused_messages={} online_matches={} kicked={} told={} rules_broken={} "
             "refused_throws={} limited={} dropped_inputs={} honest_score={} verified={} "
             "lobby_matches={} friends={} chat={} banned={} relayed={} returns={} waited={} "
-            "states_after_return={} update_required={} version_problem={}",
+            "states_after_return={} relay_room={} update_required={} version_problem={}",
             peers, first.replication.stats().backend.states_received, m_crates_match ? "yes" : "no",
             m_scores[0], m_scores[1], balls, guests.adopted, guests.refused, guests.corrections,
             guests.largest_correction,
@@ -566,6 +568,7 @@ public:
             m_states_at_return > 0
                 ? first.replication.stats().backend.states_received - m_states_at_return
                 : 0,
+            m_relay_room_told.empty() ? "no" : m_relay_room_told,
             m_update_required.empty() ? "no" : m_update_required,
             m_version_problem.empty() ? "no" : m_version_problem);
         DREAM_LOG_INFO("{}", report);
@@ -841,8 +844,9 @@ private:
     // The relay (ADR 0123) ---------------------------------------------------------------------
 
     // For checks: a relay in this program on 127.0.0.1, at a port the system chooses so checks
-    // running at once never meet, which this program's ends then use. It lets in tickets signed
-    // with [online_services.local] relay_secret.
+    // running at once never meet, or duo.relay_port, which this program's ends then use. It lets in
+    // tickets signed with [online_services.local] relay_secret, and its codes start with
+    // duo.relay_code_prefix (ADR 0130).
     core::Result<void> start_relay(runtime::App& app) {
         core::Result<std::unique_ptr<net_transport::TransportBackend>> backend =
             app.create_module<net_transport::TransportBackend>();
@@ -857,12 +861,13 @@ private:
             !started.has_value()) {
             return started;
         }
-        if (core::Result<void> hosted = m_relay_network.host(
-                {.address = "127.0.0.1",
-                 .port = 0,
-                 .max_peers = 8,
-                 .channels = runtime::relay::k_most_channels + 1,
-                 .game = "relay"});
+        if (core::Result<void> hosted =
+                m_relay_network.host({.address = "127.0.0.1",
+                                      .port = static_cast<std::uint16_t>(
+                                          app.config().get_int("duo.relay_port").value_or(0)),
+                                      .max_peers = 8,
+                                      .channels = runtime::relay::k_most_channels + 1,
+                                      .game = "relay"});
             !hosted.has_value()) {
             return hosted;
         }
@@ -875,8 +880,11 @@ private:
         }
         m_relay_server.emplace(
             m_relay_network,
-            runtime::RelayServerSettings{.secret = std::string(
-                app.config().get_string("online_services.local.relay_secret").value_or(""))});
+            runtime::RelayServerSettings{
+                .secret = std::string(
+                    app.config().get_string("online_services.local.relay_secret").value_or("")),
+                .code_prefix =
+                    std::string(app.config().get_string("duo.relay_code_prefix").value_or(""))});
         return {};
     }
 
@@ -959,12 +967,29 @@ private:
             m_online[i].sign_in();
             set_status("Signing in");
         } else {
-            m_online[i].request_relay_ticket();
+            request_relay_ticket(i);
         }
     }
 
-    void on_relay_ticket(std::size_t i, const std::string& ticket) {
+    // A ticket for the relay in this game's region to host, or for the one with the room to join
+    // it (ADR 0130).
+    void request_relay_ticket(std::size_t i) {
+        const RelayWait& wait = m_relay_wait[i];
+        m_online[i].request_relay_ticket(
+            wait.plan == RelayPlan::Join ? std::string_view{} : m_relay_region, wait.code);
+    }
+
+    void on_relay_ticket(std::size_t i, const online_services::Event& event) {
+        const std::string& ticket = event.token;
         const RelayWait wait = std::exchange(m_relay_wait[i], RelayWait{});
+        runtime::Network& network =
+            wait.plan == RelayPlan::Join ? joiner(i).network : m_host_network;
+        if (!event.match.address.empty()) {
+            DREAM_LOG_INFO("The online services handed out the relay at {}:{}, in {}",
+                           event.match.address, event.match.port,
+                           event.text.empty() ? std::string("no region") : event.text);
+            network.use_relay(event.match.address, event.match.port);
+        }
         switch (wait.plan) {
         case RelayPlan::Host:
         case RelayPlan::LobbyHost: {
@@ -1448,11 +1473,11 @@ private:
             say_hello(guest);
             if (m_relay_wait[index].after_sign_in) {
                 m_relay_wait[index].after_sign_in = false;
-                m_online[index].request_relay_ticket();
+                request_relay_ticket(index);
             }
             break;
         case EventKind::RelayTicket:
-            on_relay_ticket(index, event.token);
+            on_relay_ticket(index, event);
             break;
         case EventKind::MatchFound: {
             ++m_online_matches;
@@ -2137,6 +2162,7 @@ private:
     int m_fast_throws = 0;
     // The relay (ADR 0123): what waits for each player's ticket, and the room this program hosts.
     bool m_relay_check = false;
+    std::string m_relay_region;
     // For checks: whose network drops in the middle of the match, and for how long.
     std::string m_interrupt;
     double m_interrupt_seconds = 3.0;

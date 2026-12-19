@@ -240,9 +240,9 @@ void OnlineServices::start_lobby_on_relay(std::string_view room, std::string_vie
     }
 }
 
-void OnlineServices::request_relay_ticket() {
+void OnlineServices::request_relay_ticket(std::string_view region, std::string_view room) {
     if (OnlineService* service = social_service(); service != nullptr) {
-        service->request_relay_ticket();
+        service->request_relay_ticket(region, room);
     }
 }
 

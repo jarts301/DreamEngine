@@ -30,7 +30,9 @@ server_key = "defaultkey"
 
 # The relay (ADR 0123), for "Host online" and a lobby with no free server: run one with
 # tools/online/docker-compose.yml, beside Nakama, which signs players' tickets for it. A phone
-# reaches it at the computer's address on the network, as Nakama.
+# reaches it at the computer's address on the network, as Nakama. When Nakama hands out relays by
+# region (ADR 0130), each ticket says which to use instead, and duo.relay_region picks where to
+# host, as in relay_region = "europe".
 [network.relay]
 address = "127.0.0.1"
 port = 27100
