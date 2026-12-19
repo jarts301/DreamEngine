@@ -1,0 +1,117 @@
+# Ranked play (ADR 0132), as the check "online" plays: a dedicated server of the ranked mode offers
+# itself to the local online services, which rank it, and two new guests ask for a ranked match,
+# are paired by rating and join the server. The match ends after ten seconds and the server reports
+# its scores; both guests see their ratings change, ask for a rematch, which starts on the same
+# server, and play it to its end. Then the first guest reads its two matches and the leaderboard,
+# at the top and around it.
+[app]
+max_fps = 120
+fixed_rate = 120
+orientation = "landscape"
+
+[duo]
+role = "server_and_guests"
+scripted = true
+bind = "127.0.0.1"
+port = 0
+online = true
+ranked = true
+mode = "duo_ranked"
+# Long enough for the crates to be compared at seven seconds, before the first match ends.
+match_seconds = 10.0
+
+# The services rank the mode, as Nakama's RANKED_MODES would.
+[online_services.local]
+ranked_modes = ["duo_ranked"]
+
+[network.simulate]
+latency_ms = 75
+jitter_ms = 10
+loss = 0.05
+
+# A server never draws its textures.
+[cook]
+textures = "none"
+
+[input.actions]
+throw = ["key:space"]
+
+[modules.windows]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.android]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.linux]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.macos]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]
+
+[modules.ios]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["local"]

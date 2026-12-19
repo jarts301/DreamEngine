@@ -647,9 +647,11 @@ Games play over a network through six modules, each listed only by the games tha
   [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md)).
 - **Ranked play**: the modes the services rank pair players by Glicko-2 skill rating, widening the
   range as they wait, on dedicated servers, which report each match's result once. Players see
-  their last matches and a leaderboard, and a server can start a rematch for the same players
+  their last matches and a leaderboard, and a server can start a rematch for the same players.
+  `arcade_duo` has a ranked mode, with matches that end, a results screen with each rating's
+  change, rematches, and its standings
   ([Online services](docs/guides/online-services.md#ranked-play),
-  [ADR 0131](docs/adr/0131-ranked-play.md)).
+  [ADR 0131](docs/adr/0131-ranked-play.md), [ADR 0132](docs/adr/0132-arcade-duo-ranked.md)).
 - **A relay**: players who can't reach each other, such as two at home, play through `dream_relay`:
   the host opens a room and gets a short code, and the others join by it. Messages stay encrypted
   from player to player, and online services give signed-in players who aren't banned a ticket
@@ -683,15 +685,18 @@ A game's host can be one of the players or a dedicated server: `dream_add_game(.
 [ADR 0117](docs/adr/0117-dedicated-servers.md)).
 
 `samples/arcade_duo` is the arcade for two players and uses all of it: "Play online" finds a match
-on a server, "With a friend" has names, friends and a lobby, "Host online" opens a room on the relay
+on a server, "Play ranked" a ranked one, whose results change both players' ratings, with a
+rematch after and "Standings" for the player's matches and the leaderboard, "With a friend" has
+names, friends and a lobby, "Host online" opens a room on the relay
 whose code the other player types, "Host a match" and "Join a match" play on the local network, and
 an address joins a server directly. `dream_arcade_duo_server` is its dedicated server. Its checks
-play whole matches under a simulated network, one through friends and a lobby, three through a relay,
+play whole matches under a simulated network, one through friends and a lobby, two ranked ones
+with a rematch between them, three through a relay,
 one of them handed out for a region,
 three where a player drops for three seconds and comes back, one where a host turns away a guest
 of an older version, and one with a cheating guest that the server refuses, disconnects and bans while the honest one
 plays on; CI plays one against its server in a container, and others found through Nakama, by
-matchmaking and by a lobby, through the relay's container, which Nakama hands out as a relay of
+matchmaking, by a lobby and ranked, through the relay's container, which Nakama hands out as a relay of
 its own, with a cheater banned. `samples/rollback_duel` is a duel for two players kept alike by rollback, on the
 local network or at an address; its checks play both players at 150 ms and 5% loss and compare the
 two fights to the frame, one with a player dropping for three seconds in the middle.

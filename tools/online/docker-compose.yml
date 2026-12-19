@@ -1,6 +1,7 @@
 # Online services for a game, on one machine (ADR 0119): Nakama with its database and the engine's
-# matchmaking module, two of the game's dedicated servers, which offer themselves to it, and the
-# relay (ADR 0123), for players who host for each other when no server is free.
+# matchmaking module, two of the game's dedicated servers, which offer themselves to it, a third
+# for ranked matches (ADR 0132), and the relay (ADR 0123), for players who host for each other when
+# no server is free.
 #
 #   docker build -f tools/server/Dockerfile --build-context engine=. \
 #       --build-arg TARGET=dream_arcade_duo_server -t arcade-duo-server .
@@ -72,7 +73,7 @@ services:
       RELAYS: ${RELAYS:-}
       # Modes matched by skill rating, whose servers report results (ADR 0131), separated by
       # semicolons; and how far apart ratings may be at first and how much more each second.
-      RANKED_MODES: ${RANKED_MODES:-}
+      RANKED_MODES: ${RANKED_MODES:-duo_ranked}
       RATING_GAP: ${RATING_GAP:-100 25}
     volumes:
       - ./modules:/nakama/data/modules:ro
@@ -110,6 +111,23 @@ services:
     ports:
       - "27016:27016/udp"
 
+  # The arcade's ranked matches (ADR 0132), which end after RANKED_MATCH_SECONDS, and whose results
+  # it reports.
+  server-ranked:
+    <<: *server
+    command:
+      - duo.server_id=server-ranked
+      - duo.port=27017
+      - duo.mode=duo_ranked
+      - duo.match_seconds=${RANKED_MATCH_SECONDS:-90}
+      - duo.public_address=${PUBLIC_ADDRESS:-127.0.0.1}
+      - online_services.nakama.url=http://nakama:7350
+      - online_services.nakama.http_key=${NAKAMA_HTTP_KEY:-dream-local-http-key}
+    volumes:
+      - server-ranked:/server/data
+    ports:
+      - "27017:27017/udp"
+
   # Passes on players' encrypted messages, letting in only those with a ticket Nakama signed with
   # the same secret.
   relay:
@@ -126,3 +144,4 @@ volumes:
   database:
   server-1:
   server-2:
+  server-ranked:

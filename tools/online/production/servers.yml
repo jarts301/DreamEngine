@@ -1,6 +1,7 @@
 # A game's dedicated servers (ADR 0117, 0130), on a machine of their own in a region where players
-# are, offering themselves to Nakama over HTTPS. Two here, as arcade_duo's; add one for each match
-# the machine should play at once, each with its own id and port.
+# are, offering themselves to Nakama over HTTPS. Three here, as arcade_duo's: two for its matches and
+# one for its ranked matches (ADR 0132), whose mode RANKED_MODES lists; add one for each match the
+# machine should play at once, each with its own id and port.
 #
 #   docker build -f tools/server/Dockerfile --build-context engine=. \
 #       --build-arg TARGET=dream_arcade_duo_server -t arcade-duo-server .
@@ -50,6 +51,19 @@ services:
     ports:
       - "27016:27016/udp"
 
+  server-ranked:
+    <<: *server
+    command:
+      - duo.server_id=${SERVER_PREFIX:-server}-ranked
+      - duo.port=27017
+      - duo.mode=duo_ranked
+      - duo.public_address=${PUBLIC_ADDRESS:?Set PUBLIC_ADDRESS in .env}
+      - online_services.nakama.url=https://${DOMAIN:?Set DOMAIN in .env}
+    volumes:
+      - server-ranked:/server/data
+    ports:
+      - "27017:27017/udp"
+
 secrets:
   server.toml:
     file: ./secrets/server.toml
@@ -57,3 +71,4 @@ secrets:
 volumes:
   server-1:
   server-2:
+  server-ranked:
