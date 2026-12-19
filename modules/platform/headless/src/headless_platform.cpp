@@ -168,6 +168,37 @@ core::Result<fs::path> inside(const fs::path& root, std::string_view relative) {
     return path;
 }
 
+// The system_http library's WebSocket, as the platform's.
+class SystemSocket final : public WebSocket {
+public:
+    explicit SystemSocket(std::unique_ptr<system_http::WebSocket> socket)
+        : m_socket(std::move(socket)) {}
+
+    core::Result<void> send_text(std::string_view text) override {
+        std::string error;
+        if (!m_socket->send_text(text, error)) {
+            return core::Error{core::ErrorCode::IoError, std::move(error)};
+        }
+        return {};
+    }
+
+    core::Result<std::string> receive() override {
+        std::string message;
+        std::string error;
+        if (!m_socket->receive(message, error)) {
+            return core::Error{core::ErrorCode::IoError, std::move(error)};
+        }
+        return message;
+    }
+
+    void close() override {
+        m_socket->close();
+    }
+
+private:
+    std::unique_ptr<system_http::WebSocket> m_socket;
+};
+
 class HeadlessPlatform final : public Platform {
 public:
     // `archive` is the assets' archive, or empty to read them from the `assets` folder.
@@ -191,6 +222,23 @@ public:
             return core::Error{core::ErrorCode::IoError, std::move(error)};
         }
         return HttpResponse{.status = response.status, .body = std::move(response.body)};
+    }
+
+    // With the system's own WebSockets (ADR 0133), so a scripted player can use realtime online
+    // services.
+    core::Result<std::unique_ptr<WebSocket>>
+    open_websocket(const WebSocketRequest& request) override {
+        std::string error;
+        std::unique_ptr<system_http::WebSocket> socket = system_http::open_websocket(
+            system_http::SocketRequest{.url = request.url,
+                                       .headers = request.headers,
+                                       .timeout_seconds = request.timeout_seconds},
+            error);
+        if (socket == nullptr) {
+            return core::Error{core::ErrorCode::IoError, std::move(error)};
+        }
+        std::unique_ptr<WebSocket> opened = std::make_unique<SystemSocket>(std::move(socket));
+        return opened;
     }
 
     ~HeadlessPlatform() override {

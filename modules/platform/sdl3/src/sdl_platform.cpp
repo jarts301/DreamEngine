@@ -3,6 +3,7 @@
 #include "dream/core/module_registry.h"
 #include "dream/platform/platform.h"
 #include "http_post.h"
+#include "websocket.h"
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -513,6 +514,11 @@ public:
 
     core::Result<platform::HttpResponse> post_http(const platform::HttpRequest& request) override {
         return sdl3::post_http(request);
+    }
+
+    core::Result<std::unique_ptr<platform::WebSocket>>
+    open_websocket(const platform::WebSocketRequest& request) override {
+        return sdl3::open_websocket(request);
     }
 
     // Modification times, in nanoseconds. Assets inside the APK or an archive have none.

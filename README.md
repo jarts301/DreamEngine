@@ -23,7 +23,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, limits on new connections, and testing under a bad network |
 | [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker with its secrets and health check, and hosting it |
-| [Online services](docs/guides/online-services.md) | Sign-in, matchmaking, names, friends, lobbies and bans through Nakama, the relay and its tickets, relays in several regions, and ranked play with ratings, history and leaderboards |
+| [Online services](docs/guides/online-services.md) | Sign-in, matchmaking, names, friends, lobbies and bans through Nakama, the relay and its tickets, relays in several regions, ranked play with ratings, history and leaderboards, and lobbies and friends as they change over the realtime socket |
 | [Hosting the online services](docs/guides/hosting.md) | Running Nakama behind HTTPS, relays and servers in several regions for real players, with secrets, backups, health checks and alerts |
 | [Security](docs/guides/security.md) | Trusting no player: limits on what players send, checking their inputs on the host, and warning and disconnecting cheaters |
 | [Rollback](docs/guides/rollback.md) | Fights kept alike to the frame from inputs alone: saving, loading and playing frames, and keeping a game deterministic with fixed-point numbers |
@@ -642,9 +642,12 @@ Games play over a network through six modules, each listed only by the games tha
   [ADR 0119](docs/adr/0119-online-services.md)).
 - **Friends and lobbies**: players choose names, add friends and see what they are doing, and
   gather in lobbies, by invite or a short code, with chat and ready, whose owner starts them on one
-  server together. Servers learn which account each player is, and can ban it
+  server together. Servers learn which account each player is, and can ban it. Over Nakama's
+  realtime socket, a WebSocket each system's own client opens, lobbies and friends change as they
+  happen rather than at the next poll
   ([Online services](docs/guides/online-services.md),
-  [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md)).
+  [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md),
+  [ADR 0133](docs/adr/0133-realtime-socket.md)).
 - **Ranked play**: the modes the services rank pair players by Glicko-2 skill rating, widening the
   range as they wait, on dedicated servers, which report each match's result once. Players see
   their last matches and a leaderboard, and a server can start a rematch for the same players.
@@ -696,7 +699,8 @@ one of them handed out for a region,
 three where a player drops for three seconds and comes back, one where a host turns away a guest
 of an older version, and one with a cheating guest that the server refuses, disconnects and bans while the honest one
 plays on; CI plays one against its server in a container, and others found through Nakama, by
-matchmaking, by a lobby and ranked, through the relay's container, which Nakama hands out as a relay of
+matchmaking, by a lobby, by a lobby over the realtime socket with polling every 10 seconds, and
+ranked, through the relay's container, which Nakama hands out as a relay of
 its own, with a cheater banned. `samples/rollback_duel` is a duel for two players kept alike by rollback, on the
 local network or at an address; its checks play both players at 150 ms and 5% loss and compare the
 two fights to the frame, one with a player dropping for three seconds in the middle.
@@ -924,7 +928,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`, and encrypts them with a `net_crypto` module. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
 | `net_crypto` | `sodium`, `null` | all | all | Encrypts every message the `Network` sends: `sodium` uses libsodium for keys agreed for each connection, a host's identity that players can insist on, and sealed messages. See [ADR 0118](docs/adr/0118-encrypted-transport.md). |
 | `anti_cheat` | `server`, `null` | all | all | Decides what to do about a player's reports of sending too much, playing faster than the game, impossible inputs or desyncs: `server` keeps a score from weighted reports that falls with time, warns, then disconnects, and can ban the player's account through online services. The runtime's `AntiCheat` joins it to the network and to `Replication` or `Rollback`. See [Security](docs/guides/security.md) and [ADR 0121](docs/adr/0121-security.md). |
-| `online_services` | `nakama`, `local`, `null` | all | all | Signs players in and finds them matches: `nakama` through a Nakama server over HTTP, whose matchmaking module puts two players on a free dedicated server with its address and key; `local` within one program, for tests. Servers offer themselves to it. Players have names, friends and what they are doing, and lobbies that start on one server together, or on the relay; servers verify players and ban them; players get tickets for the relay. Ranked modes pair players by skill rating, servers report results, and players read their history and leaderboards. See [Online services](docs/guides/online-services.md), [ADR 0119](docs/adr/0119-online-services.md), [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md), [ADR 0123](docs/adr/0123-relay.md) and [ADR 0131](docs/adr/0131-ranked-play.md). |
+| `online_services` | `nakama`, `local`, `null` | all | all | Signs players in and finds them matches: `nakama` through a Nakama server over HTTP, whose matchmaking module puts two players on a free dedicated server with its address and key; `local` within one program, for tests. Servers offer themselves to it. Players have names, friends and what they are doing, and lobbies that start on one server together, or on the relay, which change as they happen over Nakama's realtime socket; servers verify players and ban them; players get tickets for the relay. Ranked modes pair players by skill rating, servers report results, and players read their history and leaderboards. See [Online services](docs/guides/online-services.md), [ADR 0119](docs/adr/0119-online-services.md), [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md), [ADR 0123](docs/adr/0123-relay.md) and [ADR 0131](docs/adr/0131-ranked-play.md). |
 | `net_rollback` | `inputs`, `null` | all | all | Keeps deterministic games alike from inputs alone: `inputs` sends each player's inputs with those not yet confirmed, guesses the others', says when to go back and play again, and compares checksums. The runtime's `Rollback` saves, loads and plays the game's frames. See the `rollback_duel` sample, [Rollback](docs/guides/rollback.md) and [ADR 0120](docs/adr/0120-rollback.md). |
 | `net_replication` | `snapshot`, `null` | all | all | Turns states of the world and players' inputs into messages: `snapshot` sends each guest what changed since the state it confirmed, and every input with the ones before, so a lost one arrives with the next. The runtime's `Replication` sends a game's `Replicated` entities, interpolates others' and predicts a player's own. See the `arcade_duo` sample and [ADR 0115](docs/adr/0115-net-replication.md). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). Languages written right to left, such as Arabic, need the `rmlui` module, and style sheets mirror their layout under the class `dream_rtl` ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)). |

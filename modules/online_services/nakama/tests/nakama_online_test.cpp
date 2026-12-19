@@ -1,10 +1,13 @@
 #include "dream/core/config.h"
+#include "dream/core/json_text.h"
 #include "dream/core/module_registry.h"
 #include "dream/online_services/online_services.h"
 
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <condition_variable>
+#include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -834,4 +837,246 @@ TEST_CASE("A player reads their match history and the leaderboard") {
     events = wait_for(*service, EventKind::LeaderboardFound);
     REQUIRE_FALSE(events.empty());
     CHECK(events.back().leaderboard.empty());
+}
+
+// The realtime socket (ADR 0133) ------------------------------------------------------------------
+
+namespace {
+
+// A socket whose messages the test sends, as Nakama's would arrive.
+class FakeSocket final : public platform::WebSocket {
+public:
+    core::Result<void> send_text(std::string_view text) override {
+        const std::scoped_lock lock(m_mutex);
+        if (m_closed) {
+            return core::Error{core::ErrorCode::IoError, "closed"};
+        }
+        m_sent.emplace_back(text);
+        return {};
+    }
+
+    core::Result<std::string> receive() override {
+        std::unique_lock lock(m_mutex);
+        m_ready.wait(lock, [this] { return m_closed || !m_inbox.empty(); });
+        if (!m_inbox.empty()) {
+            std::string message = std::move(m_inbox.front());
+            m_inbox.erase(m_inbox.begin());
+            return message;
+        }
+        return core::Error{core::ErrorCode::IoError, "The WebSocket is closed"};
+    }
+
+    void close() override {
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_closed = true;
+        }
+        m_ready.notify_all();
+    }
+
+    void deliver(std::string message) {
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_inbox.push_back(std::move(message));
+        }
+        m_ready.notify_all();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_ready;
+    std::vector<std::string> m_inbox;
+    std::vector<std::string> m_sent;
+    bool m_closed = false;
+};
+
+// Opens fake sockets, keeping the last, or refuses as a platform without them would.
+struct FakeSockets {
+    std::mutex mutex;
+    std::vector<std::string> urls;
+    std::shared_ptr<FakeSocket> last;
+    bool refuse = false;
+
+    SocketOpener opener() {
+        return [this](const platform::WebSocketRequest& request)
+                   -> core::Result<std::unique_ptr<platform::WebSocket>> {
+            const std::scoped_lock lock(mutex);
+            urls.push_back(request.url);
+            if (refuse) {
+                return core::Error{core::ErrorCode::IoError, "This platform can't open WebSockets"};
+            }
+            // The service owns the socket; the test keeps a way to it, which outlives neither.
+            auto socket = std::make_unique<FakeSocket>();
+            last = std::shared_ptr<FakeSocket>(socket.get(), [](FakeSocket*) {});
+            return std::unique_ptr<platform::WebSocket>(std::move(socket));
+        };
+    }
+
+    std::shared_ptr<FakeSocket> current() {
+        const std::scoped_lock lock(mutex);
+        return last;
+    }
+
+    std::size_t opened() {
+        const std::scoped_lock lock(mutex);
+        return urls.size();
+    }
+};
+
+// A notification as Nakama's socket sends it, with JSON format: content is text.
+std::string notification(int code, std::string_view content) {
+    return std::format(R"({{"notifications":{{"notifications":[{{"id":"n1","subject":"s",)"
+                       R"("content":{},"code":{},"persistent":false}}]}}}})",
+                       core::json_string(content), code);
+}
+
+bool wait_until(const std::function<bool()>& done) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < until) {
+        if (done()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return done();
+}
+
+} // namespace
+
+TEST_CASE(
+    "A signed-in player keeps the realtime socket open, and its notifications arrive at once") {
+    FakeNakama nakama;
+    FakeSockets sockets;
+    // While the socket is open, the lobby is asked for only every 30 seconds.
+    const auto service = make("realtime_poll_seconds = 30\npresence_seconds = 30\n");
+    REQUIRE(service->start({.send = nakama.sender(), .open_socket = sockets.opener()}).has_value());
+    CHECK_FALSE(service->realtime());
+    service->set_activity(Activity::Online);
+    service->create_lobby(LobbyDesc{.mode = "duo"});
+    REQUIRE(wait_until([&] { return service->realtime(); }));
+    {
+        const std::scoped_lock lock(sockets.mutex);
+        REQUIRE(sockets.urls.size() == 1);
+        CHECK(sockets.urls[0] ==
+              "ws://nakama:7350/ws?lang=en&status=false&format=json&token=" + k_token);
+    }
+    poll_until(*service, [](const std::vector<Event>& seen) {
+        return first(seen, EventKind::LobbyChanged) != nullptr;
+    });
+    // What changed while it opened was asked for once; then the socket tells.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const std::size_t polls = nakama.count("dream_lobby_status");
+    const std::size_t presences = nakama.count("dream_presence");
+
+    sockets.current()->deliver(notification(
+        101, R"({"lobby":)" +
+                 FakeNakama::lobby(7, R"(,{"id":"player-10","name":"Cy","ready":false})") +
+                 R"(,"messages":[{"seq":5,"from":"player-10","name":"Cy","text":"fast"}]})"));
+    std::vector<Event> events = poll_until(*service, [](const std::vector<Event>& seen) {
+        return first(seen, EventKind::LobbyMessage) != nullptr;
+    });
+    REQUIRE(first(events, EventKind::LobbyChanged) != nullptr);
+    CHECK(first(events, EventKind::LobbyChanged)->lobby.members.size() == 2);
+    REQUIRE(first(events, EventKind::LobbyMessage) != nullptr);
+    CHECK(first(events, EventKind::LobbyMessage)->text == "fast");
+
+    // An older lobby, crossing a newer one, and another lobby's, change nothing.
+    sockets.current()->deliver(notification(101, R"({"lobby":)" + FakeNakama::lobby(6, "") + "}"));
+    std::string other = FakeNakama::lobby(9, "");
+    other.replace(other.find("lobby-1"), 7, "lobby-2");
+    sockets.current()->deliver(notification(101, R"({"lobby":)" + other + "}"));
+    // A word that friends changed asks for them at once.
+    sockets.current()->deliver(notification(102, "{}"));
+    REQUIRE(wait_until([&] { return nakama.count("dream_presence") > presences; }));
+    events = poll_until(*service, [](const std::vector<Event>&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        return true;
+    });
+    CHECK(first(events, EventKind::LobbyChanged) == nullptr);
+    CHECK(nakama.count("dream_lobby_status") == polls);
+
+    // A started lobby gives its match once, even when an older lobby, without the match, arrives
+    // between two that have it.
+    const std::string match =
+        R"(,"match":{"status":"found","address":"203.0.113.5","port":27015,)"
+        R"("key":"ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"}})";
+    sockets.current()->deliver(
+        notification(101, R"({"lobby":)" + FakeNakama::lobby(10, "") + match));
+    sockets.current()->deliver(notification(101, R"({"lobby":)" + FakeNakama::lobby(8, "") + "}"));
+    sockets.current()->deliver(
+        notification(101, R"({"lobby":)" + FakeNakama::lobby(10, "") + match));
+    events = poll_until(*service, [](const std::vector<Event>& seen) {
+        return first(seen, EventKind::MatchFound) != nullptr;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    service->poll(events);
+    std::size_t found = 0;
+    for (const Event& event : events) {
+        found += event.kind == EventKind::MatchFound ? 1 : 0;
+    }
+    CHECK(found == 1);
+}
+
+TEST_CASE("A realtime socket that closes opens again, with the lobby asked for meanwhile") {
+    FakeNakama nakama;
+    FakeSockets sockets;
+    const auto service = make("realtime_poll_seconds = 30\n");
+    REQUIRE(service->start({.send = nakama.sender(), .open_socket = sockets.opener()}).has_value());
+    service->create_lobby(LobbyDesc{.mode = "duo"});
+    REQUIRE(wait_until([&] { return service->realtime(); }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const std::size_t polls = nakama.count("dream_lobby_status");
+    sockets.current()->close();
+    REQUIRE(wait_until([&] { return !service->realtime(); }));
+    // Asked for each poll_seconds, 0.05 here, until the socket opens again a second later.
+    REQUIRE(wait_until([&] { return nakama.count("dream_lobby_status") >= polls + 3; }));
+    REQUIRE(wait_until([&] { return sockets.opened() == 2 && service->realtime(); }));
+}
+
+TEST_CASE("Without a realtime socket, changes are asked for as before") {
+    FakeNakama nakama;
+    FakeSockets sockets;
+    sockets.refuse = true;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender(), .open_socket = sockets.opener()}).has_value());
+    service->create_lobby(LobbyDesc{.mode = "duo"});
+    const std::vector<Event> events = poll_until(*service, [](const std::vector<Event>& seen) {
+        return first(seen, EventKind::MatchFound) != nullptr;
+    });
+    CHECK(first(events, EventKind::MatchFound) != nullptr);
+    CHECK_FALSE(service->realtime());
+    CHECK(sockets.opened() >= 1);
+
+    // Turned off, it isn't tried.
+    FakeSockets unused;
+    const auto off = make("realtime = false\n");
+    REQUIRE(off->start({.send = nakama.sender(), .open_socket = unused.opener()}).has_value());
+    off->sign_in();
+    wait_for(*off, EventKind::SignedIn);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(unused.opened() == 0);
+}
+
+TEST_CASE("A dedicated server, which never signs in as a player, opens no realtime socket") {
+    FakeNakama nakama;
+    FakeSockets sockets;
+    const auto service = make("http_key = \"secret key\"\nheartbeat_seconds = 0.05\n");
+    REQUIRE(service->start({.send = nakama.sender(), .open_socket = sockets.opener()}).has_value());
+    service->offer_server(
+        Server{.id = "s1", .address = "203.0.113.5", .port = 27015, .mode = "duo"});
+    REQUIRE(wait_until([&] { return nakama.count("dream_server_heartbeat") >= 2; }));
+    CHECK(sockets.opened() == 0);
+}
+
+TEST_CASE("Realtime settings are checked") {
+    static core::ModuleRegistry registry;
+    static const bool registered = modules::register_online_services_nakama(registry).has_value();
+    REQUIRE(registered);
+    for (const char* bad : {"realtime = 3\n", "realtime_poll_seconds = 0\n"}) {
+        const core::Config config =
+            core::Config::parse(std::string("[online_services.nakama]\nurl = \"http://n\"\n") + bad)
+                .value();
+        CHECK_FALSE(
+            registry.create<OnlineService>(std::vector<std::string>{"nakama"}, config).has_value());
+    }
 }

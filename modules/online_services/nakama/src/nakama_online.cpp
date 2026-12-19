@@ -1,5 +1,5 @@
 // Online services through a Nakama server (ADR 0119), over its HTTP API, which every platform's
-// HTTP requests reach, so the engine needs no WebSocket client. A player signs in with an id kept
+// HTTP requests reach. A player signs in with an id kept
 // for this device; matchmaking is the game's server module, tools/online/modules/dream.lua,
 // called as RPCs and asked again each second until it has found a match. A dedicated server
 // offers itself through the same module, with the server's HTTP key. Names, friends, what players
@@ -7,6 +7,12 @@
 // again while the game wants them: what players are doing every presence_seconds, and the lobby
 // this player is in every poll_seconds. So are ranked results, rematches, match history and
 // leaderboards (ADR 0131); which modes are ranked is the module's DREAM_RANKED_MODES.
+//
+// Where the platform opens WebSockets, a signed-in player also keeps Nakama's realtime socket open
+// (ADR 0133), on a thread of its own, and the module's notifications bring a lobby's changes, with
+// its state, and a word to ask for friends again, as they happen. The lobby is then asked for only
+// every realtime_poll_seconds, in case a notification is lost, and the socket, pinged every 15
+// seconds, is opened again after a drop, with polling as before until it is.
 //
 //     [online_services.nakama]
 //     url = "https://nakama.example.com"   # Its API; port 7350 by default.
@@ -16,6 +22,8 @@
 //     poll_seconds = 1                     # How often a search asks again.
 //     heartbeat_seconds = 5                # How often a server says it is there.
 //     presence_seconds = 5                 # How often a player says what they are doing.
+//     realtime = true                      # Whether to keep the realtime socket open.
+//     realtime_poll_seconds = 5            # How often a lobby is asked for while it is.
 
 #include "dream/core/config.h"
 #include "dream/core/json_text.h"
@@ -27,7 +35,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -60,6 +70,8 @@ struct Settings {
     double poll_seconds = 1.0;
     double heartbeat_seconds = 5.0;
     double presence_seconds = 5.0;
+    bool realtime = true;
+    double realtime_poll_seconds = 5.0;
 };
 
 std::string base64(std::string_view text) {
@@ -341,6 +353,13 @@ std::optional<Match> usable_match(yyjson_val* object) {
     return Match{.address = address, .port = static_cast<std::uint16_t>(port), .server_key = key};
 }
 
+// The module's notifications over the realtime socket (ADR 0133).
+constexpr std::int64_t k_notify_lobby = 101;
+constexpr std::int64_t k_notify_friends = 102;
+// Nakama's socket is pinged this often, and counted as gone after this long without a word.
+constexpr auto k_ping_every = std::chrono::seconds(15);
+constexpr auto k_silent_socket = std::chrono::seconds(40);
+
 // A session token as a player gives it to a server: only what a JWT has, so it can go in a header.
 bool token_shape(std::string_view token) {
     return !token.empty() && token.size() <= 4096 && std::ranges::all_of(token, [](char c) {
@@ -355,11 +374,20 @@ public:
     explicit NakamaOnline(Settings settings) : m_settings(std::move(settings)) {}
 
     ~NakamaOnline() override {
+        std::shared_ptr<platform::WebSocket> socket;
         {
             const std::scoped_lock lock(m_mutex);
             m_stop = true;
+            socket = m_socket;
         }
         m_wake.notify_all();
+        m_socket_wake.notify_all();
+        if (socket != nullptr) {
+            socket->close();
+        }
+        if (m_socket_thread.joinable()) {
+            m_socket_thread.join();
+        }
         if (m_thread.joinable()) {
             m_thread.join();
         }
@@ -371,6 +399,7 @@ public:
 
     core::Result<void> start(const Context& context) override {
         m_send = context.send;
+        m_open_socket = context.open_socket;
         m_version = context.version;
         if (!m_send) {
             return core::Error{core::ErrorCode::InvalidArgument,
@@ -395,6 +424,9 @@ public:
             }
         }
         m_thread = std::thread([this] { run(); });
+        if (m_settings.realtime && m_open_socket) {
+            m_socket_thread = std::thread([this] { listen(); });
+        }
         return {};
     }
 
@@ -454,6 +486,10 @@ public:
 
     bool social() const override {
         return true;
+    }
+
+    bool realtime() const override {
+        return m_realtime;
     }
 
     void set_name(std::string_view name) override {
@@ -827,6 +863,11 @@ private:
             return core::Error{core::ErrorCode::ParseError, "Nakama gave no session"};
         }
         m_token = *token;
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_socket_token = m_token;
+        }
+        m_socket_wake.notify_all();
         // The player's id is the session token's "uid".
         const std::size_t first = m_token.find('.');
         const std::size_t second = m_token.find('.', first + 1);
@@ -1057,16 +1098,28 @@ private:
             push(Event{.kind = EventKind::LobbyLeft, .message = "The lobby closed"});
             return;
         }
-        yyjson_val* lobby = value_at(json.root(), "lobby");
-        if (lobby == nullptr) {
+        take_lobby(json.root());
+    }
+
+    // A lobby as dream_lobby_status answers it, or a notification gives it: LobbyChanged when it
+    // is newer than the one known, and LobbyMessage for each message not yet seen.
+    void take_lobby(yyjson_val* root) {
+        yyjson_val* lobby = value_at(root, "lobby");
+        if (lobby == nullptr || !m_lobby.has_value() || text_at(lobby, "id") != m_lobby->id) {
             return;
         }
-        if (const std::int64_t version = number_at(lobby, "version"); version != m_lobby_version) {
+        // An answer and a notification may cross: an older lobby is skipped whole, as its missing
+        // match would have the next one give the match again, and a newer one counts.
+        const std::int64_t version = number_at(lobby, "version");
+        if (version < m_lobby_version) {
+            return;
+        }
+        if (version > m_lobby_version) {
             m_lobby = lobby_from(lobby);
             m_lobby_version = version;
             push(Event{.kind = EventKind::LobbyChanged, .lobby = *m_lobby});
         }
-        for (yyjson_val* message : objects_at(json.root(), "messages", 100)) {
+        for (yyjson_val* message : objects_at(root, "messages", 100)) {
             const std::int64_t seq = number_at(message, "seq");
             if (seq <= m_lobby_seq) {
                 continue;
@@ -1077,7 +1130,7 @@ private:
                        .text = text_at(message, "text")});
         }
         // A lobby's match is given for a minute; after it, the lobby may start another.
-        if (yyjson_val* match = value_at(json.root(), "match"); match == nullptr) {
+        if (yyjson_val* match = value_at(root, "match"); match == nullptr) {
             m_lobby_match_told = false;
         } else if (!m_lobby_match_told) {
             m_lobby_match_told = true;
@@ -1179,6 +1232,136 @@ private:
         m_offered_once = true;
     }
 
+    // The realtime socket (ADR 0133)
+    // ---------------------------------------------------------------
+
+    // Nakama's socket address: its API's, with ws:// for http:// and wss:// for https://.
+    std::string socket_url(std::string_view token) const {
+        std::string url = m_settings.url;
+        if (url.starts_with("https://")) {
+            url.replace(0, 5, "wss");
+        } else if (url.starts_with("http://")) {
+            url.replace(0, 4, "ws");
+        }
+        return url + "/ws?lang=en&status=false&format=json&token=" + percent_encode(token);
+    }
+
+    // On the socket's own thread: what the socket brought. Notifications of a lobby are taken on
+    // the worker thread, which keeps the lobby.
+    void heard(const std::string& message) {
+        const Json json(message);
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_last_heard = Clock::now();
+        }
+        yyjson_val* notifications = value_at(json.root(), "notifications");
+        for (yyjson_val* note : objects_at(notifications, "notifications", 100)) {
+            std::int64_t code = number_at(note, "code");
+            if (const std::string text = text_at(note, "code"); !text.empty()) {
+                std::from_chars(text.data(), text.data() + text.size(), code);
+            }
+            if (code == k_notify_lobby) {
+                queue([this, content = text_at(note, "content")] {
+                    const Json lobby(content);
+                    take_lobby(lobby.root());
+                });
+            } else if (code == k_notify_friends) {
+                {
+                    const std::scoped_lock lock(m_mutex);
+                    m_presence_due = Clock::now();
+                }
+                m_wake.notify_all();
+            }
+        }
+    }
+
+    // The socket's thread: opens the socket once the player has signed in, and again after it
+    // closes, waiting longer after each failure, up to 30 seconds.
+    void listen() {
+        auto wait = std::chrono::milliseconds(1000);
+        bool told = false;
+        std::unique_lock lock(m_mutex);
+        while (!m_stop) {
+            if (m_socket_token.empty()) {
+                m_socket_wake.wait_for(lock, std::chrono::seconds(1));
+                continue;
+            }
+            const std::string url = socket_url(m_socket_token);
+            lock.unlock();
+            core::Result<std::unique_ptr<platform::WebSocket>> opened = m_open_socket(
+                platform::WebSocketRequest{.url = url, .headers = {}, .timeout_seconds = 10});
+            lock.lock();
+            if (m_stop) {
+                if (opened.has_value()) {
+                    opened.value()->close();
+                }
+                break;
+            }
+            if (!opened.has_value()) {
+                if (!told) {
+                    told = true;
+                    DREAM_LOG_INFO("Nakama's realtime socket didn't open, so changes are asked "
+                                   "for until it does: {}",
+                                   opened.error().message);
+                }
+                m_socket_wake.wait_for(lock, wait);
+                wait = std::min(wait * 2, std::chrono::milliseconds(30'000));
+                continue;
+            }
+            const std::shared_ptr<platform::WebSocket> socket = std::move(opened).value();
+            const Clock::time_point now = Clock::now();
+            m_socket = socket;
+            m_realtime = true;
+            m_last_heard = now;
+            m_ping_due = now + k_ping_every;
+            // What changed while it was closed is asked for now.
+            m_lobby_due = now;
+            m_presence_due = now;
+            wait = std::chrono::milliseconds(1000);
+            told = false;
+            lock.unlock();
+            m_wake.notify_all();
+            DREAM_LOG_INFO("Nakama's realtime socket is open");
+            std::string why;
+            while (true) {
+                core::Result<std::string> message = socket->receive();
+                if (!message.has_value()) {
+                    why = message.error().message;
+                    break;
+                }
+                heard(message.value());
+            }
+            lock.lock();
+            m_socket.reset();
+            m_realtime = false;
+            m_lobby_due = Clock::now();
+            m_presence_due = Clock::now();
+            if (!m_stop) {
+                DREAM_LOG_INFO("Nakama's realtime socket closed, and opens again: {}", why);
+                m_wake.notify_all();
+                m_socket_wake.wait_for(lock, wait);
+            }
+        }
+    }
+
+    // On the worker thread: pings the socket, and closes one silent too long, which opens it again.
+    void keep_socket(Clock::time_point now) {
+        std::shared_ptr<platform::WebSocket> socket;
+        bool silent = false;
+        {
+            const std::scoped_lock lock(m_mutex);
+            if (m_socket == nullptr || now < m_ping_due) {
+                return;
+            }
+            socket = m_socket;
+            m_ping_due = now + k_ping_every;
+            silent = now - m_last_heard > k_silent_socket;
+        }
+        if (silent || !socket->send_text("{\"ping\":{}}").has_value()) {
+            socket->close();
+        }
+    }
+
     void run() {
         std::unique_lock lock(m_mutex);
         while (!m_stop) {
@@ -1212,8 +1395,11 @@ private:
             }
             const bool lobby_due = m_in_lobby && now >= m_lobby_due;
             if (lobby_due) {
-                m_lobby_due = now + std::chrono::milliseconds(
-                                        static_cast<std::int64_t>(m_settings.poll_seconds * 1000.0));
+                const double seconds =
+                    m_realtime ? std::max(m_settings.poll_seconds, m_settings.realtime_poll_seconds)
+                               : m_settings.poll_seconds;
+                m_lobby_due =
+                    now + std::chrono::milliseconds(static_cast<std::int64_t>(seconds * 1000.0));
             }
             lock.unlock();
             if (sign_in) {
@@ -1234,12 +1420,14 @@ private:
             if (server.has_value()) {
                 heartbeat(*server, players);
             }
+            keep_socket(now);
             lock.lock();
         }
     }
 
     Settings m_settings;
     Sender m_send;
+    SocketOpener m_open_socket;
     std::string m_device;
     std::string m_version;
     bool m_update_told = false;
@@ -1272,7 +1460,15 @@ private:
     Clock::time_point m_presence_due;
     bool m_in_lobby = false;
     Clock::time_point m_lobby_due;
+    // The realtime socket's (ADR 0133), under the mutex, but m_realtime, read by realtime().
+    std::condition_variable m_socket_wake;
+    std::string m_socket_token;
+    std::shared_ptr<platform::WebSocket> m_socket;
+    std::atomic<bool> m_realtime{false};
+    Clock::time_point m_last_heard;
+    Clock::time_point m_ping_due;
     std::thread m_thread;
+    std::thread m_socket_thread;
 };
 
 core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) {
@@ -1296,7 +1492,9 @@ core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) 
                     &settings.match_timeout_seconds},
           std::pair{"online_services.nakama.poll_seconds", &settings.poll_seconds},
           std::pair{"online_services.nakama.heartbeat_seconds", &settings.heartbeat_seconds},
-          std::pair{"online_services.nakama.presence_seconds", &settings.presence_seconds}}) {
+          std::pair{"online_services.nakama.presence_seconds", &settings.presence_seconds},
+          std::pair{"online_services.nakama.realtime_poll_seconds",
+                    &settings.realtime_poll_seconds}}) {
         if (!config.contains(key)) {
             continue;
         }
@@ -1311,6 +1509,14 @@ core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) 
                                std::format("Setting '{}' must be a number of seconds over 0", key)};
         }
         *field = *value;
+    }
+    if (config.contains("online_services.nakama.realtime")) {
+        const std::optional<bool> realtime = config.get_bool("online_services.nakama.realtime");
+        if (!realtime.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'online_services.nakama.realtime' must be true or false"};
+        }
+        settings.realtime = *realtime;
     }
     return std::unique_ptr<OnlineService>{std::make_unique<NakamaOnline>(std::move(settings))};
 }
