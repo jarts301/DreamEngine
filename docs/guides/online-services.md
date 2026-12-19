@@ -5,9 +5,10 @@ matchmaking puts them and another player on a free dedicated server
 ([Dedicated servers](dedicated-servers.md)), giving both its address and its key. The engine's
 backend is Nakama, a game server you run yourself (Apache 2.0), with the engine's matchmaking as a
 module for it. Players also have names, friends and lobbies to play with them, and servers can
-check who a player is and ban cheaters. This guide covers using it in a game, running Nakama, and
-hosting it. The design is in ADRs [0119](../adr/0119-online-services.md) and
-[0122](../adr/0122-accounts-friends-lobbies.md).
+check who a player is and ban cheaters. Ranked modes pair players by skill rating, from results
+their dedicated server reports, with history and leaderboards. This guide covers using it in a game,
+running Nakama, and hosting it. The design is in ADRs [0119](../adr/0119-online-services.md),
+[0122](../adr/0122-accounts-friends-lobbies.md) and [0131](../adr/0131-ranked-play.md).
 
 ## In short
 
@@ -366,6 +367,62 @@ OLDEST_VERSION=1.4 docker compose -f tools/online/docker-compose.yml up -d
 A game that gives no version, and a server checking a player, are never told. A Nakama module of
 your own that reads modes gets them with `@<version>`.
 
+## Ranked play
+
+Ranked modes pair players by skill rating, and their dedicated server reports who won
+(ADR [0131](../adr/0131-ranked-play.md)). Which modes are ranked is the services' setting, so a
+player's game can't choose: Nakama's `DREAM_RANKED_MODES`, which `docker-compose.yml` fills from
+`RANKED_MODES`, or the local services' `ranked_modes`:
+
+```sh
+RANKED_MODES="duo" docker compose -f tools/online/docker-compose.yml up -d
+```
+
+```toml
+[online_services.local]
+ranked_modes = ["duo"]
+rating_gap = 100              # How far apart two players' ratings may be at first,
+rating_gap_per_second = 25    # and how much more for each second they wait.
+```
+
+Nakama takes the gap as `RATING_GAP="100 25"`. A ranked `find_match` waits for another player of a
+close rating, and gives `MatchFound` as for any mode, only ever on a dedicated server. Ratings are
+Glicko-2: a new player is 1500 and unsure, so their first matches move them far
+(`online_services/ratings.h`).
+
+The server, which knows each player's account from `verify_player`, reports the result when the
+match ends: each player's score, a higher one winning. The services take it only for the match
+they made on that server for exactly those players, and only once:
+
+```cpp
+const std::vector<online_services::Score> scores{{.player = first_account, .score = 10},
+                                                 {.player = second_account, .score = 7}};
+m_server_online.report_result(scores);
+
+case online_services::EventKind::ResultRecorded:
+    // event.results: each player's score, and rating before and after. Tell the players.
+    for (const online_services::PlayerResult& result : event.results) {
+        send_rating(result.player.id, result.before.value, result.after.value);
+    }
+    break;
+```
+
+For a rematch, the server asks once both players want one: `request_rematch(players)` gives
+`RematchReady`, and the next match on the same server counts too, reported in the same way.
+Players read their own last matches and a mode's leaderboard:
+
+```cpp
+m_online.request_match_history(10);     // MatchHistory: event.history, the newest first.
+m_online.request_leaderboard("duo", online_services::LeaderboardRange::Top, 10);
+m_online.request_leaderboard("duo", online_services::LeaderboardRange::AroundMe, 5);
+// LeaderboardFound: event.leaderboard, each with its rank, player and rating. Around a player
+// who hasn't played a ranked match yet is empty.
+```
+
+Leaderboards and ratings are by the mode as the game names it, the same for every version. The
+store leaderboards of Game Center and Google Play are a different module, `leaderboards`, for the
+scores a game submits itself.
+
 ## What is not here yet
 
 - Lobby and presence changes arrive by polling, within a second and a few seconds; a WebSocket
@@ -373,3 +430,6 @@ your own that reads modes gets them with `@<version>`.
 - Names, friends and lobbies live in one storage object, for a game of a few thousand players.
 - Connecting players directly first, through NAT hole punching, before falling back to the relay.
 - Store accounts (Steam, Epic, Google Play, Game Center), as game modules of this interface.
+- Ranked matches hosted by a player, on a local network or through the relay: only a dedicated
+  server's result is trusted.
+- Seasons, ratings that fall when a player stops playing, and ranked matches of teams.

@@ -5,10 +5,13 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace dream::modules {
@@ -455,4 +458,197 @@ TEST_CASE("Tickets hand out the relay of a region, or the one a room is on") {
         core::Config::parse("[online_services.local.relays.x]\naddress = \"r\"\n").value();
     CHECK_FALSE(
         registry.create<OnlineService>(std::vector<std::string>{"local"}, config).has_value());
+}
+
+// Ranked play (ADR 0131) ------------------------------------------------------------------------
+
+TEST_CASE("Glicko-2 rates as Glickman's worked example does") {
+    // The paper's player, 1500 with a deviation of 200, beats a 1400 and loses to a 1550 and 1700.
+    const std::vector<Game> games{
+        {.opponent = {.value = 1400.0, .deviation = 30.0}, .score = 1.0},
+        {.opponent = {.value = 1550.0, .deviation = 100.0}, .score = 0.0},
+        {.opponent = {.value = 1700.0, .deviation = 300.0}, .score = 0.0},
+    };
+    const Rating after = rate(Rating{.value = 1500.0, .deviation = 200.0}, games);
+    CHECK(after.value == doctest::Approx(1464.06).epsilon(0.00001));
+    CHECK(after.deviation == doctest::Approx(151.52).epsilon(0.0001));
+    CHECK(after.volatility == doctest::Approx(0.05999).epsilon(0.0001));
+    CHECK(after.matches == 1);
+
+    // Two new players: the winner gains what the loser loses, and both are surer.
+    const std::vector<Rating> before{Rating{}, Rating{}};
+    const std::vector<std::int32_t> scores{3, 1};
+    const std::vector<Rating> rated = rate_match(before, scores);
+    CHECK(rated[0].value == doctest::Approx(1662.311).epsilon(0.000001));
+    CHECK(rated[1].value == doctest::Approx(1337.689).epsilon(0.000001));
+    CHECK(rated[0].deviation == doctest::Approx(290.319).epsilon(0.000001));
+    const std::vector<std::int32_t> drawn{2, 2};
+    CHECK(rate_match(before, drawn)[0].value == doctest::Approx(1500.0));
+}
+
+TEST_CASE("Ranked players are paired by rating, more widely as they wait") {
+    const RatingGap gap{.start = 100.0, .per_second = 25.0};
+    CHECK(close_enough(gap, 1500.0, 0.0, 1590.0, 0.0));
+    CHECK_FALSE(close_enough(gap, 1500.0, 0.0, 1700.0, 0.0));
+    CHECK(close_enough(gap, 1500.0, 8.0, 1700.0, 4.0));
+    // Both must have waited: the newcomer's gap is still narrow.
+    CHECK_FALSE(close_enough(gap, 1500.0, 60.0, 1700.0, 1.0));
+}
+
+namespace {
+
+constexpr std::string_view k_ranked =
+    "[online_services.local]\nranked_modes = [\"ranked-a\", \"ranked-b\"]\n"
+    "rating_gap = 100\nrating_gap_per_second = 1000\n";
+
+} // namespace
+
+TEST_CASE("A ranked match's server reports its result, which rates its players once") {
+    Someone server(k_ranked);
+    server.service->offer_server(
+        Server{.id = "ranked-server-a", .address = "127.0.0.1", .port = 27301, .mode = "ranked-a"});
+    Someone ana(k_ranked);
+    Someone ben(k_ranked);
+    Someone cid(k_ranked);
+
+    // Alone, Ana waits; with Ben, both are handed the server, held for them, so Cid waits.
+    ana.service->find_match("ranked-a");
+    ana.take();
+    CHECK(ana.find(EventKind::MatchFound) == nullptr);
+    ben.service->find_match("ranked-a");
+    cid.service->find_match("ranked-a");
+    ben.take();
+    ana.take();
+    cid.take();
+    REQUIRE(ana.find(EventKind::MatchFound) != nullptr);
+    REQUIRE(ben.find(EventKind::MatchFound) != nullptr);
+    CHECK(ana.find(EventKind::MatchFound)->match.port == 27301);
+    CHECK(cid.find(EventKind::MatchFound) == nullptr);
+    cid.service->cancel_match();
+    cid.take();
+    CHECK(cid.find(EventKind::Cancelled) != nullptr);
+    server.service->set_server_players(2);
+
+    // Only the match's server reports, and only for its players.
+    const std::vector<Score> result{{.player = ana.id, .score = 3}, {.player = ben.id, .score = 1}};
+    ana.service->report_result(result);
+    ana.take();
+    REQUIRE(ana.find(EventKind::Failed) != nullptr);
+    const std::vector<Score> others{{.player = ana.id, .score = 3}, {.player = cid.id, .score = 1}};
+    server.service->report_result(others);
+    server.take();
+    REQUIRE(server.find(EventKind::Failed) != nullptr);
+
+    server.service->report_result(result);
+    server.take();
+    const Event* recorded = server.find(EventKind::ResultRecorded);
+    REQUIRE(recorded != nullptr);
+    CHECK(recorded->text == "ranked-a");
+    REQUIRE(recorded->results.size() == 2);
+    CHECK(recorded->results[0].player.id == ana.id);
+    CHECK(recorded->results[0].before.value == doctest::Approx(1500.0));
+    CHECK(recorded->results[0].after.value == doctest::Approx(1662.311).epsilon(0.000001));
+    CHECK(recorded->results[1].after.value == doctest::Approx(1337.689).epsilon(0.000001));
+    CHECK(recorded->results[1].player.name.starts_with("Player-"));
+
+    // Once only; a rematch makes another, which counts from the new ratings.
+    server.service->report_result(result);
+    server.take();
+    CHECK(server.find(EventKind::Failed) != nullptr);
+    const std::vector<std::string> both{ben.id, ana.id};
+    server.service->request_rematch(both);
+    server.take();
+    REQUIRE(server.find(EventKind::RematchReady) != nullptr);
+    CHECK(server.find(EventKind::RematchReady)->text == "ranked-a");
+    server.service->request_rematch(both);
+    server.take();
+    CHECK(server.find(EventKind::Failed) != nullptr);
+    const std::vector<Score> rematch{{.player = ana.id, .score = 2},
+                                     {.player = ben.id, .score = 5}};
+    server.service->report_result(rematch);
+    server.take();
+    REQUIRE(server.find(EventKind::ResultRecorded) != nullptr);
+    CHECK(server.find(EventKind::ResultRecorded)->results[0].before.value ==
+          doctest::Approx(1662.311).epsilon(0.000001));
+    CHECK(server.find(EventKind::ResultRecorded)->results[1].after.value >
+          server.find(EventKind::ResultRecorded)->results[1].before.value);
+
+    // Each player's history, the newest first.
+    ana.service->request_match_history(10);
+    ana.take();
+    const Event* history = ana.find(EventKind::MatchHistory);
+    REQUIRE(history != nullptr);
+    REQUIRE(history->history.size() == 2);
+    CHECK(history->history[0].mode == "ranked-a");
+    CHECK(history->history[0].players[1].score == 5);
+    CHECK(history->history[1].players[0].score == 3);
+    CHECK(history->history[0].ended_ms > 0);
+}
+
+TEST_CASE("The leaderboard ranks a mode's players by rating") {
+    Someone server(k_ranked);
+    server.service->offer_server(
+        Server{.id = "ranked-server-b", .address = "127.0.0.1", .port = 27302, .mode = "ranked-b"});
+    Someone ana(k_ranked);
+    Someone ben(k_ranked);
+    Someone cid(k_ranked);
+    ana.service->find_match("ranked-b");
+    ben.service->find_match("ranked-b");
+    ana.take();
+    ben.take();
+    REQUIRE(ben.find(EventKind::MatchFound) != nullptr);
+    server.service->set_server_players(2);
+    const std::vector<Score> result{{.player = ana.id, .score = 1}, {.player = ben.id, .score = 4}};
+    server.service->report_result(result);
+    server.take();
+    REQUIRE(server.find(EventKind::ResultRecorded) != nullptr);
+
+    ana.service->request_leaderboard("ranked-b", LeaderboardRange::Top, 10);
+    ana.take();
+    const Event* top = ana.find(EventKind::LeaderboardFound);
+    REQUIRE(top != nullptr);
+    CHECK(top->text == "ranked-b");
+    REQUIRE(top->leaderboard.size() == 2);
+    CHECK(top->leaderboard[0].rank == 1);
+    CHECK(top->leaderboard[0].player.id == ben.id);
+    CHECK(top->leaderboard[1].player.id == ana.id);
+    CHECK(top->leaderboard[1].rating.matches == 1);
+    ana.service->request_leaderboard("ranked-b", LeaderboardRange::AroundMe, 1);
+    ana.take();
+    REQUIRE(ana.find(EventKind::LeaderboardFound) != nullptr);
+    REQUIRE(ana.find(EventKind::LeaderboardFound)->leaderboard.size() == 1);
+    CHECK(ana.find(EventKind::LeaderboardFound)->leaderboard[0].rank == 2);
+    // Before a ranked match, no one is around a player.
+    cid.service->request_leaderboard("ranked-b", LeaderboardRange::AroundMe, 5);
+    cid.take();
+    REQUIRE(cid.find(EventKind::LeaderboardFound) != nullptr);
+    CHECK(cid.find(EventKind::LeaderboardFound)->leaderboard.empty());
+
+    // Now 320 apart, they aren't paired at once; their gap widens by 1000 a second here.
+    server.service->set_server_players(0);
+    ana.service->find_match("ranked-b");
+    ben.service->find_match("ranked-b");
+    ana.take();
+    ben.take();
+    CHECK(ana.find(EventKind::MatchFound) == nullptr);
+    CHECK(ben.find(EventKind::MatchFound) == nullptr);
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    ana.take();
+    ben.take();
+    CHECK(ana.find(EventKind::MatchFound) != nullptr);
+    CHECK(ben.find(EventKind::MatchFound) != nullptr);
+}
+
+TEST_CASE("An unranked mode is matched at once, and has no results") {
+    Someone server(k_ranked);
+    server.service->offer_server(
+        Server{.id = "unranked-server", .address = "127.0.0.1", .port = 27303, .mode = "casual"});
+    Someone ana(k_ranked);
+    ana.service->find_match("casual");
+    ana.take();
+    REQUIRE(ana.find(EventKind::MatchFound) != nullptr);
+    const std::vector<Score> result{{.player = ana.id, .score = 1}};
+    server.service->report_result(result);
+    server.take();
+    CHECK(server.find(EventKind::Failed) != nullptr);
 }

@@ -7,6 +7,8 @@
 --oldest-version is Nakama's DREAM_OLDEST_VERSION (OLDEST_VERSION in the compose file), as CI sets
 it: given, the versions it takes and turns away are checked too (ADR 0129). --relays is Nakama's
 DREAM_RELAYS (RELAYS in the compose file): given, the relays tickets hand out are checked (ADR 0130).
+--ranked-modes is Nakama's DREAM_RANKED_MODES (RANKED_MODES): given, ranked play is checked with its
+first mode (ADR 0131), with the ratings worked out here too.
 
 Each run uses new device ids, so it can run again on the same Nakama. Only the standard library.
 """
@@ -16,6 +18,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import sys
 import urllib.error
@@ -278,6 +281,144 @@ def test_versions(nakama, oldest):
     check("a game that gives no version plays", "update_required" not in player.rpc("dream_hello"))
 
 
+def glicko2(rating, games, tau=0.5):
+    """As online_services/ratings.h, separately: (value, deviation) after `games`, each
+    (opponent's value, opponent's deviation, score)."""
+    scale = 173.7178
+    mu, phi, sigma = (rating[0] - 1500) / scale, rating[1] / scale, 0.06
+
+    def g(deviation):
+        return 1 / math.sqrt(1 + 3 * deviation * deviation / math.pi ** 2)
+
+    inverse_v = total = 0.0
+    for value, deviation, score in games:
+        g_j = g(deviation / scale)
+        expected = 1 / (1 + math.exp(-g_j * (mu - (value - 1500) / scale)))
+        inverse_v += g_j * g_j * expected * (1 - expected)
+        total += g_j * (score - expected)
+    v = 1 / inverse_v
+    delta = v * total
+    a = math.log(sigma * sigma)
+
+    def f(x):
+        d = phi * phi + v + math.exp(x)
+        return math.exp(x) * (delta * delta - d) / (2 * d * d) - (x - a) / tau ** 2
+
+    low = a
+    if delta * delta > phi * phi + v:
+        high = math.log(delta * delta - phi * phi - v)
+    else:
+        k = 1
+        while f(a - k * tau) < 0:
+            k += 1
+        high = a - k * tau
+    f_low, f_high = f(low), f(high)
+    while abs(high - low) > 1e-6:
+        c = low + (low - high) * f_low / (f_high - f_low)
+        f_c = f(c)
+        if f_c * f_high <= 0:
+            low, f_low = high, f_high
+        else:
+            f_low /= 2
+        high, f_high = c, f_c
+    new_sigma = math.exp(low / 2)
+    phi_star = math.sqrt(phi * phi + new_sigma * new_sigma)
+    new_phi = 1 / math.sqrt(1 / phi_star ** 2 + 1 / v)
+    return (mu + new_phi * new_phi * total) * scale + 1500, min(350, max(30, new_phi * scale))
+
+
+def close(a, b):
+    return abs(a - b) < 0.01
+
+
+def test_ranked(nakama, modes):
+    """Ranked players are paired by rating on a dedicated server, which reports their result once:
+    ratings change as Glicko-2 says, and history, the leaderboard and rematches follow."""
+    if not modes:
+        print("skip ranked: no --ranked-modes")
+        return
+    base = modes.replace(";", " ").split()[0]
+    # A version of its own, so no other run's players or servers meet these.
+    mode = f"{base}@test-{uuid.uuid4().hex[:8]}"
+    server = "test-ranked-" + uuid.uuid4().hex[:8]
+    heartbeat = {"id": server, "address": "203.0.113.9", "port": 27500, "key": "", "mode": mode,
+                 "players": 0}
+    nakama.server("dream_server_heartbeat", heartbeat)
+    ana, ben, cid = nakama.player(), nakama.player(), nakama.player()
+    check("a ranked player waits alone", ana.rpc("dream_find_match", {"mode": mode})["status"]
+          == "waiting")
+    check("two new players are paired", ben.rpc("dream_find_match", {"mode": mode})["status"]
+          == "found")
+    check("both get the server", ana.rpc("dream_match_status", {"mode": mode}).get("port") == 27500)
+    check("the server is held for them",
+          cid.rpc("dream_find_match", {"mode": mode})["status"] == "waiting")
+    cid.rpc("dream_cancel_match")
+    nakama.server("dream_server_heartbeat", dict(heartbeat, players=2))
+
+    scores = {"server": server, "scores": [{"player": ana.id, "score": 3},
+                                           {"player": ben.id, "score": 1}]}
+    refused("a player can't report a result", lambda: ana.rpc("dream_report_result", scores),
+            "Only servers")
+    refused("a result for players who weren't matched is refused",
+            lambda: nakama.server("dream_report_result", {
+                "server": server, "scores": [{"player": ana.id, "score": 3},
+                                             {"player": cid.id, "score": 1}]}),
+            "No ranked match")
+    refused("another server can't report the match",
+            lambda: nakama.server("dream_report_result", dict(scores, server=server + "-other")),
+            "No ranked match")
+    first = nakama.server("dream_report_result", scores)
+    results = {entry["player"]["id"]: entry for entry in first.get("results", [])}
+    won = glicko2((1500, 350), [(1500, 350, 1)])
+    lost = glicko2((1500, 350), [(1500, 350, 0)])
+    check("the result is of its mode, without the version", first.get("mode") == base)
+    check("the winner's rating rises as Glicko-2 says",
+          close(results[ana.id]["after"]["value"], won[0]) and
+          close(results[ana.id]["after"]["deviation"], won[1]))
+    check("the loser's falls as much", close(results[ben.id]["after"]["value"], lost[0]))
+    check("results name the players", results[ben.id]["player"]["name"] == ben.name)
+    refused("a result is reported once", lambda: nakama.server("dream_report_result", scores),
+            "No ranked match")
+
+    # 324 apart now, they aren't paired again at once.
+    nakama.server("dream_server_heartbeat", dict(heartbeat, players=0))
+    ana.rpc("dream_find_match", {"mode": mode})
+    check("players far apart in rating aren't paired at once",
+          ben.rpc("dream_find_match", {"mode": mode})["status"] == "waiting")
+    ana.rpc("dream_cancel_match")
+    ben.rpc("dream_cancel_match")
+
+    both = {"server": server, "players": [ben.id, ana.id]}
+    check("a rematch is of the same mode", nakama.server("dream_rematch", both).get("mode") == base)
+    refused("a match has one rematch", lambda: nakama.server("dream_rematch", both),
+            "hasn't been reported")
+    second = nakama.server("dream_report_result", {
+        "server": server, "scores": [{"player": ana.id, "score": 2}, {"player": ben.id, "score": 5}]})
+    again = {entry["player"]["id"]: entry for entry in second.get("results", [])}
+    expected = glicko2(won, [(lost[0], lost[1], 0)])
+    check("the rematch counts from the new ratings",
+          close(again[ana.id]["before"]["value"], won[0]) and
+          close(again[ana.id]["after"]["value"], expected[0]) and
+          again[ana.id]["after"]["matches"] == 2)
+
+    history = ana.rpc("dream_match_history", {"count": 5}).get("matches", [])
+    check("history has both matches, the newest first",
+          len(history) == 2 and history[0]["players"][1]["score"] == 5 and history[0]["mode"] == base
+          and history[0]["ended"] >= history[1]["ended"])
+    entries = ana.rpc("dream_leaderboard", {"mode": base, "range": "top", "count": 50}).get(
+        "entries", [])
+    ranks = [entry["rank"] for entry in entries]
+    values = [entry["rating"]["value"] for entry in entries]
+    check("the leaderboard is ranked by rating",
+          ranks == list(range(1, len(entries) + 1)) and values == sorted(values, reverse=True))
+    around = ana.rpc("dream_leaderboard", {"mode": base, "range": "around", "count": 3}).get(
+        "entries", [])
+    check("around a player has them", any(entry["player"]["id"] == ana.id for entry in around))
+    nobody = cid.rpc("dream_leaderboard", {"mode": base, "range": "around", "count": 3}).get(
+        "entries", [])
+    check("no one is around a player before their first ranked match", len(nobody) == 0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://127.0.0.1:7350")
@@ -285,6 +426,7 @@ def main():
     parser.add_argument("--relay-secret", default=RELAY_SECRET)
     parser.add_argument("--oldest-version", default=os.environ.get("OLDEST_VERSION", ""))
     parser.add_argument("--relays", default=os.environ.get("RELAYS", ""))
+    parser.add_argument("--ranked-modes", default=os.environ.get("RANKED_MODES", ""))
     arguments = parser.parse_args()
     nakama = Nakama(arguments.url, arguments.http_key)
     ana, ben = test_names(nakama)
@@ -294,6 +436,7 @@ def main():
     test_relay(nakama, arguments.relay_secret)
     test_versions(nakama, arguments.oldest_version)
     test_relays(nakama, arguments.relays)
+    test_ranked(nakama, arguments.ranked_modes)
     if failures:
         print(f"{len(failures)} failed")
         return 1

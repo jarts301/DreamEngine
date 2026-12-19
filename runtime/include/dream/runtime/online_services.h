@@ -33,8 +33,8 @@ class App;
 //     }
 //
 // A project that lists no online_services module has none: every request is answered with
-// Failed. So are names, friends, lobbies, checks of players and bans (ADR 0122) with a module that
-// hasn't them, as `null`.
+// Failed. So are names, friends, lobbies, checks of players and bans (ADR 0122), and ranked play
+// (ADR 0131), with a module that hasn't them, as `null`.
 //
 // It keeps what the events said: the player's id, name and session, their friends, and the lobby
 // they are in.
@@ -116,6 +116,17 @@ public:
     void verify_player(std::uint32_t ticket, std::string_view token);
     void ban(std::string_view player_id, std::string_view reason, double minutes);
 
+    // Whether the module has ranked play (ADR 0131): results, ratings, history and leaderboards.
+    // Ratings are by the mode as the game names it, the same for every version of the game.
+    [[nodiscard]] bool ranked() const {
+        return m_service != nullptr && m_service->ranked();
+    }
+    void report_result(std::span<const online_services::Score> scores);
+    void request_rematch(std::span<const std::string> players);
+    void request_match_history(std::uint32_t count);
+    void request_leaderboard(std::string_view mode, online_services::LeaderboardRange range,
+                             std::uint32_t count);
+
     // What the events said so far. Empty before signing in.
     [[nodiscard]] const std::string& player() const noexcept {
         return m_player;
@@ -143,6 +154,8 @@ private:
     void unanswered(std::uint32_t ticket = 0);
     // The module, when it has the social calls; otherwise answers Failed and gives null.
     online_services::OnlineService* social_service(std::uint32_t ticket = 0);
+    // The module, when it has ranked play; otherwise answers Failed and gives null.
+    online_services::OnlineService* ranked_service();
 
     std::unique_ptr<online_services::OnlineService> m_service;
     std::vector<online_services::Event> m_events;

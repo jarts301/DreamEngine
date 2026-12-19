@@ -9,6 +9,10 @@
 //     relay_secret = ""        # Shared with the relay's [relay] secret, to sign its tickets.
 //     oldest_version = ""      # Older games are UpdateRequired at sign-in (ADR 0129).
 //
+//     ranked_modes = []        # Modes matched by skill rating (ADR 0131), as the game names them.
+//     rating_gap = 100         # How far apart two ranked players' ratings may be at first,
+//     rating_gap_per_second = 25   # and how much more for each second they wait.
+//
 //     [online_services.local.relays.europe]   # Relays handed out with tickets (ADR 0130); none
 //     prefix = "E"                            # by default, and the game uses its own.
 //     address = "127.0.0.1"
@@ -16,7 +20,8 @@
 //
 // Names, friends, what players are doing, lobbies, checks of players and bans work between the
 // instances in the program, as the `nakama` backend's do between programs, and arrive at the next
-// poll.
+// poll. So does ranked play: a ranked mode's players wait until another of a close rating waits
+// too and a server of the mode is free, as with Nakama, and its server reports the result.
 
 #include "dream/core/config.h"
 #include "dream/core/json_text.h"
@@ -26,15 +31,16 @@
 #include "dream/online_services/online_services.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,7 +55,35 @@ struct Offered {
     Server server;
     std::uint32_t players = 0;
     const void* owner = nullptr;
+    // Handed out to ranked players, who are on their way.
+    double reserved_until = 0.0;
 };
+
+// A ranked player waiting for a match (ADR 0131).
+struct Waiting {
+    std::string mode;
+    double since = 0.0;
+    double rating = 0.0;
+};
+
+// A ranked match matchmaking made, which its server may report once.
+struct RankedMatch {
+    // As the game names it, without its version.
+    std::string mode;
+    std::string server;
+    // Sorted.
+    std::vector<std::string> players;
+    double at = 0.0;
+    bool reported = false;
+    bool rematched = false;
+};
+
+// A ranked match is reported within this long of being made, and a server's players get there
+// within this long of it being handed out.
+constexpr double k_ranked_match_seconds = 3.0 * 60.0 * 60.0;
+constexpr double k_reserved_seconds = 30.0;
+constexpr std::size_t k_most_history = 20;
+constexpr std::uint32_t k_most_leaderboard = 50;
 
 struct LobbyMessageEntry {
     std::uint64_t seq = 0;
@@ -88,6 +122,13 @@ struct Shared {
     std::map<std::string, std::string> tokens;
     std::map<std::string, LobbyState> lobbies;
     std::uint64_t next_lobby = 1;
+    std::map<std::string, Waiting> waiting;
+    std::map<std::string, Match> assigned;
+    std::vector<RankedMatch> matches;
+    // By mode, then player.
+    std::map<std::string, std::map<std::string, Rating>> ratings;
+    // The newest first.
+    std::map<std::string, std::vector<PastMatch>> history;
 };
 
 Shared& shared() {
@@ -106,6 +147,44 @@ bool valid_name(std::string_view name) {
            });
 }
 
+// A mode without the version the runtime adds (ADR 0129).
+std::string base_mode(std::string_view mode) {
+    return std::string(mode.substr(0, mode.rfind('@')));
+}
+
+std::int64_t unix_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+// The part of a leaderboard `range` asks for: ranked by rating, the best first, and the same
+// ratings by player id.
+std::vector<LeaderboardEntry> leaderboard_part(std::vector<LeaderboardEntry> board,
+                                               const std::string& me, LeaderboardRange range,
+                                               std::uint32_t count) {
+    std::ranges::stable_sort(board, std::ranges::greater{},
+                             [](const LeaderboardEntry& entry) { return entry.rating.value; });
+    for (std::size_t i = 0; i < board.size(); ++i) {
+        board[i].rank = static_cast<std::uint32_t>(i + 1);
+    }
+    const std::size_t most = std::clamp<std::uint32_t>(count, 1, k_most_leaderboard);
+    std::size_t first = 0;
+    if (range == LeaderboardRange::AroundMe) {
+        const auto mine = std::ranges::find(
+            board, me, [](const LeaderboardEntry& entry) { return entry.player.id; });
+        if (mine == board.end()) {
+            return {};
+        }
+        const auto at = static_cast<std::size_t>(mine - board.begin());
+        first = at > most / 2 ? at - most / 2 : 0;
+        first = std::min(first, board.size() > most ? board.size() - most : 0);
+    }
+    const std::size_t last = std::min(board.size(), first + most);
+    return {board.begin() + static_cast<std::ptrdiff_t>(first),
+            board.begin() + static_cast<std::ptrdiff_t>(last)};
+}
+
 std::string lower(std::string_view text) {
     std::string out(text);
     for (char& c : out) {
@@ -117,9 +196,10 @@ std::string lower(std::string_view text) {
 class LocalOnline final : public OnlineService {
 public:
     LocalOnline(std::optional<Match> configured, std::string relay_secret, std::string oldest,
-                std::vector<Relay> relays)
+                std::vector<Relay> relays, std::vector<std::string> ranked_modes, RatingGap gap)
         : m_configured(std::move(configured)), m_relay_secret(std::move(relay_secret)),
-          m_oldest(std::move(oldest)), m_relays(std::move(relays)) {}
+          m_oldest(std::move(oldest)), m_relays(std::move(relays)),
+          m_ranked_modes(std::move(ranked_modes)), m_gap(gap) {}
 
     ~LocalOnline() override {
         Shared& state = shared();
@@ -128,6 +208,7 @@ public:
         if (!m_player.empty()) {
             leave(state);
             state.players[m_player].activity.reset();
+            state.waiting.erase(m_player);
         }
     }
 
@@ -168,17 +249,37 @@ public:
     }
 
     void find_match(std::string_view mode) override {
-        {
-            Shared& state = shared();
-            const std::scoped_lock lock(state.mutex);
-            if (!signed_in(state)) {
-                return;
-            }
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!signed_in(state)) {
+            return;
+        }
+        if (is_ranked(mode)) {
+            // Waits for another player of a close rating, and a free server (ADR 0131).
+            const std::string base = base_mode(mode);
+            const auto rating = state.ratings[base].find(m_player);
+            state.assigned.erase(m_player);
+            state.waiting[m_player] =
+                Waiting{.mode = std::string(mode),
+                        .since = now_seconds(),
+                        .rating = rating == state.ratings[base].end() ? Rating{}.value
+                                                                      : rating->second.value};
+            m_ranked_search = true;
+            return;
         }
         m_searching = std::string(mode);
     }
 
     void cancel_match() override {
+        if (m_ranked_search) {
+            Shared& state = shared();
+            const std::scoped_lock lock(state.mutex);
+            state.waiting.erase(m_player);
+            state.assigned.erase(m_player);
+            m_ranked_search = false;
+            m_pending.push_back(Event{.kind = EventKind::Cancelled});
+            return;
+        }
         if (m_searching.has_value()) {
             m_searching.reset();
             m_pending.push_back(Event{.kind = EventKind::Cancelled});
@@ -198,6 +299,10 @@ public:
         for (Offered& entry : state.offered) {
             if (entry.owner == this) {
                 entry.players = players;
+                // Its players came: the hold for them ends.
+                if (players > 0) {
+                    entry.reserved_until = 0.0;
+                }
             }
         }
     }
@@ -211,6 +316,16 @@ public:
             Shared& state = shared();
             const std::scoped_lock lock(state.mutex);
             watch(state);
+            if (m_ranked_search) {
+                pair(state);
+                if (const auto found = state.assigned.find(m_player);
+                    found != state.assigned.end()) {
+                    m_pending.push_back(Event{
+                        .kind = EventKind::MatchFound, .player = m_player, .match = found->second});
+                    state.assigned.erase(found);
+                    m_ranked_search = false;
+                }
+            }
         }
         for (Event& event : m_pending) {
             events.push_back(std::move(event));
@@ -592,7 +707,192 @@ public:
         m_pending.push_back(Event{.kind = EventKind::Banned, .from = Player{.id = player}});
     }
 
+    bool ranked() const override {
+        return true;
+    }
+
+    void report_result(std::span<const Score> scores) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        const std::optional<std::string> server = my_server(state, "Reporting the result");
+        if (!server.has_value()) {
+            return;
+        }
+        std::vector<std::string> players;
+        for (const Score& score : scores) {
+            players.push_back(score.player);
+        }
+        std::ranges::sort(players);
+        RankedMatch* match = nullptr;
+        for (RankedMatch& made : state.matches) {
+            if (made.server == *server && !made.reported && made.players == players &&
+                now_seconds() - made.at < k_ranked_match_seconds) {
+                match = &made;
+            }
+        }
+        if (match == nullptr) {
+            failed("Reporting the result",
+                   "No ranked match on this server is waiting for these players' result");
+            return;
+        }
+        match->reported = true;
+        match->at = now_seconds();
+        std::map<std::string, Rating>& ratings = state.ratings[match->mode];
+        std::vector<Rating> before;
+        std::vector<std::int32_t> points;
+        for (const Score& score : scores) {
+            before.push_back(ratings[score.player]);
+            points.push_back(score.score);
+        }
+        const std::vector<Rating> after = rate_match(before, points);
+        Event event{.kind = EventKind::ResultRecorded, .text = match->mode};
+        for (std::size_t i = 0; i < scores.size(); ++i) {
+            ratings[scores[i].player] = after[i];
+            event.results.push_back(
+                PlayerResult{.player = Player{.id = scores[i].player,
+                                              .name = state.players[scores[i].player].name},
+                             .score = scores[i].score,
+                             .before = before[i],
+                             .after = after[i]});
+        }
+        const PastMatch past{.mode = match->mode, .ended_ms = unix_ms(), .players = event.results};
+        for (const Score& score : scores) {
+            std::vector<PastMatch>& history = state.history[score.player];
+            history.insert(history.begin(), past);
+            if (history.size() > k_most_history) {
+                history.resize(k_most_history);
+            }
+        }
+        m_pending.push_back(std::move(event));
+    }
+
+    void request_rematch(std::span<const std::string> players) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        const std::optional<std::string> server = my_server(state, "Making a rematch");
+        if (!server.has_value()) {
+            return;
+        }
+        std::vector<std::string> sorted(players.begin(), players.end());
+        std::ranges::sort(sorted);
+        RankedMatch* last = nullptr;
+        for (RankedMatch& made : state.matches) {
+            if (made.server == *server && made.reported && !made.rematched &&
+                made.players == sorted && now_seconds() - made.at < k_ranked_match_seconds) {
+                last = &made;
+            }
+        }
+        if (last == nullptr) {
+            failed("Making a rematch",
+                   "These players' last ranked match here hasn't been reported");
+            return;
+        }
+        last->rematched = true;
+        const std::string mode = last->mode;
+        state.matches.push_back(
+            RankedMatch{.mode = mode, .server = *server, .players = sorted, .at = now_seconds()});
+        m_pending.push_back(Event{.kind = EventKind::RematchReady, .text = mode});
+    }
+
+    void request_match_history(std::uint32_t count) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!signed_in(state)) {
+            return;
+        }
+        Event event{.kind = EventKind::MatchHistory};
+        const std::vector<PastMatch>& history = state.history[m_player];
+        const std::size_t most =
+            std::min<std::size_t>(std::clamp<std::uint32_t>(count, 1, 20), history.size());
+        event.history.assign(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(most));
+        m_pending.push_back(std::move(event));
+    }
+
+    void request_leaderboard(std::string_view mode, LeaderboardRange range,
+                             std::uint32_t count) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!signed_in(state)) {
+            return;
+        }
+        std::vector<LeaderboardEntry> board;
+        for (const auto& [id, rating] : state.ratings[base_mode(mode)]) {
+            if (rating.matches > 0) {
+                board.push_back(LeaderboardEntry{
+                    .player = Player{.id = id, .name = state.players[id].name}, .rating = rating});
+            }
+        }
+        m_pending.push_back(
+            Event{.kind = EventKind::LeaderboardFound,
+                  .text = base_mode(mode),
+                  .leaderboard = leaderboard_part(std::move(board), m_player, range, count)});
+    }
+
 private:
+    [[nodiscard]] bool is_ranked(std::string_view mode) const {
+        return std::ranges::find(m_ranked_modes, base_mode(mode)) != m_ranked_modes.end();
+    }
+
+    // The id of the server this instance offered: only it reports results.
+    std::optional<std::string> my_server(Shared& state, std::string_view what) {
+        for (const Offered& entry : state.offered) {
+            if (entry.owner == this) {
+                return entry.server.id;
+            }
+        }
+        failed(what, "Only a dedicated server that offered itself reports ranked matches");
+        return std::nullopt;
+    }
+
+    // Pairs waiting ranked players, the longest waiting first, each with the longest waiting one
+    // close enough to their rating, on a free server of their mode.
+    void pair(Shared& state) {
+        const double now = now_seconds();
+        std::vector<std::pair<std::string, Waiting>> queue(state.waiting.begin(),
+                                                           state.waiting.end());
+        std::ranges::sort(queue, {}, [](const auto& entry) { return entry.second.since; });
+        std::vector<bool> taken(queue.size(), false);
+        for (std::size_t i = 0; i < queue.size(); ++i) {
+            for (std::size_t j = i + 1; j < queue.size() && !taken[i]; ++j) {
+                const Waiting& a = queue[i].second;
+                const Waiting& b = queue[j].second;
+                if (taken[j] || a.mode != b.mode ||
+                    !close_enough(m_gap, a.rating, now - a.since, b.rating, now - b.since)) {
+                    continue;
+                }
+                Offered* server = nullptr;
+                for (auto entry = state.offered.rbegin(); entry != state.offered.rend(); ++entry) {
+                    if (entry->server.mode == a.mode && entry->players == 0 &&
+                        entry->reserved_until < now) {
+                        server = &*entry;
+                        break;
+                    }
+                }
+                if (server == nullptr) {
+                    return;
+                }
+                server->reserved_until = now + k_reserved_seconds;
+                const Match match{.address = server->server.address,
+                                  .port = server->server.port,
+                                  .server_key = server->server.server_key};
+                std::vector<std::string> players{queue[i].first, queue[j].first};
+                std::ranges::sort(players);
+                for (const std::string& player : players) {
+                    state.waiting.erase(player);
+                    state.assigned[player] = match;
+                }
+                state.matches.push_back(RankedMatch{.mode = base_mode(a.mode),
+                                                    .server = server->server.id,
+                                                    .players = std::move(players),
+                                                    .at = now});
+                taken[i] = taken[j] = true;
+            }
+        }
+        std::erase_if(state.matches, [now](const RankedMatch& match) {
+            return now - match.at > k_ranked_match_seconds;
+        });
+    }
+
     [[nodiscard]] std::string token() const {
         return "local-token-" + m_device;
     }
@@ -841,6 +1141,9 @@ private:
     std::string m_relay_secret;
     std::string m_oldest;
     std::vector<Relay> m_relays;
+    std::vector<std::string> m_ranked_modes;
+    RatingGap m_gap;
+    bool m_ranked_search = false;
     std::string m_version;
     bool m_update_told = false;
     std::string m_device;
@@ -890,11 +1193,25 @@ core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) 
             .port = static_cast<std::uint16_t>(port),
         });
     }
+    std::vector<std::string> ranked_modes;
+    if (const auto modes = config.get_string_list("online_services.local.ranked_modes");
+        modes.has_value()) {
+        ranked_modes.assign(modes->begin(), modes->end());
+    }
+    const RatingGap gap{
+        .start = config.get_float("online_services.local.rating_gap").value_or(RatingGap{}.start),
+        .per_second = config.get_float("online_services.local.rating_gap_per_second")
+                          .value_or(RatingGap{}.per_second)};
+    if (!(gap.start >= 0.0) || !(gap.per_second >= 0.0)) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "Settings 'online_services.local.rating_gap' and "
+                           "'rating_gap_per_second' must be 0 or more"};
+    }
     return std::unique_ptr<OnlineService>{std::make_unique<LocalOnline>(
         std::move(configured),
         std::string(config.get_string("online_services.local.relay_secret").value_or("")),
         std::string(config.get_string("online_services.local.oldest_version").value_or("")),
-        std::move(relays))};
+        std::move(relays), std::move(ranked_modes), gap)};
 }
 
 } // namespace

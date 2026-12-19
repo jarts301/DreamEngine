@@ -98,12 +98,36 @@ struct FakeNakama {
         if (url.find("/v2/rpc/dream_ban?unwrap=true&http_key=secret%20key") != std::string::npos) {
             return {200, R"({"player":"player-8","until":1})"};
         }
+        // Ranked play (ADR 0131): a server reports, and asks for a rematch, with its HTTP key.
+        if (url.find("/v2/rpc/dream_report_result?unwrap=true&http_key=secret%20key") !=
+            std::string::npos) {
+            if (body_of(request).find("player-11") != std::string::npos) {
+                return {
+                    500,
+                    R"({"message":"/nakama/data/modules/dream.lua:990: No ranked match on this server is waiting for these players' result"})"};
+            }
+            return {
+                200,
+                R"({"mode":"duo","results":[)"
+                R"({"player":{"id":"player-7","name":"Ana"},"score":3,)"
+                R"("before":{"value":1500,"deviation":350,"volatility":0.06,"matches":0},)"
+                R"("after":{"value":1662.31,"deviation":290.32,"volatility":0.06,"matches":1}},)"
+                R"({"player":{"id":"player-9","name":"Ben"},"score":1,)"
+                R"("before":{"value":1500,"deviation":350,"volatility":0.06,"matches":0},)"
+                R"("after":{"value":1337.69,"deviation":290.32,"volatility":0.06,"matches":1}}]})"};
+        }
+        if (url.find("/v2/rpc/dream_rematch?unwrap=true&http_key=secret%20key") !=
+            std::string::npos) {
+            return {200, R"({"mode":"duo"})"};
+        }
         if (url.find("/v2/rpc/dream_hello?unwrap=true") != std::string::npos &&
             has_header("Authorization", "Bearer " + k_banned_token)) {
             return {200, R"({"id":"player-8","name":"Eve","banned":{"until":4102444800000,"reason":"Disconnected: invalid actions"}})"};
         }
         if (url.find("/v2/rpc/dream_server_heartbeat") != std::string::npos ||
-            url.find("/v2/rpc/dream_ban") != std::string::npos) {
+            url.find("/v2/rpc/dream_ban") != std::string::npos ||
+            url.find("/v2/rpc/dream_report_result") != std::string::npos ||
+            url.find("/v2/rpc/dream_rematch") != std::string::npos) {
             return {401, R"({"message":"HTTP key invalid"})"};
         }
         if (!has_header("Authorization", bearer)) {
@@ -164,6 +188,27 @@ struct FakeNakama {
                              R"("address":"relay-eu.example.com","port":27100,"region":"europe"})"};
             }
             return {200, R"({"ticket":"player-7.1900000000000.abcdef"})"};
+        }
+        if (url.find("/v2/rpc/dream_match_history?unwrap=true") != std::string::npos) {
+            return {
+                200,
+                R"({"matches":[{"mode":"duo","ended":1766000000000,"players":[)"
+                R"({"player":{"id":"player-7","name":"Ana"},"score":3,)"
+                R"("before":{"value":1500,"deviation":350,"volatility":0.06,"matches":0},)"
+                R"("after":{"value":1662.31,"deviation":290.32,"volatility":0.06,"matches":1}}]}]})"};
+        }
+        if (url.find("/v2/rpc/dream_leaderboard?unwrap=true") != std::string::npos) {
+            if (body_of(request).find("\"around\"") != std::string::npos) {
+                // Before the player's first ranked match: Lua's empty table, an object.
+                return {200, R"({"mode":"duo","entries":{}})"};
+            }
+            return {
+                200,
+                R"({"mode":"duo","entries":[)"
+                R"({"rank":1,"player":{"id":"player-7","name":"Ana"},)"
+                R"("rating":{"value":1662.31,"deviation":290.32,"volatility":0.06,"matches":1}},)"
+                R"({"rank":2,"player":{"id":"player-9","name":"Ben"},)"
+                R"("rating":{"value":1337.69,"deviation":290.32,"volatility":0.06,"matches":"x"}}]})"};
         }
         if (url.find("/v2/rpc/dream_lobby_") != std::string::npos ||
             url.find("_friend?unwrap=true") != std::string::npos) {
@@ -694,4 +739,99 @@ TEST_CASE("Social answers a broken or hostile server gives fail, or make sense")
             }
         }
     }
+}
+
+TEST_CASE("A server reports a ranked result and asks for a rematch, with the HTTP key") {
+    FakeNakama nakama;
+    const auto service = make("http_key = \"secret key\"\n");
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    CHECK(service->ranked());
+    service->offer_server(
+        Server{.id = "server-1", .address = "203.0.113.5", .port = 27015, .mode = "duo@1.0"});
+    const std::vector<Score> scores{{.player = "player-7", .score = 3},
+                                    {.player = "player-9", .score = 1}};
+    service->report_result(scores);
+    std::vector<Event> events = wait_for(*service, EventKind::ResultRecorded);
+    REQUIRE_FALSE(events.empty());
+    const Event& recorded = events.back();
+    REQUIRE(recorded.kind == EventKind::ResultRecorded);
+    CHECK(recorded.text == "duo");
+    REQUIRE(recorded.results.size() == 2);
+    CHECK(recorded.results[0].player == Player{.id = "player-7", .name = "Ana"});
+    CHECK(recorded.results[0].score == 3);
+    CHECK(recorded.results[0].before.value == doctest::Approx(1500.0));
+    CHECK(recorded.results[0].after.value == doctest::Approx(1662.31));
+    CHECK(recorded.results[1].after.matches == 1);
+    {
+        const std::scoped_lock lock(nakama.mutex);
+        bool sent = false;
+        for (const platform::HttpRequest& request : nakama.requests) {
+            if (request.url.find("dream_report_result") != std::string::npos) {
+                sent = FakeNakama::body_of(request) ==
+                       R"({"server":"server-1","scores":[{"player":"player-7","score":3},)"
+                       R"({"player":"player-9","score":1}]})";
+            }
+        }
+        CHECK(sent);
+    }
+
+    const std::vector<std::string> players{"player-7", "player-9"};
+    service->request_rematch(players);
+    events = wait_for(*service, EventKind::RematchReady);
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().kind == EventKind::RematchReady);
+    CHECK(events.back().text == "duo");
+
+    // The module's refusal, without where in Lua it was raised.
+    const std::vector<Score> others{{.player = "player-7", .score = 3},
+                                    {.player = "player-11", .score = 1}};
+    service->report_result(others);
+    events = wait_for(*service, EventKind::Failed);
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().message.find("No ranked match on this server") != std::string::npos);
+    CHECK(events.back().message.find(".lua") == std::string::npos);
+}
+
+TEST_CASE("Reporting a result needs the HTTP key") {
+    FakeNakama nakama;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    const std::vector<Score> scores{{.player = "player-7", .score = 3}};
+    service->report_result(scores);
+    const std::vector<Event> events = wait_for(*service, EventKind::Failed);
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().message.find("http_key") != std::string::npos);
+    CHECK(nakama.count("dream_report_result") == 0);
+}
+
+TEST_CASE("A player reads their match history and the leaderboard") {
+    FakeNakama nakama;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    service->request_match_history(5);
+    std::vector<Event> events = wait_for(*service, EventKind::MatchHistory);
+    REQUIRE_FALSE(events.empty());
+    REQUIRE(events.back().kind == EventKind::MatchHistory);
+    REQUIRE(events.back().history.size() == 1);
+    CHECK(events.back().history[0].mode == "duo");
+    CHECK(events.back().history[0].ended_ms == 1766000000000);
+    CHECK(events.back().history[0].players[0].after.value == doctest::Approx(1662.31));
+
+    service->request_leaderboard("duo", LeaderboardRange::Top, 10);
+    events = wait_for(*service, EventKind::LeaderboardFound);
+    REQUIRE_FALSE(events.empty());
+    const Event& top = events.back();
+    REQUIRE(top.kind == EventKind::LeaderboardFound);
+    CHECK(top.text == "duo");
+    REQUIRE(top.leaderboard.size() == 2);
+    CHECK(top.leaderboard[0].rank == 1);
+    CHECK(top.leaderboard[0].player.name == "Ana");
+    CHECK(top.leaderboard[1].rating.value == doctest::Approx(1337.69));
+    // A field that isn't a number reads as nothing.
+    CHECK(top.leaderboard[1].rating.matches == 0);
+
+    service->request_leaderboard("duo", LeaderboardRange::AroundMe, 10);
+    events = wait_for(*service, EventKind::LeaderboardFound);
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().leaderboard.empty());
 }
