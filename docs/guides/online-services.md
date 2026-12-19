@@ -130,7 +130,7 @@ docker compose -f tools/online/docker-compose.yml down        # -v also deletes 
 ```
 
 `PUBLIC_ADDRESS` is this machine's address on the network. Nakama listens on port 7350, the
-servers on UDP 27015 and 27016, and the relay on UDP 27100. Nakama's console, on port 7351, is not published: add
+servers on UDP 27015 and 27016, the ranked server on UDP 27017, and the relay on UDP 27100. Nakama's console, on port 7351, is not published: add
 `"7351:7351"` to its ports to look at accounts and the matchmaking state (storage collection
 `dream_matchmaking`), and give it a password with `--console.password`.
 
@@ -375,12 +375,12 @@ player's game can't choose: Nakama's `DREAM_RANKED_MODES`, which `docker-compose
 `RANKED_MODES`, or the local services' `ranked_modes`:
 
 ```sh
-RANKED_MODES="duo" docker compose -f tools/online/docker-compose.yml up -d
+RANKED_MODES="duo_ranked" docker compose -f tools/online/docker-compose.yml up -d
 ```
 
 ```toml
 [online_services.local]
-ranked_modes = ["duo"]
+ranked_modes = ["duo_ranked"]
 rating_gap = 100              # How far apart two players' ratings may be at first,
 rating_gap_per_second = 25    # and how much more for each second they wait.
 ```
@@ -413,8 +413,8 @@ Players read their own last matches and a mode's leaderboard:
 
 ```cpp
 m_online.request_match_history(10);     // MatchHistory: event.history, the newest first.
-m_online.request_leaderboard("duo", online_services::LeaderboardRange::Top, 10);
-m_online.request_leaderboard("duo", online_services::LeaderboardRange::AroundMe, 5);
+m_online.request_leaderboard("duo_ranked", online_services::LeaderboardRange::Top, 10);
+m_online.request_leaderboard("duo_ranked", online_services::LeaderboardRange::AroundMe, 5);
 // LeaderboardFound: event.leaderboard, each with its rank, player and rating. Around a player
 // who hasn't played a ranked match yet is empty.
 ```
@@ -422,6 +422,18 @@ m_online.request_leaderboard("duo", online_services::LeaderboardRange::AroundMe,
 Leaderboards and ratings are by the mode as the game names it, the same for every version. The
 store leaderboards of Game Center and Google Play are a different module, `leaderboards`, for the
 scores a game submits itself.
+
+### In arcade_duo
+
+`samples/arcade_duo` has a ranked mode, `duo_ranked` (ADR [0132](../adr/0132-arcade-duo-ranked.md)),
+which `docker-compose.yml` ranks by default and plays on a server of its own, `server-ranked`,
+started with `duo.mode=duo_ranked`. "Play ranked" in the lobby finds a match. The match lasts
+`duo.match_seconds`, 90 by default, or until every crate is down; the server then reports both
+scores, and each player sees who won and both ratings before and after, with Rematch and Leave. A
+rematch starts on the same server once both players ask. A player who leaves a running match loses
+it. "Standings" shows the player's last ten ranked matches and the leaderboard, at the top or around
+them. The check `dream_arcade_duo_ranked_check` plays two ranked matches with the local services,
+and CI plays them through Nakama.
 
 ## What is not here yet
 

@@ -1,0 +1,15 @@
+<rml>
+<head>
+    <title>Duo results</title>
+    <link type="text/rcss" href="style.rcss"/>
+    <link type="text/rcss" href="duo.rcss"/>
+</head>
+<body class="menu">
+    <div class="panel results">
+        <h1 id="result_title">The match is over</h1>
+        <p id="result_lines" class="list">Rating the match</p>
+        <div class="pair"><button id="rematch">Rematch</button><button id="leave_match">Leave</button></div>
+        <p id="result_status"></p>
+    </div>
+</body>
+</rml>

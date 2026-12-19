@@ -1,0 +1,24 @@
+<rml>
+<head>
+    <title>Duo standings</title>
+    <link type="text/rcss" href="style.rcss"/>
+    <link type="text/rcss" href="duo.rcss"/>
+</head>
+<body class="menu">
+    <div class="panel social">
+        <h1>Ranked</h1>
+        <div class="columns">
+            <div class="column">
+                <p class="heading">Your matches</p>
+                <p id="history" class="list">No ranked matches yet</p>
+            </div>
+            <div class="column">
+                <div class="pair"><button id="board_top">Best</button><button id="board_around">Around you</button></div>
+                <p id="board" class="list">No one is ranked yet</p>
+            </div>
+        </div>
+        <div class="pair"><button id="ranked_play">Play ranked</button><button id="standings_back">Back</button></div>
+        <p id="standings_status"></p>
+    </div>
+</body>
+</rml>

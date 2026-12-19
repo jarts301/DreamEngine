@@ -66,9 +66,9 @@
     margin-left: 8dp;
 }
 
-/* Lower than the arcade's menu, which has a button and a field fewer. */
+/* Placed for its rows, which are more than the arcade's menu has. */
 .panel {
-    margin-top: -185dp;
+    margin-top: -208dp;
 }
 
 /* "Play online", in a build without online services. */
@@ -139,6 +139,35 @@
 }
 
 #friends_status {
+    margin-top: 4dp;
+    font-size: 13dp;
+    color: #ffffffcc;
+    text-align: center;
+}
+
+/* Ranked play (ADR 0132): its row in the lobby, without online services that have it; the
+   restart button, which a ranked match hasn't; the standings' headings; and the results. */
+#ranked_row.offline, #restart.ranked {
+    display: none;
+}
+
+.pair #standings, .pair #leave_match, .pair #standings_back {
+    margin-left: 8dp;
+}
+
+.heading {
+    margin: 4dp 0dp;
+    font-weight: bold;
+}
+
+.results {
+    width: 320dp;
+    margin-left: -174dp;
+    margin-top: -120dp;
+    text-align: center;
+}
+
+#standings_status, #result_status {
     margin-top: 4dp;
     font-size: 13dp;
     color: #ffffffcc;
