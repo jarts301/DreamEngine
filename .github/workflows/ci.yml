@@ -360,6 +360,35 @@ jobs:
             "$RUNNER_TEMP/lobby.log"
           docker compose -f tools/online/docker-compose.yml logs server-1 server-2 2>&1 | grep -E "Player [12] is Ana-"
 
+      # The same over Nakama's realtime socket (ADR 0133), with the services asked only every 10
+      # seconds: the guests become friends, meet, get ready and start within seconds only if the
+      # module's notifications reach them as they happen. That is fast enough to find both servers
+      # still holding the last step's players, kept 15 seconds in case they come back: it waits
+      # until each has none, and for a heartbeat to tell matchmaking.
+      - name: Meet in a lobby over Nakama's realtime socket
+        run: |
+          for attempt in $(seq 60); do
+            free=0
+            for server in server-1 server-2; do
+              last=$(docker compose -f tools/online/docker-compose.yml logs --no-log-prefix "$server" 2>&1 \
+                | grep -E "players here|joined from" | tail -n 1 || true)
+              if [ -z "$last" ] || echo "$last" | grep -qE "\] 0 players here$"; then
+                free=$((free + 1))
+              fi
+            done
+            [ "$free" -ge 2 ] && break
+            sleep 1
+          done
+          test "$free" -ge 2
+          sleep 6
+          docker run --name realtime-guests --network host arcade-duo-server:ci \
+            duo.role=guests duo.lobby=true duo.scripted=true \
+            online_services.nakama.url=http://127.0.0.1:7350 \
+            online_services.nakama.poll_seconds=10 online_services.nakama.presence_seconds=10 \
+            online_services.nakama.realtime_poll_seconds=10 | tee "$RUNNER_TEMP/realtime.log"
+          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* lobby_matches=2 friends=yes chat=yes .* realtime=yes lobby_seconds=[0-7]\.[0-9] " \
+            "$RUNNER_TEMP/realtime.log"
+
       # Ranked play through Nakama (ADR 0132): two new guests are paired by rating on the ranked
       # server, which reports each match's scores; both see their ratings change, play a rematch on
       # the same server, and the first reads its two matches and the leaderboard.

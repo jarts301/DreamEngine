@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,11 +28,17 @@ namespace dream::online_services {
 
 // Sends one request and gives the answer, from any thread. The runtime sends through the platform.
 using Sender = std::function<core::Result<platform::HttpResponse>(const platform::HttpRequest&)>;
+// Opens a WebSocket (ADR 0133), from any thread. The runtime opens it through the platform.
+using SocketOpener = std::function<core::Result<std::unique_ptr<platform::WebSocket>>(
+    const platform::WebSocketRequest&)>;
 
 struct Context {
     // The game's user folder, for what a backend keeps between runs, such as the device's id.
     core::UserFiles files;
     Sender send;
+    // For a backend whose changes reach players as they happen (ADR 0133); empty, or failing,
+    // where the platform can't, and the backend asks for them now and then instead.
+    SocketOpener open_socket;
     // The user file that keeps this device's id: one per player, when one program has several,
     // as tests do.
     std::string device_file = "online_device.txt";
@@ -330,6 +337,13 @@ public:
     // Whether the calls below are there. Each has a default that does nothing, for backends
     // without them; the runtime answers them with Failed.
     [[nodiscard]] virtual bool social() const {
+        return false;
+    }
+
+    // Whether lobbies', friends' and invites' changes reach this player as they happen, over a
+    // realtime connection open now (ADR 0133). Otherwise they arrive when the backend next asks,
+    // within a second for a lobby and a few for friends.
+    [[nodiscard]] virtual bool realtime() const {
         return false;
     }
 

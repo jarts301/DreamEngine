@@ -1,12 +1,14 @@
-// HTTP and HTTPS POST requests on Macs and iPhones (ADRs 0108 and 0119), with the system's
-// NSURLSession.
+// HTTP and HTTPS POST requests on Macs and iPhones (ADRs 0108 and 0119), and WebSockets (ADR 0133),
+// with the system's NSURLSession.
 
 #include "system_http/system_http.h"
 
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <atomic>
 #include <format>
+#include <memory>
 #include <string>
 
 namespace system_http {
@@ -18,7 +20,138 @@ NSString* to_ns(std::string_view text) {
                                   encoding:NSUTF8StringEncoding];
 }
 
+std::string described(NSError* problem) {
+    return problem != nil && problem.localizedDescription != nil
+               ? std::string(problem.localizedDescription.UTF8String)
+               : std::string("an unknown problem");
+}
+
+class AppleSocket final : public WebSocket {
+public:
+    AppleSocket(NSURLSession* session, NSURLSessionWebSocketTask* task)
+        : m_session(session), m_task(task) {}
+
+    ~AppleSocket() override {
+        AppleSocket::close();
+    }
+
+    bool send_text(std::string_view text, std::string& error) override {
+        @autoreleasepool {
+            NSString* const sent = to_ns(text);
+            if (sent == nil) {
+                error = "A WebSocket's text is UTF-8";
+                return false;
+            }
+            __block NSError* failure = nil;
+            const dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            [m_task sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:sent]
+                completionHandler:^(NSError* problem) {
+                  failure = problem;
+                  dispatch_semaphore_signal(done);
+                }];
+            dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+            if (failure != nil) {
+                error = "Sending on the WebSocket: " + described(failure);
+                return false;
+            }
+            return true;
+        }
+    }
+
+    bool receive(std::string& message, std::string& error) override {
+        @autoreleasepool {
+            __block NSURLSessionWebSocketMessage* received = nil;
+            __block NSError* failure = nil;
+            const dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            // Ended with an error once the task is cancelled.
+            [m_task receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage* answer,
+                                                          NSError* problem) {
+              received = answer;
+              failure = problem;
+              dispatch_semaphore_signal(done);
+            }];
+            dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+            if (received == nil) {
+                error = m_closed ? std::string("The WebSocket is closed")
+                                 : "The WebSocket broke: " + described(failure);
+                return false;
+            }
+            if (received.type == NSURLSessionWebSocketMessageTypeString) {
+                message = received.string.UTF8String;
+            } else {
+                message.assign(static_cast<const char*>(received.data.bytes), received.data.length);
+            }
+            return true;
+        }
+    }
+
+    void close() override {
+        if (m_closed.exchange(true)) {
+            return;
+        }
+        [m_task cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
+        [m_session invalidateAndCancel];
+    }
+
+private:
+    NSURLSession* m_session;
+    NSURLSessionWebSocketTask* m_task;
+    std::atomic<bool> m_closed{false};
+};
+
 } // namespace
+
+std::unique_ptr<WebSocket> open_websocket(const SocketRequest& request, std::string& error) {
+    @autoreleasepool {
+        SocketUrl parts;
+        if (!parse_socket_url(request.url, parts, error)) {
+            return nullptr;
+        }
+        // NSURLSession takes only ws:// and wss://.
+        std::string text(request.url);
+        text.replace(0, text.find("://"), parts.secure ? "wss" : "ws");
+        NSURL* const url = [NSURL URLWithString:to_ns(text)];
+        if (url == nil) {
+            error = std::format("'{}' isn't a URL", request.url);
+            return nullptr;
+        }
+        NSMutableURLRequest* const sent = [NSMutableURLRequest requestWithURL:url];
+        sent.timeoutInterval = request.timeout_seconds;
+        [sent setValue:@"DreamEngine" forHTTPHeaderField:@"User-Agent"];
+        for (const auto& [name, value] : request.headers) {
+            NSString* const field = to_ns(name);
+            if (field != nil) {
+                [sent setValue:to_ns(value) forHTTPHeaderField:field];
+            }
+        }
+        NSURLSession* const session = [NSURLSession
+            sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+        NSURLSessionWebSocketTask* const task = [session webSocketTaskWithRequest:sent];
+        [task resume];
+        // A ping's answer says the socket is open; a failure to open fails it.
+        __block NSError* failure = nil;
+        const dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+        [task sendPingWithPongReceiveHandler:^(NSError* problem) {
+          failure = problem;
+          dispatch_semaphore_signal(answered);
+        }];
+        const auto wait =
+            static_cast<std::int64_t>(std::max<std::uint32_t>(request.timeout_seconds, 1)) *
+            static_cast<std::int64_t>(NSEC_PER_SEC);
+        if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, wait)) != 0) {
+            [task cancel];
+            [session invalidateAndCancel];
+            error = std::format("'{}' didn't open a WebSocket in time", request.url);
+            return nullptr;
+        }
+        if (failure != nil) {
+            [session invalidateAndCancel];
+            error = std::format("Opening a WebSocket to '{}': {}", request.url, described(failure));
+            return nullptr;
+        }
+        return std::make_unique<AppleSocket>(session, task);
+    }
+}
 
 bool post(const Request& request, Response& response, std::string& error) {
     @autoreleasepool {

@@ -8,7 +8,8 @@
 it: given, the versions it takes and turns away are checked too (ADR 0129). --relays is Nakama's
 DREAM_RELAYS (RELAYS in the compose file): given, the relays tickets hand out are checked (ADR 0130).
 --ranked-modes is Nakama's DREAM_RANKED_MODES (RANKED_MODES): given, ranked play is checked with its
-first mode (ADR 0131), with the ratings worked out here too.
+first mode (ADR 0131), with the ratings worked out here too. Notifications over Nakama's realtime
+socket are checked through a WebSocket of the script's own (ADR 0133).
 
 Each run uses new device ids, so it can run again on the same Nakama. Only the standard library.
 """
@@ -20,7 +21,11 @@ import hmac
 import json
 import math
 import os
+import select
+import socket
+import struct
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -79,6 +84,84 @@ class Player:
 
     def rpc(self, name, body=None):
         return self.nakama.post(f"/v2/rpc/{name}?unwrap=true", body or {}, "Bearer " + self.token)
+
+
+class Socket:
+    """Nakama's realtime socket, as a player: a WebSocket client in the standard library, enough to
+    hear notifications. Only ws://, as a local Nakama has."""
+
+    def __init__(self, url, token):
+        parts = urllib.parse.urlsplit(url)
+        self.connection = socket.create_connection((parts.hostname, parts.port or 80), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        query = urllib.parse.urlencode({"token": token, "format": "json", "status": "false"})
+        self.connection.sendall((f"GET /ws?{query} HTTP/1.1\r\nHost: {parts.netloc}\r\n"
+                                 "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                                 f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+                                .encode())
+        answer = b""
+        while b"\r\n\r\n" not in answer:
+            chunk = self.connection.recv(4096)
+            if not chunk:
+                raise ConnectionError("Nakama closed the socket while opening it")
+            answer += chunk
+        head, self.unread = answer.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise ConnectionError(head.split(b"\r\n")[0].decode())
+
+    def _take(self, count, deadline):
+        while len(self.unread) < count:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.connection], [], [], left)[0]:
+                return None
+            chunk = self.connection.recv(65536)
+            if not chunk:
+                return None
+            self.unread += chunk
+        taken, self.unread = self.unread[:count], self.unread[count:]
+        return taken
+
+    def _send(self, opcode, payload):
+        mask = os.urandom(4)
+        size = len(payload)
+        head = bytes([0x80 | opcode])
+        if size < 126:
+            head += bytes([0x80 | size])
+        elif size <= 0xFFFF:
+            head += bytes([0x80 | 126]) + struct.pack(">H", size)
+        else:
+            head += bytes([0x80 | 127]) + struct.pack(">Q", size)
+        self.connection.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def notifications(self, seconds):
+        """The notifications heard within `seconds`, as (code, content) pairs."""
+        heard = []
+        deadline = time.monotonic() + seconds
+        while True:
+            head = self._take(2, deadline)
+            if head is None:
+                return heard
+            opcode, size = head[0] & 0x0F, head[1] & 0x7F
+            if size == 126:
+                size = struct.unpack(">H", self._take(2, deadline + 5))[0]
+            elif size == 127:
+                size = struct.unpack(">Q", self._take(8, deadline + 5))[0]
+            payload = self._take(size, deadline + 5) if size else b""
+            if opcode == 0x9:
+                self._send(0xA, payload)
+            elif opcode in (0x1, 0x2):
+                envelope = json.loads(payload)
+                for note in envelope.get("notifications", {}).get("notifications", []):
+                    heard.append((int(note.get("code", 0)), json.loads(note.get("content") or "{}")))
+            elif opcode == 0x8:
+                return heard
+
+    def close(self):
+        try:
+            self._send(0x8, struct.pack(">H", 1000))
+        except OSError:
+            pass
+        self.connection.close()
 
 
 failures = []
@@ -187,6 +270,47 @@ def test_lobby(nakama, ana, ben):
     nakama.server("dream_server_heartbeat", {
         "id": server_id, "address": "203.0.113.9", "port": 27999, "key": "ab" * 32,
         "mode": "test-lobby-gone", "players": 1})
+
+
+def test_realtime(nakama, ana, ben):
+    """Notifications over the realtime socket (ADR 0133): a lobby's changes reach its members at
+    once, with what dream_lobby_status answers, and friends hear of each other."""
+    lobby = ana.rpc("dream_lobby_create", {"mode": "test-realtime"})["lobby"]
+    ben.rpc("dream_lobby_join", {"lobby": lobby["code"]})
+    ana_socket = Socket(nakama.url, ana.token)
+    ben_socket = Socket(nakama.url, ben.token)
+    try:
+        ben.rpc("dream_lobby_ready", {"ready": True})
+        heard = ana_socket.notifications(1.5)
+        lobbies = [content for code, content in heard if code == 101]
+        check("a member's ready reaches the others at once",
+              any(member["id"] == ben.id and member["ready"]
+                  for content in lobbies for member in content["lobby"]["members"]))
+        ben_socket.notifications(0.5)
+        ana.rpc("dream_lobby_message", {"text": "quick"})
+        heard = ben_socket.notifications(1.5)
+        check("a message reaches the lobby at once",
+              any(m["text"] == "quick" for code, content in heard if code == 101
+                  for m in content["messages"]))
+        ana.rpc("dream_lobby_leave")
+        heard = ben_socket.notifications(1.5)
+        check("a member leaving reaches the others at once",
+              any(code == 101 and len(content["lobby"]["members"]) == 1
+                  and content["lobby"]["owner"] == ben.id for code, content in heard))
+        check("a friend leaving a lobby tells their friends", any(code == 102 for code, _ in heard))
+        ben.rpc("dream_lobby_leave")
+        ana_socket.notifications(0.5)
+        ben.rpc("dream_remove_friend", {"id": ana.id})
+        heard = ana_socket.notifications(1.5)
+        check("a removed friend hears of it", any(code == 102 for code, _ in heard))
+        check("their friends' list says so", ben.id not in friends_of(ana))
+        ana.rpc("dream_add_friend", {"name": ben.name})
+        heard = ben_socket.notifications(1.5)
+        check("a player asked to be friends hears of it", any(code == 102 for code, _ in heard))
+        ben.rpc("dream_add_friend", {"name": ana.name})
+    finally:
+        ana_socket.close()
+        ben_socket.close()
 
 
 def test_bans(nakama):
@@ -432,6 +556,7 @@ def main():
     ana, ben = test_names(nakama)
     test_friends(ana, ben)
     test_lobby(nakama, ana, ben)
+    test_realtime(nakama, ana, ben)
     test_bans(nakama)
     test_relay(nakama, arguments.relay_secret)
     test_versions(nakama, arguments.oldest_version)

@@ -51,6 +51,7 @@
 #include <array>
 #include <charconv>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -632,7 +633,8 @@ public:
             "refused_throws={} limited={} dropped_inputs={} honest_score={} verified={} "
             "lobby_matches={} friends={} chat={} banned={} relayed={} returns={} waited={} "
             "states_after_return={} relay_room={} ranked_results={} rematches={} history={} "
-            "leaderboard={} around_me={} update_required={} version_problem={}",
+            "leaderboard={} around_me={} realtime={} lobby_seconds={:.1f} update_required={} "
+            "version_problem={}",
             peers, first.replication.stats().backend.states_received, m_crates_match ? "yes" : "no",
             m_scores[0], m_scores[1], balls, guests.adopted, guests.refused, guests.corrections,
             guests.largest_correction,
@@ -652,7 +654,8 @@ public:
                 : 0,
             m_relay_room_told.empty() ? "no" : m_relay_room_told, m_ranked_results,
             std::max(0, first.matches_started - 1), std::max(0, m_history_count), m_board_count,
-            m_around_me ? "yes" : "no", m_update_required.empty() ? "no" : m_update_required,
+            m_around_me ? "yes" : "no", m_lobby_realtime ? "yes" : "no", m_lobby_seconds,
+            m_update_required.empty() ? "no" : m_update_required,
             m_version_problem.empty() ? "no" : m_version_problem);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
@@ -1328,6 +1331,7 @@ private:
         for (runtime::OnlineServices& online : m_online) {
             online.sign_in();
         }
+        m_lobby_script_began = std::chrono::steady_clock::now();
         set_status("Signing in");
     }
 
@@ -1414,6 +1418,14 @@ private:
         case EventKind::MatchFound:
             ++m_lobby_matches;
             me.set_activity(online_services::Activity::Playing);
+            // From signing in to both guests being given the server: a few seconds with Nakama's
+            // realtime socket (ADR 0133), however seldom the services are asked.
+            if (m_lobby_matches == 2) {
+                m_lobby_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                                                m_lobby_script_began)
+                                      .count();
+                m_lobby_realtime = m_online[0].realtime() && m_online[1].realtime();
+            }
             break;
         case EventKind::Failed:
             DREAM_LOG_WARNING("Guest {}: {}", i + 1, event.message);
@@ -2720,6 +2732,9 @@ private:
     bool m_started = false;
     bool m_friends_made = false;
     bool m_chat_heard = false;
+    std::chrono::steady_clock::time_point m_lobby_script_began;
+    double m_lobby_seconds = 0.0;
+    bool m_lobby_realtime = false;
     int m_lobby_matches = 0;
     int m_verified = 0;
     bool m_ban_refused = false;

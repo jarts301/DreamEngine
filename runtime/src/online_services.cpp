@@ -36,6 +36,9 @@ core::Result<void> OnlineServices::initialize(App& app, std::unique_ptr<OnlineSe
     context.send = [&platform](const platform::HttpRequest& request) {
         return platform.post_http(request);
     };
+    context.open_socket = [&platform](const platform::WebSocketRequest& request) {
+        return platform.open_websocket(request);
+    };
     context.device_file = std::string(device_file);
     if (!m_version_set) {
         m_version =

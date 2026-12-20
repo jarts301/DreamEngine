@@ -96,6 +96,10 @@ public:
     [[nodiscard]] bool social() const {
         return m_service != nullptr && m_service->social();
     }
+    // Whether changes reach this player as they happen (ADR 0133).
+    [[nodiscard]] bool realtime() const {
+        return m_service != nullptr && m_service->realtime();
+    }
     void set_name(std::string_view name);
     void set_activity(online_services::Activity activity);
     void add_friend(std::string_view name);

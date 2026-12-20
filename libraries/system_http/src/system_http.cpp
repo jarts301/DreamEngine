@@ -1,5 +1,6 @@
-// HTTP and HTTPS POST requests on Windows (ADRs 0043 and 0119), with WinHTTP, which comes with the
-// system. Elsewhere this file has only the answer for systems without a client here.
+// HTTP and HTTPS POST requests on Windows (ADRs 0043 and 0119), and WebSockets (ADR 0133), with
+// WinHTTP, which comes with the system. Elsewhere this file has only the answer for systems without
+// a client here.
 
 #include "system_http/system_http.h"
 
@@ -7,6 +8,10 @@
 #include <string>
 
 #if defined(_WIN32)
+
+#include <atomic>
+#include <memory>
+#include <utility>
 
 #include <windows.h>
 #include <winhttp.h>
@@ -38,6 +43,9 @@ public:
     [[nodiscard]] HINTERNET get() const {
         return m_handle;
     }
+    HINTERNET release() {
+        return std::exchange(m_handle, nullptr);
+    }
 
 private:
     HINTERNET m_handle;
@@ -48,7 +56,148 @@ bool last_error(std::string_view what, std::string& error) {
     return false;
 }
 
+// A WebSocket of WinHTTP's own, which answers pings itself. One send and one receive may wait at
+// once, from two threads.
+class WinHttpSocket final : public WebSocket {
+public:
+    WinHttpSocket(HINTERNET session, HINTERNET connection, HINTERNET socket)
+        : m_session(session), m_connection(connection), m_socket(socket) {}
+
+    ~WinHttpSocket() override {
+        WinHttpSocket::close();
+    }
+
+    bool send_text(std::string_view text, std::string& error) override {
+        if (m_closed) {
+            error = "The WebSocket is closed";
+            return false;
+        }
+        const DWORD sent =
+            WinHttpWebSocketSend(m_socket.get(), WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+                                 const_cast<char*>(text.data()), static_cast<DWORD>(text.size()));
+        if (sent != NO_ERROR) {
+            error = std::format("Sending on the WebSocket: Windows error {}", sent);
+            return false;
+        }
+        return true;
+    }
+
+    bool receive(std::string& message, std::string& error) override {
+        message.clear();
+        while (true) {
+            char chunk[4096];
+            DWORD read = 0;
+            WINHTTP_WEB_SOCKET_BUFFER_TYPE type{};
+            const DWORD received =
+                WinHttpWebSocketReceive(m_socket.get(), chunk, sizeof(chunk), &read, &type);
+            if (received != NO_ERROR) {
+                error = m_closed ? std::string("The WebSocket is closed")
+                                 : std::format("The WebSocket broke: Windows error {}", received);
+                return false;
+            }
+            if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
+                USHORT code = 0;
+                DWORD reason_size = 0;
+                char reason[128]{};
+                WinHttpWebSocketQueryCloseStatus(m_socket.get(), &code, reason, sizeof(reason),
+                                                 &reason_size);
+                error = reason_size > 0 ? std::format("The server closed the WebSocket ({}: {})",
+                                                      code, std::string_view(reason, reason_size))
+                                        : std::format("The server closed the WebSocket ({})", code);
+                close();
+                return false;
+            }
+            message.append(chunk, read);
+            if (message.size() > 1024 * 1024) {
+                error = "The server sent a message over 1 MB";
+                close();
+                return false;
+            }
+            if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE ||
+                type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) {
+                return true;
+            }
+        }
+    }
+
+    void close() override {
+        if (m_closed.exchange(true)) {
+            return;
+        }
+        // Sends the close without waiting for the server's; closing the handle then ends a receive
+        // that is waiting.
+        WinHttpWebSocketShutdown(m_socket.get(), WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr,
+                                 0);
+        WinHttpCloseHandle(m_socket.release());
+    }
+
+private:
+    Handle m_session;
+    Handle m_connection;
+    Handle m_socket;
+    std::atomic<bool> m_closed{false};
+};
+
 } // namespace
+
+std::unique_ptr<WebSocket> open_websocket(const SocketRequest& request, std::string& error) {
+    SocketUrl parts;
+    if (!parse_socket_url(request.url, parts, error)) {
+        return nullptr;
+    }
+    const std::wstring host = widen(parts.host);
+    const std::wstring target = widen(parts.target);
+    Handle session(WinHttpOpen(L"DreamEngine", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (session.get() == nullptr) {
+        last_error("Opening WinHTTP", error);
+        return nullptr;
+    }
+    const int timeout = static_cast<int>(request.timeout_seconds * 1000);
+    WinHttpSetTimeouts(session.get(), timeout, timeout, timeout, timeout);
+    Handle connection(WinHttpConnect(session.get(), host.c_str(), parts.port, 0));
+    if (connection.get() == nullptr) {
+        last_error(std::format("Connecting to '{}'", request.url), error);
+        return nullptr;
+    }
+    const Handle opening(WinHttpOpenRequest(connection.get(), L"GET", target.c_str(), nullptr,
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                            parts.secure ? WINHTTP_FLAG_SECURE : 0));
+    if (opening.get() == nullptr ||
+        !WinHttpSetOption(opening.get(), WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0)) {
+        last_error("Opening the WebSocket's request", error);
+        return nullptr;
+    }
+    std::wstring headers;
+    for (const auto& [name, value] : request.headers) {
+        headers += widen(name) + L": " + widen(value) + L"\r\n";
+    }
+    if (!WinHttpSendRequest(opening.get(),
+                            headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
+                            static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        !WinHttpReceiveResponse(opening.get(), nullptr)) {
+        last_error(std::format("Opening a WebSocket to '{}'", request.url), error);
+        return nullptr;
+    }
+    DWORD status = 0;
+    DWORD status_size = sizeof(status);
+    WinHttpQueryHeaders(opening.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
+                        WINHTTP_NO_HEADER_INDEX);
+    if (status != 101) {
+        error = std::format("'{}' refused the WebSocket with HTTP status {}", request.url, status);
+        return nullptr;
+    }
+    HINTERNET const socket = WinHttpWebSocketCompleteUpgrade(opening.get(), 0);
+    if (socket == nullptr) {
+        last_error("Completing the WebSocket's opening", error);
+        return nullptr;
+    }
+    // Once open, a receive waits for as long as the server is quiet.
+    DWORD forever = 0;
+    WinHttpSetOption(socket, WINHTTP_OPTION_RECEIVE_TIMEOUT, &forever, sizeof(forever));
+    return std::make_unique<WinHttpSocket>(session.release(), connection.release(), socket);
+}
 
 bool post(const Request& request, Response& response, std::string& error) {
     const std::wstring url = widen(request.url);
@@ -123,6 +272,11 @@ namespace system_http {
 bool post(const Request& /*request*/, Response& /*response*/, std::string& error) {
     error = "This system has no HTTP client here";
     return false;
+}
+
+std::unique_ptr<WebSocket> open_websocket(const SocketRequest& /*request*/, std::string& error) {
+    error = "This system has no WebSocket client here";
+    return nullptr;
 }
 
 } // namespace system_http

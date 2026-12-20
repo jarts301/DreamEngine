@@ -8,7 +8,8 @@ module for it. Players also have names, friends and lobbies to play with them, a
 check who a player is and ban cheaters. Ranked modes pair players by skill rating, from results
 their dedicated server reports, with history and leaderboards. This guide covers using it in a game,
 running Nakama, and hosting it. The design is in ADRs [0119](../adr/0119-online-services.md),
-[0122](../adr/0122-accounts-friends-lobbies.md) and [0131](../adr/0131-ranked-play.md).
+[0122](../adr/0122-accounts-friends-lobbies.md), [0131](../adr/0131-ranked-play.md) and
+[0133](../adr/0133-realtime-socket.md).
 
 ## In short
 
@@ -64,7 +65,7 @@ all of this.
 
 | Backend | What it does |
 |---|---|
-| `nakama` | Nakama over its HTTP API, on a thread of its own. Signs in with an id it makes for the device and keeps in a user file, and asks matchmaking again each second while a player waits. Asks what friends do each `presence_seconds` (5) and a lobby's state each `poll_seconds` (1). |
+| `nakama` | Nakama over its HTTP API, on a thread of its own. Signs in with an id it makes for the device and keeps in a user file, and asks matchmaking again each second while a player waits. Keeps Nakama's realtime socket open where the platform can, so lobbies and friends change as they happen ([below](#changes-as-they-happen)); without it, asks what friends do each `presence_seconds` (5) and a lobby's state each `poll_seconds` (1). |
 | `local` | Within one program, for tests: matchmaking hands out the server offered in the same program, or `[online_services.local]`'s `address`, `port` and `server_key`. Names, friends, lobbies and bans are shared by every player in the program. |
 | `null` | No services: every request fails. |
 
@@ -242,6 +243,27 @@ A listed lobby is found by `find_lobbies(mode)`, which gives `LobbiesFound`. The
 game's own data in the lobby with `set_lobby_data`, such as a map. A member not heard from in 15
 seconds leaves, and the next member owns the lobby. Starting needs at least two members, all ready,
 and a free server of the lobby's mode, which is then the whole lobby's.
+
+## Changes as they happen
+
+A signed-in player keeps Nakama's realtime socket open, a WebSocket on the API's port (ADR
+[0133](../adr/0133-realtime-socket.md)). The engine's module sends each lobby member the lobby as it
+changes, and tells a player when their friends change or someone asks or invites them, so
+`LobbyChanged`, `LobbyMessage`, the lobby's `MatchFound`, `FriendAsked`, `FriendsChanged` and
+`Invited` arrive within a round trip rather than at the next poll. Every request is still sent over
+HTTP. `realtime()` says whether the socket is open now.
+
+```toml
+[online_services.nakama]
+realtime = true                 # The default; false only polls, as before.
+realtime_poll_seconds = 5       # How often a lobby is still asked for while the socket is open.
+```
+
+While it is closed (a platform without WebSockets, a proxy that refuses them, or a network that
+dropped), the backend polls as before and opens it again, after a second, then waiting longer up to
+30 seconds. A proxy in front of Nakama must pass WebSockets on to `/ws`: Caddy, as in
+`tools/online/production`, does without more settings. The `sdl3` and `headless` platforms open
+WebSockets on Windows, Linux, Macs, iPhones and Android with the systems' own clients.
 
 ## The relay
 
@@ -437,8 +459,8 @@ and CI plays them through Nakama.
 
 ## What is not here yet
 
-- Lobby and presence changes arrive by polling, within a second and a few seconds; a WebSocket
-  backend would make them instant.
+- Matchmaking still asks each second while a player waits; only lobbies and friends come over the
+  realtime socket.
 - Names, friends and lobbies live in one storage object, for a game of a few thousand players.
 - Connecting players directly first, through NAT hole punching, before falling back to the relay.
 - Store accounts (Steam, Epic, Google Play, Game Center), as game modules of this interface.

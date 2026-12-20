@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -85,6 +86,34 @@ struct HttpResponse {
     // The HTTP status, such as 200.
     int status = 0;
     std::string body;
+};
+
+// A WebSocket a platform opens for the engine (ADR 0133), such as online services' realtime one.
+struct WebSocketRequest {
+    // ws:// or wss://; http:// and https:// are taken as those.
+    std::string url;
+    // Name and value of each header sent with the opening request.
+    std::vector<std::pair<std::string, std::string>> headers;
+    // How long to wait for the server while opening it.
+    std::uint32_t timeout_seconds = 20;
+};
+
+// Text messages each way over a WebSocket. Pings are answered without the engine seeing them.
+class WebSocket {
+public:
+    WebSocket() = default;
+    virtual ~WebSocket() = default;
+    WebSocket(const WebSocket&) = delete;
+    WebSocket& operator=(const WebSocket&) = delete;
+
+    // Sends one text message. From any thread, though not from two at once.
+    [[nodiscard]] virtual core::Result<void> send_text(std::string_view text) = 0;
+    // Waits for the next message, up to 1 MB: an error once the socket closed or broke. From one
+    // thread at a time.
+    [[nodiscard]] virtual core::Result<std::string> receive() = 0;
+    // Closes the socket, from any thread, which ends a receive that is waiting. Destroy it only
+    // once no receive is waiting.
+    virtual void close() = 0;
 };
 
 // The text field being typed in, for the system's keyboard to suit it and not hide it (ADR 0104).
@@ -222,6 +251,14 @@ public:
     // game needs its modules to ask for the INTERNET permission (dream_add_module).
     [[nodiscard]] virtual core::Result<HttpResponse> post_http(const HttpRequest& /*request*/) {
         return core::Error{core::ErrorCode::Unknown, "This platform can't send HTTP requests"};
+    }
+
+    // An optional capability: opens a WebSocket (ADR 0133) and waits until it is open, from any
+    // thread. Fails where the platform can't, which is the default, and when the network does. An
+    // Android game needs the INTERNET permission, as for post_http.
+    [[nodiscard]] virtual core::Result<std::unique_ptr<WebSocket>>
+    open_websocket(const WebSocketRequest& /*request*/) {
+        return core::Error{core::ErrorCode::Unknown, "This platform can't open WebSockets"};
     }
 };
 
