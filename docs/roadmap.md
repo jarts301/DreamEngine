@@ -274,27 +274,27 @@ Phases 14 and 15.
 
 **Current priority:** online play (Phase 16). Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
-Nakama, are done, and so are step 5's rollback, step 6, security: encrypted traffic, limits on
-what players send, inputs checked by the host, and `anti_cheat`, which warns and disconnects
-cheaters, step 7: names, friends, lobbies, verified players and bans, and a relay for players
-who host behind NAT, step 11: players who drop, as phones do, come back to the same match, and
-step 12: players meet only players of their own game version, and old versions are told to
-update. Step 13, running the services for real players, is half done: the engine's part, limits on
-new connections, secrets kept out of command lines and logs, health checks, relays in several
-regions and `tools/online/production` with its guide. Its other half, a copy with a cloud
-provider played from phones on mobile data, needs an account with one. Step 14, versus features, is
-done: ranked play in the online services, with results that dedicated servers report, Glicko-2
-ratings that matchmaking pairs by, match history, leaderboards and rematches, and `arcade_duo`'s
-ranked mode, with matches that end, a results screen, rematches and standings. Step 9, more online
-services, is done but for store accounts: lobbies and friends change as they happen, over Nakama's
-realtime socket, and players who meet on the relay then connect directly where their routers let
-them, through NAT hole punching. Step 8 is done too: a host sends each player only what they may
-see, near them, their own, their team's or what the game decides, within a budget a second. So is
-step 10: a Mac and an iPhone each played an Android phone and a PC and stayed in sync, which meets
-the phase's pass condition. What is left of Phase 16 waits on accounts: store accounts wait on the
-stores' accounts, Steam networking on a Steamworks account, and a check of direct connections between phones on different networks on a relay on the
-internet, step 13's other half. Next for the versus online release are its store builds and signing
-(Phase 15).
+Nakama, are done, and so are step 5's rollback, step 6, security: encrypted traffic, limits on what
+players send, inputs checked by the host, and `anti_cheat`, which warns and disconnects cheaters,
+step 7: names, friends, lobbies, verified players and bans, and a relay for players who host behind
+NAT, step 11: players who drop, as phones do, come back to the same match, and step 12: players meet
+only players of their own game version, and old versions are told to update. Step 13, running the
+services for real players, is half done: the engine's part, limits on new connections, secrets kept
+out of command lines and logs, health checks, relays in several regions and
+`tools/online/production` with its guide. Its other half, a copy with a cloud provider played from
+phones on mobile data, needs an account with one. Step 14, versus features, is done: ranked play in
+the online services, with results that dedicated servers report, Glicko-2 ratings that matchmaking
+pairs by, match history, leaderboards and rematches, and `arcade_duo`'s ranked mode, with matches
+that end, a results screen, rematches and standings. Step 9, more online services, is done but for
+store accounts: lobbies and friends change as they happen, over Nakama's realtime socket, and
+players who meet on the relay then connect directly where their routers let them, through NAT hole
+punching. Step 8 is done too: a host sends each player only what they may see, near them, their own,
+their team's or what the game decides, within a budget a second. So is step 10: a Mac and an iPhone
+each played an Android phone and a PC and stayed in sync, which meets the phase's pass condition.
+What is left of Phase 16 waits on accounts: store accounts wait on the stores' accounts, Steam
+networking on a Steamworks account, and a check of direct connections between phones on different
+networks on a relay on the internet, step 13's other half. Next for the versus online release are
+its store builds and signing (Phase 15).
 
 **Versus online release:** what a complete online two-player versus game still needs on Windows,
 Macs, Android and iPhones is the milestone of that name, ordered in [#133](https://github.com/jarts301/DreamEngine/issues/133): first store
