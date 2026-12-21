@@ -20,6 +20,8 @@ each game in a private one, with its own secrets, such as signing keys and servi
 
 ## Decision
 
+What signs Android releases is decided in [ADR 0136](0136-android-release-signing.md).
+
 Two pipelines, one per kind of repository, built on targets that work the same on a developer's
 machine as in CI.
 

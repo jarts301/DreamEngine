@@ -59,7 +59,8 @@ install them. SDL is linked statically into `libmain.so`, following ADR 0001.
 ## Consequences
 
 - SDL's Java files must be copied again whenever the SDL version changes, or SDL refuses to start.
-- Release APKs are signed with the debug key so they can be installed. Publishing needs a real key.
+- Release APKs are signed with the debug key so they can be installed. Publishing needs a real key, which
+  [ADR 0136](0136-android-release-signing.md) adds.
 - Native libraries are unpacked at install time, which SDL's default activity requires. It costs some
   device storage.
 - Only `arm64-v8a` is packaged, so x86-64 emulators can't run the APK. It needs a real device.

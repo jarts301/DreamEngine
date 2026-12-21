@@ -1,6 +1,8 @@
 // Packages a game that CMake has already compiled. Run it through the <game>_apk CMake target,
 // which supplies these properties.
 
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
@@ -8,15 +10,50 @@ plugins {
 fun dreamProperty(name: String): String = providers.gradleProperty(name).getOrElse("")
 fun dreamList(name: String): List<String> = dreamProperty(name).split(",").filter { it.isNotEmpty() }
 
+// What signs release builds (ADR 0136): the upload key a file outside every repository names, or
+// "debug" for the debug key, which Google Play refuses. Only the file's path is passed here, so the
+// passwords are in no command line and no log.
+val signingName = dreamProperty("dreamSigning")
+val uploadKey: Properties? =
+    if (signingName.isEmpty() || signingName == "debug") {
+        null
+    } else {
+        val settings = file(signingName)
+        if (!settings.isFile) {
+            throw GradleException("DREAM_ANDROID_SIGNING names '$settings', which isn't a file")
+        }
+        Properties().apply { settings.inputStream().use { load(it) } }.also { key ->
+            val missing = listOf("storeFile", "storePassword", "keyAlias")
+                .filter { key.getProperty(it).isNullOrBlank() }
+            if (missing.isNotEmpty()) {
+                throw GradleException("'$settings' doesn't give " + missing.joinToString(", "))
+            }
+            // Beside the settings file, unless it is a whole path.
+            val store = settings.absoluteFile.parentFile.resolve(key.getProperty("storeFile"))
+            if (!store.isFile) {
+                throw GradleException("'$settings' names the keystore '$store', which isn't a " +
+                    "file. Write its path with forward slashes")
+            }
+            key.setProperty("storeFile", store.path)
+        }
+    }
+if (signingName.isEmpty() && dreamProperty("dreamNeedsSigning") == "true") {
+    throw GradleException("A release needs the game's upload key: set DREAM_ANDROID_SIGNING to " +
+        "the signing.properties file that `dream upload-key` makes, or to \"debug\" for a build " +
+        "to test, which Google Play refuses (ADR 0136)")
+}
+
 android {
     namespace = "org.dreamengine.template"
-    compileSdk = 35
+    compileSdk = 36
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = dreamProperty("dreamApplicationId")
         minSdk = 29
-        targetSdk = 35
+        // What Google Play requires of new apps and updates, raised each August:
+        // https://developer.android.com/google/play/requirements/target-sdk
+        targetSdk = 36
         // The game's version, from dream_add_game (ADR 0048).
         versionCode = dreamProperty("dreamVersionCode").toIntOrNull() ?: 1
         versionName = dreamProperty("dreamVersionName").ifEmpty { "1.0" }
@@ -35,10 +72,20 @@ android {
     dreamProperty("dreamNdkDir").takeIf { it.isNotEmpty() }?.let { ndkPath = it }
     dreamProperty("dreamNdkVersion").takeIf { it.isNotEmpty() }?.let { ndkVersion = it }
 
+    if (uploadKey != null) {
+        signingConfigs.create("upload") {
+            storeFile = file(uploadKey.getProperty("storeFile"))
+            storePassword = uploadKey.getProperty("storePassword")
+            keyAlias = uploadKey.getProperty("keyAlias")
+            // A PKCS12 keystore, keytool's kind, has one password for both.
+            keyPassword = uploadKey.getProperty("keyPassword") ?: storePassword
+        }
+    }
+
     buildTypes {
         release {
-            // Lets a release build be installed for testing. Publishing needs a real signing key.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without an upload key, the debug key lets a release APK be installed for testing.
+            signingConfig = signingConfigs.getByName(if (uploadKey != null) "upload" else "debug")
             // The symbols go into the bundle, for Google Play's crash reports (ADR 0048).
             ndk {
                 debugSymbolLevel = "FULL"

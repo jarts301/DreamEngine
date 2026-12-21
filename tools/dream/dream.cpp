@@ -2,13 +2,15 @@
 //
 //     dream new <name> [--path <folder>] [--id <application id>] [--title <title>]
 //     dream update [--path <folder>] [--check]
+//     dream upload-key <folder>
 //     dream version
 //
 // `new` copies the SDK's project template, templates/game, into a folder of the game's own, which
 // becomes its repository: it builds with find_package(DreamEngine), from wherever the SDK is.
 // `update` brings a game made that way in step with this tool's SDK: its vcpkg.json lists the SDK's
 // libraries at the SDK's baseline, keeping the game's own, and its find_package asks for the SDK's
-// version line.
+// version line. `upload-key` makes the key a game's Android releases are signed with for Google
+// Play (ADR 0136), in a folder outside every repository.
 
 #include "dream/core/version.h"
 
@@ -22,6 +24,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <random>
 #include <regex>
 #include <set>
 #include <string>
@@ -34,8 +37,13 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#elif defined(__APPLE__)
+// After windows.h, which it needs.
+#include <sddl.h>
+#else
+#include <sys/stat.h>
+#ifdef __APPLE__
 #include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace fs = std::filesystem;
@@ -63,6 +71,10 @@ constexpr std::string_view k_usage =
     "      Brings the game in <folder>, . by default, in step with this SDK: its vcpkg.json gets\n"
     "      the SDK's libraries and baseline, keeping the game's own, and its CMakeLists.txt asks\n"
     "      for the SDK's version line. --check changes nothing, and fails if anything would.\n"
+    "  dream upload-key <folder>\n"
+    "      Makes the key that signs a game's Android releases for Google Play, in <folder>, a new\n"
+    "      one outside every repository that only you can read. DREAM_ANDROID_SIGNING then names\n"
+    "      its signing.properties. Needs a JDK, from JAVA_HOME or the PATH.\n"
     "  dream version\n"
     "      Prints the engine's version.\n";
 
@@ -677,6 +689,151 @@ int update_project(const std::vector<std::string_view>& arguments) {
     return 0;
 }
 
+// A new folder that only this user can read.
+bool make_private_folder(const fs::path& folder) {
+#ifdef _WIN32
+    HANDLE token = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) == 0) {
+        return false;
+    }
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::vector<BYTE> user(size);
+    const bool has_user =
+        size > 0 && GetTokenInformation(token, TokenUser, user.data(), size, &size) != 0;
+    CloseHandle(token);
+    LPWSTR sid = nullptr;
+    if (!has_user ||
+        ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid, &sid) == 0) {
+        return false;
+    }
+    // Protected from the folder above's permissions, with all access for this user, passed on to
+    // what is made inside.
+    const std::wstring permissions = std::format(L"D:P(A;OICI;FA;;;{})", sid);
+    LocalFree(sid);
+    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(SECURITY_ATTRIBUTES)};
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            permissions.c_str(), SDDL_REVISION_1, &attributes.lpSecurityDescriptor, nullptr) == 0) {
+        return false;
+    }
+    const bool made = CreateDirectoryW(folder.c_str(), &attributes) != 0;
+    LocalFree(attributes.lpSecurityDescriptor);
+    return made;
+#else
+    return mkdir(folder.c_str(), S_IRWXU) == 0;
+#endif
+}
+
+// Runs keytool with `arguments`, which no shell must read as anything else. The password goes
+// through its environment, where other users don't see it as they would a command line.
+bool run_keytool(const fs::path& keytool, const std::string& password, const fs::path& keystore,
+                 std::string_view command, std::string_view arguments, const fs::path& output) {
+#ifdef _WIN32
+    const std::wstring line =
+        std::format(L"\"\"{}\" {} -keystore \"{}\" -storepass:env DREAM_UPLOAD_KEY_PASSWORD {}",
+                    keytool.wstring(), std::wstring(command.begin(), command.end()),
+                    keystore.wstring(), std::wstring(arguments.begin(), arguments.end()));
+    const std::wstring file =
+        output.empty() ? L"\"" : std::format(L" -file \"{}\"\"", output.wstring());
+    SetEnvironmentVariableW(L"DREAM_UPLOAD_KEY_PASSWORD",
+                            std::wstring(password.begin(), password.end()).c_str());
+    const bool done = _wsystem((line + file).c_str()) == 0;
+    SetEnvironmentVariableW(L"DREAM_UPLOAD_KEY_PASSWORD", nullptr);
+#else
+    const std::string line =
+        std::format("'{}' {} -keystore '{}' -storepass:env DREAM_UPLOAD_KEY_PASSWORD {}{}",
+                    keytool.string(), command, keystore.string(), arguments,
+                    output.empty() ? std::string() : std::format(" -file '{}'", output.string()));
+    setenv("DREAM_UPLOAD_KEY_PASSWORD", password.c_str(), 1);
+    const bool done = std::system(line.c_str()) == 0;
+    unsetenv("DREAM_UPLOAD_KEY_PASSWORD");
+#endif
+    return done;
+}
+
+int make_upload_key(const std::vector<std::string_view>& arguments) {
+    if (arguments.size() != 1 || arguments[0].starts_with("-")) {
+        return fail("`upload-key` needs a new folder to put the key in. Run `dream help`.");
+    }
+    std::error_code error;
+    fs::path folder = fs::absolute(fs::path(std::string(arguments[0])), error).lexically_normal();
+    if (!folder.has_filename()) {
+        folder = folder.parent_path(); // It ended in a slash.
+    }
+    if (folder.string().find_first_of("\"'%$`\n") != std::string::npos) {
+        return fail("The folder's path can't have quotes, %, $ or `");
+    }
+    if (fs::exists(folder, error)) {
+        return fail(std::format("'{}' already exists: a key is only ever made in a new folder, so "
+                                "it replaces none",
+                                folder.string()));
+    }
+    for (fs::path above = folder.parent_path();; above = above.parent_path()) {
+        if (fs::exists(above / ".git", error)) {
+            return fail(std::format("'{}' is in the repository '{}'. Keep keys outside every "
+                                    "repository, whose history keeps them for good",
+                                    folder.string(), above.string()));
+        }
+        if (above == above.parent_path()) {
+            break;
+        }
+    }
+    fs::path keytool = "keytool";
+    if (const std::optional<fs::path> java = environment_path(L"JAVA_HOME", "JAVA_HOME")) {
+#ifdef _WIN32
+        keytool = *java / "bin" / "keytool.exe";
+#else
+        keytool = *java / "bin" / "keytool";
+#endif
+        if (!fs::exists(keytool, error)) {
+            return fail(std::format("JAVA_HOME has no '{}': it must name a JDK", keytool.string()));
+        }
+    }
+    fs::create_directories(folder.parent_path(), error);
+    if (!make_private_folder(folder)) {
+        return fail(std::format("Could not make '{}'", folder.string()));
+    }
+
+    constexpr std::string_view k_letters =
+        "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    // The system's own randomness, on every platform this is built for.
+    std::random_device random;
+    std::uniform_int_distribution<std::size_t> pick(0, k_letters.size() - 1);
+    std::string password;
+    for (int i = 0; i < 32; ++i) {
+        password += k_letters[pick(random)];
+    }
+    const fs::path keystore = folder / "upload.p12";
+    const fs::path settings = folder / "signing.properties";
+    const fs::path certificate = folder / "upload_certificate.pem";
+    if (!run_keytool(keytool, password, keystore, "-genkeypair",
+                     "-storetype PKCS12 -alias upload -keyalg RSA -keysize 4096 -validity 10950 "
+                     "-dname \"CN=Upload key\"",
+                     {}) ||
+        !run_keytool(keytool, password, keystore, "-exportcert", "-rfc -alias upload",
+                     certificate) ||
+        !write_text(settings, std::format("# A game's upload key for Google Play (ADR 0136). Keep "
+                                          "it out of every repository.\n"
+                                          "storeFile=upload.p12\n"
+                                          "storePassword={}\n"
+                                          "keyAlias=upload\n",
+                                          password))) {
+        return fail(
+            std::format("Could not make the key in '{}'. Is there a JDK, in JAVA_HOME or on "
+                        "the PATH? Delete the folder before trying again",
+                        folder.string()));
+    }
+    print(std::format("Made an upload key in {}, which only you can read:\n"
+                      "  upload.p12              The key.\n"
+                      "  signing.properties      Where it is, and its password.\n"
+                      "  upload_certificate.pem  What Google Play knows it by; not a secret.\n"
+                      "\n"
+                      "Keep a copy of the folder in a password manager, then build releases with:\n"
+                      "  DREAM_ANDROID_SIGNING = {}\n",
+                      folder.string(), settings.string()));
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -695,6 +852,9 @@ int main(int argc, char** argv) {
     }
     if (arguments[0] == "update") {
         return update_project({arguments.begin() + 1, arguments.end()});
+    }
+    if (arguments[0] == "upload-key") {
+        return make_upload_key({arguments.begin() + 1, arguments.end()});
     }
     return fail(std::format("Unknown command '{}'. Run `dream help`.", arguments[0]));
 }

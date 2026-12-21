@@ -10,8 +10,10 @@ name: Release
 # It runs on a self-hosted runner: a machine of yours with the tools of the README, registered with
 # the labels self-hosted and windows, and these environment variables set for the runner, as in a
 # .env file in its folder: DREAM_ENGINE_SDK, VCPKG_ROOT, and for Android ANDROID_NDK_HOME,
-# ANDROID_HOME and JAVA_HOME, with CMake and Ninja on its PATH. Its build folders stay between runs,
-# so a release rebuilds only what changed. It needs only Windows PowerShell, which Windows has.
+# ANDROID_HOME, JAVA_HOME and DREAM_ANDROID_SIGNING, with CMake and Ninja on its PATH. The last is
+# the path of the signing.properties that `dream upload-key` makes, outside this repository, or
+# "debug" for a release that Google Play won't take. Its build folders stay between runs, so a
+# release rebuilds only what changed. It needs only Windows PowerShell, which Windows has.
 #
 # Optional: with a SENTRY_AUTH_TOKEN secret and SENTRY_ORG and SENTRY_PROJECT variables in the
 # repository's settings, the symbols are uploaded to Sentry too, which needs Node.js on the runner.
