@@ -479,11 +479,23 @@ bool Network::relayed(PeerId peer) const {
     return inner != 0 && m_relay->relayed(inner);
 }
 
-void Network::admit(PeerId peer) {
-    if (m_gate == nullptr || relayed(peer)) {
-        return;
+bool Network::direct(PeerId peer) const {
+    if (m_relay == nullptr) {
+        return false;
     }
     const PeerId inner = m_reconnecting != nullptr ? m_reconnecting->inner_peer(peer) : peer;
+    return inner != 0 && m_relay->direct(inner);
+}
+
+void Network::admit(PeerId peer) {
+    if (m_gate == nullptr) {
+        return;
+    }
+    PeerId inner = m_reconnecting != nullptr ? m_reconnecting->inner_peer(peer) : peer;
+    if (inner != 0 && m_relay != nullptr && m_relay->relayed(inner)) {
+        // Through the relay, the gate never saw it; directly, it is the gate's peer below.
+        inner = m_relay->direct_peer(inner);
+    }
     if (inner != 0) {
         m_gate->admit(inner);
     }

@@ -370,7 +370,8 @@ public:
                                            address.type == ENET_ADDRESS_TYPE_IPV6 ? "IPv6"
                                                                                    : "IPv4")};
         }
-        ENetPeer* const peer = enet_host_connect(from, &address, desc.channels, 0);
+        // The token travels as ENet's connect data, which the host's connect event gives.
+        ENetPeer* const peer = enet_host_connect(from, &address, desc.channels, desc.token);
         if (peer == nullptr) {
             return core::Error{core::ErrorCode::IoError, "No more connections can be made"};
         }
@@ -461,6 +462,28 @@ public:
         }
     }
 
+    core::Result<void> punch(const std::string& address, std::uint16_t port) override {
+        if (m_host == nullptr) {
+            return core::Error{core::ErrorCode::InvalidArgument, "Only a host punches"};
+        }
+        ENetAddress to{};
+        if (!resolve(address, to)) {
+            return core::Error{core::ErrorCode::NotFound,
+                               std::format("'{}' isn't an address the network knows", address)};
+        }
+        to.port = port;
+        if (!fit_address(m_host_stack, to)) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               std::format("'{}' is an address this host can't reach", address)};
+        }
+        // One byte, shorter than any ENet header, so the other end's ENet drops it unread.
+        if (!send_text(m_host->socket, to, std::string_view("\0", 1))) {
+            return core::Error{core::ErrorCode::IoError,
+                               std::format("Nothing could be sent to {}", address)};
+        }
+        return {};
+    }
+
     PeerStats stats(PeerId peer) const override {
         const auto found = m_peers.find(peer);
         if (found == m_peers.end()) {
@@ -547,8 +570,10 @@ private:
             switch (event.type) {
             case ENET_EVENT_TYPE_CONNECT: {
                 PeerId id = id_of(event.peer);
+                std::uint32_t token = 0;
                 if (id == 0) {
                     // One that connected to this host.
+                    token = event.data;
                     id = m_next_peer++;
                     event.peer->data = reinterpret_cast<void*>(static_cast<std::uintptr_t>(id));
                     m_peers.emplace(id, event.peer);
@@ -557,7 +582,8 @@ private:
                 events.push_back(Event{.kind = Event::Kind::Connected,
                                        .peer = id,
                                        .address = address_text(event.peer->address),
-                                       .port = event.peer->address.port});
+                                       .port = event.peer->address.port,
+                                       .token = token});
                 break;
             }
             case ENET_EVENT_TYPE_RECEIVE: {

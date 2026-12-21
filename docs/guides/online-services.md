@@ -307,6 +307,11 @@ dropped to take it back by its key (ADR [0128](../adr/0128-reconnecting.md)). It
 sessions run through it, from player to player. Open its UDP port to the
 internet. It logs its rooms, players and messages each minute.
 
+It also tells a host and its guest where it sees each other, so they can connect directly and
+leave it out of the match ([Networking](networking.md#playing-directly), ADR
+[0134](../adr/0134-direct-connections.md)). Update relays before games: a relay takes games of the
+version before, which play through it, but a game refuses a relay older than itself.
+
 ### Relays in several regions
 
 A game with players far apart runs a relay near each group of them (ADR
@@ -462,7 +467,6 @@ and CI plays them through Nakama.
 - Matchmaking still asks each second while a player waits; only lobbies and friends come over the
   realtime socket.
 - Names, friends and lobbies live in one storage object, for a game of a few thousand players.
-- Connecting players directly first, through NAT hole punching, before falling back to the relay.
 - Store accounts (Steam, Epic, Google Play, Game Center), as game modules of this interface.
 - Ranked matches hosted by a player, on a local network or through the relay: only a dedicated
   server's result is trusted.

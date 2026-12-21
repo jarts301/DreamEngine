@@ -305,10 +305,12 @@ jobs:
       - name: Test the online services module
         run: python3 tools/online/test_module.py
 
+      # direct = false keeps them on the relay: the relay in its container sees Docker's
+      # gateway for both, so whether they could then connect directly (ADR 0134) varies.
       - name: Play through the relay
         run: |
           docker run --rm --network host arcade-duo-server:ci \
-            duo.role=both duo.relay=true duo.scripted=true \
+            duo.role=both duo.relay=true duo.scripted=true network.relay.direct=false \
             online_services.nakama.url=http://127.0.0.1:7350 \
             network.simulate.latency_ms=75 network.simulate.jitter_ms=10 \
             network.simulate.loss=0.05 | tee "$RUNNER_TEMP/relay.log"
@@ -316,6 +318,7 @@ jobs:
             "$RUNNER_TEMP/relay.log"
           docker run --rm --network host arcade-duo-server:ci \
             duo.role=both duo.relay=true duo.lobby=true duo.scripted=true \
+            network.relay.direct=false \
             online_services.nakama.url=http://127.0.0.1:7350 | tee "$RUNNER_TEMP/relay_lobby.log"
           grep -E "duo: peers=1 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 .* lobby_matches=2 friends=yes chat=yes .* relayed=yes" \
             "$RUNNER_TEMP/relay_lobby.log"

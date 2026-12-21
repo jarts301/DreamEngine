@@ -60,6 +60,7 @@ public:
     void poll(std::vector<net_transport::Event>& events) override;
     [[nodiscard]] net_transport::PeerStats stats(net_transport::PeerId peer) const override;
     [[nodiscard]] std::uint16_t port() const override;
+    [[nodiscard]] core::Result<void> punch(const std::string& address, std::uint16_t port) override;
     void close() override;
 
     // `peer`, which connected to this host, finished its handshake: it no longer counts against

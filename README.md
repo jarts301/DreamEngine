@@ -659,8 +659,11 @@ Games play over a network through six modules, each listed only by the games tha
   the host opens a room and gets a short code, and the others join by it. Messages stay encrypted
   from player to player, and online services give signed-in players who aren't banned a ticket
   for it. A lobby with no free server can start on its owner's room. `[network.relay]` says where
-  the relay is, and it runs in a container beside Nakama
-  ([Networking](docs/guides/networking.md#through-a-relay), [ADR 0123](docs/adr/0123-relay.md)).
+  the relay is, and it runs in a container beside Nakama. Where both players' routers let them, a
+  host and its guest then connect directly, from the addresses the relay saw, and leave the relay
+  out of the match; where they don't, they play through it
+  ([Networking](docs/guides/networking.md#through-a-relay), [ADR 0123](docs/adr/0123-relay.md),
+  [ADR 0134](docs/adr/0134-direct-connections.md)).
 - **Coming back to a match**: a player whose phone shows another app, or goes from Wi-Fi to mobile
   data, connects again by itself and plays on, within 15 seconds; reliable messages sent meanwhile
   arrive once, and the game hears Waiting and Back for a countdown. On a server, the local network
@@ -694,8 +697,8 @@ names, friends and a lobby, "Host online" opens a room on the relay
 whose code the other player types, "Host a match" and "Join a match" play on the local network, and
 an address joins a server directly. `dream_arcade_duo_server` is its dedicated server. Its checks
 play whole matches under a simulated network, one through friends and a lobby, two ranked ones
-with a rematch between them, three through a relay,
-one of them handed out for a region,
+with a rematch between them, four through a relay,
+one of them handed out for a region and one that goes on to connect directly,
 three where a player drops for three seconds and comes back, one where a host turns away a guest
 of an older version, and one with a cheating guest that the server refuses, disconnects and bans while the honest one
 plays on; CI plays one against its server in a container, and others found through Nakama, by
@@ -925,7 +928,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `ads` | `local`, `null` | all | all | Banners, full-screen and rewarded ads by placement, as events once a frame, not personalized until the game says so; `local` plays an ad's events without showing one. Ad networks' backends are game modules (ADR 0096). |
 | `save_storage` | `local_files`, `null` | all | all | Where saves are kept: `local_files` keeps two copies of each slot with checksums, so a write cut short never loses the last good one. The runtime's `Saves` upgrades old save formats and copies saves to `cloud_saves`. See the `saves` sample and [ADR 0097](docs/adr/0097-saves.md). |
 | `benchmark` | `shading`, `null` | all | all | Measures how fast the GPU is while the game runs, for the runtime's `GraphicsQuality` to choose a preset: `shading` times lit, textured pixels drawn off screen. Optional; without it the choice goes by the machine's memory ([ADR 0105](docs/adr/0105-graphics-quality.md)). |
-| `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`, and encrypts them with a `net_crypto` module. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
+| `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, and punches through a host's router toward a player the relay told it of, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`, and encrypts them with a `net_crypto` module. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
 | `net_crypto` | `sodium`, `null` | all | all | Encrypts every message the `Network` sends: `sodium` uses libsodium for keys agreed for each connection, a host's identity that players can insist on, and sealed messages. See [ADR 0118](docs/adr/0118-encrypted-transport.md). |
 | `anti_cheat` | `server`, `null` | all | all | Decides what to do about a player's reports of sending too much, playing faster than the game, impossible inputs or desyncs: `server` keeps a score from weighted reports that falls with time, warns, then disconnects, and can ban the player's account through online services. The runtime's `AntiCheat` joins it to the network and to `Replication` or `Rollback`. See [Security](docs/guides/security.md) and [ADR 0121](docs/adr/0121-security.md). |
 | `online_services` | `nakama`, `local`, `null` | all | all | Signs players in and finds them matches: `nakama` through a Nakama server over HTTP, whose matchmaking module puts two players on a free dedicated server with its address and key; `local` within one program, for tests. Servers offer themselves to it. Players have names, friends and what they are doing, and lobbies that start on one server together, or on the relay, which change as they happen over Nakama's realtime socket; servers verify players and ban them; players get tickets for the relay. Ranked modes pair players by skill rating, servers report results, and players read their history and leaderboards. See [Online services](docs/guides/online-services.md), [ADR 0119](docs/adr/0119-online-services.md), [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md), [ADR 0123](docs/adr/0123-relay.md) and [ADR 0131](docs/adr/0131-ranked-play.md). |

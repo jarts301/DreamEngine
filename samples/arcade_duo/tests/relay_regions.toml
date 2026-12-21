@@ -20,6 +20,8 @@ relay_region = "near"
 # The relay in the program, at duo.relay_port, which the "near" relay names.
 [network.relay]
 address = "127.0.0.1"
+# Through the relay, as players whose routers let nothing in: relay_direct checks the other way.
+direct = false
 
 [online_services.local]
 relay_secret = "relay-check-secret"

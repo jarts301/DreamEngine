@@ -48,6 +48,10 @@ struct ConnectDesc {
     std::uint8_t channels = 2;
     // The game, as the host gave it: a relay turns away a player whose game isn't its room's.
     std::string game;
+    // A number the host sees in its Connected event, as the connection carries it: a relay's
+    // players tell each other apart by it when they connect directly (ADR 0134). Anyone on the way
+    // can read it, so it is no secret.
+    std::uint32_t token = 0;
 };
 
 struct SearchDesc {
@@ -76,6 +80,8 @@ struct Event {
     std::vector<std::byte> data;
     std::string address;
     std::uint16_t port = 0;
+    // For Connected at a host: the token the peer connected with.
+    std::uint32_t token = 0;
 };
 
 struct PeerStats {
@@ -122,6 +128,15 @@ public:
 
     // The port taken by host(), or 0 when not hosting.
     [[nodiscard]] virtual std::uint16_t port() const = 0;
+
+    // Sends a few bytes, which the other end's transport ignores, from the socket host() opened to
+    // `address` and `port`, so that a router in front of this host lets that address's connection
+    // in (hole punching, ADR 0134). Fails where the backend can't, as by default.
+    [[nodiscard]] virtual core::Result<void> punch(const std::string& address, std::uint16_t port) {
+        (void)address;
+        (void)port;
+        return core::Error{core::ErrorCode::InvalidArgument, "This transport can't punch"};
+    }
 
     // Drops every peer at once and stops hosting. Called by the destructor too.
     virtual void close() = 0;

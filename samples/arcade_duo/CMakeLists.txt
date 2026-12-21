@@ -64,7 +64,11 @@ if(DREAM_BUILD_TESTS)
     # Through the relay (ADR 0123), with a relay in the program: a host opens a room and a guest
     # joins it by its code; and a lobby with no free server starts on its owner's room.
     _duo_check(relay
-        "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 .* relayed=yes")
+        "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 .* relayed=yes .* direct=no ")
+    # The same, but the players then connect directly (ADR 0134), and play on after the guest left
+    # the relay's room.
+    _duo_check(relay_direct
+        "duo: peers=1 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes refused_messages=0 .* relayed=yes .* direct=yes ")
     # Relays in regions (ADR 0130): the services list two, and hand out the one in duo.relay_region,
     # the program's own, whose codes start with R; the guest gets the same one by the room's code.
     _duo_check(relay_regions

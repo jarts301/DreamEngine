@@ -94,6 +94,11 @@ cp example.env .env           # RELAY_CODE_PREFIX, and RELAY_IMAGE
 docker compose -f relay.yml up -d
 ```
 
+Players connect directly from the addresses the relay sees them at (ADR
+[0134](../adr/0134-direct-connections.md)), so publish its port as `relay.yml` does, which keeps
+players' addresses, and put nothing in front of it that changes them. Update relays before the
+games that use them.
+
 Each relay makes room codes that start with its own `RELAY_CODE_PREFIX`, one or two of the
 letters and digits codes use (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`). Then list every relay in the
 services machine's `.env`:

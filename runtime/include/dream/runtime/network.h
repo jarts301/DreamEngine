@@ -165,6 +165,8 @@ struct NetworkLimits {
 //     [network.relay]                     # Optional: see RelaySettings and RelayTransport.
 //     address = "relay.example.com"
 //     port = 27100
+//     direct = true                     # Optional: try connecting players directly (ADR 0134).
+//     punch_seconds = 3
 //
 //     [network.reconnect]                 # Optional: see ReconnectSettings.
 //     grace_seconds = 15
@@ -273,8 +275,10 @@ public:
     // `game`, as this end tells hosts, searches and relays: the game and its version.
     [[nodiscard]] std::string versioned(std::string_view game) const;
 
-    // The relay's peer under `peer`: whether it is through the relay.
+    // The relay's peer under `peer`: whether it came through the relay.
     [[nodiscard]] bool relayed(net_transport::PeerId peer) const;
+    // Whether `peer` came through the relay and then connected directly (ADR 0134).
+    [[nodiscard]] bool direct(net_transport::PeerId peer) const;
 
     // Connections that survive a drop (ADR 0128), part of backend(); null when
     // [network.reconnect] enabled = false.

@@ -16,6 +16,8 @@ interrupt_seconds = 3
 # The relay in the program, on a port the system chooses.
 [network.relay]
 address = "127.0.0.1"
+# Through the relay, as players whose routers let nothing in: relay_direct checks the other way.
+direct = false
 
 [online_services.local]
 relay_secret = "relay-check-secret"
