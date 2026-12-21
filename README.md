@@ -25,6 +25,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker with its secrets and health check, and hosting it |
 | [Online services](docs/guides/online-services.md) | Sign-in, matchmaking, names, friends, lobbies and bans through Nakama, the relay and its tickets, relays in several regions, ranked play with ratings, history and leaderboards, and lobbies and friends as they change over the realtime socket |
 | [Hosting the online services](docs/guides/hosting.md) | Running Nakama behind HTTPS, relays and servers in several regions for real players, with secrets, backups, health checks and alerts |
+| [Releasing on Google Play](docs/guides/google-play.md) | Making an upload key and keeping it safe, signed Android releases, and Play App Signing |
 | [Security](docs/guides/security.md) | Trusting no player: limits on what players send, checking their inputs on the host, and warning and disconnecting cheaters |
 | [Rollback](docs/guides/rollback.md) | Fights kept alike to the frame from inputs alone: saving, loading and playing frames, and keeping a game deterministic with fixed-point numbers |
 
@@ -48,7 +49,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | Metal Toolchain | Installed with `xcodebuild -downloadComponent MetalToolchain` | Compiling Metal shaders at build time; without it, games compile them when they first start |
 | [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#mac) | 1.4 or newer, installed system-wide; it brings MoltenVK | Running on macOS |
 | [Android NDK](https://developer.android.com/ndk/downloads) | r30; `ANDROID_NDK_HOME` must point to it | Android builds |
-| [Android SDK](https://developer.android.com/tools/releases/cmdline-tools) | Platform 35, build-tools 35.0.0; `ANDROID_HOME` must point to it | Android APKs |
+| [Android SDK](https://developer.android.com/tools/releases/cmdline-tools) | Platform 36, build-tools 35.0.0; `ANDROID_HOME` must point to it | Android APKs |
 | JDK | 17 or newer; `JAVA_HOME` must point to it | Android APKs |
 | [Docker](https://docs.docker.com/get-started/get-docker/) | Any recent, with Compose | Optional: dedicated servers and the relay in Linux containers, and Nakama for online services |
 
@@ -790,6 +791,12 @@ apart, as `<game>-<version>-windows-symbols.zip`, to read its crash reports with
 the `macos-release` preset, it zips the `.app` and its `.dSYM` the same way. On Android it makes
 the APK, the App Bundle that Google Play takes (also `<game>_aab`), and the library's symbols; the
 bundle carries them for Play too. Release builds keep their symbols, apart from what ships.
+
+Android releases are signed with the game's upload key, kept outside every repository:
+`dream upload-key <folder>` makes one, and `DREAM_ANDROID_SIGNING` names its `signing.properties`.
+Without it, the release and the bundle stop; `debug` instead makes one to test, which Google Play
+refuses. See [Releasing on Google Play](docs/guides/google-play.md) and
+[ADR 0136](docs/adr/0136-android-release-signing.md).
 
 Each project from `dream new` has a release workflow: pushing a tag such as `v1.4.2` builds the
 Windows and Android releases on a self-hosted runner and publishes them as a draft of the game's

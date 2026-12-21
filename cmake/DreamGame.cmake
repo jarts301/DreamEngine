@@ -425,6 +425,12 @@ set(DREAM_IOS_SIGNING_IDENTITY "$ENV{DREAM_IOS_SIGNING_IDENTITY}" CACHE STRING
     "The certificate for iPhone builds, as \"Apple Development: Jane Doe (AB12CD34EF)\"")
 set(DREAM_IOS_PROVISIONING_PROFILE "$ENV{DREAM_IOS_PROVISIONING_PROFILE}" CACHE FILEPATH
     "The .mobileprovision file iPhone builds carry")
+# Signing for Google Play (ADR 0136), from outside the repository too. The environment variable of
+# the same name is read each time CMake configures, so a build folder made before it was set, as a
+# release runner's, sees it.
+set(DREAM_ANDROID_SIGNING "" CACHE STRING
+    "The signing.properties file with a game's upload key, or \"debug\"; else the environment's")
+
 # For a test iPhone: one bundle identifier for every package, so that a profile made for one app
 # signs any game or check, each replacing the one installed before (ADR 0092).
 set(DREAM_IOS_TEST_APPLICATION_ID "$ENV{DREAM_IOS_TEST_APPLICATION_ID}" CACHE STRING
@@ -1049,8 +1055,23 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name)
         string(REGEX REPLACE "^Pkg\\.Revision[ \t]*=[ \t]*" "" ndk_version "${revision}")
     endif()
 
+    # What a release is signed with. One to publish, a bundle or <name>_release, must say.
+    set(signing "${DREAM_ANDROID_SIGNING}")
+    if(signing STREQUAL "")
+        set(signing "$ENV{DREAM_ANDROID_SIGNING}")
+    endif()
+    if(NOT signing STREQUAL "" AND NOT signing STREQUAL "debug")
+        file(TO_CMAKE_PATH "${signing}" signing)
+        cmake_path(ABSOLUTE_PATH signing BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" NORMALIZE)
+    endif()
+    set(needs_signing "")
+    if(variant STREQUAL "Release")
+        set(needs_signing "-PdreamNeedsSigning=true")
+    endif()
+
     set(output_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}_apk")
     set(gradle_properties
+        "-PdreamSigning=${signing}"
         "-PdreamBuildDir=${output_dir}"
         "-PdreamApplicationId=${application_id}"
         "-PdreamDisplayName=${display_name}"
@@ -1082,7 +1103,7 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name)
     add_custom_target(${name}_aab
         COMMAND ${CMAKE_COMMAND} -E env "ANDROID_HOME=$ENV{ANDROID_HOME}"
             ${gradle} --no-daemon --project-cache-dir "${output_dir}/gradle-cache"
-            ${gradle_properties} bundle${variant}
+            ${gradle_properties} ${needs_signing} bundle${variant}
         WORKING_DIRECTORY "${DreamEngine_SOURCE_DIR}/templates/android"
         COMMENT "Packaging ${name} as an Android App Bundle in ${output_dir}/app/outputs/bundle"
         USES_TERMINAL
@@ -1098,7 +1119,7 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name)
     add_custom_target(${name}_release
         COMMAND ${CMAKE_COMMAND} -E env "ANDROID_HOME=$ENV{ANDROID_HOME}"
             ${gradle} --no-daemon --project-cache-dir "${output_dir}/gradle-cache"
-            ${gradle_properties} assemble${variant} bundle${variant}
+            ${gradle_properties} ${needs_signing} assemble${variant} bundle${variant}
         COMMAND ${CMAKE_COMMAND} "-DNAME=${name}" "-DVERSION=${version}" -DPLATFORM=android
             "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${name}_release"
             "-DFILES=${apk}|${bundle}"

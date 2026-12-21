@@ -23,4 +23,8 @@ if(DREAM_BUILD_TESTS)
             "-DLINE=${DREAM_VERSION_MAJOR}.${DREAM_VERSION_MINOR}"
             "-DSDK_MANIFEST=${DreamEngine_SOURCE_DIR}/vcpkg.json"
             -P "${DreamEngine_SOURCE_DIR}/cmake/tests/dream_update_test.cmake")
+    add_test(NAME dream_upload_key
+        COMMAND ${CMAKE_COMMAND} "-DDREAM=$<TARGET_FILE:dream>"
+            "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/dream_upload_key_test"
+            -P "${DreamEngine_SOURCE_DIR}/cmake/tests/dream_upload_key_test.cmake")
 endif()

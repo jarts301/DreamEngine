@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-20. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-21. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -148,7 +148,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Networking | Players on one local network or a dedicated server: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with; worlds kept in sync, with interpolation and prediction; servers in a Linux container; every message encrypted, and a server's identity checked. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; analytics, once the player agrees; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
-| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the debug key until release signing comes (Phase 15). |
+| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the game's upload key for Google Play (ADR 0136). |
 
 Good fits today: puzzle and physics games, arcade and casual mobile games, 2D platformers and
 pixel-art games, top-down 2D games, small 3D scenes with props and animated characters, games
@@ -192,7 +192,7 @@ What is already done is in [section 4](#4-the-plan), phase by phase, with the sa
 | Project setup | An installable SDK of the engine's sources, `find_package(DreamEngine)`, `dream new` with a template, games in their own repositories (ADR 0045); `dream update`, which keeps a game's `vcpkg.json` and `find_package` in step with its SDK (ADR 0113) | A binary SDK if first builds get too slow; a `dream` command that adds modules |
 | Editor | Editor v1 (ADR 0046): a scene view, an entity tree, an inspector built from components' field descriptions, saving to TOML with undo, and Play through hot reload, with its panels as `editor_panel` modules | An asset browser, handles to move entities in the view, editing 2D scenes, multi-selection and copying, field descriptions for the remaining components |
 | Asset pipeline | glTF with levels of detail made at build time; PNG to KTX2 by a texture cooker chosen per platform; Slang; an asset database of what each asset needs, which fails the build for a missing one, and bundles shipped apart (ADR 0047) | Importers for FBX and audio, Play Asset Delivery packs on Android, an asset browser in the editor |
-| Release pipeline | Versions from tags; release builds with symbols kept apart and sent to Sentry and Google Play; `<game>_release` and `<game>_aab`; release workflows for each game, through `dream new` (ADR 0048); an SDK beta on GitHub's Releases page from every merge, numbered by pull requests' release labels, and stable releases promoted from checked betas (ADR 0110); tests on Windows and Android in CI for every pull request, and on a Mac by hand (ADR 0124) | Signed artifacts, store uploads, macOS and Linux SDKs in releases, and optional installers (below) |
+| Release pipeline | Versions from tags; release builds with symbols kept apart and sent to Sentry and Google Play; `<game>_release` and `<game>_aab`; release workflows for each game, through `dream new` (ADR 0048); an SDK beta on GitHub's Releases page from every merge, numbered by pull requests' release labels, and stable releases promoted from checked betas (ADR 0110); Android releases signed with an upload key kept outside every repository (ADR 0136); tests on Windows and Android in CI for every pull request, and on a Mac by hand (ADR 0124) | Signed Windows artifacts, store uploads, macOS and Linux SDKs in releases, and optional installers (below) |
 
 ### 3.3 Store requirements
 
@@ -216,11 +216,12 @@ What is already done is in [section 4](#4-the-plan), phase by phase, with the sa
 - Release builds with symbols kept for crash analysis.
 
 **Google Play**
-- **Android App Bundle (AAB)** instead of APK, and a real release key with Play App Signing. The
-  template signs release builds with the debug key today.
-- Raise `targetSdk` each year to the level Play requires. The template targets 35.
-- Version codes from the build, 64-bit only (already the case), and 16 KB memory page support for
-  newer devices (check the NDK and libraries).
+- **Android App Bundle (AAB)** instead of APK, signed with an upload key for Play App Signing, which
+  exists (ADR 0136).
+- Raise `targetSdk` each year to the level Play requires. The template targets 36, required since
+  August 2026.
+- Version codes from the build, 64-bit only, and 16 KB memory page support for newer devices, which
+  the engine has; a prebuilt library that a game adds needs it too.
 - Play Billing for in-app purchases, and Play Games Services for achievements and saved games.
   These are proprietary SDKs, so they are game modules too (ADR 0083).
 - The Data safety form and a privacy policy. A consent dialog (UMP) if there are ads or analytics.
@@ -309,7 +310,7 @@ it.
 | [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account |
-| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics and privacy manifests | Store modules, signed store builds, Linux |
+| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, and signed Android releases | Store modules, a first upload to Google Play, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
@@ -418,6 +419,7 @@ Vulkan and OpenGL ES.
 | Texture cookers | A cooker for each format, chosen per platform: KTX2 with UASTC or ETC1S, or none; reading them is the `texture_decoder` module | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0044](adr/0044-code-health-review.md) | `materials`, `render_demo` |
 | Versions | The engine's from each merge, numbered by its pull request's release label, which a check requires on every pull request, with upgrade notes for games in every breaking one (ADR [0110](adr/0110-sdk-releases-from-every-merge.md)); before that, from `engine-v<version>` tags checked against `CMakeLists.txt`; each game's from `v<version>`, in the game, its log, its crash reports, its Windows file properties and its Android `versionName` and `versionCode` | ADR [0048](adr/0048-release-pipeline.md) | — |
 | Release builds | `<game>_release`, the package or APK and bundle, with its symbols in an archive apart, uploaded to Sentry when a game sets it up and in the Android bundle for Google Play; `<game>_aab` | ADR [0048](adr/0048-release-pipeline.md) | — |
+| Android release signing | Releases and bundles signed with an upload key kept outside every repository, which `dream upload-key` makes and `DREAM_ANDROID_SIGNING` names, for Play App Signing; target API 36 | ADR [0136](adr/0136-android-release-signing.md); the [guide](guides/google-play.md) | — |
 | Release workflows | The engine's, which publishes an SDK beta from every merge that gives games something, and a stable release when a checked beta is promoted, with a tag from the owner's PC if a workflow file changed since; and one in each game from `dream new`, on a self-hosted runner, with the SDK the runner has; Toppler Valley's downloads a release's | ADR [0048](adr/0048-release-pipeline.md), [0110](adr/0110-sdk-releases-from-every-merge.md); the [plan](release-plan.md) | — |
 
 **Missing, in the order planned**
@@ -523,7 +525,7 @@ Android, macOS and iOS.
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 1 | First store modules | In Toppler Valley: Steam achievements on Windows; Play Games achievements and Play Billing on Android; Game Center achievements and leaderboards and StoreKit purchases on iOS and macOS, checked in App Store Connect's sandbox. Steam Cloud and Play Games saved games as `cloud_saves` modules, and iCloud on iOS and macOS; Google's `ump` form and Apple's tracking prompt as `consent` modules, once a game shows ads (ADR [0108](adr/0108-consent-and-analytics.md)) | ADR [0094](adr/0094-store-services.md), [0095](adr/0095-leaderboards-and-cloud-saves.md), [0096](adr/0096-presence-and-ads.md); the developer accounts, the stores' test products and, for Steam and Play, the SDKs downloaded there; an AdMob account for `ump` |
-| 2 | Store build artifacts ([#118](https://github.com/jarts301/DreamEngine/issues/118), [#119](https://github.com/jarts301/DreamEngine/issues/119), [#121](https://github.com/jarts301/DreamEngine/issues/121)) | Release signing from a keystore outside the repository, Play App Signing, target SDK updates, Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
+| 2 | Store build artifacts ([#118](https://github.com/jarts301/DreamEngine/issues/118), [#119](https://github.com/jarts301/DreamEngine/issues/119), [#121](https://github.com/jarts301/DreamEngine/issues/121)) | Android releases are signed and target what Play requires (ADR [0136](adr/0136-android-release-signing.md)); Toppler Valley's own upload key and its first internal test on Google Play are left, then Play feature checks, Steam depots, and code signing for Windows, which SmartScreen warns about without; uploads to App Store Connect for TestFlight and review, Mac App Store packages, and notarized Mac builds for Steam and direct downloads | ADR [0048](adr/0048-release-pipeline.md), [0085](adr/0085-mac-app-packages.md), [0088](adr/0088-ios-on-moltenvk.md); for Apple's, the paid account Phase 14 waits on |
 | 3 | Linux | Made a tested platform, for Steam Deck | It builds, untested |
 
 **Notes**
