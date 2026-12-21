@@ -36,8 +36,9 @@ Macs, iPhones and Android.
   certificate, and the same framing runs over it (`system_http::websocket_over`).
 
 So the engine still ships no HTTP or TLS library. The framing is tested against a server scripted
-in memory, with split frames, messages in parts, pings, closes and broken frames, and the Windows
-and Linux clients against a real server when `DREAM_TEST_WEBSOCKET_URL` names one.
+in memory, with split frames, messages in parts, pings, closes and broken frames, and the Windows,
+Linux and Mac clients against a real server when `DREAM_TEST_WEBSOCKET_URL` names one. On a Mac and
+an iPhone 11, `arcade_duo` met in a lobby through Nakama over the socket as CI does.
 
 A WebSocket library (IXWebSocket, libwebsockets) would have been less code, but brings its own TLS,
 mbedTLS or OpenSSL, with certificate stores to keep on Windows and Android.

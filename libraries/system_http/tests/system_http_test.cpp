@@ -436,4 +436,17 @@ TEST_CASE("The system's WebSocket passes text through an echoing server") {
     std::string message;
     CHECK_FALSE(closed->receive(message, error));
     CHECK(error.find("1001") != std::string::npos);
+
+    // timeout_seconds is for opening: a socket quiet for longer stays open.
+    const auto quiet = system_http::open_websocket({.url = url, .timeout_seconds = 2}, error);
+    REQUIRE_MESSAGE(quiet != nullptr, error);
+    std::thread later([&] {
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        std::string unsent;
+        CHECK_MESSAGE(quiet->send_text("still here", unsent), unsent);
+    });
+    const bool heard = quiet->receive(message, error);
+    later.join();
+    CHECK_MESSAGE(heard, error);
+    CHECK(message == "still here");
 }

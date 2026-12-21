@@ -523,10 +523,13 @@ TEST_CASE("Names, friends and invites come from the module") {
     service->set_name("Ana");
     service->set_activity(Activity::Online);
     service->add_friend("Ben");
-    const std::vector<Event> events = poll_until(*service, [](const std::vector<Event>& seen) {
-        return first(seen, EventKind::NameSet) != nullptr &&
-               first(seen, EventKind::Invited) != nullptr;
-    });
+    // Presence, asked for on its own, may bring the invite before the friend is asked.
+    const std::vector<Event> events =
+        poll_until(*service, [&nakama](const std::vector<Event>& seen) {
+            return first(seen, EventKind::NameSet) != nullptr &&
+                   first(seen, EventKind::Invited) != nullptr &&
+                   nakama.count("dream_add_friend") == 1;
+        });
     REQUIRE(first(events, EventKind::Failed) != nullptr);
     // What the player reads, without where in the module it was raised.
     CHECK(first(events, EventKind::Failed)->message.find("Someone already has that name") !=

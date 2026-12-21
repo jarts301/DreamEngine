@@ -72,8 +72,7 @@ public:
             }];
             dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
             if (received == nil) {
-                error = m_closed ? std::string("The WebSocket is closed")
-                                 : "The WebSocket broke: " + described(failure);
+                error = m_closed ? std::string("The WebSocket is closed") : why_ended(failure);
                 return false;
             }
             if (received.type == NSURLSessionWebSocketMessageTypeString) {
@@ -94,6 +93,20 @@ public:
     }
 
 private:
+    // The code and reason of the server's close, which the task keeps, or how the socket broke.
+    std::string why_ended(NSError* failure) const {
+        const auto code = static_cast<long>(m_task.closeCode);
+        if (code == NSURLSessionWebSocketCloseCodeInvalid) {
+            return "The WebSocket broke: " + described(failure);
+        }
+        NSData* const reason = m_task.closeReason;
+        return reason.length == 0
+                   ? std::format("The server closed the WebSocket ({})", code)
+                   : std::format("The server closed the WebSocket ({}: {})", code,
+                                 std::string_view(static_cast<const char*>(reason.bytes),
+                                                  reason.length));
+    }
+
     NSURLSession* m_session;
     NSURLSessionWebSocketTask* m_task;
     std::atomic<bool> m_closed{false};
