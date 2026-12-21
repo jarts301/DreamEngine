@@ -180,7 +180,7 @@ Not yet possible without writing engine code first:
 |---|---|---|
 | Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
-| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback, server authority with cheat checks, names, friends, lobbies and bans, a relay for players who host behind NAT, IPv6, reconnecting to a running match, matches only between players of one game version, limits on new connections, relays in several regions, the files and guide for hosting the services, ranked play, with results, ratings, history, leaderboards and a sample's ranked mode, lobbies and friends that change as they happen over Nakama's realtime socket, players who meet on the relay connected directly where their routers allow, and each player sent only what they may see, exist: ADRs 0114, 0115, 0117 to 0123, 0125 to 0135) | A match between a Mac, an iPhone, an Android phone and a PC; the services running with a cloud provider, played from phones on mobile data, which also checks direct connections between phones on different networks; physics in rollback; Steam networking (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)) |
+| Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback, server authority with cheat checks, names, friends, lobbies and bans, a relay for players who host behind NAT, IPv6, reconnecting to a running match, matches only between players of one game version, limits on new connections, relays in several regions, the files and guide for hosting the services, matches checked between Macs, iPhones, Android phones and PCs, ranked play, with results, ratings, history, leaderboards and a sample's ranked mode, lobbies and friends that change as they happen over Nakama's realtime socket, players who meet on the relay connected directly where their routers allow, and each player sent only what they may see, exist: ADRs 0114, 0115, 0117 to 0123, 0125 to 0135) | The services running with a cloud provider, played from phones on mobile data, which also checks direct connections between phones on different networks; physics in rollback; Steam networking (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)) |
 | Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
@@ -274,31 +274,31 @@ Phases 14 and 15.
 
 **Current priority:** online play (Phase 16). Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
-Nakama, are done, and so are step 5's rollback, step 6, security: encrypted traffic, limits on
-what players send, inputs checked by the host, and `anti_cheat`, which warns and disconnects
-cheaters, step 7: names, friends, lobbies, verified players and bans, and a relay for players
-who host behind NAT, step 11: players who drop, as phones do, come back to the same match, and
-step 12: players meet only players of their own game version, and old versions are told to
-update. Step 13, running the services for real players, is half done: the engine's part, limits on
-new connections, secrets kept out of command lines and logs, health checks, relays in several
-regions and `tools/online/production` with its guide. Its other half, a copy with a cloud
-provider played from phones on mobile data, needs an account with one. Step 14, versus features, is
-done: ranked play in the online services, with results that dedicated servers report, Glicko-2
-ratings that matchmaking pairs by, match history, leaderboards and rematches, and `arcade_duo`'s
-ranked mode, with matches that end, a results screen, rematches and standings. Step 9, more online
-services, is done but for store accounts: lobbies and friends change as they happen, over Nakama's
-realtime socket, and players who meet on the relay then connect directly where their routers let
-them, through NAT hole punching. Step 8 is done too: a host sends each player only what they may
-see, near them, their own, their team's or what the game decides, within a budget a second. What is
-left of Phase 16 waits on hardware or accounts: step 10's match between Apple devices and others is
-checked on a Mac, store accounts wait on the stores' accounts, Steam networking on a Steamworks
-account, and a check of direct connections between phones on different networks on a relay on the
-internet, step 13's other half. Next for the versus online release are its store builds and signing
-(Phase 15).
+Nakama, are done, and so are step 5's rollback, step 6, security: encrypted traffic, limits on what
+players send, inputs checked by the host, and `anti_cheat`, which warns and disconnects cheaters,
+step 7: names, friends, lobbies, verified players and bans, and a relay for players who host behind
+NAT, step 11: players who drop, as phones do, come back to the same match, and step 12: players meet
+only players of their own game version, and old versions are told to update. Step 13, running the
+services for real players, is half done: the engine's part, limits on new connections, secrets kept
+out of command lines and logs, health checks, relays in several regions and
+`tools/online/production` with its guide. Its other half, a copy with a cloud provider played from
+phones on mobile data, needs an account with one. Step 14, versus features, is done: ranked play in
+the online services, with results that dedicated servers report, Glicko-2 ratings that matchmaking
+pairs by, match history, leaderboards and rematches, and `arcade_duo`'s ranked mode, with matches
+that end, a results screen, rematches and standings. Step 9, more online services, is done but for
+store accounts: lobbies and friends change as they happen, over Nakama's realtime socket, and
+players who meet on the relay then connect directly where their routers let them, through NAT hole
+punching. Step 8 is done too: a host sends each player only what they may see, near them, their own,
+their team's or what the game decides, within a budget a second. So is step 10: a Mac and an iPhone
+each played an Android phone and a PC and stayed in sync, which meets the phase's pass condition.
+What is left of Phase 16 waits on accounts: store accounts wait on the stores' accounts, Steam
+networking on a Steamworks account, and a check of direct connections between phones on different
+networks on a relay on the internet, step 13's other half. Next for the versus online release are
+its store builds and signing (Phase 15).
 
 **Versus online release:** what a complete online two-player versus game still needs on Windows,
 Macs, Android and iPhones is the milestone of that name, ordered in [#133](https://github.com/jarts301/DreamEngine/issues/133): first store
-builds and signing, then online play on Apple platforms over IPv6 (mostly done), then reconnecting
+builds and signing, then online play on Apple platforms over IPv6 (done), then reconnecting
 and game versions (both done), then running the services for real players (the engine's half
 done) and versus features (done). Steps 10 to 14 of Phase 16 come from
 it.
@@ -310,7 +310,7 @@ it.
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics and privacy manifests | Store modules, signed store builds, Linux |
-| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see | Store accounts; a match between Apple devices and others; the services with a cloud provider; Steam networking and physics in rollback |
+| [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
 ### Phases 0 to 11: foundations
@@ -541,16 +541,15 @@ Google Play pre-launch report, and App Review for iOS and the Mac App Store.
 
 ### Phase 16: online play
 
-**State:** In progress. Steps 1 to 4, 6 to 8, 11, 12 and 14 are done, with step 5's rollback:
+**State:** In progress. Steps 1 to 4, 6 to 8, 10 to 12 and 14 are done, with step 5's rollback:
 accounts, bans, friends and lobbies, a relay, reconnecting, game versions, and ranked play, in the
 online services and in `arcade_duo`. So is the engine's half of step 13, running the services, and
 step 9 but for store accounts: Nakama's realtime socket, over which lobbies and friends change as
 they happen, and players who meet on the relay connected directly through NAT hole punching.
 Step 8 sends each player only what they may see. Steps 10 to 14 came from what a versus game needs
-([#133](https://github.com/jarts301/DreamEngine/issues/133)). What is left waits on hardware or
-accounts: step 10's match between Apple devices and others is checked on a Mac, step 13's other
-half, a copy with a cloud provider, waits on an account with one, store accounts on the stores'
-accounts, and Steam networking on a Steamworks account.
+([#133](https://github.com/jarts301/DreamEngine/issues/133)). The pass condition is met. What is
+left waits on accounts: step 13's other half, a copy with a cloud provider, waits on an account with
+one, store accounts on the stores' accounts, and Steam networking on a Steamworks account.
 
 **Goal:** players in the same match over a network, through interfaces a game takes only as it
 needs them.
@@ -576,6 +575,7 @@ needs them.
 | Lobbies and friends as they change ([#131](https://github.com/jarts301/DreamEngine/issues/131)) | WebSockets in `system_http` with each system's own client: WinHTTP's, NSURLSession's, and the library's own framing (RFC 6455) over a connection the system's libcurl or Java's sockets open, with their TLS; `Platform::open_websocket` in `sdl3` and `headless`; the Nakama module's notifications, a lobby's state to its members as it changes and a word to players whose friends changed or who were asked or invited; the `nakama` backend keeping the socket open on a thread of its own once a player signs in, pinging it, opening it again after a drop, asking for the lobby every 5 seconds rather than each second while it is open, and polling as before when it can't be; `realtime()`. CI meets in a lobby through Nakama with polling every 10 seconds, in under 8 seconds | ADR [0133](adr/0133-realtime-socket.md), [Online services](guides/online-services.md#changes-as-they-happen) | `arcade_duo` ("With a friend") |
 | Seeing only what a player may ([#132](https://github.com/jarts301/DreamEngine/issues/132)) | `Relevance` on a replicated entity: every guest, guests near it, looked up on a grid of `near_distance` cells around what they own or `set_viewpoint` gives, its owner, a team that `set_team` puts guests on, or the game's `is_relevant`, with `in_sight` for line of sight over the physics' rays; `[replication] relevance` for entities without one; `net_replication`'s `host_write_filtered_state`, with `snapshot` keeping each guest's own views, so what a guest may not see is never in its messages, is removed from its world, and comes back whole when it may; `bytes_per_second`, spent on a guest's own, then by priority, more for nearer entities, with those that waited going first. Checked by tests that look for a hidden entity's bytes in every message, and by `arcade_duo`'s `secrets` check, where each seat's mark reaches only its own player | ADR [0135](adr/0135-relevance.md), [Networking](guides/networking.md#sending-each-player-only-what-they-may-see) | `arcade_duo` |
 | Players connected directly ([#130](https://github.com/jarts301/DreamEngine/issues/130)) | The relay's version 4 tells a host and its guest the address and port it sees each other at, with a token for the pair, when both allow it (`[network.relay] direct`, on by default); a host through the relay also hosts on the socket it reaches the relay from, and punches toward its guest with the transport's new `punch()`, while the guest connects to it from its own relay socket with the token, which `enet` carries in its connect data; within `punch_seconds` (3) they play directly as the same peers and the guest leaves the room, or else through the relay, which the guest tells the host; a host takes a direct connection only with a waiting guest's token; direct guests stay when the host loses the relay; `Network::direct()`; relays still take version-3 games. Checked over an internet in memory with routers of both kinds, strangers, drops and old players, and by `arcade_duo`'s `relay_direct` check on 127.0.0.1 | ADR [0134](adr/0134-direct-connections.md), [Networking](guides/networking.md#playing-directly) | `arcade_duo` |
+| Online play on Apple platforms ([#123](https://github.com/jarts301/DreamEngine/issues/123)) | Hosts and players over IPv6; the local network's use declared, and searches that say why an iPhone can't find hosts; the online checks run on a Mac and on an iPhone. On 2026-12-21 an iPhone 11 and a Mac each played an Android phone and a PC, through a dedicated server and through the relay, at 150 ms and 5% loss simulated on one home network: all eight matches stayed in sync. iPhones search for hosts only with Apple's multicast entitlement, and join by address, a server or the relay without it | ADRs [0124](adr/0124-apple-checks-on-a-mac.md), [0125](adr/0125-ipv6.md) and [0126](adr/0126-local-network-on-apple-devices.md) | `arcade_duo` |
 
 **Missing, in the order planned**
 
@@ -583,7 +583,6 @@ needs them.
 |---|---|---|---|
 | 5 | Steam, and physics in rollback | `steam_networking` as a game module; physics whose worlds save and load and play alike everywhere (Jolt's state recorder and its cross-platform determinism), behind a setting, for games that roll back; spectators | A Steamworks account; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md); rollback (done) |
 | 9 | Store accounts ([#128](https://github.com/jarts301/DreamEngine/issues/128)) | Store accounts as game modules (Steam, Epic, Google Play, Game Center) | Accounts and lobbies (done); the stores' accounts |
-| 10 | Online play on Apple platforms ([#123](https://github.com/jarts301/DreamEngine/issues/123)) | A match between a Mac, an iPhone, an Android phone and a PC | IPv6 (ADR [0125](adr/0125-ipv6.md)); local network use declared, searches that say why an iPhone can't, and the online checks on an iPhone (ADR [0126](adr/0126-local-network-on-apple-devices.md)); its Mac and iPhone builds are checked on a Mac by hand (ADR [0124](adr/0124-apple-checks-on-a-mac.md)) |
 | 13 | Running the services, the other half ([#127](https://github.com/jarts301/DreamEngine/issues/127)) | A copy of `tools/online/production` set up from nothing with a cloud provider, following [Hosting](guides/hosting.md), with `arcade_duo` played through it from phones on mobile data, one of them connecting directly to the other through its relay; servers started and stopped as players need them | The engine's half (done); an account with a cloud provider |
 
 **Notes**
@@ -614,7 +613,8 @@ Decided when the phase started:
 
 **Pass condition:** an Android phone, an iPhone, a Mac and a PC play the same match through a
 dedicated server and through the relay, at 150 ms of simulated latency and 5% packet loss, and the
-match stays in sync.
+match stays in sync. Met on 2026-12-21 with `arcade_duo`, a game for two, so in pairs: an iPhone and
+a Mac each against an Android phone and a PC.
 
 ### Phase 17: more platforms
 
@@ -721,8 +721,9 @@ out, with their worlds kept in sync and their traffic encrypted, fights stay ali
 by rollback, hosts check what players send and disconnect and ban cheaters, players have names,
 friends and lobbies to play together, and a relay lets players host for each other over the
 internet, a player who drops comes back to the same match, players meet only players of
-their own game version, and each is sent only what they may see. Before a versus game ships on every platform it still needs a match
-checked between a Mac, an iPhone, an Android phone and a PC, and services run for real players
+their own game version, and each is sent only what they may see. Matches between Macs, iPhones,
+Android phones and PCs stay in sync. Before a versus game ships on every platform it still needs
+services run for real players
 (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)); physics in rollback and Steam networking come later.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
