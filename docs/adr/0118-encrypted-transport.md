@@ -62,6 +62,10 @@ another connection, channel or delivery, or seen before, is dropped and counted.
 must arrive in order, as the transport delivers them; unreliable ones may arrive out of order,
 within a window of 256.
 
+So a transport must report each message as the kind it was sent as, of any size. ENet by default
+makes an unreliable message too big for one datagram, about 1,350 bytes, a reliable one: the other
+end then dropped every such message. The `enet` module asks it to split them as unreliable instead.
+
 A peer that doesn't encrypt, encrypts with another version, or doesn't finish the handshake in 10
 seconds is disconnected, and a host's game never hears of it. Searches of the local network are not
 encrypted: they say which game a host runs and its port, nothing more.

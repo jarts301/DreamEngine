@@ -23,7 +23,9 @@ enum class Delivery : std::uint8_t {
     // Arrives, once, in order with the other reliable messages of its channel.
     Reliable,
     // May be lost or arrive out of order, but never twice. Keep it under about 1,200 bytes, so no
-    // network splits it, which would lose all of it with any part.
+    // network splits it, which would lose all of it with any part. The transport splits what it
+    // can't send in one datagram, and still reports it as unreliable: encryption opens a message
+    // by its kind.
     Unreliable,
 };
 
