@@ -100,6 +100,9 @@ A **Promote** workflow, started on the Actions tab with a beta's tag, makes it s
 - publishes a release with **the beta's own files**, renamed, so what was checked is what ships;
 - writes the notes since the previous stable, and marks it **Latest**.
 
+If a workflow file changed after the beta, GitHub doesn't let Promote make the tag. It then stops
+before publishing and prints the command to run on the owner's PC; run it, then Promote again.
+
 Before promoting, the beta passes the checks the user runs today: every PC graphics backend, both
 phones, and Toppler Valley built with it. A checklist in the Promote workflow's description lists
 them. A fix-only beta could be promoted automatically later, once the checks run in CI.

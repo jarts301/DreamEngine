@@ -54,6 +54,13 @@ checked. Before promoting, the beta passes the checks run before a release until
 graphics backend, both phones, and Toppler Valley built with it; the workflow's description lists
 them.
 
+GitHub doesn't let a workflow's own token tag a commit whose files in `.github/workflows` differ
+from the default branch's, by a release, a push or its API. That happens when a workflow changes
+after the beta, and it stopped `0.4.2-beta.11`. Promote then publishes nothing and prints the
+`git push` that makes the tag, which the owner runs; run again, it finds the tag on the beta's
+commit and does the rest. Rejected: a personal access token or a GitHub App with the `workflows`
+permission, a secret to keep and renew that could change any workflow, for a case one command solves.
+
 ### Tags
 
 A tag ruleset keeps stable `engine-v*` tags from being moved or deleted, except by the repository's
