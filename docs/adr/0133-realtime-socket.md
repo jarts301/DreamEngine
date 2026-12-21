@@ -60,7 +60,9 @@ platform. A backend without it, or a platform that can't, works as before.
   to be friends, accepts, removes them, or invites them: a word to ask `dream_presence` again,
   whose answer is per player.
 
-They are sent after the change is written, so a change tried again isn't told twice. Every call
+They are sent after the change is written, so a change tried again isn't told twice. What a call
+will tell goes with that call's own state, never in a table of the module's: Nakama runs calls in
+parallel over one copy of those, which lost notifications and could crash it. Every call
 stays an RPC over HTTP: the socket only listens.
 
 ### The nakama backend keeps the socket open

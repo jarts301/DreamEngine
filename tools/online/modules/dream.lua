@@ -500,26 +500,31 @@ local NOTIFY_LOBBY = 101
 local NOTIFY_FRIENDS = 102
 
 -- What the change being made to the social object will tell players once it is written: the
--- lobbies that changed, players whose friends should hear of them, and players told directly.
-local told = { lobbies = {}, players = {}, direct = {} }
-
-local function lobby_changed(lobby)
-  told.lobbies[lobby.id] = true
+-- lobbies that changed, players whose friends should hear of them, and players told directly. It
+-- goes with the state being changed, as `state.told`, and isn't written with it. Never in a local
+-- of the module: Nakama runs calls in parallel over one copy of those, so a table there would mix
+-- what calls tell, and crash Nakama when two write it at once.
+local function nothing_told()
+  return { lobbies = {}, players = {}, direct = {} }
 end
 
-local function player_changed(user)
-  told.players[user] = true
+local function lobby_changed(state, lobby)
+  state.told.lobbies[lobby.id] = true
 end
 
-local function tell_friends(user)
-  told.direct[user] = true
+local function player_changed(state, user)
+  state.told.players[user] = true
+end
+
+local function tell_friends(state, user)
+  state.told.direct[user] = true
 end
 
 local lobby_view
 
 -- Sent after the change is written, so nobody hears of one that was tried again or failed.
 -- Notifications only reach players with the socket open; Nakama drops the rest, as asked.
-local function send_told(state)
+local function send_told(state, told)
   local notes = {}
   local friends_told = {}
   local function friends_note(user)
@@ -560,16 +565,17 @@ end
 
 local function update_social(change)
   for _ = 1, 20 do
-    told = { lobbies = {}, players = {}, direct = {} }
     local state, version = load_social()
+    state.told = nothing_told()
     local result = change(state, nk.time())
+    local told = state.told
+    state.told = nil
     local written = pcall(nk.storage_write, { {
       collection = SOCIAL_COLLECTION, key = SOCIAL, value = state, version = version,
       permission_read = 0, permission_write = 0,
     } })
     if written then
-      send_told(state)
-      told = { lobbies = {}, players = {}, direct = {} }
+      send_told(state, told)
       return result
     end
   end
@@ -747,7 +753,7 @@ local function presence(context, payload)
     name_of(state, user)
     local seen = state.presence[user] or {}
     if seen.activity ~= activity or seen.seen == nil or now - seen.seen >= PRESENCE_MS then
-      player_changed(user)
+      player_changed(state, user)
     end
     state.presence[user] = { activity = activity, lobby = seen.lobby, seen = now }
     local friends = {}
@@ -782,13 +788,13 @@ local function add_friend(context, payload)
     local mine, theirs = friends_of(state, user), friends_of(state, other)
     if mine[other] == "asked_you" then
       mine[other], theirs[user] = "friend", "friend"
-      tell_friends(other)
+      tell_friends(state, other)
     elseif mine[other] ~= "friend" then
       mine[other] = "asked"
       -- Someone blocked doesn't learn it: their ask simply goes unanswered.
       if theirs[user] ~= "blocked" then
         theirs[user] = "asked_you"
-        tell_friends(other)
+        tell_friends(state, other)
       end
     end
   end)
@@ -806,7 +812,7 @@ local function remove_friend(context, payload)
     mine[other] = nil
     if theirs[user] ~= "blocked" then
       theirs[user] = nil
-      tell_friends(other)
+      tell_friends(state, other)
     end
   end)
   return "{}"
@@ -841,9 +847,9 @@ function lobby_view(state, lobby)
            data = lobby.data, version = lobby.version }
 end
 
-local function touch(lobby)
+local function touch(state, lobby)
   lobby.version = (lobby.version or 0) + 1
-  lobby_changed(lobby)
+  lobby_changed(state, lobby)
 end
 
 local function leave(state, user, now)
@@ -853,7 +859,7 @@ local function leave(state, user, now)
     return
   end
   seen.lobby = nil
-  player_changed(user)
+  player_changed(state, user)
   local lobby = state.lobbies[id]
   if lobby == nil then
     return
@@ -872,7 +878,7 @@ local function leave(state, user, now)
   if lobby.owner == user then
     lobby.owner = lobby.members[1].id
   end
-  touch(lobby)
+  touch(state, lobby)
 end
 
 -- Members not heard from leave; lobbies with none close.
@@ -886,7 +892,7 @@ local function sweep(state, now)
           state.presence[member.id].lobby = nil
         end
         table.remove(lobby.members, i)
-        touch(lobby)
+        touch(state, lobby)
       else
         i = i + 1
       end
@@ -896,7 +902,7 @@ local function sweep(state, now)
       for _, member in ipairs(lobby.members) do
         member.ready = false
       end
-      touch(lobby)
+      touch(state, lobby)
     end
     if #lobby.members == 0 then
       state.codes[lobby.code] = nil
@@ -909,7 +915,7 @@ local function sweep(state, now)
       end
       if not found then
         lobby.owner = lobby.members[1].id
-        touch(lobby)
+        touch(state, lobby)
       end
     end
   end
@@ -930,8 +936,8 @@ local function enter(state, user, lobby, now)
   state.presence[user].activity = "lobby"
   state.presence[user].seen = now
   table.insert(lobby.members, { id = user, ready = false, seen = now })
-  touch(lobby)
-  player_changed(user)
+  touch(state, lobby)
+  player_changed(state, user)
 end
 
 local function new_code(state)
@@ -1054,7 +1060,7 @@ local function lobby_ready(context, payload)
     for _, member in ipairs(lobby.members) do
       if member.id == user and member.ready ~= ready then
         member.ready = ready
-        touch(lobby)
+        touch(state, lobby)
       end
     end
   end)
@@ -1073,7 +1079,7 @@ local function lobby_data(context, payload)
       error("Only the lobby's owner changes its data")
     end
     lobby.data = data
-    touch(lobby)
+    touch(state, lobby)
   end)
   return "{}"
 end
@@ -1090,7 +1096,7 @@ local function lobby_message(context, payload)
     while #lobby.messages > LOBBY_MESSAGES do
       table.remove(lobby.messages, 1)
     end
-    lobby_changed(lobby)
+    lobby_changed(state, lobby)
   end)
   return "{}"
 end
@@ -1107,7 +1113,7 @@ local function lobby_invite(context, payload)
     if #state.invites[other] < 10 then
       table.insert(state.invites[other], { from = user, name = name_of(state, user),
                                            lobby = lobby.id, code = lobby.code })
-      tell_friends(other)
+      tell_friends(state, other)
     end
   end)
   return "{}"
@@ -1183,7 +1189,7 @@ local function lobby_start(context, payload)
       error("The lobby closed")
     end
     started.match, started.match_at = match, now
-    touch(started)
+    touch(state, started)
   end)
   return "{}"
 end

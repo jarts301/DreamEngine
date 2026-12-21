@@ -223,6 +223,8 @@ private:
                       net_transport::Delivery delivery = net_transport::Delivery::Reliable);
     void try_again(net_transport::PeerId id, Session& session);
     void tick(std::vector<net_transport::Event>& events);
+    // Closes the transport and hosts again on the same port, with every session away.
+    void reopen();
     [[nodiscard]] Token new_token();
 
     std::unique_ptr<net_transport::TransportBackend> m_inner;
@@ -234,6 +236,9 @@ private:
     // The players a host takes. Its transport takes twice as many connections, so a player's new
     // one gets in while its old one, dead without a word, still holds a place.
     std::uint32_t m_max_players = 0;
+    // What the transport hosts, and when to host it again after this device was stopped.
+    net_transport::HostDesc m_hosted;
+    std::optional<double> m_reopen_at;
     net_transport::PeerId m_next = 1;
     std::map<net_transport::PeerId, Session> m_sessions;
     std::map<net_transport::PeerId, net_transport::PeerId> m_by_inner;

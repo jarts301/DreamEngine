@@ -448,13 +448,26 @@ public:
         if (const auto found = m_peers.find(peer); found != m_peers.end()) {
             // After what was queued for it, as the interface promises: enet_peer_disconnect would
             // drop that. A peer that never answers still times out.
-            enet_peer_disconnect_later(found->second, 0);
+            ENetPeer* const connection = found->second;
+            enet_peer_disconnect_later(connection, 0);
+            // ENet lets go of one that never connected without an event, and gives its place to
+            // the next: the number must not lead there.
+            if (connection->state == ENET_PEER_STATE_DISCONNECTED) {
+                connection->data = nullptr;
+                m_peers.erase(found);
+                m_bytes.erase(peer);
+                m_given_up.push_back(peer);
+            }
         }
     }
 
     void poll(std::vector<Event>& events) override {
         answer_searches();
         read_answers(events);
+        for (const PeerId peer : m_given_up) {
+            events.push_back(Event{.kind = Event::Kind::Disconnected, .peer = peer});
+        }
+        m_given_up.clear();
         for (ENetHost* const host : {m_host, m_outgoing}) {
             if (host != nullptr) {
                 service(host, events);
@@ -510,6 +523,7 @@ public:
         }
         m_peers.clear();
         m_bytes.clear();
+        m_given_up.clear();
         for (ENetHost** const host : {&m_host, &m_outgoing}) {
             if (*host != nullptr) {
                 enet_host_destroy(*host);
@@ -628,6 +642,8 @@ private:
     ENetSocket m_search = ENET_SOCKET_NULL;
     std::string m_game;
     std::map<PeerId, ENetPeer*> m_peers;
+    // Disconnected before they connected, to tell on the next poll.
+    std::vector<PeerId> m_given_up;
     std::map<PeerId, PeerStats> m_bytes;
     // The hosts that answered the latest search, so each is found once.
     std::set<std::pair<std::string, std::uint16_t>> m_found;

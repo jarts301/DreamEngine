@@ -240,7 +240,37 @@ core::Result<void> ReconnectingTransport::host(const HostDesc& desc) {
     }
     m_hosting = true;
     m_max_players = desc.max_peers;
+    m_hosted = std::move(inner);
+    m_reopen_at.reset();
     return {};
+}
+
+void ReconnectingTransport::reopen() {
+    // The same port as before, also when the system chose it: players connect to it again.
+    if (const std::uint16_t port = m_inner->port(); port != 0) {
+        m_hosted.port = port;
+    }
+    m_inner->close();
+    m_by_inner.clear();
+    m_pending.clear();
+    for (auto& [id, session] : m_sessions) {
+        if (session.inner == 0) {
+            continue;
+        }
+        session.inner = 0;
+        if (!session.reported) {
+            session.leaving = true; // A first try to another host: it failed.
+        } else if (!session.leaving) {
+            away(id, session);
+        }
+    }
+    if (const core::Result<void> hosting = m_inner->host(m_hosted); !hosting.has_value()) {
+        DREAM_LOG_WARNING("Hosting didn't start again, and is tried again: {}",
+                          hosting.error().message);
+        m_reopen_at = now() + m_settings.retry_seconds;
+        return;
+    }
+    m_reopen_at.reset();
 }
 
 core::Result<PeerId> ReconnectingTransport::connect(const ConnectDesc& desc) {
@@ -345,6 +375,7 @@ void ReconnectingTransport::close() {
     m_queued.clear();
     m_changes.clear();
     m_hosting = false;
+    m_reopen_at.reset();
 }
 
 void ReconnectingTransport::poll(std::vector<Event>& events) {
@@ -361,6 +392,18 @@ void ReconnectingTransport::poll(std::vector<Event>& events) {
                 away(id, session);
             }
         }
+        // A host opens its port again. Its old connections, dead without a word, and what waits
+        // in its socket from tries the players gave up would fill its places for seconds, and
+        // turn away the tries that count; and a phone may have closed the socket. A relay keeps
+        // the room of a host that was stopped, which the transport under this takes back.
+        if (m_hosting && m_hosted.address != "relay") {
+            DREAM_LOG_INFO("This host was stopped for {:.1f} seconds: hosting again",
+                           time - *m_last_poll);
+            m_reopen_at = time;
+        }
+    }
+    if (m_reopen_at.has_value() && time >= *m_reopen_at) {
+        reopen();
     }
     m_last_poll = time;
     m_raw.clear();
@@ -875,7 +918,8 @@ void ReconnectingTransport::tick(std::vector<Event>& events) {
             if (time - session.try_since > k_try_seconds) {
                 m_inner->disconnect(session.inner);
                 detach(session);
-                session.next_try = time + m_settings.retry_seconds;
+                // At once: this one waited longer than between tries already.
+                session.next_try = time;
             }
             continue;
         }

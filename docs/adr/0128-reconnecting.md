@@ -48,6 +48,12 @@ builds it from `[network.reconnect]`, on by default.
 - **A device that was stopped**, as Android stops a game in the background, reconnects on its
   first update, without waiting for another silence. Its socket may hold old messages, which would
   otherwise reset the wait.
+- **A host that was stopped** closes its port and opens the same one again, with every player away
+  until they connect again. Its old connections, dead without a word, and tries its players had
+  given up, still waiting in its socket, otherwise filled its places for seconds and turned away
+  the tries that counted; and a phone may have closed the socket. If the port doesn't open, it is
+  tried again every `retry_seconds`. A relay keeps the room of a host that was stopped, so a host
+  on the relay takes that back instead.
 - **A host takes twice as many connections** as it has players, and keeps the player limit itself.
   A player's new connection then gets in while its old one, dead without a word, still holds a
   place in the transport. A new player still finds the match full while one is away.
@@ -132,11 +138,7 @@ host_grace_seconds = 30
 - `relay()->relayed(peer)` now takes the transport's own peer numbers. Games should use
   `Network::relayed(peer)`.
 - Tests that feed a network one-sided messages, below sessions, turn reconnecting off.
-- Not yet: matching only players with the same game version (#126), and a host whose phone closes
-  its listening socket while in the background, which would need to host again on its port. A
-  host's own drop through the relay is covered; on a local network its socket stays open on
-  Android, and on an iPhone 11 with iOS 27.2.1 after about 9 seconds in the background.
-- On that iPhone, a guest sent to the background for 9.5 seconds was back 0.2 seconds after it
-  resumed. As the host, away about as long, its guest took 14.2 seconds to get back, close to the
-  15 of `grace_seconds`, after two tries that didn't finish agreeing on keys: a guest is slower to
-  find a host that was stopped.
+- On an iPhone 11 with iOS 27.2.1, a guest sent to the background for 9.5 seconds was back 0.2
+  seconds after it resumed. With the phone as the host, stopped for 9 and 13 seconds, its guest was
+  back about 1.2 seconds after it resumed. Before the host opened its port again, that took 14.2
+  seconds of the 15 of `grace_seconds`, and on a Mac a host stopped for 12 seconds lost its player.
