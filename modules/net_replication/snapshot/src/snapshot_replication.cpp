@@ -3,6 +3,10 @@
 // to show the world between two of them, and sends each input with copies of the ones the host may
 // have missed. Every message is sent unreliably: a lost state is replaced by the next one.
 //
+// With a filter (ADR 0135), each guest has its own view of the host's states: the entities it may
+// see, and of those its budget left out, what it had before. The host keeps each guest's views to
+// write the next against, so the message is the same for both.
+//
 // A state:  'S' 1 epoch tick baseline tick_rate(2 bytes) you last_input
 //           changed-count { id flags [owner spawn_key kind] component-count { type size bytes } }
 //           removed-count { id }
@@ -20,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -152,6 +157,38 @@ bool same_types(const EntityState& a, const EntityState& b) {
                               &ComponentState::type);
 }
 
+// Writes how `entity` changed from `before`, or whole without it.
+void write_entity(Writer& writer, const EntityState& entity, const EntityState* before) {
+    std::uint8_t flags = 0;
+    if (before == nullptr || !same_types(*before, entity)) {
+        flags |= k_whole;
+    }
+    if (before == nullptr || before->owner != entity.owner ||
+        before->spawn_key != entity.spawn_key || before->kind != entity.kind) {
+        flags |= k_header;
+    }
+    writer.number(entity.id);
+    writer.byte(static_cast<std::byte>(flags));
+    if ((flags & k_header) != 0) {
+        writer.number(entity.owner);
+        writer.number(entity.spawn_key);
+        writer.number(entity.kind);
+    }
+    std::size_t components = 0;
+    for (std::size_t i = 0; i < entity.components.size(); ++i) {
+        if ((flags & k_whole) != 0 || entity.components[i] != before->components[i]) {
+            ++components;
+        }
+    }
+    writer.number(components);
+    for (std::size_t i = 0; i < entity.components.size(); ++i) {
+        if ((flags & k_whole) != 0 || entity.components[i] != before->components[i]) {
+            writer.number(entity.components[i].type);
+            writer.bytes(entity.components[i].data);
+        }
+    }
+}
+
 // Writes `state` as the changes from `baseline`, or whole without one.
 void write_changes(Writer& writer, const WorldState& state, const WorldState* baseline) {
     std::vector<std::byte> changed;
@@ -163,35 +200,8 @@ void write_changes(Writer& writer, const WorldState& state, const WorldState* ba
         if (before != nullptr && *before == entity) {
             continue;
         }
-        std::uint8_t flags = 0;
-        if (before == nullptr || !same_types(*before, entity)) {
-            flags |= k_whole;
-        }
-        if (before == nullptr || before->owner != entity.owner ||
-            before->spawn_key != entity.spawn_key || before->kind != entity.kind) {
-            flags |= k_header;
-        }
         ++count;
-        entities.number(entity.id);
-        entities.byte(static_cast<std::byte>(flags));
-        if ((flags & k_header) != 0) {
-            entities.number(entity.owner);
-            entities.number(entity.spawn_key);
-            entities.number(entity.kind);
-        }
-        std::size_t components = 0;
-        for (std::size_t i = 0; i < entity.components.size(); ++i) {
-            if ((flags & k_whole) != 0 || entity.components[i] != before->components[i]) {
-                ++components;
-            }
-        }
-        entities.number(components);
-        for (std::size_t i = 0; i < entity.components.size(); ++i) {
-            if ((flags & k_whole) != 0 || entity.components[i] != before->components[i]) {
-                entities.number(entity.components[i].type);
-                entities.bytes(entity.components[i].data);
-            }
-        }
+        write_entity(entities, entity, before);
     }
     writer.number(count);
     for (const std::byte value : changed) {
@@ -302,24 +312,109 @@ public:
         const WorldState& state = m_history.back();
         HostPeer& known = m_peers[peer];
         const WorldState* baseline = nullptr;
-        if (known.acked_epoch == m_epoch && known.acked != 0) {
+        if (!known.views.empty()) {
+            // The guest has filtered views, which the host's whole states aren't: it starts again
+            // from a whole one.
+            known.views.clear();
+            known.waited.clear();
+        } else if (known.acked_epoch == m_epoch && known.acked != 0) {
             const auto found = std::ranges::find(m_history, known.acked, &WorldState::tick);
             if (found != m_history.end()) {
                 baseline = &*found;
             }
         }
-        Writer writer(message);
-        writer.byte(k_state);
-        writer.byte(k_version);
-        writer.number(m_epoch);
-        writer.number(state.tick);
-        writer.number(baseline != nullptr ? baseline->tick : 0);
-        writer.u16(m_tick_rate);
-        writer.number(peer);
-        writer.number(known.applied);
-        write_changes(writer, state, baseline);
-        ++m_stats.states_sent;
-        m_stats.state_bytes_sent += message.size();
+        write(peer, known, state, baseline, message);
+    }
+
+    bool host_filters() const override {
+        return true;
+    }
+
+    void host_write_filtered_state(std::uint32_t peer, const PeerFilter& filter,
+                                   std::vector<std::byte>& message) override {
+        message.clear();
+        if (m_history.empty()) {
+            return;
+        }
+        const WorldState& newest = m_history.back();
+        HostPeer& known = m_peers[peer];
+        const WorldState* baseline = nullptr;
+        if (known.acked_epoch == m_epoch && known.acked != 0) {
+            const auto found = std::ranges::find(known.views, known.acked, &WorldState::tick);
+            if (found != known.views.end()) {
+                baseline = &*found;
+            }
+        }
+
+        // What the guest may see, with what it has of each, most waited for first.
+        struct Candidate {
+            const EntityState* now = nullptr;
+            const EntityState* before = nullptr;
+            float priority = 0.0f;
+            float order = 0.0f;
+        };
+        std::vector<Candidate> candidates;
+        candidates.reserve(filter.entities.size());
+        std::unordered_map<std::uint32_t, float> waited;
+        for (const Relevant& relevant : filter.entities) {
+            const EntityState* now = find_entity(newest, relevant.id);
+            if (now == nullptr) {
+                continue;
+            }
+            const auto before_wait = known.waited.find(relevant.id);
+            const float wait = before_wait != known.waited.end() ? before_wait->second : 0.0f;
+            const float priority = std::isnan(relevant.priority) ? 0.0f : relevant.priority;
+            candidates.push_back(
+                {.now = now,
+                 .before = baseline != nullptr ? find_entity(*baseline, relevant.id) : nullptr,
+                 .priority = priority,
+                 .order = wait + priority});
+            waited.insert_or_assign(relevant.id, wait);
+        }
+        if (filter.byte_budget > 0) {
+            std::ranges::stable_sort(candidates, std::ranges::greater{}, &Candidate::order);
+        }
+
+        WorldState view;
+        view.tick = newest.tick;
+        view.epoch = m_epoch;
+        view.entities.reserve(candidates.size());
+        std::size_t spent = 0;
+        std::vector<std::byte> scratch;
+        for (const Candidate& candidate : candidates) {
+            const std::uint32_t id = candidate.now->id;
+            const bool send = candidate.before == nullptr || !(*candidate.before == *candidate.now);
+            if (send && filter.byte_budget > 0) {
+                scratch.clear();
+                Writer sizer(scratch);
+                write_entity(sizer, *candidate.now, candidate.before);
+                if (std::isinf(candidate.priority) ||
+                    spent + scratch.size() <= filter.byte_budget) {
+                    spent += scratch.size();
+                } else {
+                    ++m_stats.changes_deferred;
+                    waited[id] += candidate.priority;
+                    if (candidate.before != nullptr) {
+                        view.entities.push_back(*candidate.before);
+                    }
+                    continue;
+                }
+            }
+            waited[id] = 0.0f;
+            view.entities.push_back(*candidate.now);
+        }
+        std::ranges::sort(view.entities, {}, &EntityState::id);
+        known.waited = std::move(waited);
+
+        write(peer, known, view, baseline, message);
+        if (!known.views.empty() && known.views.back().tick == view.tick) {
+            known.views.back() = std::move(view);
+        } else {
+            known.views.push_back(std::move(view));
+        }
+        while (known.views.size() > m_history_size) {
+            known.views.pop_front();
+        }
     }
 
     void host_read(std::uint32_t peer, std::span<const std::byte> message,
@@ -374,6 +469,10 @@ public:
     void host_restart() override {
         ++m_epoch;
         m_history.clear();
+        for (auto& [peer, known] : m_peers) {
+            known.views.clear();
+            known.waited.clear();
+        }
     }
 
     bool guest_read(std::span<const std::byte> message) override {
@@ -499,7 +598,27 @@ private:
         // The newest input read, and the newest the game has used.
         std::uint32_t last_input = 0;
         std::uint32_t applied = 0;
+        // With a filter: the views the guest was sent, oldest first, and how much priority each
+        // entity's changes have gathered while they waited.
+        std::deque<WorldState> views;
+        std::unordered_map<std::uint32_t, float> waited;
     };
+
+    void write(std::uint32_t peer, const HostPeer& known, const WorldState& state,
+               const WorldState* baseline, std::vector<std::byte>& message) {
+        Writer writer(message);
+        writer.byte(k_state);
+        writer.byte(k_version);
+        writer.number(m_epoch);
+        writer.number(state.tick);
+        writer.number(baseline != nullptr ? baseline->tick : 0);
+        writer.u16(m_tick_rate);
+        writer.number(peer);
+        writer.number(known.applied);
+        write_changes(writer, state, baseline);
+        ++m_stats.states_sent;
+        m_stats.state_bytes_sent += message.size();
+    }
 
     std::size_t m_history_size;
     std::size_t m_input_copies;

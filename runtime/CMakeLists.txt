@@ -117,6 +117,7 @@ if(DREAM_BUILD_TESTS)
             tests/relay_direct_test.cpp
             tests/relay_test.cpp
             tests/online_services_test.cpp
+            tests/relevance_test.cpp
             tests/replication_test.cpp
             tests/rollback_test.cpp
             tests/anti_cheat_test.cpp

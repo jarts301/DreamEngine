@@ -39,6 +39,11 @@ if(DREAM_BUILD_TESTS)
     _duo_check(server
         "duo: peers=2 states=[1-9][0-9]+ crates_match=yes scores=[1-9][0-9]*:[1-9][0-9]* balls=[1-9][0-9]* adopted=[1-9].* encrypted=yes")
 
+    # The same, but each seat has a secret mark that only its own player may see (ADR 0135): each
+    # guest is sent its own and never the other's, which the host left out of its states.
+    _duo_check(secrets
+        "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* secrets_mine=yes secrets_theirs=0 hidden=[1-9][0-9]*")
+
     # The same, but the second guest cheats (ADR 0121): the server refuses all five rules it
     # breaks, limits its flood and its inputs, and disconnects it with the reason, while the
     # honest guest's crates match and it scores. The server knows each guest's account, and bans

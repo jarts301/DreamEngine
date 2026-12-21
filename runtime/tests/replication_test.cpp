@@ -126,6 +126,23 @@ public:
                                            .tick_rate = m_tick_rate});
         message = number_message(m_store.states.size() - 1);
     }
+    // Sends the state with only the entities the filter lists.
+    bool host_filters() const override {
+        return true;
+    }
+    void host_write_filtered_state(std::uint32_t peer, const PeerFilter& filter,
+                                   std::vector<std::byte>& message) override {
+        WorldState seen = m_state;
+        std::erase_if(seen.entities, [&](const EntityState& entity) {
+            return std::ranges::find(filter.entities, entity.id, &Relevant::id) ==
+                   filter.entities.end();
+        });
+        m_store.states.push_back(GuestView{.state = std::move(seen),
+                                           .you = peer,
+                                           .last_input = m_store.host_last_input,
+                                           .tick_rate = m_tick_rate});
+        message = number_message(m_store.states.size() - 1);
+    }
     void host_read(std::uint32_t /*peer*/, std::span<const std::byte> message,
                    std::vector<Input>& inputs) override {
         if (const std::optional<std::size_t> index = message_number(message)) {
@@ -356,6 +373,36 @@ TEST_CASE("A guest gets the host's entities, moved between states, and loses the
         match.step();
     }
     CHECK(match.count(match.guest_world) == 0);
+}
+
+TEST_CASE("A guest loses what it may no longer see, and gets it again when it may") {
+    Match match;
+    const runtime::Entity crate = match.host_world.create_entity();
+    match.host_world.registry().emplace<Replicated>(crate, Replicated{.kind = 3});
+    match.host_world.registry().emplace<runtime::Relevance>(
+        crate, runtime::Relevance{.rule = runtime::Relevance::Rule::Team, .team = 1});
+    match.host.set_team(2, 1);
+    for (int i = 0; i < 5; ++i) {
+        match.step();
+    }
+    CHECK(match.count(match.guest_world) == 1);
+
+    match.host.set_team(2, 2);
+    for (int i = 0; i < 5; ++i) {
+        match.step();
+    }
+    CHECK(match.count(match.guest_world) == 0);
+    CHECK(match.host.stats().hidden == 5);
+
+    // Made again, as the first time.
+    match.host.set_team(2, 1);
+    match.host_world.registry().get<Transform>(crate).position.x = 4.0f;
+    for (int i = 0; i < 5; ++i) {
+        match.step();
+    }
+    const runtime::Entity seen = match.only(match.guest_world);
+    CHECK(match.guest_world.registry().get<runtime::Name>(seen).value == "spawned 3");
+    CHECK(match.guest_world.registry().get<Transform>(seen).position.x == 4.0f);
 }
 
 TEST_CASE("A guest moves what it controls at once, and takes the host's entity in place of its own") {

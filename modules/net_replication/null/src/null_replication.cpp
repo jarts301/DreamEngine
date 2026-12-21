@@ -20,6 +20,14 @@ public:
     void host_write_state(std::uint32_t /*peer*/, std::vector<std::byte>& message) override {
         message.clear();
     }
+    // Sends nothing, so leaves out everything a filter does.
+    bool host_filters() const override {
+        return true;
+    }
+    void host_write_filtered_state(std::uint32_t /*peer*/, const PeerFilter& /*filter*/,
+                                   std::vector<std::byte>& message) override {
+        message.clear();
+    }
     void host_read(std::uint32_t /*peer*/, std::span<const std::byte> /*message*/,
                    std::vector<Input>& /*inputs*/) override {}
     void host_applied(std::uint32_t /*peer*/, std::uint32_t /*input_tick*/) override {}

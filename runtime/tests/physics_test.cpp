@@ -2,6 +2,7 @@
 #include "dream/runtime/physics_3d.h"
 
 #include "dream/runtime/app.h"
+#include "dream/runtime/replication.h"
 #include "fake_physics.h"
 #include "fake_platform.h"
 
@@ -274,6 +275,26 @@ TEST_CASE_FIXTURE(Physics3DFixture, "Physics3D finds entities with queries") {
     std::vector<Entity> found;
     physics.overlap(physics3d::SphereShape{}, Vec3{}, Quat{}, found);
     CHECK(found == std::vector<Entity>{entity});
+}
+
+TEST_CASE_FIXTURE(Physics3DFixture, "Replication's line of sight goes by the physics' rays") {
+    const Entity wall = add_body(Vec3{});
+    const Entity target = add_body(Vec3{0.0f, 0.0f, 10.0f});
+    physics.step(0.1f);
+    const auto body = [&](Entity entity) { return world.registry().get<RigidBody3D>(entity).body; };
+    const Vec3 eye{0.0f, 0.0f, -5.0f};
+    const Vec3 to{0.0f, 0.0f, 10.0f};
+
+    backend.ray_hit.reset();
+    CHECK(Replication::in_sight(physics, eye, to));
+    backend.ray_hit = physics3d::RayHit{.body = body(wall), .distance = 5.0f};
+    CHECK_FALSE(Replication::in_sight(physics, eye, to, target));
+    backend.ray_hit = physics3d::RayHit{.body = body(target), .distance = 14.5f};
+    CHECK(Replication::in_sight(physics, eye, to, target));
+    CHECK_FALSE(Replication::in_sight(physics, eye, to));
+    // Something just past the end isn't in the way.
+    backend.ray_hit = physics3d::RayHit{.body = body(wall), .distance = 15.0f};
+    CHECK(Replication::in_sight(physics, eye, to));
 }
 
 TEST_CASE_FIXTURE(Physics3DFixture, "Physics3D builds joints in world space") {

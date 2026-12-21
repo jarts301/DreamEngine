@@ -621,7 +621,12 @@ Games play over a network through six modules, each listed only by the games tha
 - **Worlds kept in step**: with `net_replication = ["snapshot", "null"]`, the runtime's
   `Replication` sends guests what changed in the host's world, shows others' things moving smoothly
   a little behind, and shows a player's own actions at once, correcting them when the host's answer
-  comes ([ADR 0115](docs/adr/0115-net-replication.md)).
+  comes ([ADR 0115](docs/adr/0115-net-replication.md)). Each player can be sent only what they may
+  see: entities near them, their own, their team's, or what the game decides, such as by line of
+  sight, so a changed program can't see through fog of war, and a budget a second spends each
+  player's bandwidth on what is nearer and matters more
+  ([Networking](docs/guides/networking.md#sending-each-player-only-what-they-may-see),
+  [ADR 0135](docs/adr/0135-relevance.md)).
 - **Rollback**: with `net_rollback = ["inputs", "null"]`, for fighting games and other fast games
   between a few players, every player's program runs the whole game and only inputs are sent. The
   runtime's `Rollback` guesses the others' inputs, and when a guess was wrong loads the state from
@@ -700,7 +705,8 @@ play whole matches under a simulated network, one through friends and a lobby, t
 with a rematch between them, four through a relay,
 one of them handed out for a region and one that goes on to connect directly,
 three where a player drops for three seconds and comes back, one where a host turns away a guest
-of an older version, and one with a cheating guest that the server refuses, disconnects and bans while the honest one
+of an older version, one where each player has a secret mark the other is never sent, and one with
+a cheating guest that the server refuses, disconnects and bans while the honest one
 plays on; CI plays one against its server in a container, and others found through Nakama, by
 matchmaking, by a lobby, by a lobby over the realtime socket with polling every 10 seconds, and
 ranked, through the relay's container, which Nakama hands out as a relay of
@@ -933,7 +939,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `anti_cheat` | `server`, `null` | all | all | Decides what to do about a player's reports of sending too much, playing faster than the game, impossible inputs or desyncs: `server` keeps a score from weighted reports that falls with time, warns, then disconnects, and can ban the player's account through online services. The runtime's `AntiCheat` joins it to the network and to `Replication` or `Rollback`. See [Security](docs/guides/security.md) and [ADR 0121](docs/adr/0121-security.md). |
 | `online_services` | `nakama`, `local`, `null` | all | all | Signs players in and finds them matches: `nakama` through a Nakama server over HTTP, whose matchmaking module puts two players on a free dedicated server with its address and key; `local` within one program, for tests. Servers offer themselves to it. Players have names, friends and what they are doing, and lobbies that start on one server together, or on the relay, which change as they happen over Nakama's realtime socket; servers verify players and ban them; players get tickets for the relay. Ranked modes pair players by skill rating, servers report results, and players read their history and leaderboards. See [Online services](docs/guides/online-services.md), [ADR 0119](docs/adr/0119-online-services.md), [ADR 0122](docs/adr/0122-accounts-friends-lobbies.md), [ADR 0123](docs/adr/0123-relay.md) and [ADR 0131](docs/adr/0131-ranked-play.md). |
 | `net_rollback` | `inputs`, `null` | all | all | Keeps deterministic games alike from inputs alone: `inputs` sends each player's inputs with those not yet confirmed, guesses the others', says when to go back and play again, and compares checksums. The runtime's `Rollback` saves, loads and plays the game's frames. See the `rollback_duel` sample, [Rollback](docs/guides/rollback.md) and [ADR 0120](docs/adr/0120-rollback.md). |
-| `net_replication` | `snapshot`, `null` | all | all | Turns states of the world and players' inputs into messages: `snapshot` sends each guest what changed since the state it confirmed, and every input with the ones before, so a lost one arrives with the next. The runtime's `Replication` sends a game's `Replicated` entities, interpolates others' and predicts a player's own. See the `arcade_duo` sample and [ADR 0115](docs/adr/0115-net-replication.md). |
+| `net_replication` | `snapshot`, `null` | all | all | Turns states of the world and players' inputs into messages: `snapshot` sends each guest what changed since the state it confirmed, or since its own view when it may see only part of the world, and every input with the ones before, so a lost one arrives with the next. The runtime's `Replication` sends a game's `Replicated` entities, interpolates others' and predicts a player's own. See the `arcade_duo` sample and [ADR 0115](docs/adr/0115-net-replication.md). |
 | `localization` | `po`, `null` | all | all | Reads a language's translations: `po` reads gettext's files, which translators' tools write. The runtime's `Localization` picks the system's language, fills in placeholders and chooses plural forms; `null` shows keys as themselves. See the `localization` sample and [ADR 0098](docs/adr/0098-localization.md). Documents' elements marked `data-text="key"` are translated through `UserInterface::use_localization`, as in the `ui` sample ([ADR 0100](docs/adr/0100-translating-ui-documents.md)). Languages written right to left, such as Arabic, need the `rmlui` module, and style sheets mirror their layout under the class `dream_rtl` ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)). |
 | `crash_upload` | `sentry`, `backtrace`, `null` | all | all | Uploads saved crash reports in the background at the next start, once the player agrees. Optional; see [crash reports](docs/reports/crash-reports.md). |
 | `consent` | `local`, `null` | all | all | Consent forms that aren't the game's own, such as Apple's tracking prompt; `local` plays one's answers. Platforms' and ad networks' forms are game modules. The runtime's `Consent` keeps the player's answers about analytics, crash reports and personalized ads, and nothing is sent until they agree. Optional. See the `privacy` sample and [ADR 0108](docs/adr/0108-consent-and-analytics.md). |

@@ -3,10 +3,12 @@
 #include "dream/core/log.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/network.h"
+#include "dream/runtime/physics_3d.h"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -96,13 +98,18 @@ Replication::~Replication() = default;
 core::Result<ReplicationSettings> Replication::read_settings(const core::Config& config) {
     ReplicationSettings settings;
     for (const auto& [key, field, least, most, scale] :
-         {std::tuple{std::string_view("replication.send_rate"), &settings.send_rate, 1.0, 240.0, 1.0},
+         {std::tuple{std::string_view("replication.send_rate"), &settings.send_rate, 1.0, 240.0,
+                     1.0},
           std::tuple{std::string_view("replication.delay_ms"), &settings.delay_seconds, 0.0, 2000.0,
                      0.001},
           std::tuple{std::string_view("replication.smoothing_ms"), &settings.smoothing_seconds, 0.0,
                      2000.0, 0.001},
           std::tuple{std::string_view("replication.snap_distance"), &settings.snap_distance, 0.0,
-                     1.0e6, 1.0}}) {
+                     1.0e6, 1.0},
+          std::tuple{std::string_view("replication.near_distance"), &settings.near_distance, 0.1,
+                     1.0e6, 1.0},
+          std::tuple{std::string_view("replication.bytes_per_second"), &settings.bytes_per_second,
+                     0.0, 1.0e9, 1.0}}) {
         if (!config.contains(key)) {
             continue;
         }
@@ -112,6 +119,17 @@ core::Result<ReplicationSettings> Replication::read_settings(const core::Config&
                                std::format("Setting '{}' must be from {} to {}", key, least, most)};
         }
         *field = *value * scale;
+    }
+    if (config.contains("replication.relevance")) {
+        const std::optional<std::string_view> rule = config.get_string("replication.relevance");
+        if (rule == std::optional<std::string_view>("everyone")) {
+            settings.relevance = Relevance::Rule::Everyone;
+        } else if (rule == std::optional<std::string_view>("near")) {
+            settings.relevance = Relevance::Rule::Near;
+        } else {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'replication.relevance' is \"everyone\" or \"near\""};
+        }
     }
     return settings;
 }
@@ -186,6 +204,8 @@ void Replication::stop() {
     }
     m_role = Role::None;
     m_inputs.clear();
+    m_teams.clear();
+    m_viewpoints.clear();
     m_host = 0;
     m_reconcile = false;
     m_playing = false;
@@ -202,6 +222,8 @@ void Replication::read_messages() {
             m_inputs.erase(event.peer);
             m_input_credit.erase(event.peer);
             m_input_reports.erase(event.peer);
+            m_teams.erase(event.peer);
+            m_viewpoints.erase(event.peer);
         }
         if (event.kind != Event::Kind::Received || event.channel != k_channel) {
             continue;
@@ -342,12 +364,208 @@ void Replication::host_send_state(World& world) {
     }
     std::ranges::sort(state.entities, {}, &EntityState::id);
     m_backend->host_add_state(state, m_tick_rate);
+    if (uses_relevance(world)) {
+        send_filtered(world, state, ticks_per_state);
+        return;
+    }
     for (const net_transport::PeerId peer : m_network->peers()) {
         m_backend->host_write_state(peer, m_message);
         if (!m_message.empty()) {
             (void)m_network->send(peer, k_channel, Delivery::Unreliable, m_message);
         }
     }
+}
+
+bool Replication::uses_relevance(const World& world) const {
+    const auto relevances = world.registry().view<const Relevance>();
+    return m_settings.relevance != Relevance::Rule::Everyone || m_settings.bytes_per_second > 0.0 ||
+           relevances.begin() != relevances.end();
+}
+
+void Replication::send_filtered(const World& world, const WorldState& state,
+                                std::uint32_t ticks_per_state) {
+    if (!m_backend->host_filters()) {
+        // Sending everything would show guests what they may not see.
+        if (!m_told_no_filters) {
+            m_told_no_filters = true;
+            DREAM_LOG_ERROR("The net_replication module can't send each guest only what it may "
+                            "see, so the game's relevance stops replication (ADR 0135)");
+        }
+        return;
+    }
+    const Registry& registry = world.registry();
+    const std::span<const net_transport::PeerId> peers = m_network->peers();
+    const auto cell = static_cast<float>(m_settings.near_distance);
+
+    // Where each guest sees from, and the same by grid cells of near_distance.
+    std::unordered_map<net_transport::PeerId, std::vector<core::Vec3>> eyes;
+    for (const auto& [peer, where] : m_viewpoints) {
+        eyes[peer].push_back(where);
+    }
+    for (const auto [entity, replicated, transform] :
+         registry.view<const Replicated, const Transform>().each()) {
+        if (replicated.owner != 0) {
+            eyes[replicated.owner].push_back(transform.position);
+        }
+    }
+    const auto cell_of = [cell](float value) {
+        return static_cast<std::int64_t>(std::floor(value / cell));
+    };
+    const auto cell_key = [](std::int64_t x, std::int64_t y, std::int64_t z) {
+        constexpr std::uint64_t mask = (1u << 21) - 1;
+        return ((static_cast<std::uint64_t>(x) & mask) << 42) |
+               ((static_cast<std::uint64_t>(y) & mask) << 21) |
+               (static_cast<std::uint64_t>(z) & mask);
+    };
+    std::unordered_map<std::uint64_t, std::vector<std::pair<net_transport::PeerId, core::Vec3>>>
+        grid;
+    std::vector<std::pair<net_transport::PeerId, core::Vec3>> every_eye;
+    for (const auto& [peer, places] : eyes) {
+        for (const core::Vec3 where : places) {
+            grid[cell_key(cell_of(where.x), cell_of(where.y), cell_of(where.z))].emplace_back(
+                peer, where);
+            every_eye.emplace_back(peer, where);
+        }
+    }
+
+    std::unordered_map<std::uint32_t, Entity> by_id;
+    for (const auto [entity, replicated] : registry.view<const Replicated>().each()) {
+        by_id.insert_or_assign(replicated.id, entity);
+    }
+    const bool budgeted = m_settings.bytes_per_second > 0.0;
+    std::unordered_map<net_transport::PeerId, std::vector<net_replication::Relevant>> lists;
+    for (const net_transport::PeerId peer : peers) {
+        lists[peer].reserve(state.entities.size());
+    }
+    std::vector<net_transport::PeerId> near;
+    for (const EntityState& entity_state : state.entities) {
+        const Entity entity = by_id.at(entity_state.id);
+        const Relevance* given = registry.try_get<Relevance>(entity);
+        const Relevance relevance =
+            given != nullptr ? *given : Relevance{.rule = m_settings.relevance};
+        const Transform* transform = registry.try_get<Transform>(entity);
+        const float reach = relevance.distance > 0.0f ? relevance.distance : cell;
+
+        near.clear();
+        if (relevance.rule == Relevance::Rule::Near && transform != nullptr) {
+            const core::Vec3 at = transform->position;
+            const auto add_if_near = [&](net_transport::PeerId peer, core::Vec3 where) {
+                if (length(where - at) <= reach && std::ranges::find(near, peer) == near.end()) {
+                    near.push_back(peer);
+                }
+            };
+            const auto cells = static_cast<std::int64_t>(std::ceil(reach / cell));
+            if (cells > 3) {
+                for (const auto& [peer, where] : every_eye) {
+                    add_if_near(peer, where);
+                }
+            } else {
+                const std::int64_t x = cell_of(at.x);
+                const std::int64_t y = cell_of(at.y);
+                const std::int64_t z = cell_of(at.z);
+                for (std::int64_t dx = -cells; dx <= cells; ++dx) {
+                    for (std::int64_t dy = -cells; dy <= cells; ++dy) {
+                        for (std::int64_t dz = -cells; dz <= cells; ++dz) {
+                            const auto found = grid.find(cell_key(x + dx, y + dy, z + dz));
+                            if (found == grid.end()) {
+                                continue;
+                            }
+                            for (const auto& [peer, where] : found->second) {
+                                add_if_near(peer, where);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (const net_transport::PeerId peer : peers) {
+            if (entity_state.owner == peer) {
+                // A guest predicts its own, so always has them.
+                lists[peer].push_back({entity_state.id, std::numeric_limits<float>::infinity()});
+                continue;
+            }
+            bool sees = false;
+            switch (relevance.rule) {
+            case Relevance::Rule::Everyone:
+                sees = true;
+                break;
+            case Relevance::Rule::Near:
+                sees = std::ranges::find(near, peer) != near.end();
+                break;
+            case Relevance::Rule::Owner:
+                break;
+            case Relevance::Rule::Team: {
+                const auto team = m_teams.find(peer);
+                sees =
+                    relevance.team != 0 && team != m_teams.end() && team->second == relevance.team;
+                break;
+            }
+            case Relevance::Rule::Game:
+                sees = is_relevant && is_relevant(world, entity, peer);
+                break;
+            }
+            if (!sees) {
+                ++m_stats.hidden;
+                continue;
+            }
+            float priority = std::max(relevance.priority, 0.0f);
+            if (budgeted && transform != nullptr) {
+                if (const auto found = eyes.find(peer); found != eyes.end()) {
+                    float nearest = std::numeric_limits<float>::max();
+                    for (const core::Vec3 where : found->second) {
+                        nearest = std::min(nearest, length(where - transform->position));
+                    }
+                    priority /= 1.0f + nearest / cell;
+                }
+            }
+            lists[peer].push_back({entity_state.id, priority});
+        }
+    }
+
+    const double states_per_second =
+        static_cast<double>(m_tick_rate) /
+        static_cast<double>(std::max<std::uint32_t>(ticks_per_state, 1));
+    const std::size_t budget =
+        budgeted ? std::max<std::size_t>(
+                       1, static_cast<std::size_t>(m_settings.bytes_per_second / states_per_second))
+                 : 0;
+    for (const net_transport::PeerId peer : peers) {
+        m_backend->host_write_filtered_state(
+            peer, net_replication::PeerFilter{.entities = lists[peer], .byte_budget = budget},
+            m_message);
+        if (!m_message.empty()) {
+            (void)m_network->send(peer, k_channel, Delivery::Unreliable, m_message);
+        }
+    }
+}
+
+void Replication::set_team(net_transport::PeerId peer, std::uint32_t team) {
+    if (team == 0) {
+        m_teams.erase(peer);
+    } else {
+        m_teams.insert_or_assign(peer, team);
+    }
+}
+
+void Replication::set_viewpoint(net_transport::PeerId peer, std::optional<core::Vec3> where) {
+    if (where.has_value()) {
+        m_viewpoints.insert_or_assign(peer, *where);
+    } else {
+        m_viewpoints.erase(peer);
+    }
+}
+
+bool Replication::in_sight(const Physics3D& physics, core::Vec3 from, core::Vec3 to,
+                           Entity target) {
+    const core::Vec3 along = to - from;
+    const float distance = length(along);
+    if (distance < 1.0e-4f) {
+        return true;
+    }
+    const std::optional<RayHit3D> hit = physics.cast_ray(from, along, distance);
+    return !hit.has_value() || (target != k_no_entity && hit->entity == target) ||
+           hit->distance >= distance - 1.0e-3f;
 }
 
 void Replication::host_restart() {

@@ -79,6 +79,25 @@ struct Stats {
     std::uint64_t inputs_received = 0;
     // Inputs the host never got, from any copy.
     std::uint64_t inputs_lost = 0;
+    // Changes to an entity a filtered state left for a later one, as its guest's budget was spent.
+    std::uint64_t changes_deferred = 0;
+};
+
+// An entity a guest may see (ADR 0135), and how much its changes matter next to the others'.
+struct Relevant {
+    std::uint32_t id = 0;
+    // When a guest's budget runs short, larger goes first. Infinity is always sent.
+    float priority = 1.0f;
+};
+
+// Which of the host's entities go to one guest, and how many bytes of their changes a state may
+// carry.
+struct PeerFilter {
+    // Sorted by id. The state's entities not listed are left out, and removed on the guest.
+    std::span<const Relevant> entities;
+    // 0 for no limit. Changes left out wait, as the guest last had them, and their entities go
+    // first in later states.
+    std::size_t byte_budget = 0;
 };
 
 class ReplicationBackend {
@@ -96,6 +115,19 @@ public:
     // Writes the newest state for `peer`, as little of it as the state the peer has confirmed
     // allows.
     virtual void host_write_state(std::uint32_t peer, std::vector<std::byte>& message) = 0;
+    // Whether host_write_filtered_state leaves out what its filter doesn't list. The runtime
+    // gives no game's relevance to a backend that doesn't (ADR 0135).
+    [[nodiscard]] virtual bool host_filters() const {
+        return false;
+    }
+    // The same, with only what `filter` lets `peer` see. The guest's state is then this filter's
+    // view of the host's, kept for each guest apart.
+    virtual void host_write_filtered_state(std::uint32_t peer, const PeerFilter& filter,
+                                           std::vector<std::byte>& message) {
+        (void)peer;
+        (void)filter;
+        message.clear();
+    }
     // Reads a message from `peer`, and adds the inputs the host hasn't had yet to `inputs`, oldest
     // first.
     virtual void host_read(std::uint32_t peer, std::span<const std::byte> message,
