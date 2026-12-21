@@ -370,8 +370,8 @@ way to mobile data. A match waits for a player who drops, and takes them back wh
   player who comes back, and rollback waits for their inputs.
 - A game in a phone's background stops; when it resumes, its end connects again at once, and a
   host's limits and inputs start afresh, blaming no player for what waited
-  (`stalled_seconds()`). A host takes twice as many connections as players, so a player's new one
-  gets in while its old one still holds a place.
+  (`stalled_seconds()`). A host that was stopped opens its port again. A host takes twice as many
+  connections as players, so a player's new one gets in while its old one still holds a place.
 - After `grace_seconds` without them, both ends get `Disconnected`, as before. Leaving on purpose,
   with `disconnect` or `close`, or a kick, is never a drop: the other end hears it at once.
 

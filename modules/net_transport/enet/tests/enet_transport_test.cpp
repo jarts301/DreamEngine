@@ -77,6 +77,30 @@ void check_reaches(const std::string& host_address, const std::string& guest_add
 
 } // namespace
 
+// ENet gives the place of a try that never connected to the next one: giving up the old try again,
+// as the encryption does when its time runs out, must leave the new connection alone.
+TEST_CASE("A try given up before it connected is Disconnected, and its number leads nowhere") {
+    checks::Pair pair{.host = make(), .guest = make()};
+    const core::Result<PeerId> given_up =
+        pair.guest->connect(ConnectDesc{.address = "127.0.0.1", .port = 40391});
+    REQUIRE(given_up.has_value());
+    pair.guest->disconnect(given_up.value());
+    REQUIRE(pair.host->host(HostDesc{.address = "127.0.0.1", .port = 40390}).has_value());
+    const core::Result<PeerId> peer =
+        pair.guest->connect(ConnectDesc{.address = "127.0.0.1", .port = 40390});
+    REQUIRE(peer.has_value());
+    REQUIRE(pair.pump([&] {
+        return checks::count(pair.guest_heard, Event::Kind::Connected) == 1 &&
+               checks::count(pair.guest_heard, Event::Kind::Disconnected) == 1;
+    }));
+    pair.guest->disconnect(given_up.value());
+    REQUIRE(pair.guest->send(peer.value(), 0, Delivery::Reliable, checks::bytes({7})).has_value());
+    REQUIRE(pair.pump(
+        [&] { return checks::count(pair.host_heard, Event::Kind::Received) == 1; }));
+    CHECK(checks::count(pair.guest_heard, Event::Kind::Disconnected) == 1);
+    CHECK(checks::count(pair.host_heard, Event::Kind::Disconnected) == 0);
+}
+
 // Apple reviews iPhone games on an IPv6-only network (ADR 0125).
 TEST_CASE("A host on IPv6 takes guests over IPv6") {
     check_reaches("::1", "::1", 40340);

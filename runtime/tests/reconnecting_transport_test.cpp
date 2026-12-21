@@ -91,6 +91,8 @@ public:
     std::vector<Event> m_inbox;
     // While true, connections from or to this end fail.
     bool offline = false;
+    bool refuse_hosting = false;
+    int times_hosted = 0;
     std::uint64_t sent = 0;
 };
 
@@ -103,6 +105,10 @@ NetTransport::~NetTransport() {
 }
 
 core::Result<void> NetTransport::host(const HostDesc& desc) {
+    if (refuse_hosting) {
+        return core::Error{core::ErrorCode::IoError, "the port is taken"};
+    }
+    ++times_hosted;
     m_port = desc.port;
     m_max_peers = desc.max_peers;
     m_net.hosts[desc.port] = this;
@@ -493,6 +499,52 @@ TEST_CASE("A host that was away itself gets its players back") {
     pair.wait(2.5);
     CHECK_FALSE(pair.host->waiting(pair.guest));
     CHECK(Pair::values(pair.player_heard, Delivery::Reliable) == std::vector<int>{5});
+}
+
+TEST_CASE("A host that was stopped, as in the background, hosts again, and its players return") {
+    // One place for a player: two connections, which a dead one and an old try could fill.
+    Pair pair({}, 1);
+    REQUIRE(pair.player->send(pair.server, 1, Delivery::Reliable, bytes(3)).has_value());
+    pair.host_wire->go_silent();
+    // The player goes on alone for twelve seconds, trying to get back; the host doesn't run.
+    for (int i = 0; i < 120; ++i) {
+        pair.time += 0.1;
+        pair.player->poll(pair.player_heard);
+    }
+    CHECK(pair.player->waiting(pair.server));
+    CHECK(pair.host_wire->times_hosted == 1);
+
+    SUBCASE("at once") {}
+    SUBCASE("once its port opens") {
+        pair.host_wire->refuse_hosting = true;
+        pair.wait(0.5);
+        CHECK(pair.host_wire->times_hosted == 1);
+        pair.host_wire->refuse_hosting = false;
+    }
+    pair.wait(2.5);
+    CHECK(pair.host_wire->times_hosted == 2);
+    CHECK_FALSE(pair.player->waiting(pair.server));
+    CHECK_FALSE(pair.host->waiting(pair.guest));
+    REQUIRE(pair.host->send(pair.guest, 1, Delivery::Reliable, bytes(4)).has_value());
+    pair.wait(0.5);
+    CHECK(Pair::values(pair.host_heard, Delivery::Reliable) == std::vector<int>{3});
+    CHECK(Pair::values(pair.player_heard, Delivery::Reliable) == std::vector<int>{4});
+    CHECK(Pair::count(pair.host_heard, Event::Kind::Disconnected) == 0);
+    CHECK(Pair::count(pair.player_heard, Event::Kind::Disconnected) == 0);
+}
+
+TEST_CASE("A host on the relay that was stopped keeps its room") {
+    Net net;
+    double time = 0.0;
+    auto wire = std::make_unique<NetTransport>(net);
+    NetTransport& host_wire = *wire;
+    ReconnectingTransport host(std::move(wire), {}, nullptr, [&time] { return time; });
+    REQUIRE(host.host({.address = "relay", .port = 7000}).has_value());
+    std::vector<Event> heard;
+    host.poll(heard);
+    time += 12.0;
+    host.poll(heard);
+    CHECK(host_wire.times_hosted == 1);
 }
 
 TEST_CASE("A first connection that fails is Disconnected, as without reconnecting") {
