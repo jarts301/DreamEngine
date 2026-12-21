@@ -6,9 +6,10 @@ name: CI
 # against it. Debug builds only: the release build, the slower one, runs when
 # releasing (release.yml). It can also be run by hand from the Actions tab.
 #
-# A pull request that only changes documentation skips the Windows and Android builds. The one
-# check the rulesets require from here is "CI passed", which waits for the others and fails if
-# any of them failed, so job names can change without touching the rulesets.
+# A change to documentation only skips the Windows, Android and container builds, and so does the
+# merge of a `release: none` pull request, which passed them before it merged. The one check the
+# rulesets require from here is "CI passed", which waits for the others and fails if any of them
+# failed, so job names can change without touching the rulesets.
 on:
   pull_request:
     branches: [main, "release/**"]
@@ -19,9 +20,10 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same pull request or branch replaces a run still going.
+# A newer push to the same pull request replaces a run still going. Each merge has a run of its own,
+# since one that skips the builds would otherwise cancel those of the merge before it.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -31,10 +33,14 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       build: ${{ steps.files.outputs.build }}
     steps:
-      # A pull request is checked out as its merge into the base, whose first parent is the base.
+      # A pull request is checked out as its merge into the base, whose first parent is the base. A
+      # merge into main or a release branch is one squashed commit, whose parent is the one before.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 2
@@ -43,11 +49,23 @@ jobs:
         id: files
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "Not a pull request: build everything."
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "Run by hand: build everything."
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          # A commit whose label can't be read, or that no pull request brought, builds.
+          if [ "$EVENT" = "push" ]; then
+            label=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq '[.[] | select(.merged_at != null) | .labels[].name | select(startswith("release: "))] | first // empty' || true)
+            echo "Merged with: ${label:-no release label}"
+            if [ "$label" = "release: none" ]; then
+              echo "The pull request passed these builds, and makes no release: they are skipped."
+              echo "build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
           cat "$RUNNER_TEMP/changed.txt"
