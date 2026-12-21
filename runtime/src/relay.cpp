@@ -276,6 +276,22 @@ core::Result<RelaySettings> RelaySettings::read(const core::Config& config) {
         }
         settings.port = static_cast<std::uint16_t>(*port);
     }
+    if (config.contains("network.relay.direct")) {
+        const std::optional<bool> direct = config.get_bool("network.relay.direct");
+        if (!direct.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'network.relay.direct' is true or false"};
+        }
+        settings.direct = *direct;
+    }
+    if (config.contains("network.relay.punch_seconds")) {
+        const std::optional<double> seconds = config.get_float("network.relay.punch_seconds");
+        if (!seconds.has_value() || *seconds < 0.1 || *seconds > 30.0) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Setting 'network.relay.punch_seconds' must be from 0.1 to 30"};
+        }
+        settings.punch_seconds = *seconds;
+    }
     return settings;
 }
 
@@ -346,7 +362,9 @@ std::string RelayServer::room_of(PeerId peer) const {
 void RelayServer::on_event(const Event& event) {
     switch (event.kind) {
     case Event::Kind::Connected:
-        m_clients[event.peer] = Client{.since = now()};
+        // Where it is, for players that connect directly (ADR 0134).
+        m_clients[event.peer] =
+            Client{.since = now(), .address = event.address, .port = event.port};
         break;
     case Event::Kind::Disconnected:
         left(event.peer);
@@ -384,6 +402,13 @@ void RelayServer::on_control(PeerId peer, Client& client, std::span<const std::b
         }
         return;
     }
+    if (message == Message::Relayed && client.role == Role::Guest) {
+        const auto room = m_rooms.find(client.room);
+        if (in.done() && room != m_rooms.end() && room->second.host != 0) {
+            control(room->second.host, Out(Message::Relayed).u32(client.guest).bytes());
+        }
+        return;
+    }
     if ((message != Message::Host && message != Message::Join) || client.role != Role::None) {
         refuse(peer, "The relay didn't understand that");
         return;
@@ -398,8 +423,12 @@ void RelayServer::on_control(PeerId peer, Client& client, std::span<const std::b
     std::string game;
     std::string code;
     std::string key;
+    std::uint8_t direct = 0;
     if (message == Message::Host) {
         game = in.text(relay::k_longest_game);
+        if (version >= 4) {
+            direct = in.u8();
+        }
         if (in.ok() && !in.done()) {
             code = in.text(relay::k_code_length);
             key = in.text(relay::k_key_length);
@@ -407,16 +436,21 @@ void RelayServer::on_control(PeerId peer, Client& client, std::span<const std::b
     } else {
         code = in.text(relay::k_code_length);
         game = in.text(relay::k_longest_game);
+        if (version >= 4) {
+            direct = in.u8();
+        }
     }
-    if (version != relay::k_version && in.ok()) {
+    if ((version < relay::k_oldest_version || version > relay::k_version) && in.ok()) {
         refuse(peer, std::format("This relay speaks version {} and the game {}: update one",
                                  relay::k_version, version));
         return;
     }
-    if (!in.done() || channels == 0 || channels > relay::k_most_channels) {
+    if (!in.done() || channels == 0 || channels > relay::k_most_channels || direct > 1) {
         refuse(peer, "The relay didn't understand that");
         return;
     }
+    client.version = version;
+    client.direct = direct == 1;
     if (!key.empty()) {
         // The room's key is its host's proof: a ticket may have run out during the drop.
         take_back(peer, client, channels, upper(code), key);
@@ -509,8 +543,28 @@ void RelayServer::join_room(PeerId peer, Client& client, std::uint8_t channels,
     client.room = code;
     client.guest = guest;
     m_network.admit(peer);
-    control(room->second.host, Out(Message::GuestIn).u32(guest).bytes());
-    control(peer, Out(Message::Joined).bytes());
+    // Each is told where the other is when both allow it, with a token the guest connects
+    // directly with, so the host knows it from anyone else (ADR 0134).
+    const auto host = m_clients.find(room->second.host);
+    const bool direct = host != m_clients.end() && client.direct && host->second.direct &&
+                        !client.address.empty() && !host->second.address.empty();
+    const std::uint32_t token =
+        direct ? std::uniform_int_distribution<std::uint32_t>(1, 0xffffffff)(m_random) : 0;
+    Out guest_in(Message::GuestIn);
+    guest_in.u32(guest);
+    if (host != m_clients.end() && host->second.version >= 4) {
+        guest_in.text(direct ? client.address : std::string())
+            .u16(direct ? client.port : std::uint16_t{0})
+            .u32(token);
+    }
+    control(room->second.host, guest_in.bytes());
+    Out joined(Message::Joined);
+    if (client.version >= 4) {
+        joined.text(direct ? host->second.address : std::string())
+            .u16(direct ? host->second.port : std::uint16_t{0})
+            .u32(token);
+    }
+    control(peer, joined.bytes());
 }
 
 void RelayServer::on_data(PeerId peer, const Client& client, const Event& event) {
@@ -615,6 +669,15 @@ std::string RelayServer::new_code() {
 
 // A player's side ------------------------------------------------------------------------------
 
+namespace {
+
+// Whether the relay is on this device, so a host for direct connections takes them here alone.
+bool on_this_device(std::string_view address) {
+    return address == "localhost" || address == "::1" || address.starts_with("127.");
+}
+
+} // namespace
+
 RelayTransport::RelayTransport(std::unique_ptr<TransportBackend> inner, RelaySettings settings)
     : m_inner(std::move(inner)), m_settings(std::move(settings)) {}
 
@@ -624,7 +687,7 @@ bool RelayTransport::available() const {
     return m_inner->available();
 }
 
-core::Result<void> RelayTransport::open_link(std::uint8_t channels) {
+core::Result<void> RelayTransport::check_link(std::uint8_t channels) const {
     if (m_settings.address.empty()) {
         return core::Error{core::ErrorCode::InvalidArgument,
                            "This game has no relay: set [network.relay] address"};
@@ -637,6 +700,10 @@ core::Result<void> RelayTransport::open_link(std::uint8_t channels) {
                            std::format("Through the relay a game has 1 to {} channels",
                                        relay::k_most_channels)};
     }
+    return {};
+}
+
+core::Result<void> RelayTransport::open_link(std::uint8_t channels) {
     core::Result<PeerId> link = m_inner->connect(ConnectDesc{
         .address = m_settings.address,
         .port = m_settings.port,
@@ -655,11 +722,27 @@ core::Result<void> RelayTransport::host(const HostDesc& desc) {
     if (desc.address != "relay") {
         return m_inner->host(desc);
     }
+    if (core::Result<void> checked = check_link(desc.channels); !checked.has_value()) {
+        return checked;
+    }
+    m_max_guests = std::min<std::uint32_t>(desc.max_peers, 255);
+    if (m_settings.direct && !m_direct_host) {
+        // Before the relay, so the relay sees the socket guests connect to: the one its router
+        // opened toward the relay, and opens toward each guest the host punches to (ADR 0134).
+        const core::Result<void> hosted =
+            m_inner->host(HostDesc{.address = on_this_device(m_settings.address) ? "127.0.0.1" : "",
+                                   .max_peers = m_max_guests + 2,
+                                   .channels = static_cast<std::uint8_t>(desc.channels + 1)});
+        m_direct_host = hosted.has_value();
+        if (!hosted.has_value()) {
+            DREAM_LOG_WARNING("Guests will play through the relay, not directly: {}",
+                              hosted.error().message);
+        }
+    }
     if (core::Result<void> opened = open_link(desc.channels); !opened.has_value()) {
         return opened;
     }
     m_mode = Mode::Host;
-    m_max_guests = std::min<std::uint32_t>(desc.max_peers, 255);
     m_game = desc.game.substr(0, relay::k_longest_game);
     m_room.clear();
     m_room_key.clear();
@@ -670,13 +753,20 @@ core::Result<void> RelayTransport::host(const HostDesc& desc) {
 
 core::Result<PeerId> RelayTransport::connect(const ConnectDesc& desc) {
     if (!desc.address.starts_with("relay:")) {
-        return m_inner->connect(desc);
+        core::Result<PeerId> peer = m_inner->connect(desc);
+        if (peer.has_value()) {
+            m_own.insert(peer.value());
+        }
+        return peer;
     }
     const std::string code = upper(std::string_view(desc.address).substr(6));
     if (!relay::valid_code(code)) {
         return core::Error{core::ErrorCode::InvalidArgument,
                            std::format("'{}' isn't a room's code: it has 5 letters and digits",
                                        readable(code))};
+    }
+    if (core::Result<void> checked = check_link(desc.channels); !checked.has_value()) {
+        return checked.error();
     }
     if (core::Result<void> opened = open_link(desc.channels); !opened.has_value()) {
         return opened.error();
@@ -686,6 +776,7 @@ core::Result<PeerId> RelayTransport::connect(const ConnectDesc& desc) {
     m_game = desc.game.substr(0, relay::k_longest_game);
     m_host = m_next++;
     m_host_up = false;
+    m_offered = false;
     return m_host;
 }
 
@@ -702,12 +793,15 @@ core::Result<void> RelayTransport::send(PeerId peer, std::uint8_t channel, Deliv
         return core::Error{core::ErrorCode::InvalidArgument,
                            std::format("There is no channel {} through the relay", channel)};
     }
+    if (const auto direct = m_direct.find(peer); direct != m_direct.end()) {
+        return m_inner->send(direct->second, channel, delivery, data);
+    }
     const auto relay_channel = static_cast<std::uint8_t>(channel + 1);
     if (m_mode == Mode::Guest && peer == m_host && m_host_up) {
         return m_inner->send(m_link, relay_channel, delivery, data);
     }
     const auto guest = m_guest_of.find(peer);
-    if (m_mode != Mode::Host || guest == m_guest_of.end()) {
+    if (m_mode != Mode::Host || guest == m_guest_of.end() || m_punching.contains(peer)) {
         return core::Error{core::ErrorCode::NotFound, std::format("Peer {} isn't connected", peer)};
     }
     std::vector<std::byte> wrapped(4 + data.size());
@@ -723,11 +817,23 @@ void RelayTransport::disconnect(PeerId peer) {
         m_inner->disconnect(peer);
         return;
     }
+    if (const auto direct = m_direct.find(peer); direct != m_direct.end()) {
+        // Disconnected follows from the transport.
+        m_inner->disconnect(direct->second);
+    }
     if (m_mode == Mode::Guest && peer == m_host) {
-        m_inner->disconnect(m_link);
+        if (m_trying != 0) {
+            m_inner->disconnect(m_trying);
+            m_turned_away.insert(m_trying);
+            m_trying = 0;
+        }
+        if (m_link != 0) {
+            m_inner->disconnect(m_link);
+        }
         return;
     }
     if (const auto guest = m_guest_of.find(peer); m_mode == Mode::Host && guest != m_guest_of.end()) {
+        m_punching.erase(peer);
         (void)m_inner->send(m_link, relay::k_control_channel, Delivery::Reliable,
                             Out(Message::Kick).u32(guest->second).bytes());
     }
@@ -754,25 +860,45 @@ void RelayTransport::poll(std::vector<Event>& events) {
     m_raw.clear();
     m_inner->poll(m_raw);
     for (Event& event : m_raw) {
-        if (m_mode != Mode::None && event.peer == m_link && event.kind != Event::Kind::Found) {
+        if (event.kind == Event::Kind::Found) {
+            events.push_back(std::move(event));
+        } else if (m_mode != Mode::None && event.peer == m_link) {
             on_link(event, events);
+        } else if (const auto turned = m_turned_away.find(event.peer);
+                   turned != m_turned_away.end()) {
+            if (event.kind == Event::Kind::Disconnected) {
+                m_turned_away.erase(turned);
+            }
+        } else if (m_trying != 0 && event.peer == m_trying) {
+            on_trying(event, events);
+        } else if (m_by_inner.contains(event.peer)) {
+            on_direct(event, events);
+        } else if (m_direct_host && event.kind == Event::Kind::Connected &&
+                   !m_own.contains(event.peer)) {
+            on_stranger(event, events);
         } else {
+            if (event.kind == Event::Kind::Disconnected) {
+                m_own.erase(event.peer);
+            }
             events.push_back(std::move(event));
         }
     }
+    keep_punching(events);
 }
 
 void RelayTransport::on_link(const Event& event, std::vector<Event>& events) {
     switch (event.kind) {
     case Event::Kind::Connected: {
         m_link_up = true;
+        const std::uint8_t direct = m_settings.direct ? 1 : 0;
         if (m_mode == Mode::Host) {
             Out host(Message::Host);
             host.u8(relay::k_version)
                 .u8(m_channels)
                 .u16(static_cast<std::uint16_t>(m_max_guests))
                 .text(m_ticket.substr(0, relay::k_longest_ticket))
-                .text(m_game);
+                .text(m_game)
+                .u8(m_direct_host ? direct : 0);
             if (m_taking_back) {
                 host.text(m_room).text(m_room_key);
             }
@@ -783,12 +909,19 @@ void RelayTransport::on_link(const Event& event, std::vector<Event>& events) {
                 .u8(m_channels)
                 .text(m_ticket.substr(0, relay::k_longest_ticket))
                 .text(m_code)
-                .text(m_game);
+                .text(m_game)
+                .u8(direct);
             (void)m_inner->send(m_link, relay::k_control_channel, Delivery::Reliable, join.bytes());
         }
         break;
     }
     case Event::Kind::Disconnected:
+        if (m_mode == Mode::Guest && m_direct.contains(m_host)) {
+            // It left the room, playing directly.
+            m_link = 0;
+            m_link_up = false;
+            break;
+        }
         lose_link(m_link_up ? "The relay disconnected this player" : "The relay didn't answer",
                   events);
         break;
@@ -801,7 +934,7 @@ void RelayTransport::on_link(const Event& event, std::vector<Event>& events) {
             break;
         }
         if (m_mode == Mode::Guest) {
-            if (m_host_up) {
+            if (m_host_up && !m_direct.contains(m_host)) {
                 events.push_back(Event{.kind = Event::Kind::Received,
                                        .peer = m_host,
                                        .channel = static_cast<std::uint8_t>(event.channel - 1),
@@ -814,7 +947,8 @@ void RelayTransport::on_link(const Event& event, std::vector<Event>& events) {
             In in(event.data);
             const std::uint32_t guest = in.u32();
             const auto found = m_guests.find(guest);
-            if (in.ok() && found != m_guests.end()) {
+            if (in.ok() && found != m_guests.end() && !m_punching.contains(found->second) &&
+                !m_direct.contains(found->second)) {
                 const std::span<const std::byte> payload = in.rest();
                 events.push_back(Event{.kind = Event::Kind::Received,
                                        .peer = found->second,
@@ -848,14 +982,38 @@ void RelayTransport::on_control(std::span<const std::byte> data, std::vector<Eve
         }
         break;
     }
-    case Message::Joined:
-        if (m_mode == Mode::Guest && !m_host_up) {
-            m_host_up = true;
-            events.push_back(Event{.kind = Event::Kind::Connected,
-                                   .peer = m_host,
-                                   .address = std::format("relay:{}", m_code)});
+    case Message::Joined: {
+        if (m_mode != Mode::Guest || m_host_up || m_trying != 0) {
+            break;
         }
+        // A relay of version 3 says no more.
+        std::string address;
+        std::uint16_t port = 0;
+        std::uint32_t token = 0;
+        if (!in.done()) {
+            address = in.text(relay::k_longest_address);
+            port = in.u16();
+            token = in.u32();
+            if (!in.done()) {
+                address.clear();
+            }
+        }
+        m_offered = !address.empty() && token != 0;
+        if (m_offered) {
+            core::Result<PeerId> trying = m_inner->connect(ConnectDesc{
+                .address = address, .port = port, .channels = m_channels, .token = token});
+            if (trying.has_value()) {
+                DREAM_LOG_INFO("Trying to reach the host of room {} directly", m_code);
+                m_trying = trying.value();
+                m_trying_until = now() + m_settings.punch_seconds;
+                break;
+            }
+            DREAM_LOG_INFO("The host of room {} can't be reached directly: {}", m_code,
+                           trying.error().message);
+        }
+        guest_relayed(events);
         break;
+    }
     case Message::Refused: {
         const std::string reason = in.text(relay::k_longest_reason);
         m_problem = in.ok() ? readable(reason) : std::string("The relay refused this player");
@@ -865,22 +1023,57 @@ void RelayTransport::on_control(std::span<const std::byte> data, std::vector<Eve
     }
     case Message::GuestIn: {
         const std::uint32_t guest = in.u32();
-        if (m_mode == Mode::Host && in.done() && !m_guests.contains(guest)) {
-            const PeerId peer = m_next++;
-            m_guests[guest] = peer;
-            m_guest_of[peer] = guest;
-            events.push_back(Event{.kind = Event::Kind::Connected,
-                                   .peer = peer,
-                                   .address = std::format("relay:{}#{}", m_room, guest)});
+        std::string address;
+        std::uint16_t port = 0;
+        std::uint32_t token = 0;
+        if (in.ok() && !in.done()) {
+            address = in.text(relay::k_longest_address);
+            port = in.u16();
+            token = in.u32();
         }
+        if (m_mode != Mode::Host || !in.done() || m_guests.contains(guest)) {
+            break;
+        }
+        const PeerId peer = m_next++;
+        m_guests[guest] = peer;
+        m_guest_of[peer] = guest;
+        if (m_direct_host && !address.empty() && token != 0) {
+            // Told to the game once it connects directly or says it plays through the relay.
+            const double time = now();
+            m_punching[peer] =
+                Punching{.guest = guest,
+                         .address = address,
+                         .port = port,
+                         .token = token,
+                         .next = time,
+                         .wait_until = time + m_settings.punch_seconds + k_verdict_seconds};
+            break;
+        }
+        events.push_back(Event{.kind = Event::Kind::Connected,
+                               .peer = peer,
+                               .address = std::format("relay:{}#{}", m_room, guest)});
         break;
     }
     case Message::GuestOut: {
         const std::uint32_t guest = in.u32();
-        if (const auto found = m_guests.find(guest); in.done() && found != m_guests.end()) {
-            events.push_back(Event{.kind = Event::Kind::Disconnected, .peer = found->second});
-            m_guest_of.erase(found->second);
-            m_guests.erase(found);
+        const auto found = m_guests.find(guest);
+        if (!in.done() || found == m_guests.end()) {
+            break;
+        }
+        const PeerId peer = found->second;
+        m_guest_of.erase(peer);
+        m_guests.erase(found);
+        // A guest that went direct leaves the room, and one still punching was never told.
+        if (!m_direct.contains(peer) && m_punching.erase(peer) == 0) {
+            events.push_back(Event{.kind = Event::Kind::Disconnected, .peer = peer});
+        }
+        break;
+    }
+    case Message::Relayed: {
+        const std::uint32_t guest = in.u32();
+        if (const auto found = m_guests.find(guest);
+            in.done() && found != m_guests.end() && m_punching.contains(found->second)) {
+            host_relayed(found->second, events);
         }
         break;
     }
@@ -889,17 +1082,161 @@ void RelayTransport::on_control(std::span<const std::byte> data, std::vector<Eve
     }
 }
 
+void RelayTransport::on_trying(Event& event, std::vector<Event>& events) {
+    switch (event.kind) {
+    case Event::Kind::Connected: {
+        const PeerId inner = m_trying;
+        m_trying = 0;
+        m_direct[m_host] = inner;
+        m_by_inner[inner] = m_host;
+        m_host_up = true;
+        DREAM_LOG_INFO("Connected directly to the host of room {}", m_code);
+        events.push_back(Event{.kind = Event::Kind::Connected,
+                               .peer = m_host,
+                               .address = std::move(event.address),
+                               .port = event.port});
+        // Leaving the room tells the host the relay isn't needed.
+        if (m_link != 0) {
+            m_inner->disconnect(m_link);
+        }
+        break;
+    }
+    case Event::Kind::Disconnected:
+        DREAM_LOG_INFO("The host of room {} didn't answer directly: playing through the relay",
+                       m_code);
+        m_trying = 0;
+        guest_relayed(events);
+        break;
+    case Event::Kind::Received:
+    case Event::Kind::Found:
+        break;
+    }
+}
+
+void RelayTransport::on_direct(Event& event, std::vector<Event>& events) {
+    const PeerId peer = m_by_inner.at(event.peer);
+    switch (event.kind) {
+    case Event::Kind::Received:
+        event.peer = peer;
+        events.push_back(std::move(event));
+        break;
+    case Event::Kind::Disconnected:
+        drop_direct(peer);
+        events.push_back(Event{.kind = Event::Kind::Disconnected, .peer = peer});
+        if (m_mode == Mode::Guest && peer == m_host) {
+            if (m_link != 0) {
+                m_inner->disconnect(m_link);
+                m_turned_away.insert(m_link);
+            }
+            forget_link();
+        } else if (const auto guest = m_guest_of.find(peer); guest != m_guest_of.end()) {
+            // Still in the room: it goes from there too.
+            (void)m_inner->send(m_link, relay::k_control_channel, Delivery::Reliable,
+                                Out(Message::Kick).u32(guest->second).bytes());
+            m_guests.erase(guest->second);
+            m_guest_of.erase(guest);
+        }
+        break;
+    case Event::Kind::Connected:
+    case Event::Kind::Found:
+        break;
+    }
+}
+
+void RelayTransport::on_stranger(const Event& event, std::vector<Event>& events) {
+    for (auto punching = m_punching.begin(); punching != m_punching.end(); ++punching) {
+        if (event.token == 0 || punching->second.token != event.token) {
+            continue;
+        }
+        const PeerId peer = punching->first;
+        DREAM_LOG_INFO("Guest {} of room {} connected directly", punching->second.guest, m_room);
+        m_punching.erase(punching);
+        m_direct[peer] = event.peer;
+        m_by_inner[event.peer] = peer;
+        events.push_back(Event{.kind = Event::Kind::Connected,
+                               .peer = peer,
+                               .address = event.address,
+                               .port = event.port});
+        return;
+    }
+    DREAM_LOG_WARNING("Turned away a connection from {}: no guest of the room has its token",
+                      event.address);
+    m_inner->disconnect(event.peer);
+    m_turned_away.insert(event.peer);
+}
+
+void RelayTransport::keep_punching(std::vector<Event>& events) {
+    const double time = now();
+    if (m_trying != 0 && time >= m_trying_until) {
+        DREAM_LOG_INFO("Couldn't reach the host of room {} directly: playing through the relay",
+                       m_code);
+        m_inner->disconnect(m_trying);
+        m_turned_away.insert(m_trying);
+        m_trying = 0;
+        guest_relayed(events);
+    }
+    std::vector<PeerId> waited;
+    for (auto& [peer, punching] : m_punching) {
+        if (time >= punching.wait_until) {
+            waited.push_back(peer);
+        } else if (time >= punching.next) {
+            // A router lets in what answers what went out: this opens the host's to the guest.
+            (void)m_inner->punch(punching.address, punching.port);
+            punching.next = time + k_punch_every_seconds;
+        }
+    }
+    for (const PeerId peer : waited) {
+        host_relayed(peer, events);
+    }
+}
+
+void RelayTransport::guest_relayed(std::vector<Event>& events) {
+    if (m_offered && m_link_up) {
+        (void)m_inner->send(m_link, relay::k_control_channel, Delivery::Reliable,
+                            Out(Message::Relayed).bytes());
+    }
+    m_host_up = true;
+    events.push_back(Event{.kind = Event::Kind::Connected,
+                           .peer = m_host,
+                           .address = std::format("relay:{}", m_code)});
+}
+
+void RelayTransport::host_relayed(PeerId peer, std::vector<Event>& events) {
+    m_punching.erase(peer);
+    if (const auto guest = m_guest_of.find(peer); guest != m_guest_of.end()) {
+        events.push_back(Event{.kind = Event::Kind::Connected,
+                               .peer = peer,
+                               .address = std::format("relay:{}#{}", m_room, guest->second)});
+    }
+}
+
+void RelayTransport::drop_direct(PeerId peer) {
+    if (const auto direct = m_direct.find(peer); direct != m_direct.end()) {
+        m_by_inner.erase(direct->second);
+        m_direct.erase(direct);
+    }
+}
+
 void RelayTransport::lose_link(std::string_view why, std::vector<Event>& events) {
     if (m_problem.empty()) {
         m_problem = std::string(why);
     }
     if (m_mode == Mode::Guest) {
+        if (m_trying != 0) {
+            m_inner->disconnect(m_trying);
+            m_turned_away.insert(m_trying);
+            m_trying = 0;
+        }
         // Never connected, or lost: either way the host is gone.
         events.push_back(Event{.kind = Event::Kind::Disconnected, .peer = m_host});
     }
+    // Guests playing directly stay; those still punching were never told.
     for (const auto& [guest, peer] : m_guests) {
-        events.push_back(Event{.kind = Event::Kind::Disconnected, .peer = peer});
+        if (!m_direct.contains(peer) && !m_punching.contains(peer)) {
+            events.push_back(Event{.kind = Event::Kind::Disconnected, .peer = peer});
+        }
     }
+    m_punching.clear();
     m_guests.clear();
     m_guest_of.clear();
     const double time = now();
@@ -928,12 +1265,16 @@ void RelayTransport::forget_link() {
     m_link_up = false;
     m_host = 0;
     m_host_up = false;
+    m_offered = false;
     m_room.clear();
 }
 
 PeerStats RelayTransport::stats(PeerId peer) const {
     if (!relayed(peer)) {
         return m_inner->stats(peer);
+    }
+    if (const auto direct = m_direct.find(peer); direct != m_direct.end()) {
+        return m_inner->stats(direct->second);
     }
     return m_mode == Mode::None ? PeerStats{} : m_inner->stats(m_link);
 }
@@ -946,6 +1287,13 @@ void RelayTransport::close() {
     m_inner->close();
     m_guests.clear();
     m_guest_of.clear();
+    m_punching.clear();
+    m_direct.clear();
+    m_by_inner.clear();
+    m_own.clear();
+    m_turned_away.clear();
+    m_direct_host = false;
+    m_trying = 0;
     forget_link();
 }
 

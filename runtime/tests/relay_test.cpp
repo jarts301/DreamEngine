@@ -759,13 +759,19 @@ TEST_CASE("Only the room's key takes a room back, and a room left too long close
             server.update();
         }
     };
-    // A host opens a room and drops.
+    // A host opens a room and drops. Written as a game of the relay's version 3 writes it, which
+    // the relay still takes: without saying whether guests may connect directly.
     HubTransport host(hub);
     const PeerId link = host.connect({.port = k_relay_port, .channels = 3}).value();
     step();
     REQUIRE(host.send(link, 0, Delivery::Reliable,
-                      Out(Message::Host).u8(runtime::relay::k_version).u8(2).u16(4)
-                          .text(ticket("h")).text("duo").bytes())
+                      Out(Message::Host)
+                          .u8(runtime::relay::k_oldest_version)
+                          .u8(2)
+                          .u16(4)
+                          .text(ticket("h"))
+                          .text("duo")
+                          .bytes())
                 .has_value());
     step();
     std::vector<Event> heard;
@@ -792,9 +798,17 @@ TEST_CASE("Only the room's key takes a room back, and a room left too long close
     step();
     std::string wrong = key;
     wrong[0] = wrong[0] == 'a' ? 'b' : 'a';
-    REQUIRE(thief.send(thief_link, 0, Delivery::Reliable,
-                       Out(Message::Host).u8(runtime::relay::k_version).u8(2).u16(4)
-                           .text(ticket("t")).text("duo").text(code).text(wrong).bytes())
+    REQUIRE(thief
+                .send(thief_link, 0, Delivery::Reliable,
+                      Out(Message::Host)
+                          .u8(runtime::relay::k_oldest_version)
+                          .u8(2)
+                          .u16(4)
+                          .text(ticket("t"))
+                          .text("duo")
+                          .text(code)
+                          .text(wrong)
+                          .bytes())
                 .has_value());
     step();
     CHECK(server.room_of(thief_link).empty());
@@ -803,9 +817,14 @@ TEST_CASE("Only the room's key takes a room back, and a room left too long close
     HubTransport guest(hub);
     const PeerId guest_link = guest.connect({.port = k_relay_port, .channels = 3}).value();
     step();
-    REQUIRE(guest.send(guest_link, 0, Delivery::Reliable,
-                       Out(Message::Join).u8(runtime::relay::k_version).u8(2)
-                           .text(ticket("g")).text(code).bytes())
+    REQUIRE(guest
+                .send(guest_link, 0, Delivery::Reliable,
+                      Out(Message::Join)
+                          .u8(runtime::relay::k_oldest_version)
+                          .u8(2)
+                          .text(ticket("g"))
+                          .text(code)
+                          .bytes())
                 .has_value());
     step();
     CHECK(server.stats().refused == refused + 1);

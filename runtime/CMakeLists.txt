@@ -114,6 +114,7 @@ if(DREAM_BUILD_TESTS)
             tests/network_test.cpp
             tests/connection_gate_test.cpp
             tests/reconnecting_transport_test.cpp
+            tests/relay_direct_test.cpp
             tests/relay_test.cpp
             tests/online_services_test.cpp
             tests/replication_test.cpp

@@ -279,6 +279,36 @@ that doesn't exist, or that it was lost.
   `m_network.use_relay(event.match.address, event.match.port)` uses it from the next host or join
   ([Online services](online-services.md#relays-in-several-regions)).
 
+### Playing directly
+
+Most routers let a player's socket reach another player who is sending toward it at the same
+time. So a host and a guest that meet on the relay then try to connect directly (ADR
+[0134](../adr/0134-direct-connections.md)): the relay tells each the address it sees the other at,
+the host sends a few bytes toward the guest, and the guest connects to the host from the socket it
+reached the relay on. Within a few seconds they play directly, and the guest leaves the room; or,
+where a router lets nothing in, through the relay as before. Nothing changes for the game: the
+guest is told to it once that's settled, with the same peer either way.
+
+```toml
+[network.relay]
+direct = true           # The default. false keeps this player on the relay.
+punch_seconds = 3       # How long a guest tries before playing through the relay.
+```
+
+- `m_network.direct(peer)` says whether a peer plays directly; `relayed(peer)` stays true for
+  peers that came through the relay.
+- Playing directly, each player sees the other's IP address, as in most games. With
+  `direct = false` on either side, the relay tells neither where the other is.
+- A host takes a direct connection only with the token the relay gave its guest, and turns away
+  any other. Encryption and the guest's check of the host's key work as through the relay.
+- A host through the relay also takes connections on a port the system picks, so a computer's
+  firewall may ask about it, as for hosting on the local network.
+- Phones on carriers that give a new port for each address, and some offices, can't be reached
+  this way: they play through the relay. Neither can two players behind one router whose router
+  doesn't send its own address back in; on one network, a search finds the host instead.
+- Update the relay before the games: it takes games of the version before, which play through
+  it, but a game refuses a relay older than itself.
+
 ## When a player drops
 
 Phones lose their connection all the time: a call puts the game in the background, Wi-Fi gives

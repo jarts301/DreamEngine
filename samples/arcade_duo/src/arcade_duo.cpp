@@ -22,7 +22,8 @@
 // room on the game's relay, [network.relay], and shows its code, which the other player types and
 // joins. A lobby with no free server starts on its owner's room. Online services sign each player's
 // ticket for the relay. [duo] relay = true has the check "both" play that way, and run_relay = true
-// runs a relay in the program too.
+// runs a relay in the program too. Where both players' routers let them, they then play directly
+// (ADR 0134), which the report's direct says.
 //
 // Ranked (ADR 0132): "Play ranked" asks for a match of k_ranked_mode, which servers started with
 // [duo] mode = "duo_ranked" play, and which the online services rank when their settings list it.
@@ -632,7 +633,8 @@ public:
             "encrypted={} refused_messages={} online_matches={} kicked={} told={} rules_broken={} "
             "refused_throws={} limited={} dropped_inputs={} honest_score={} verified={} "
             "lobby_matches={} friends={} chat={} banned={} relayed={} returns={} waited={} "
-            "states_after_return={} relay_room={} ranked_results={} rematches={} history={} "
+            "states_after_return={} relay_room={} direct={} ranked_results={} rematches={} "
+            "history={} "
             "leaderboard={} around_me={} realtime={} lobby_seconds={:.1f} update_required={} "
             "version_problem={}",
             peers, first.replication.stats().backend.states_received, m_crates_match ? "yes" : "no",
@@ -652,10 +654,10 @@ public:
             m_states_at_return > 0
                 ? first.replication.stats().backend.states_received - m_states_at_return
                 : 0,
-            m_relay_room_told.empty() ? "no" : m_relay_room_told, m_ranked_results,
-            std::max(0, first.matches_started - 1), std::max(0, m_history_count), m_board_count,
-            m_around_me ? "yes" : "no", m_lobby_realtime ? "yes" : "no", m_lobby_seconds,
-            m_update_required.empty() ? "no" : m_update_required,
+            m_relay_room_told.empty() ? "no" : m_relay_room_told, direct(first) ? "yes" : "no",
+            m_ranked_results, std::max(0, first.matches_started - 1), std::max(0, m_history_count),
+            m_board_count, m_around_me ? "yes" : "no", m_lobby_realtime ? "yes" : "no",
+            m_lobby_seconds, m_update_required.empty() ? "no" : m_update_required,
             m_version_problem.empty() ? "no" : m_version_problem);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
@@ -977,8 +979,10 @@ private:
         for (runtime::Network* network :
              {&m_host_network, &m_guests[0].network, &m_guests[1].network}) {
             if (network->relay() != nullptr) {
-                network->relay()->set_settings(
-                    {.address = "127.0.0.1", .port = m_relay_network.port()});
+                runtime::RelaySettings settings = network->relay()->settings();
+                settings.address = "127.0.0.1";
+                settings.port = m_relay_network.port();
+                network->relay()->set_settings(std::move(settings));
             }
         }
         m_relay_server.emplace(
@@ -999,6 +1003,11 @@ private:
 
     [[nodiscard]] bool relayed(GuestEnd& guest) {
         return guest.host != 0 && guest.network.relayed(guest.host);
+    }
+
+    // Whether it came through the relay and then connected directly to the host (ADR 0134).
+    [[nodiscard]] bool direct(GuestEnd& guest) {
+        return guest.host != 0 && guest.network.direct(guest.host);
     }
 
     // Players who dropped (ADR 0128): the match goes on for the others, with a countdown, and

@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,9 +26,17 @@
 // a game's channel c is the relay's channel c + 1, with its delivery kept. A host's messages to the
 // relay start with the guest they are for, and the relay's to the host with the guest they are
 // from, as 4 bytes; a guest's carry only the game's bytes, since a guest has only the host.
+//
+// Where both players allow it, the relay also tells each where it sees the other (ADR 0134), and
+// they try to connect directly, which their routers often let them do: the host sends a few bytes
+// toward the guest, and the guest connects to the host from the socket it reached the relay on.
+// When that works within a few seconds they play directly, as the same peers, and the guest leaves
+// the room; when it doesn't, they play through the relay as before.
 namespace dream::runtime::relay {
 
-constexpr std::uint8_t k_version = 3;
+constexpr std::uint8_t k_version = 4;
+// The oldest players the relay still takes: version 3 had no direct connections.
+constexpr std::uint8_t k_oldest_version = 3;
 constexpr std::uint8_t k_control_channel = 0;
 // A game's channels, at most, so that with the relay's own the transport's limit of 16 holds.
 constexpr std::uint8_t k_most_channels = 15;
@@ -37,27 +46,37 @@ constexpr std::size_t k_code_length = 5;
 constexpr std::size_t k_longest_ticket = 512;
 constexpr std::size_t k_longest_reason = 200;
 constexpr std::size_t k_longest_game = 64;
+// The longest address a relay passes on: IPv6's longest text is 45 characters.
+constexpr std::size_t k_longest_address = 64;
 // The key that takes a room back after its host drops (ADR 0128), as hexadecimal digits.
 constexpr std::size_t k_key_length = 32;
 
 enum class Message : std::uint8_t {
-    // A player to the relay: open a room. version, channels, most guests, ticket, game; and to
-    // take its room back after a drop, the room's code and key.
+    // A player to the relay: open a room. version, channels, most guests, ticket, game; from
+    // version 4, whether its guests may connect directly; and to take its room back after a drop,
+    // the room's code and key.
     Host = 1,
-    // A player to the relay: join a room. version, channels, ticket, code, game (ADR 0129).
+    // A player to the relay: join a room. version, channels, ticket, code, game (ADR 0129); from
+    // version 4, whether it may connect directly.
     Join,
     // The relay to a host: its room's code, and the key that takes it back after a drop.
     Room,
-    // The relay to a guest: it is in the room, connected to the host.
+    // The relay to a guest: it is in the room, connected to the host. From version 4, where the
+    // relay sees the host, its port, and the token to connect directly with; an empty address when
+    // either player doesn't allow it.
     Joined,
     // The relay to a player: why it is turned away, before it is disconnected.
     Refused,
-    // The relay to a host: a guest joined, and its number in the room.
+    // The relay to a host: a guest joined, and its number in the room. From version 4, where the
+    // relay sees the guest, its port, and the token the guest connects directly with, as in Joined.
     GuestIn,
     // The relay to a host: a guest left.
     GuestOut,
     // A host to the relay: disconnect a guest.
     Kick,
+    // A guest to the relay, and the relay on to its host with the guest's number: the guest
+    // couldn't connect directly, so it plays through the relay (version 4).
+    Relayed,
 };
 
 // A ticket says which player may use the relay until when, signed with the secret the relay and
@@ -156,6 +175,12 @@ private:
         std::uint32_t guest = 0;
         std::string player;
         bool refused = false;
+        // The relay's version the player speaks, and whether it may connect directly.
+        std::uint8_t version = 0;
+        bool direct = false;
+        // Where the relay sees it.
+        std::string address;
+        std::uint16_t port = 0;
     };
 
     void on_event(const net_transport::Event& event);
@@ -188,6 +213,11 @@ private:
 struct RelaySettings {
     std::string address;
     std::uint16_t port = 27100;
+    // Whether to try connecting directly to the other player (ADR 0134). Each then sees the
+    // other's IP address, as in most games; false keeps them apart, through the relay.
+    bool direct = true;
+    // How long a guest tries to reach its host directly before playing through the relay.
+    double punch_seconds = 3.0;
 
     [[nodiscard]] static core::Result<RelaySettings> read(const core::Config& config);
 };
@@ -204,6 +234,12 @@ struct RelaySettings {
 // Peers through the relay are numbered from 0x40000000, so they never meet the transport's own.
 // Everything else passes to the transport as it is.
 //
+// With [network.relay] direct = true, as by default, a host through the relay also hosts on the
+// transport, on a port the system picks, and reaches the relay from that socket. A guest that
+// joins is told to the game only once it connected directly, or gave up after punch_seconds and
+// plays through the relay; either way it keeps its peer. The host takes a direct connection only
+// with the token the relay gave both, and turns away any other.
+//
 // A host that loses the relay connects again for up to a minute and takes its room back with the
 // room's key, keeping its code (ADR 0128). Its guests are Disconnected meanwhile; above it,
 // ReconnectingTransport brings them back.
@@ -213,6 +249,10 @@ public:
     // How long a host tries to take its room back, and how often.
     static constexpr double k_take_back_seconds = 60.0;
     static constexpr double k_retry_seconds = 1.0;
+    // How often a host punches toward a guest, until it connects or the guest says it plays
+    // through the relay; and how long past punch_seconds the host waits for that.
+    static constexpr double k_punch_every_seconds = 0.1;
+    static constexpr double k_verdict_seconds = 10.0;
 
     RelayTransport(std::unique_ptr<net_transport::TransportBackend> inner, RelaySettings settings);
     ~RelayTransport() override;
@@ -232,8 +272,18 @@ public:
     [[nodiscard]] const std::string& problem() const {
         return m_problem;
     }
+    // Whether `peer` came through the relay: it may have connected directly since.
     [[nodiscard]] bool relayed(net_transport::PeerId peer) const {
         return peer >= k_first_relayed;
+    }
+    // Whether `peer`, which came through the relay, plays directly now.
+    [[nodiscard]] bool direct(net_transport::PeerId peer) const {
+        return m_direct.contains(peer);
+    }
+    // The transport's peer under a direct one, or 0.
+    [[nodiscard]] net_transport::PeerId direct_peer(net_transport::PeerId peer) const {
+        const auto found = m_direct.find(peer);
+        return found != m_direct.end() ? found->second : 0;
     }
     [[nodiscard]] const RelaySettings& settings() const {
         return m_settings;
@@ -261,9 +311,28 @@ public:
 private:
     enum class Mode : std::uint8_t { None, Host, Guest };
 
+    // A guest the host punches toward, not yet told to the game.
+    struct Punching {
+        std::uint32_t guest = 0;
+        std::string address;
+        std::uint16_t port = 0;
+        std::uint32_t token = 0;
+        double next = 0.0;
+        double wait_until = 0.0;
+    };
+
+    [[nodiscard]] core::Result<void> check_link(std::uint8_t channels) const;
     [[nodiscard]] core::Result<void> open_link(std::uint8_t channels);
     void on_link(const net_transport::Event& event, std::vector<net_transport::Event>& events);
     void on_control(std::span<const std::byte> data, std::vector<net_transport::Event>& events);
+    void on_trying(net_transport::Event& event, std::vector<net_transport::Event>& events);
+    void on_direct(net_transport::Event& event, std::vector<net_transport::Event>& events);
+    void on_stranger(const net_transport::Event& event, std::vector<net_transport::Event>& events);
+    void keep_punching(std::vector<net_transport::Event>& events);
+    // A guest that didn't connect directly plays through the relay, telling the host if it waits.
+    void guest_relayed(std::vector<net_transport::Event>& events);
+    void host_relayed(net_transport::PeerId peer, std::vector<net_transport::Event>& events);
+    void drop_direct(net_transport::PeerId peer);
     void lose_link(std::string_view why, std::vector<net_transport::Event>& events);
     void forget_link();
     [[nodiscard]] static double now();
@@ -292,6 +361,19 @@ private:
     // A host's guests: their number in the room, and the peer they are here.
     std::map<std::uint32_t, net_transport::PeerId> m_guests;
     std::map<net_transport::PeerId, std::uint32_t> m_guest_of;
+    // Direct connections (ADR 0134). Whether this host hosts on the transport for them.
+    bool m_direct_host = false;
+    std::map<net_transport::PeerId, Punching> m_punching;
+    // A peer through the relay that went direct, and the transport's peer it is; and back.
+    std::map<net_transport::PeerId, net_transport::PeerId> m_direct;
+    std::map<net_transport::PeerId, net_transport::PeerId> m_by_inner;
+    // A guest's direct try, until it connects or gives up, and whether the host waits to hear.
+    net_transport::PeerId m_trying = 0;
+    double m_trying_until = 0.0;
+    bool m_offered = false;
+    // The transport's peers this end connected to itself, and those turned away.
+    std::set<net_transport::PeerId> m_own;
+    std::set<net_transport::PeerId> m_turned_away;
     std::vector<net_transport::Event> m_raw;
 };
 

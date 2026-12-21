@@ -252,6 +252,10 @@ std::uint16_t ConnectionGate::port() const {
     return m_inner->port();
 }
 
+core::Result<void> ConnectionGate::punch(const std::string& address, std::uint16_t port) {
+    return m_inner->punch(address, port);
+}
+
 void ConnectionGate::close() {
     m_inner->close();
     m_own.clear();
