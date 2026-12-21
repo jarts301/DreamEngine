@@ -102,6 +102,8 @@ constexpr std::uint16_t k_ball_kind = 1;
 constexpr std::uint16_t k_secret_kind = 2;
 constexpr std::uint16_t k_flight_type = runtime::Replication::k_first_game_type;
 constexpr float k_ball_radius = 0.3f;
+// The floor reaches this far from the middle, along x and z, as range.toml has it.
+constexpr float k_floor_reach = 10.0f;
 constexpr float k_throw_speed = 20.0f;
 constexpr Vec3 k_throw_lift{0.0f, 1.5f, 0.0f};
 constexpr Vec3 k_gravity{0.0f, -9.81f, 0.0f};
@@ -844,7 +846,8 @@ private:
     }
 
     // A thrown ball's flight, as the physics would fly it, but for what it hits: it bounces off
-    // the ground, stops when it has stopped, and the host's own state corrects the rest.
+    // the floor, falls past its edge, stops when it has stopped, and the host's own state corrects
+    // the rest.
     void fly_own_balls(GuestEnd& guest, runtime::World& world, float step) {
         runtime::Registry& registry = world.registry();
         for (const auto [entity, flight, transform] :
@@ -856,8 +859,12 @@ private:
                 continue;
             }
             flight.velocity = (flight.velocity + k_gravity * step) * (1.0f / (1.0f + 0.05f * step));
+            const float height_before = transform.position.y;
             transform.position = transform.position + flight.velocity * step;
-            if (transform.position.y < k_ball_radius) {
+            // Only one that comes down on the floor: a ball already below it is falling beside it.
+            if (transform.position.y < k_ball_radius && height_before > 0.0f &&
+                std::abs(transform.position.x) <= k_floor_reach &&
+                std::abs(transform.position.z) <= k_floor_reach) {
                 transform.position.y = k_ball_radius;
                 flight.velocity.y = -flight.velocity.y * 0.3f;
             }
