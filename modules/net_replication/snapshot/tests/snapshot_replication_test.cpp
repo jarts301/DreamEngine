@@ -4,9 +4,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
+#include <map>
 #include <memory>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -298,4 +302,137 @@ TEST_CASE("The snapshot backend survives broken and hostile messages") {
         CHECK(view->state.entities.size() < 10'000);
     }
     CHECK(pair.guest->guest_pending_inputs().size() <= 512);
+}
+
+namespace {
+
+// The host's newest state, sent to the guest as `relevant` lets it see it.
+std::size_t send_filtered(Pair& pair, const WorldState& world,
+                          const std::vector<Relevant>& relevant, std::size_t budget = 0) {
+    pair.host->host_add_state(world, 60);
+    pair.host->host_write_filtered_state(5, PeerFilter{.entities = relevant, .byte_budget = budget},
+                                         pair.message);
+    pair.guest->guest_read(pair.message);
+    return pair.message.size();
+}
+
+// An entity whose bytes nothing else has, to look for in messages.
+EntityState secret(std::uint32_t id) {
+    return EntityState{
+        .id = id, .kind = 4, .components = {ComponentState{1, bytes({90, 91, 92, 93})}}};
+}
+
+bool has_secret(std::span<const std::byte> message) {
+    const std::vector<std::byte> needle = bytes({90, 91, 92, 93});
+    return std::ranges::search(message, needle).begin() != message.end();
+}
+
+std::vector<std::uint32_t> ids(const WorldState& world) {
+    std::vector<std::uint32_t> result;
+    for (const EntityState& entity : world.entities) {
+        result.push_back(entity.id);
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("A filter leaves out what a guest may not see, and sends it whole when it may again") {
+    Pair pair;
+    REQUIRE(pair.host->host_filters());
+    send_filtered(pair, state(10, {entity(1, 0), secret(2), entity(3, 0)}), {{1}, {3}});
+    CHECK_FALSE(has_secret(pair.message));
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{1, 3});
+    pair.input({});
+
+    send_filtered(pair, state(12, {entity(1, 1), secret(2), entity(3, 0)}), {{1}, {3}});
+    CHECK_FALSE(has_secret(pair.message));
+    CHECK(pair.guest->guest_view()->state.entities[0] == entity(1, 1));
+    pair.input({});
+
+    // It may see it now: it comes whole, against the view the guest confirmed.
+    send_filtered(pair, state(14, {entity(1, 1), secret(2), entity(3, 0)}), {{1}, {2}, {3}});
+    CHECK(has_secret(pair.message));
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{1, 2, 3});
+    CHECK(pair.guest->guest_view()->state.entities[1] == secret(2));
+    pair.input({});
+
+    // And not again: it is removed on the guest.
+    send_filtered(pair, state(16, {entity(1, 1), secret(2), entity(3, 0)}), {{1}});
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{1});
+    pair.input({});
+    send_filtered(pair, state(18, {entity(1, 2), secret(2), entity(3, 1)}), {{1}, {3}});
+    CHECK_FALSE(has_secret(pair.message));
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{1, 3});
+    CHECK(pair.guest->guest_view()->state.entities[1] == entity(3, 1));
+}
+
+TEST_CASE("A guest's budget goes to what matters most, and what waited goes next") {
+    Pair pair;
+    std::vector<EntityState> entities;
+    for (std::uint32_t id = 1; id <= 4; ++id) {
+        entities.push_back(entity(id, 0));
+    }
+    // Each fits whole at first; then one change fits a state, beside the guest's own.
+    const std::vector<Relevant> relevant{
+        {1, 4.0f}, {2, 1.0f}, {3, 1.0f}, {4, std::numeric_limits<float>::infinity()}};
+    send_filtered(pair, state(10, entities), relevant);
+    REQUIRE(pair.guest->guest_view()->state.entities.size() == 4);
+    pair.input({});
+
+    std::map<std::uint32_t, int> updates;
+    for (int step = 1; step <= 12; ++step) {
+        for (EntityState& one : entities) {
+            one.components[0].data = bytes({step});
+        }
+        const auto tick = static_cast<std::uint32_t>(10 + step * 2);
+        send_filtered(pair, state(tick, entities), relevant, 12);
+        pair.input({});
+        const WorldState& seen = pair.guest->guest_view()->state;
+        REQUIRE(seen.entities.size() == 4);
+        for (const EntityState& one : seen.entities) {
+            if (one.components[0].data == bytes({step})) {
+                ++updates[one.id];
+            }
+        }
+    }
+    // The guest's own each time; the rest by priority, the more important more often, but none
+    // left waiting forever.
+    CHECK(updates[4] == 12);
+    CHECK(updates[1] > updates[2]);
+    CHECK(updates[1] > updates[3]);
+    CHECK(updates[2] >= 2);
+    CHECK(updates[3] >= 2);
+    CHECK(pair.host->stats().changes_deferred > 0);
+}
+
+TEST_CASE("A new entity that doesn't fit the budget comes in a later state") {
+    Pair pair;
+    send_filtered(pair, state(10, {entity(1, 0), entity(2, 0), entity(3, 0)}), {{1}, {2}, {3}}, 20);
+    CHECK(pair.guest->guest_view()->state.entities.size() == 1);
+    pair.input({});
+    send_filtered(pair, state(12, {entity(1, 0), entity(2, 0), entity(3, 0)}), {{1}, {2}, {3}}, 20);
+    pair.input({});
+    send_filtered(pair, state(14, {entity(1, 0), entity(2, 0), entity(3, 0)}), {{1}, {2}, {3}}, 20);
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{1, 2, 3});
+}
+
+TEST_CASE("Going from filtered states to whole ones, or back, starts the guest again whole") {
+    Pair pair;
+    send_filtered(pair, state(10, {entity(1, 0), entity(2, 0)}), {{1}});
+    pair.input({});
+    pair.send(state(12, {entity(1, 0), entity(2, 0)}));
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{1, 2});
+    pair.input({});
+    send_filtered(pair, state(14, {entity(1, 1), entity(2, 0)}), {{1}});
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{1});
+    pair.input({});
+    send_filtered(pair, state(16, {entity(1, 2), entity(2, 0)}), {{1}, {2}});
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{1, 2});
+
+    // A new round starts every view again.
+    pair.input({});
+    pair.host->host_restart();
+    send_filtered(pair, state(2, {entity(1, 0), entity(2, 0)}), {{2}});
+    CHECK(ids(pair.guest->guest_view()->state) == std::vector<std::uint32_t>{2});
 }

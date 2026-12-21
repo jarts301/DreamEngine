@@ -163,6 +163,7 @@ deserve the same.
 
 ## Not yet
 
-- Cheats that change no message, such as aim bots or seeing through walls: they need the server to
-  send each player only what they may see, and detection on the player's machine.
+- Cheats that change no message, such as aim bots: they need detection on the player's machine.
+  Seeing through walls is stopped where the game sends each player only what they may see
+  ([Networking](networking.md#sending-each-player-only-what-they-may-see)).
 - Limits on a player's new connections, before they are connected.

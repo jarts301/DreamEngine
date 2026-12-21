@@ -32,6 +32,10 @@
 // after, and may ask for a rematch, which starts on the same server once both have. A player who
 // leaves a running match loses it. "Standings" shows the player's recent ranked matches and the
 // leaderboard. [duo] ranked = true has the checks' guests play two ranked matches that way.
+//
+// Hidden information (ADR 0135): [duo] secrets = true gives each seat a mark over one of the
+// crates, which the host sends only to that seat's player, as a game with fog of war or cards in
+// hand would. The report says whether each guest saw its own, and how many of the others' came.
 
 #include "dream/core/json_text.h"
 #include "dream/core/log.h"
@@ -94,6 +98,8 @@ constexpr std::uint8_t k_game_channel = 0;
 static_assert(k_game_channel != runtime::Replication::k_channel);
 constexpr std::size_t k_most_balls = 20;
 constexpr std::uint16_t k_ball_kind = 1;
+// A seat's secret mark is this kind plus the seat.
+constexpr std::uint16_t k_secret_kind = 2;
 constexpr std::uint16_t k_flight_type = runtime::Replication::k_first_game_type;
 constexpr float k_ball_radius = 0.3f;
 constexpr float k_throw_speed = 20.0f;
@@ -319,6 +325,8 @@ struct GuestEnd {
     int seat = 1;
     // The others' balls it has seen.
     int balls = 0;
+    // The seats whose secret marks the host sent it.
+    std::set<int> secrets;
     // Whether it told the host who it is.
     bool said_hello = false;
     // Its ranked match (ADR 0132): when it ends, in the program's simulated seconds, 0 for none;
@@ -357,6 +365,7 @@ public:
         m_match_seconds = config.get_float("duo.match_seconds").value_or(k_match_seconds);
         // The checks' guests play ranked matches.
         m_ranked_play = config.get_bool("duo.ranked").value_or(false);
+        m_secrets = config.get_bool("duo.secrets").value_or(false);
         if (m_mode.empty() || m_match_seconds <= 0.0) {
             return core::Error{core::ErrorCode::InvalidArgument,
                                "[duo] mode must have a name, and match_seconds be more than 0"};
@@ -526,6 +535,13 @@ public:
                     flight.velocity = state->linear_velocity;
                 }
             }
+            if (m_secrets) {
+                // Each guest is on its seat's team, for the secret marks.
+                for (const net_transport::PeerId peer : m_host_network.peers()) {
+                    m_host_replication.set_team(peer,
+                                                static_cast<std::uint32_t>(seat_of(peer) + 1));
+                }
+            }
             m_host_replication.host_send_state(world);
         }
         for (GuestEnd& guest : m_guests) {
@@ -636,7 +652,7 @@ public:
             "states_after_return={} relay_room={} direct={} ranked_results={} rematches={} "
             "history={} "
             "leaderboard={} around_me={} realtime={} lobby_seconds={:.1f} update_required={} "
-            "version_problem={}",
+            "version_problem={} secrets_mine={} secrets_theirs={} hidden={}",
             peers, first.replication.stats().backend.states_received, m_crates_match ? "yes" : "no",
             m_scores[0], m_scores[1], balls, guests.adopted, guests.refused, guests.corrections,
             guests.largest_correction,
@@ -658,7 +674,8 @@ public:
             m_ranked_results, std::max(0, first.matches_started - 1), std::max(0, m_history_count),
             m_board_count, m_around_me ? "yes" : "no", m_lobby_realtime ? "yes" : "no",
             m_lobby_seconds, m_update_required.empty() ? "no" : m_update_required,
-            m_version_problem.empty() ? "no" : m_version_problem);
+            m_version_problem.empty() ? "no" : m_version_problem, secrets_mine() ? "yes" : "no",
+            secrets_theirs(), host.hidden);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -685,6 +702,66 @@ private:
             }
         }
         return refused;
+    }
+
+    // The guests this program plays: whether each was sent its own seat's secret mark, and how
+    // many marks of other seats they were sent, which must be none.
+    [[nodiscard]] std::vector<const GuestEnd*> playing_guests() const {
+        std::vector<const GuestEnd*> playing;
+        for (const GuestEnd& guest : m_guests) {
+            if (guest.side.world != nullptr && guest.host != 0) {
+                playing.push_back(&guest);
+            }
+        }
+        return playing;
+    }
+
+    [[nodiscard]] bool secrets_mine() const {
+        const std::vector<const GuestEnd*> playing = playing_guests();
+        return m_secrets && !playing.empty() &&
+               std::ranges::all_of(playing, [](const GuestEnd* guest) {
+                   return guest->secrets.contains(guest->seat);
+               });
+    }
+
+    [[nodiscard]] std::size_t secrets_theirs() const {
+        std::size_t theirs = 0;
+        for (const GuestEnd* guest : playing_guests()) {
+            theirs += guest->secrets.size() - (guest->secrets.contains(guest->seat) ? 1 : 0);
+        }
+        return theirs;
+    }
+
+    // The host's secret marks, one for each seat over a crate of its own, sent only to the
+    // players of that seat's team (ADR 0135).
+    void make_secrets(runtime::World& world) {
+        runtime::Registry& registry = world.registry();
+        std::vector<std::pair<std::uint32_t, Vec3>> crates;
+        for (const auto [entity, target, replicated, transform] :
+             registry.view<Target, runtime::Replicated, runtime::Transform>().each()) {
+            crates.emplace_back(replicated.id, transform.position);
+        }
+        if (crates.empty()) {
+            return;
+        }
+        std::ranges::sort(crates, {}, &std::pair<std::uint32_t, Vec3>::first);
+        for (std::size_t seat = 0; seat < k_seats; ++seat) {
+            const Vec3 over = (seat == 0 ? crates.front() : crates.back()).second;
+            const runtime::Entity mark = world.create_entity(std::format("secret_{}", seat));
+            runtime::Transform& transform = registry.get<runtime::Transform>(mark);
+            transform.position = over + Vec3{0.0f, 1.5f, 0.0f};
+            transform.scale = Vec3{0.2f, 0.2f, 0.2f};
+            registry.emplace<runtime::Replicated>(
+                mark,
+                runtime::Replicated{.kind = static_cast<std::uint16_t>(k_secret_kind + seat)});
+            registry.emplace<runtime::Relevance>(
+                mark, runtime::Relevance{.rule = runtime::Relevance::Rule::Team,
+                                         .team = static_cast<std::uint32_t>(seat + 1)});
+            // A host that plays sees its own seat's, 0, and not the other's.
+            if (seat == 0 && (m_role == Role::Host || m_role == Role::Both)) {
+                registry.emplace<runtime::MeshRenderer>(mark, m_ball, Vec4{0.2f, 1.0f, 0.4f, 1.0f});
+            }
+        }
     }
 
     // Whether this program runs the host's world: hosting, or practising alone.
@@ -757,6 +834,10 @@ private:
                     world.registry().emplace_or_replace<runtime::MeshRenderer>(
                         entity, m_ball, Vec4{1.0f, 0.5f, 0.1f, 1.0f});
                     ++guest.balls;
+                } else if (kind >= k_secret_kind && kind < k_secret_kind + k_seats) {
+                    world.registry().emplace_or_replace<runtime::MeshRenderer>(
+                        entity, m_ball, Vec4{0.2f, 1.0f, 0.4f, 1.0f});
+                    guest.secrets.insert(kind - k_secret_kind);
                 }
             };
         }
@@ -912,6 +993,9 @@ private:
         }
         m_thrown.clear();
         m_scores = {0, 0};
+        if (m_secrets) {
+            make_secrets(*m_host.world);
+        }
         DREAM_LOG_INFO("A new round");
         // Guests jump to the new world, rather than see the crates fly back.
         m_host_replication.host_restart();
@@ -2792,6 +2876,8 @@ private:
     int m_clock_shown = -1;
     // For the ranked check: what its guests saw.
     bool m_ranked_play = false;
+    // For the secrets check (ADR 0135).
+    bool m_secrets = false;
     bool m_crates_compared = false;
     bool m_standings_asked = false;
     bool m_board_done = false;

@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -29,6 +30,7 @@ namespace dream::runtime {
 
 class App;
 class Network;
+class Physics3D;
 
 // Bytes for the network: numbers one after another, the low byte first, as every platform the
 // engine runs on keeps them.
@@ -122,6 +124,33 @@ struct Replicated {
     std::uint16_t kind = 0;
 };
 
+// Which guests a replicated entity is sent to (ADR 0135). The host sees everything, and a guest
+// always gets the entities it owns. One that a guest may no longer see is removed from its world,
+// and sent again, whole, when it may. Without a Relevance, an entity follows
+// [replication] relevance.
+struct Relevance {
+    enum class Rule : std::uint8_t {
+        // Every guest, as without relevance.
+        Everyone,
+        // Guests with a viewpoint within `distance`: an entity they own, or set_viewpoint's.
+        Near,
+        // Only the guest that owns it, as cards in a player's hand.
+        Owner,
+        // Only the guests set_team puts on `team`.
+        Team,
+        // The guests Replication::is_relevant says.
+        Game,
+    };
+    Rule rule = Rule::Everyone;
+    // Near: how far it is seen from, in meters; 0 for [replication] near_distance.
+    float distance = 0.0f;
+    // Team: the team that sees it, never 0.
+    std::uint32_t team = 0;
+    // How much its changes matter next to others' when a guest's bytes_per_second runs short.
+    // Nearer entities matter more, and those waiting more the longer they wait.
+    float priority = 1.0f;
+};
+
 struct ReplicationSettings {
     // States sent a second, at most the host's fixed steps a second.
     double send_rate = 30.0;
@@ -132,6 +161,13 @@ struct ReplicationSettings {
     double smoothing_seconds = 0.1;
     // A correction farther than this is a jump, not hidden.
     double snap_distance = 4.0;
+    // The rule for entities without a Relevance: Everyone or Near (ADR 0135).
+    Relevance::Rule relevance = Relevance::Rule::Everyone;
+    // How far a Near entity is seen from, in meters, unless its Relevance says.
+    double near_distance = 40.0;
+    // Bytes of changes each guest may be sent a second; 0 for no limit. Those left out wait, as
+    // the guest last had them, and go first in later states.
+    double bytes_per_second = 0.0;
 };
 
 // Keeps guests' worlds in sync with the host's (ADR 0115):
@@ -143,6 +179,9 @@ struct ReplicationSettings {
 //     send_rate = 30         # States a second.
 //     delay_ms = 100         # How far behind the newest state guests show others' entities.
 //     smoothing_ms = 100     # How long a guest takes to hide a correction to its own.
+//     relevance = "everyone" # Or "near": who gets entities without a Relevance (ADR 0135).
+//     near_distance = 40     # Meters a near entity is seen from.
+//     bytes_per_second = 0   # Each guest's budget for changes; 0 for no limit.
 //
 // Entities with a Replicated component are sent, with each component registered by
 // add_component; Transform is registered as type k_transform. The host's world is the true one.
@@ -150,6 +189,9 @@ struct ReplicationSettings {
 // the entities it controls at once, from its own inputs, through on_predict: when a state comes,
 // they are put where the host had them, its inputs since are applied again, and the difference
 // is hidden over smoothing_seconds.
+//
+// The host may send each guest only what it may see, by each entity's Relevance (ADR 0135), so a
+// changed program can't show a player what is hidden from them, such as behind fog of war.
 //
 // Replication sends and reads its messages on channel k_channel, unreliably; the game's own
 // messages go on the others.
@@ -184,6 +226,9 @@ public:
         std::uint64_t inputs_dropped = 0;
         // The host: guests' inputs the game refused, with reject_input.
         std::uint64_t inputs_rejected = 0;
+        // The host: entities left out of a guest's state as it may not see them, counted once
+        // for each guest in each state.
+        std::uint64_t hidden = 0;
     };
 
     // Reads a component into bytes, and back; blend, optional, mixes two values `alpha` of the
@@ -272,6 +317,19 @@ public:
     // The host: the world starts again, as for a new round. Guests jump to it.
     void host_restart();
 
+    // The host: the team `peer` plays on, for Relevance::Rule::Team; 0, the default, is none.
+    void set_team(net_transport::PeerId peer, std::uint32_t team);
+    // The host: where `peer` sees from besides the entities it owns, as its camera, for
+    // Relevance::Rule::Near and for priority; nullopt for none.
+    void set_viewpoint(net_transport::PeerId peer, std::optional<core::Vec3> where);
+    // The host: whether `peer` may see `entity`, for Relevance::Rule::Game. Without it, none
+    // may.
+    std::function<bool(const World& world, Entity entity, net_transport::PeerId peer)> is_relevant;
+    // Whether nothing in `physics` is in the way from `from` to `to`, but `target`, for an
+    // is_relevant that goes by line of sight. Start `from` outside every body, as at the eyes.
+    [[nodiscard]] static bool in_sight(const Physics3D& physics, core::Vec3 from, core::Vec3 to,
+                                       Entity target = k_no_entity);
+
     // A guest: applies this fixed step's input through on_predict, and sends it to the host.
     void guest_step(World& world, std::span<const std::byte> input);
     // A guest: a number for an entity it is about to make before the host does, to put in the
@@ -335,6 +393,10 @@ private:
     void reconcile(World& world);
     void forget(Entity entity);
     void show(World& world, Entity entity);
+    // Whether a state's entities must be filtered for each guest.
+    [[nodiscard]] bool uses_relevance(const World& world) const;
+    void send_filtered(const World& world, const net_replication::WorldState& state,
+                       std::uint32_t ticks_per_state);
 
     std::unique_ptr<net_replication::ReplicationBackend> m_backend;
     Network* m_network = nullptr;
@@ -355,6 +417,9 @@ private:
     std::map<net_transport::PeerId, double> m_input_credit;
     std::map<net_transport::PeerId, std::pair<std::uint32_t, std::uint32_t>> m_input_reports;
     std::vector<std::byte> m_message;
+    std::unordered_map<net_transport::PeerId, std::uint32_t> m_teams;
+    std::unordered_map<net_transport::PeerId, core::Vec3> m_viewpoints;
+    bool m_told_no_filters = false;
 
     // A guest.
     net_transport::PeerId m_host = 0;

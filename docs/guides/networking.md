@@ -20,7 +20,8 @@ other through a dedicated server or a [relay](#through-a-relay).
   hosts found.
 - The runtime's `Replication`, with a `net_replication` module, keeps the guests' worlds in step
   with the host's: entities with a `Replicated` component are sent, others' are shown smoothly a
-  little behind, and what a player controls moves at once.
+  little behind, and what a player controls moves at once. Each player can be sent only what they
+  may see: see [Sending each player only what they may see](#sending-each-player-only-what-they-may-see).
 - Fighting games and other fast games between a few players can use **rollback** instead, where
   every player runs the whole game and only inputs are sent: see [Rollback](rollback.md).
 - `[network.simulate]` adds latency, jitter and loss to any transport, to try the game on a worse
@@ -209,6 +210,53 @@ snap_distance = 4    # Corrections farther than this, in meters, jump.
 Keep what a guest predicts and what the host does the same code where possible. What the guest
 can't foresee, such as a ball hitting a crate it doesn't simulate, is corrected and smoothed;
 `stats()` counts corrections and gives the largest.
+
+### Sending each player only what they may see
+
+Every guest gets the whole world by default, so a changed program can show its player everything in
+it. For fog of war, cards in a hand or enemies behind walls, the host leaves out what a player may
+not see ([ADR 0135](../adr/0135-relevance.md)):
+
+```cpp
+using runtime::Relevance;
+
+// Only its owner gets a card in hand; only team 1 gets its scout's view.
+registry.emplace<Relevance>(card, Relevance{.rule = Relevance::Rule::Owner});
+registry.emplace<Relevance>(flag, Relevance{.rule = Relevance::Rule::Team, .team = 1});
+m_replication.set_team(peer, 1);
+
+// Enemies only when in sight of the guest's own unit.
+registry.emplace<Relevance>(enemy, Relevance{.rule = Relevance::Rule::Game});
+m_replication.is_relevant = [&](const runtime::World& world, runtime::Entity entity,
+                                net_transport::PeerId peer) {
+    const core::Vec3 eyes = eyes_of(world, peer);
+    return runtime::Replication::in_sight(m_physics, eyes, position_of(world, entity), entity);
+};
+```
+
+| Rule | Sent to |
+|---|---|
+| `Everyone` | every guest |
+| `Near` | guests with a viewpoint within `distance`, or `near_distance`: an entity they own, or the point `set_viewpoint(peer, where)` gives, as their camera |
+| `Owner` | the guest that owns it |
+| `Team` | guests that `set_team(peer, team)` put on its `team` |
+| `Game` | those `is_relevant` says |
+
+A guest always gets the entities it owns. One it may no longer see is removed from its world, and
+sent again whole, through `on_spawn`, when it may. Entities without a `Relevance` follow the
+settings:
+
+```toml
+[replication]
+relevance = "near"      # Or "everyone", the default.
+near_distance = 40      # Meters.
+bytes_per_second = 6000 # Each guest's budget for changes; 0, the default, for no limit.
+```
+
+With a budget, a guest's own go first, then the others by `Relevance::priority`, more for nearer
+ones; those left out wait and go first later. `stats().hidden` counts what was left out. The
+`snapshot` and `null` backends filter; the runtime sends nothing through one that can't, rather than
+everything. What the game sends in its own messages is its own to filter.
 
 ## Encryption
 
