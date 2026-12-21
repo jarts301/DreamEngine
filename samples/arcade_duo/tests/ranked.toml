@@ -1,6 +1,6 @@
 # Ranked play (ADR 0132), as the check "online" plays: a dedicated server of the ranked mode offers
 # itself to the local online services, which rank it, and two new guests ask for a ranked match,
-# are paired by rating and join the server. The match ends after ten seconds and the server reports
+# are paired by rating and join the server. The match ends after eight seconds and the server reports
 # its scores; both guests see their ratings change, ask for a rematch, which starts on the same
 # server, and play it to its end. Then the first guest reads its two matches and the leaderboard,
 # at the top and around it.
@@ -17,8 +17,9 @@ port = 0
 online = true
 ranked = true
 mode = "duo_ranked"
-# Long enough for the crates to be compared at seven seconds, before the first match ends.
-match_seconds = 10.0
+# Long enough for the crates to be compared at seven seconds, before the first match ends, and short
+# enough for both matches to end within the 20 seconds iOS gives an app that shows no screen.
+match_seconds = 8.0
 
 # The services rank the mode, as Nakama's RANKED_MODES would.
 [online_services.local]

@@ -135,4 +135,8 @@ host_grace_seconds = 30
 - Not yet: matching only players with the same game version (#126), and a host whose phone closes
   its listening socket while in the background, which would need to host again on its port. A
   host's own drop through the relay is covered; on a local network its socket stays open on
-  Android.
+  Android, and on an iPhone 11 with iOS 27.2.1 after about 9 seconds in the background.
+- On that iPhone, a guest sent to the background for 9.5 seconds was back 0.2 seconds after it
+  resumed. As the host, away about as long, its guest took 14.2 seconds to get back, close to the
+  15 of `grace_seconds`, after two tries that didn't finish agreeing on keys: a guest is slower to
+  find a host that was stopped.
