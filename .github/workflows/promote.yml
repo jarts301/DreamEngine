@@ -8,6 +8,11 @@ name: Promote
 # The files keep the beta's build inside: the SDK's `dream version` says 0.3.0-beta.4, which names
 # exactly the build that was checked.
 #
+# GitHub doesn't let a workflow's own token tag a commit whose workflow files differ from the
+# default branch's, which happens when one changes after the beta. The run then stops before
+# publishing anything, and prints the command that pushes the tag from the owner's PC. Run again,
+# it finds the tag and does the rest.
+#
 # Before promoting, check the beta as before a release:
 #   - every PC graphics backend: DirectX 11, DirectX 12, Vulkan and OpenGL;
 #   - both phones: the Android phone and the iPhone;
@@ -43,9 +48,22 @@ jobs:
       - name: Work out the stable release
         id: plan
         run: |
+          set -o pipefail
           python3 tools/test_release_version.py
+          commit=$(git rev-list -n 1 "refs/tags/$BETA" 2>/dev/null || true)
+          # A stable tag on the beta's own commit, with no release yet, is a promotion to finish.
+          # Drop this copy of the tag, so that the number doesn't count as released.
+          stable_tag="${BETA%-beta.*}"
+          tagged=false
+          if [ -n "$commit" ] && [ "$stable_tag" != "$BETA" ] &&
+              [ "$(git rev-list -n 1 "refs/tags/$stable_tag" 2>/dev/null)" = "$commit" ] &&
+              ! gh release view "$stable_tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            tagged=true
+            git tag -d "$stable_tag"
+          fi
           python3 tools/release_version.py --promote "$BETA" | tee -a "$GITHUB_OUTPUT"
-          echo "commit=$(git rev-list -n 1 "$BETA")" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tagged=$tagged" | tee -a "$GITHUB_OUTPUT"
 
       - name: Take the beta's files under the stable's name
         env:
@@ -61,13 +79,40 @@ jobs:
           ls release
           (cd release && sha256sum *.zip | tee SHA256SUMS)
 
+      - name: Tag the stable release
+        if: steps.plan.outputs.tagged == 'false'
+        env:
+          STABLE: ${{ steps.plan.outputs.stable }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          if git push origin "$COMMIT:refs/tags/engine-v$STABLE" 2> push.log; then
+            cat push.log
+            exit 0
+          fi
+          cat push.log
+          if grep -q 'without `workflows` permission' push.log; then
+            command="git push origin $COMMIT:refs/tags/engine-v$STABLE"
+            echo "::error::GitHub doesn't let this workflow tag $BETA's commit, because a workflow file changed after it. Nothing was published. In your copy of the repository, run: $command  Then run Promote again with $BETA."
+            {
+              echo "GitHub doesn't let this workflow tag \`$BETA\`'s commit, because a workflow file"
+              echo "changed after it. Nothing was published. In your copy of the repository, run:"
+              echo
+              echo '```'
+              echo "git fetch origin"
+              echo "$command"
+              echo '```'
+              echo
+              echo "Then run Promote again with \`$BETA\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 1
+
       # The renamed files are the beta's bytes, so the beta's build provenance attestation still
       # covers them: `gh attestation verify` finds it by their checksums.
       - name: Publish the stable release
         env:
           STABLE: ${{ steps.plan.outputs.stable }}
           PREVIOUS: ${{ steps.plan.outputs.previous }}
-          COMMIT: ${{ steps.plan.outputs.commit }}
         # The notes start from the previous stable. With none, as for 0.3.0, GitHub starts them
         # from the newest release, one of this number's betas, so 0.3.0's were regenerated from
         # the old 0.2.0 tag by hand; every later stable has a previous one.
@@ -75,7 +120,7 @@ jobs:
           notes=(--generate-notes)
           if [ -n "$PREVIOUS" ]; then notes+=(--notes-start-tag "$PREVIOUS"); fi
           gh release create "engine-v$STABLE" release/* \
-            --repo "$GITHUB_REPOSITORY" --target "$COMMIT" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "DreamEngine $STABLE" --latest "${notes[@]}"
 
       - name: Delete the number's betas
