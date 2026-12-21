@@ -200,7 +200,7 @@ jobs:
 
       # GitHub's Ubuntu images come with the Android SDK and a JDK.
       - name: Install the Android SDK packages
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
 
       # Gradle's plugins and libraries come from Maven Central, which turns
       # away runners that ask too often (status 429). Keep them between runs.

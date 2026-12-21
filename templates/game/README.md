@@ -50,6 +50,11 @@ cmake --build --preset android-arm64-debug --target __GAME_NAME___apk
 A PC release ready to hand out is the `__GAME_NAME___package` target of a `windows-release` build;
 on a Mac, of a `macos-release` build, which makes an `.app` that runs without the Vulkan SDK.
 
+An Android release build is signed with your own upload key, kept outside this repository. Make it
+once with `dream upload-key <folder>`, and set `DREAM_ANDROID_SIGNING` in the environment to the
+`signing.properties` it writes, or to `debug` to try a release that Google Play won't take. See the
+engine's `docs/guides/google-play.md`.
+
 ## Releasing
 
 The game's version is in `CMakeLists.txt`, as `project(__GAME_NAME__ VERSION ...)`. A release is a
@@ -61,7 +66,7 @@ publishes nothing.
 
 It runs on a self-hosted runner: register one of your machines in the repository's settings, under
 Actions, with the labels `self-hosted` and `windows`, and set for it the environment variables of
-Building above. For Sentry, add a `SENTRY_AUTH_TOKEN` secret and `SENTRY_ORG` and `SENTRY_PROJECT`
+Building above, `DREAM_ANDROID_SIGNING` among them. For Sentry, add a `SENTRY_AUTH_TOKEN` secret and `SENTRY_ORG` and `SENTRY_PROJECT`
 variables, and the symbols are uploaded there too.
 
 The same release can be made by hand, which the workflow does:
