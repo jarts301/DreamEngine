@@ -106,6 +106,29 @@ inline void run(const Make& make, std::uint16_t port) {
         CHECK(pair.host->stats(to_guest).bytes_received == 200);
     }
 
+    // Encryption opens a message by how it was sent, so one the transport splits, or sends
+    // another way, must still be reported as the kind it was given as.
+    SUBCASE("A message of any size arrives whole, as the kind it was sent as") {
+        PeerId to_host = 0;
+        Pair pair = connected(make, port, to_host);
+        std::size_t sent = 0;
+        for (const Delivery delivery : {Delivery::Unreliable, Delivery::Reliable}) {
+            for (const std::size_t size : {1200u, 1350u, 1400u, 3000u, 9000u}) {
+                CAPTURE(size);
+                std::vector<std::byte> data(size);
+                for (std::size_t i = 0; i < size; ++i) {
+                    data[i] = static_cast<std::byte>(i * 7 + size);
+                }
+                REQUIRE(pair.guest->send(to_host, 1, delivery, data).has_value());
+                ++sent;
+                REQUIRE(pair.pump(
+                    [&] { return count(pair.host_heard, Event::Kind::Received) == sent; }));
+                CHECK(pair.host_heard.back().delivery == delivery);
+                CHECK(pair.host_heard.back().data == data);
+            }
+        }
+    }
+
     SUBCASE("Sending to a peer or a channel that isn't there fails") {
         PeerId to_host = 0;
         Pair pair = connected(make, port, to_host);

@@ -428,9 +428,13 @@ public:
             return core::Error{core::ErrorCode::InvalidArgument,
                                std::format("Peer {} has no channel {}", peer, channel)};
         }
-        ENetPacket* const packet =
-            enet_packet_create(data.data(), data.size(),
-                               delivery == Delivery::Reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
+        // Without its second flag, ENet makes an unreliable message too big for one datagram a
+        // reliable one, and the other end, told so, couldn't open it: encryption seals a message
+        // by how it was sent. (It also does that to one in 65,535, which is lost, as they may be.)
+        ENetPacket* const packet = enet_packet_create(
+            data.data(), data.size(),
+            delivery == Delivery::Reliable ? ENET_PACKET_FLAG_RELIABLE
+                                           : ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
         if (packet == nullptr || enet_peer_send(to, channel, packet) != 0) {
             if (packet != nullptr) {
                 enet_packet_destroy(packet);
