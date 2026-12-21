@@ -25,6 +25,7 @@ import select
 import socket
 import struct
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -313,6 +314,55 @@ def test_realtime(nakama, ana, ben):
         ben_socket.close()
 
 
+def test_parallel(nakama, pairs=4, messages=12):
+    """Lobbies talking at the same time: Nakama runs their calls in parallel, over one copy of the
+    module's own tables, so a call that kept anything there would crash it, or tell another call's
+    players instead of its own."""
+    rooms = []
+    for _ in range(pairs):
+        owner, guest = nakama.player(), nakama.player()
+        lobby = owner.rpc("dream_lobby_create", {"mode": "test-parallel"})["lobby"]
+        guest.rpc("dream_lobby_join", {"lobby": lobby["code"]})
+        rooms.append((lobby["id"], owner, guest, Socket(nakama.url, guest.token)))
+    problems = []
+
+    def talk(owner):
+        for number in range(messages):
+            for attempt in range(20):
+                try:
+                    owner.rpc("dream_lobby_message", {"text": f"message {number}"})
+                    break
+                except Refused as error:
+                    # Calls that write the same object take turns, and may be asked to come back.
+                    if "busy" not in str(error) or attempt == 19:
+                        problems.append(str(error))
+                        return
+                except OSError as error:
+                    problems.append(f"Nakama went away: {error}")
+                    return
+
+    threads = [threading.Thread(target=talk, args=(owner,)) for _, owner, _, _ in rooms]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    check("lobbies talk at the same time" + (f" ({problems[0]})" if problems else ""), not problems)
+    everything = {f"message {number}" for number in range(messages)}
+    all_heard = own_only = True
+    for lobby_id, _, _, guest_socket in rooms:
+        lobbies = [content for code, content in guest_socket.notifications(1.0) if code == 101]
+        texts = {m["text"] for content in lobbies for m in content["messages"]}
+        all_heard = all_heard and texts == everything
+        own_only = own_only and all(content["lobby"]["id"] == lobby_id for content in lobbies)
+        guest_socket.close()
+    check("each hears every message of its own lobby", all_heard)
+    check("and nothing of the others", own_only)
+    if not problems:
+        for _, owner, guest, _ in rooms:
+            owner.rpc("dream_lobby_leave")
+            guest.rpc("dream_lobby_leave")
+
+
 def test_bans(nakama):
     cheater = nakama.player()
     refused("a player can't ban", lambda: cheater.rpc(
@@ -557,6 +607,7 @@ def main():
     test_friends(ana, ben)
     test_lobby(nakama, ana, ben)
     test_realtime(nakama, ana, ben)
+    test_parallel(nakama)
     test_bans(nakama)
     test_relay(nakama, arguments.relay_secret)
     test_versions(nakama, arguments.oldest_version)
