@@ -1,4 +1,5 @@
-# KTX-Software 4.4.2 as vcpkg's own port at the engine's baseline, plus job-pool-kill-flag.patch.
+# KTX-Software 4.4.2 as vcpkg's own port at the engine's baseline, plus job-pool-kill-flag.patch and
+# refuse-broken-tables.patch.
 # Basis Universal's job_pool, which `ktx create` makes for each texture it encodes, set its kill flag
 # and woke its workers without holding the mutex they wait on. A worker that had just found the flag
 # false, and had not yet gone to sleep, missed the wake-up and slept forever, and the destructor
@@ -7,8 +8,11 @@
 # It also leaves out external/etcdec, whose license isn't open source and isn't one ADR 0022 allows.
 # Only libktx's upload to OpenGL uses it, on devices without ETC2 textures, and the engine doesn't
 # call that (docs/adr/0141-checking-libraries.md).
-# Remove this overlay once the baseline has a KTX-Software release whose basisu sets the flag so, and
-# whose etcdec is left out or open source.
+# refuse-broken-tables.patch makes libktx refuse an ETC1S texture whose tables Basis Universal can't
+# read, instead of decoding with what was read (docs/adr/0142-sanitizers-and-fuzzing.md).
+# Remove this overlay once the baseline has a KTX-Software release whose basisu sets the flag so,
+# whose etcdec is left out or open source, and which checks what decode_palettes and decode_tables
+# return.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO KhronosGroup/KTX-Software
@@ -23,6 +27,7 @@ vcpkg_from_github(
         0006-fix-ios-install.patch
         ktxread-libtool.diff
         job-pool-kill-flag.patch
+        refuse-broken-tables.patch
 )
 file(GLOB third_party "${SOURCE_PATH}/external/*" "${SOURCE_PATH}/external/basisu/zstd" "${SOURCE_PATH}/other_include/*")
 list(FILTER third_party EXCLUDE REGEX "/(astc-encoder|basisu|dfdutils|imageio|glm|lodepng|SDL_gesture)\$")

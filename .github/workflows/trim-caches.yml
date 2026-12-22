@@ -30,11 +30,11 @@ jobs:
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
             --jq '.actions_caches[] | {id, ref, key, created_at, size_in_bytes}' | jq -s . > caches.json
-          # A key is its kind, then a hash of what the cache holds.
+          # A key is its kind, then a hash of what the cache holds, or the run that saved it.
           jq -r --arg closed "refs/pull/$CLOSED/merge" '
             (map(select(.ref == $closed)) +
              (map(select(.ref | startswith("refs/heads/")))
-              | group_by([.ref, (.key | sub("-[0-9a-f]{64}$"; ""))])
+              | group_by([.ref, (.key | sub("-([0-9a-f]{64}|run-[0-9]+)$"; ""))])
               | map(sort_by(.created_at) | .[:-1]) | add // []))
             | .[] | [.id, .ref, .key, .size_in_bytes] | @tsv' caches.json > remove.tsv
           while IFS=$'\t' read -r id ref key size; do

@@ -159,7 +159,8 @@ Check also that honest play sets nothing off: `arcade_duo`'s other checks refuse
 
 Code that reads messages should survive anything: the engine's readers are given thousands of
 broken and random messages from a fixed seed in their tests, and a game's own message readers
-deserve the same.
+deserve the same. The engine's are also run by fuzzers, which look for messages that crash them
+([Fuzzing](fuzzing.md)).
 
 ## Not yet
 

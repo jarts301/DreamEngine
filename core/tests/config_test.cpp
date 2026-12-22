@@ -248,3 +248,14 @@ role = "server"
     CHECK(config.value().get_string("app.title") == "Other");
     CHECK(config.value().get_int("app.max_fps") == 60);
 }
+
+// Found by fuzz/settings_fuzzer.cpp (ADR 0142).
+TEST_CASE("Config refuses tables whose name isn't one") {
+    for (const std::string_view text : {"[=]", "[,a]", "[a.=]", "[[=]]", "[\n]", "[", "[[", "[a.",
+                                        "a.=1", "a = {=1}", "a = {b=1,=2}"}) {
+        CAPTURE(text);
+        const Result<Config> result = Config::parse(text);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().code == ErrorCode::ParseError);
+    }
+}

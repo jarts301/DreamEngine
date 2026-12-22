@@ -80,5 +80,11 @@ function(dream_add_test name)
 
     if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME ${name} COMMAND ${name})
+        if(DREAM_SANITIZE)
+            # An allocation too large fails, as it does without the sanitizer, which would otherwise
+            # end the program: some tests check what the engine then does.
+            set_tests_properties(${name} PROPERTIES
+                ENVIRONMENT "ASAN_OPTIONS=allocator_may_return_null=1")
+        endif()
     endif()
 endfunction()
