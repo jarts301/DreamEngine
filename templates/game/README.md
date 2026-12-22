@@ -57,7 +57,7 @@ engine's `docs/guides/google-play.md`.
 
 ## The game's icon
 
-Until you give it one, the game has the system's plain icon. Put a square PNG of at least 1024x1024
+Until you give it one, the game has DreamEngine's icon: replace it before a release. Put a square PNG of at least 1024x1024
 beside `CMakeLists.txt`, and name it there:
 
 ```cmake

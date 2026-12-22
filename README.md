@@ -783,7 +783,7 @@ carries the Vulkan loader and MoltenVK from the Vulkan SDK, so players need no S
 platform's icon from it: in the `.exe`, for Explorer, the taskbar and the window; in the APK and the
 App Bundle, as an adaptive icon for each screen density; and in the `.app` on Macs and iPhones. They
 are made again when the image changes, and the build stops, saying why, if it can't be used. A game
-without one has the system's plain icon.
+without an `ICON` has the engine's, `cmake/icons/dream_engine.png`, as the samples and the editor do.
 
 ```cmake
 dream_add_game(my_game

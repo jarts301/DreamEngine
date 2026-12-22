@@ -25,7 +25,8 @@
 # ICON is the game's icon, one square PNG of at least 1024x1024 for every platform, with its subject
 # inside the middle two thirds, as phones cut the corners off. The build makes each size from it:
 # for Windows, in the program itself; for Android, an adaptive icon (ADR 0138); and for the .app of
-# Macs and iPhones (ADR 0086, 0088). Without it the game has the system's plain one.
+# Macs and iPhones (ADR 0086, 0088). Without it the game has the
+# engine's, cmake/icons/dream_engine.png; a dedicated server's program has none.
 #
 # The shaders of the modules the game links, such as its renderer's, are compiled with its own.
 #
@@ -47,6 +48,10 @@ get_filename_component(_dream_settings_menu_assets
     "${CMAKE_CURRENT_LIST_DIR}/../runtime/assets/settings_menu" ABSOLUTE)
 set(DREAM_SETTINGS_MENU_ASSETS "${_dream_settings_menu_assets}" CACHE INTERNAL
     "The engine's settings menu, for a game's ASSETS")
+
+# The engine's icon, for games that name none (ADR 0138). In the cache for the same reason.
+set(DREAM_DEFAULT_ICON "${CMAKE_CURRENT_LIST_DIR}/icons/dream_engine.png" CACHE INTERNAL
+    "The icon of games that name none")
 
 # The version of every game in this build, from a release's tag, such as 1.4.2 for v1.4.2. Empty
 # for each game's own.
@@ -109,6 +114,8 @@ function(dream_add_game name)
     if(ARG_ICON)
         cmake_path(ABSOLUTE_PATH ARG_ICON NORMALIZE OUTPUT_VARIABLE icon)
         _dream_check_icon(${name} "${icon}")
+    elseif(NOT server_build)
+        set(icon "${DREAM_DEFAULT_ICON}")
     endif()
 
     if(ANDROID)
@@ -580,11 +587,15 @@ function(_dream_check_icon name icon)
     endif()
 endfunction()
 
-# The icon cook tool, which makes ICON into what Windows and Android need (ADR 0138). PC builds
-# build it themselves; cross-compiled builds, such as Android's, take it from the dream-icon-cook
-# port, which vcpkg builds for the build machine. Sets `cook` to run it and `cook_depends` to what a
-# command running it depends on.
-macro(_dream_find_icon_cook)
+# Makes `icon` into what `system`, windows or android, needs, with the icon cook tool (ADR 0138): for
+# Windows, icon.ico and an icon.rc that names it, and for Android, a resource folder. Each image is
+# made once, in a folder of its own under the build folder, which every game using it shares, as most
+# use the engine's. Sets <out_dir> to that folder and <out_target> to the target that fills it.
+#
+# PC builds build the tool themselves; cross-compiled builds, such as Android's, take it from the
+# dream-icon-cook port, which vcpkg builds for the build machine. Without the tool, a game with an
+# ICON of its own stops, and another goes without: both are then set to nothing.
+function(_dream_make_icon name icon system out_dir out_target)
     if(TARGET dream_icon_cook)
         set(cook "$<TARGET_FILE:dream_icon_cook>")
         set(cook_depends dream_icon_cook)
@@ -593,30 +604,62 @@ macro(_dream_find_icon_cook)
         find_program(DREAM_ICON_COOK dream_icon_cook HINTS ${cook_dirs} NO_DEFAULT_PATH
             NO_CMAKE_FIND_ROOT_PATH)
         if(NOT DREAM_ICON_COOK)
-            message(FATAL_ERROR "There is no icon cook tool to make an ICON with: build with the "
-                "engine's vcpkg.json, whose dream-atlas-cook port brings it")
+            set(problem "there is no icon cook tool: build with the engine's vcpkg.json, whose "
+                        "dream-atlas-cook port brings it")
+            string(JOIN "" problem ${problem})
+            if(NOT icon STREQUAL DREAM_DEFAULT_ICON)
+                message(FATAL_ERROR "${name} has an ICON, but ${problem}")
+            endif()
+            message(STATUS "${name} has the system's plain icon, as ${problem}")
+            set(${out_dir} "" PARENT_SCOPE)
+            set(${out_target} "" PARENT_SCOPE)
+            return()
         endif()
         set(cook "${DREAM_ICON_COOK}")
         set(cook_depends "${DREAM_ICON_COOK}")
     endif()
-endmacro()
+
+    string(SHA1 key "${icon}")
+    string(SUBSTRING "${key}" 0 12 key)
+    set(dir "${CMAKE_BINARY_DIR}/dream_icons/${key}")
+    set(${out_dir} "${dir}" PARENT_SCOPE)
+    set(${out_target} dream_icon_${key} PARENT_SCOPE)
+    if(TARGET dream_icon_${key})
+        return()
+    endif()
+    file(MAKE_DIRECTORY "${dir}")
+    if(system STREQUAL "windows")
+        set(made "${dir}/icon.ico")
+        set(output "${made}")
+        file(CONFIGURE OUTPUT "${dir}/icon.rc" CONTENT "1 ICON \"icon.ico\"\n" @ONLY)
+    else()
+        set(made "${dir}/mipmap-anydpi-v26/dream_icon.xml")
+        foreach(density IN ITEMS mdpi hdpi xhdpi xxhdpi xxxhdpi)
+            list(APPEND made "${dir}/mipmap-${density}/dream_icon_image.png")
+        endforeach()
+        set(output "${dir}")
+    endif()
+    cmake_path(GET icon FILENAME file)
+    add_custom_command(
+        OUTPUT ${made}
+        COMMAND "${cook}" ${system} "${icon}" "${output}"
+        DEPENDS "${icon}" ${cook_depends}
+        COMMENT "Making the icon ${file}"
+        VERBATIM)
+    add_custom_target(dream_icon_${key} DEPENDS ${made})
+endfunction()
 
 # The icon in a Windows program's resources, which Explorer, the taskbar and the game's window show:
 # SDL gives its windows the program's first icon.
 function(_dream_icon_resource name icon)
-    _dream_find_icon_cook()
-    set(ico "${CMAKE_CURRENT_BINARY_DIR}/${name}_icon.ico")
-    add_custom_command(
-        OUTPUT "${ico}"
-        COMMAND "${cook}" windows "${icon}" "${ico}"
-        DEPENDS "${icon}" ${cook_depends}
-        COMMENT "Making ${name}'s icon"
-        VERBATIM)
-    set(resource "${CMAKE_CURRENT_BINARY_DIR}/${name}_icon.rc")
-    file(CONFIGURE OUTPUT "${resource}" CONTENT "1 ICON \"${name}_icon.ico\"\n" @ONLY)
+    _dream_make_icon(${name} "${icon}" windows dir target)
+    if(NOT target)
+        return()
+    endif()
+    add_dependencies(${name} ${target})
     # The resource compiler doesn't tell the build that it read the icon.
-    set_source_files_properties("${resource}" PROPERTIES OBJECT_DEPENDS "${ico}")
-    target_sources(${name} PRIVATE "${resource}")
+    set_source_files_properties("${dir}/icon.rc" PROPERTIES OBJECT_DEPENDS "${dir}/icon.ico")
+    target_sources(${name} PRIVATE "${dir}/icon.rc")
 endfunction()
 
 # Cooks every PNG in a folder named "textures" among the asset folders into a KTX2 file of the same
@@ -1082,20 +1125,8 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name i
     endforeach()
     # The game's icon, a resource folder that the build makes (ADR 0138).
     set(icon_resource "")
-    if(icon)
-        _dream_find_icon_cook()
-        set(icon_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}_icon")
-        set(icon_files "${icon_dir}/mipmap-anydpi-v26/dream_icon.xml")
-        foreach(density IN ITEMS mdpi hdpi xhdpi xxhdpi xxxhdpi)
-            list(APPEND icon_files "${icon_dir}/mipmap-${density}/dream_icon_image.png")
-        endforeach()
-        add_custom_command(
-            OUTPUT ${icon_files}
-            COMMAND "${cook}" android "${icon}" "${icon_dir}"
-            DEPENDS "${icon}" ${cook_depends}
-            COMMENT "Making ${name}'s icon"
-            VERBATIM)
-        add_custom_target(${name}_icon DEPENDS ${icon_files})
+    _dream_make_icon(${name} "${icon}" android icon_dir icon_target)
+    if(icon_target)
         list(APPEND res_dirs "${icon_dir}")
         set(icon_resource "@mipmap/dream_icon")
     endif()
@@ -1212,9 +1243,9 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name i
         USES_TERMINAL
         VERBATIM)
     add_dependencies(${name}_release ${name})
-    if(TARGET ${name}_icon)
-        add_dependencies(${name}_apk ${name}_icon)
-        add_dependencies(${name}_aab ${name}_icon)
-        add_dependencies(${name}_release ${name}_icon)
+    if(icon_target)
+        add_dependencies(${name}_apk ${icon_target})
+        add_dependencies(${name}_aab ${icon_target})
+        add_dependencies(${name}_release ${icon_target})
     endif()
 endfunction()

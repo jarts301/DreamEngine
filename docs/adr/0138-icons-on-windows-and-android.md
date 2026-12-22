@@ -41,7 +41,7 @@ two in some launchers, and would be two more files to draw that no other platfor
 weight, so edges don't darken.
 
 - **Windows:** an `.ico` with 16, 20, 24, 32, 40, 48, 64, 96, 128 and 256 pixels, for each scale a
-  display may have, compiled into the program from `<game>_icon.rc`, beside its version's resource.
+  display may have, compiled into the program beside its version's resource.
 - **Android:** a resource folder with the adaptive icon `@mipmap/dream_icon` and its image for each
   density from `mdpi` to `xxxhdpi`, which Gradle takes as it takes modules' resources. There are no
   icons of the older kind, as no Android that the engine runs on would show them.
@@ -57,8 +57,17 @@ The commands depend on the PNG, so a changed image makes the sizes, the program 
 `dream_add_game` reads the PNG's header, on every platform, and stops with the reason when the file
 is missing, isn't a PNG, isn't square or is smaller than 1024x1024. A changed image is checked again.
 
-A game without `ICON` keeps the system's plain icon, and builds as before. So does a dedicated
-server's program.
+### The engine's icon where a game names none
+
+A game without `ICON` has the engine's, `cmake/icons/dream_engine.png`, on every platform, Macs and
+iPhones included. The project's owner provided it for this on 2026-12-21, for every sample, tool and
+game made with the engine. A dedicated server's program has none.
+
+An image is made once in a build, in `dream_icons` in the build folder, and shared by the games that
+use it, since most use the engine's.
+
+A build without the icon tool, which an old `vcpkg.json` changed by hand could cause, stops a game
+that names an `ICON`, and gives any other the system's plain icon.
 
 ## Consequences
 
@@ -68,5 +77,6 @@ server's program.
   they would need a second image.
 - The store's own pictures, such as the 512x512 icon of a Google Play listing, are still uploaded by
   hand in the store's console.
-- No sample has an icon yet: art comes from a person, and none was given. The tests use plain
-  squares that they make in the build folder.
+- A game that names no `ICON` changes from the system's plain icon to the engine's with its next SDK,
+  so a game should name its own before a release.
+- The tests use plain squares that they make in the build folder, as art comes from a person.

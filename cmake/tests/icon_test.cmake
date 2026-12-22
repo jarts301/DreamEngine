@@ -27,6 +27,9 @@ run("${CHECK}" make 1024 1100 3366cc "${OUTPUT}/oblong.png")
 run("${CHECK}" make 512 512 3366cc "${OUTPUT}/small.png")
 file(WRITE "${OUTPUT}/text.png" "This text is no image, though its name says that it is one.")
 
+# The engine's own icon, for games that name none.
+run("${COOK}" windows "${engine}/cmake/icons/dream_engine.png" "${OUTPUT}/engine.ico")
+
 # The tool alone.
 foreach(image IN ITEMS "square;3366cc" "other;cc6633")
     list(GET image 0 stem)
