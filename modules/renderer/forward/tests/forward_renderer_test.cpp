@@ -16,6 +16,7 @@
 #include <optional>
 #include <ostream> // Needed for doctest to print std::string.
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -41,10 +42,18 @@ constexpr platform::SurfaceSize k_size{800, 600};
 struct ShaderFiles {
     std::set<std::string> missing;
     int reads = 0;
+    // The parameters of every material shader, as the build records them.
+    std::string parameters = "size = 20\n"
+                             "[parameters.strength]\noffset = 0\ncomponents = 1\ndefault = [0.5]\n"
+                             "[parameters.tip]\noffset = 16\ncomponents = 1\ndefault = [2.0]\n";
 
     FileReader reader() {
         return [this](std::string_view path) -> core::Result<std::vector<std::byte>> {
             ++reads;
+            if (path.ends_with("/parameters.fake.toml") && !missing.contains(std::string(path))) {
+                const auto bytes = std::as_bytes(std::span(parameters));
+                return std::vector<std::byte>(bytes.begin(), bytes.end());
+            }
             if (!path.starts_with("assets:/shaders/") || !path.ends_with(".fake") ||
                 missing.contains(std::string(path))) {
                 return core::Error{core::ErrorCode::NotFound,
@@ -1832,4 +1841,290 @@ TEST_CASE_FIXTURE(Fixture, "Soft particles are drawn after the scene, reading it
 TEST_CASE_FIXTURE(Fixture, "The forward renderer checks its soft particle setting") {
     CHECK_FALSE(make("[renderer]\nsoft_particles = -1.0").value()->start(device).has_value());
     CHECK_FALSE(make("[renderer]\nsoft_particles = \"yes\"").value()->start(device).has_value());
+}
+
+namespace {
+
+std::array<std::byte, 20> parameters_of(float strength) {
+    std::array<std::byte, 20> bytes{};
+    std::memcpy(bytes.data(), &strength, sizeof(strength));
+    return bytes;
+}
+
+float read_float(std::span<const std::byte> bytes, std::size_t offset) {
+    float value = 0.0f;
+    REQUIRE(bytes.size() >= offset + sizeof(value));
+    std::memcpy(&value, bytes.data() + offset, sizeof(value));
+    return value;
+}
+
+std::string binding(std::size_t pipeline) {
+    return std::format("pipeline {}", pipeline);
+}
+
+} // namespace
+
+TEST_CASE("The parameters of a material shader are read as the build wrote them (ADR 0143)") {
+    const auto info = parse_material_parameters(
+        "size = 28\n[parameters.strength]\noffset = 0\ncomponents = 1\ndefault = [0.15]\n"
+        "[parameters.color]\noffset = 16\ncomponents = 3\ndefault = [1.0, 0.5, 0.25]\n");
+    REQUIRE(info.has_value());
+    CHECK(info.value().size == 28);
+    REQUIRE(info.value().parameters.size() == 2);
+    const auto color = std::ranges::find(info.value().parameters, std::string("color"),
+                                         &MaterialShaderParameter::name);
+    REQUIRE(color != info.value().parameters.end());
+    CHECK(color->offset == 16);
+    CHECK(color->components == 3);
+    CHECK(color->fallback == Vec4{1.0f, 0.5f, 0.25f, 0.0f});
+
+    CHECK(parse_material_parameters("size = 0\n").value().parameters.empty());
+    CHECK_FALSE(parse_material_parameters("").has_value());
+    CHECK_FALSE(parse_material_parameters("size = 100000\n").has_value());
+    // Past the end, or not where a float can be.
+    for (const int offset : {4, 1, -4}) {
+        CHECK_FALSE(parse_material_parameters(
+                        std::format("size = 4\n[parameters.a]\noffset = {}\ncomponents = 1\n"
+                                    "default = [0.0]\n",
+                                    offset))
+                        .has_value());
+    }
+    CHECK_FALSE(parse_material_parameters("size = 8\n[parameters.a]\noffset = 0\ncomponents = 2\n"
+                                          "default = [0.0]\n")
+                    .has_value());
+}
+
+TEST_CASE_FIXTURE(Fixture,
+                  "A material shader draws its parts with its own pipeline, time and parameters") {
+    start();
+    CHECK(renderer->draws_material_shaders());
+    const auto leaves = renderer->load_material_shader("leaves", files.reader());
+    REQUIRE(leaves.has_value());
+    CHECK(leaves.value().id == 1);
+    CHECK(leaves.value().parameters.size() == 2);
+
+    // Making what it needs ahead leaves nothing to make in the frame.
+    const std::size_t standard = state.pipelines.size();
+    REQUIRE(renderer->prepare_material_shader(1, MaterialShaderUse{}).has_value());
+    CHECK(state.pipelines.size() == standard + 1);
+
+    const auto same = parameters_of(0.5f);
+    const auto other = parameters_of(0.9f);
+    std::array meshes{mesh(0), mesh(0), mesh(0), mesh(0), mesh(0)};
+    for (std::size_t index = 1; index < meshes.size(); ++index) {
+        meshes[index].shader = 1;
+        meshes[index].shader_parameters = index < 4 ? same : other;
+        meshes[index].entity_values = core::Vec2{static_cast<float>(index), 7.0f};
+    }
+    const Calls calls = draw(Frame{
+        .size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes, .material_time = 12.5f});
+    CHECK(state.pipelines.size() == standard + 1);
+
+    // The standard part; the three that share parameters, together though their own two numbers
+    // differ; and the one with others. The clock is 16 bytes and the parameters 20, in whole vec4s.
+    CHECK(std::ranges::count(calls, "draw 0+3 x1") == 2);
+    CHECK(std::ranges::count(calls, "draw 0+3 x3") == 1);
+    CHECK(std::ranges::count(calls, "draw_uniforms 48") == 2);
+    CHECK(std::ranges::count(calls, binding(standard)) == 1);
+    CHECK(first(calls, "draw 0+3 x1") < first(calls, binding(standard)));
+    CHECK(read_float(state.last_draw_uniforms, 0) == 12.5f);
+
+    // Their own numbers are in the instances' normals, which standard parts leave at 0.
+    draw(Frame{
+        .size = k_size, .view = view_from({0, 0, 5}), .meshes = std::span(meshes).subspan(1, 3)});
+    REQUIRE(state.last_instances.size() == 3 * 160);
+    std::multiset<float> values;
+    for (std::size_t index = 0; index < 3; ++index) {
+        values.insert(read_float(state.last_instances, index * 160 + 92));
+        CHECK(read_float(state.last_instances, index * 160 + 108) == 7.0f);
+    }
+    CHECK(values == std::multiset<float>{1.0f, 2.0f, 3.0f});
+    draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = std::span(meshes).first(1)});
+    CHECK(read_float(state.last_instances, 92) == 0.0f);
+
+    // A number no shader has is the standard surface.
+    meshes[1].shader = 9;
+    const Calls unknown = draw(
+        Frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = std::span(meshes).first(2)});
+    CHECK(first(unknown, "draw_uniforms") == static_cast<std::ptrdiff_t>(unknown.size()));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Only parts a material shader moves or cuts out cast its own shadow") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024");
+    REQUIRE(renderer->load_material_shader("leaves", files.reader()).has_value());
+    const auto parameters = parameters_of(0.5f);
+    std::array meshes{mesh(0)};
+    meshes[0].shader = 1;
+    meshes[0].shader_parameters = parameters;
+    const auto blocks = [&] {
+        const Calls calls = draw(Frame{
+            .size = k_size, .view = view_from({0, 3, 8}), .sun = Sunlight{}, .meshes = meshes});
+        return std::ranges::count(calls, "draw_uniforms 48");
+    };
+    // In the scene alone; then in the shadow map too.
+    CHECK(blocks() == 1);
+    meshes[0].shader_moves = true;
+    CHECK(blocks() == 2);
+    meshes[0].shader_moves = false;
+    meshes[0].material.alpha_mode = AlphaMode::Mask;
+    CHECK(blocks() == 2);
+
+    // Its shadow pipelines draw depth alone, from both sides.
+    const rhi::PipelineDesc& made = state.pipelines.back();
+    const bool any_shadow = std::ranges::any_of(state.pipelines, [](const rhi::PipelineDesc& desc) {
+        return !desc.color_target.has_value() && desc.depth_target.has_value() &&
+               desc.vertex_stride == sizeof(MeshVertex) && desc.instance_stride == 160 &&
+               desc.cull == rhi::CullMode::None && desc.slope_depth_bias > 0.0f;
+    });
+    CHECK(any_shadow);
+    CHECK(made.vertex_stride == sizeof(MeshVertex));
+}
+
+TEST_CASE_FIXTURE(Fixture, "A light's shadow isn't kept over a part that a material shader moves") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\npoint_lights = 0");
+    REQUIRE(renderer->load_material_shader("leaves", files.reader()).has_value());
+    auto parameters = parameters_of(0.5f);
+    std::array meshes{mesh(0)};
+    meshes[0].bounds.add(Vec3{-0.25f, -0.25f, -0.25f});
+    meshes[0].bounds.add(Vec3{0.25f, 0.25f, 0.25f});
+    meshes[0].shader = 1;
+    meshes[0].shader_parameters = parameters;
+    std::array lights{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f})};
+    // Draws twice, and says how many views the second kept.
+    const auto kept = [&] {
+        FrameStats stats;
+        for (int count = 0; count < 2; ++count) {
+            draw(Frame{.size = k_size,
+                       .view = view_from({0, 3, 8}),
+                       .lights = lights,
+                       .meshes = meshes},
+                 &stats);
+        }
+        return stats.shadow_views_kept;
+    };
+    // Its standard shadow is the same each frame.
+    CHECK(kept() == 1);
+    meshes[0].shader_moves = true;
+    CHECK(kept() == 0);
+
+    // Cut-out ones are the same while their parameters and own numbers are.
+    meshes[0].shader_moves = false;
+    meshes[0].material.alpha_mode = AlphaMode::Mask;
+    CHECK(kept() == 1);
+    FrameStats stats;
+    const auto once = [&] {
+        draw(
+            Frame{.size = k_size, .view = view_from({0, 3, 8}), .lights = lights, .meshes = meshes},
+            &stats);
+        return stats.shadow_views_kept;
+    };
+    CHECK(once() == 1);
+    meshes[0].entity_values.x = 0.3f;
+    CHECK(once() == 0);
+    CHECK(once() == 1);
+    parameters = parameters_of(0.6f);
+    CHECK(once() == 0);
+}
+
+TEST_CASE_FIXTURE(Fixture, "A material shader that can't be drawn leaves the standard surface") {
+    start();
+    files.missing.insert("assets:/shaders/materials/torn/forward_masked.frag.fake");
+    CHECK_FALSE(renderer->load_material_shader("torn", files.reader()).has_value());
+    CHECK_FALSE(renderer->prepare_material_shader(1, MaterialShaderUse{}).has_value());
+
+    REQUIRE(renderer->load_material_shader("leaves", files.reader()).has_value());
+    state.refuse_pipelines = true;
+    CHECK_FALSE(renderer->prepare_material_shader(1, MaterialShaderUse{}).has_value());
+    const auto parameters = parameters_of(0.5f);
+    std::array meshes{mesh(0)};
+    meshes[0].shader = 1;
+    meshes[0].shader_parameters = parameters;
+    const Calls calls = draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes});
+    CHECK(std::ranges::count(calls, "draw 0+3 x1") == 1);
+    CHECK(first(calls, "draw_uniforms") == static_cast<std::ptrdiff_t>(calls.size()));
+}
+
+TEST_CASE_FIXTURE(Fixture,
+                  "Loading a material shader again keeps its number, and the old one if it fails") {
+    start();
+    REQUIRE(renderer->load_material_shader("water", files.reader()).has_value());
+    REQUIRE(renderer->load_material_shader("leaves", files.reader()).value().id == 2);
+    REQUIRE(renderer->prepare_material_shader(2, MaterialShaderUse{}).has_value());
+    const auto parameters = parameters_of(0.5f);
+    std::array meshes{mesh(0)};
+    meshes[0].shader = 2;
+    meshes[0].shader_parameters = parameters;
+    const auto pipeline = [&] {
+        const Calls calls =
+            draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes});
+        // The last one bound before the part is drawn.
+        std::string bound;
+        for (const std::string& call :
+             std::span(calls).first(static_cast<std::size_t>(first(calls, "draw 0+3 x1")))) {
+            if (call.starts_with("pipeline ")) {
+                bound = call;
+            }
+        }
+        return bound;
+    };
+    const std::string before = pipeline();
+
+    // What drew before is made again right away.
+    files.parameters = "size = 0\n";
+    const auto again = renderer->load_material_shader("leaves", files.reader());
+    REQUIRE(again.has_value());
+    CHECK(again.value().id == 2);
+    CHECK(again.value().parameters.empty());
+    const std::string after = pipeline();
+    CHECK(after == binding(state.pipelines.size() - 1));
+    CHECK(after != before);
+
+    state.refuse_pipelines = true;
+    CHECK_FALSE(renderer->load_material_shader("leaves", files.reader()).has_value());
+    CHECK(pipeline() == after);
+}
+
+TEST_CASE_FIXTURE(Fixture, "A color filter without HDR draws material shaders aside too") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer]\nhdr = \"off\"");
+    REQUIRE(renderer->load_material_shader("leaves", files.reader()).has_value());
+    const auto parameters = parameters_of(0.5f);
+    std::array meshes{mesh(0)};
+    meshes[0].shader = 1;
+    meshes[0].shader_parameters = parameters;
+    Frame frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes};
+    draw(frame);
+    const std::size_t made = state.pipelines.size() - 1;
+    CHECK_FALSE(state.pipelines[made].color_target.has_value());
+
+    frame.color_filter = core::Mat4{};
+    const Calls calls = draw(frame);
+    CHECK(std::ranges::count(calls, binding(made)) == 0);
+    const bool aside = std::ranges::any_of(calls, [&](const std::string& call) {
+        if (!call.starts_with("pipeline ")) {
+            return false;
+        }
+        const rhi::PipelineDesc& desc = state.pipelines[std::stoul(call.substr(9))];
+        return desc.instance_stride == 160 && desc.color_target.has_value();
+    });
+    CHECK(aside);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Too many material parameters in one frame are left out, not fatal") {
+    start();
+    REQUIRE(renderer->load_material_shader("leaves", files.reader()).has_value());
+    // 2 MB of blocks, each in 256 bytes.
+    constexpr std::size_t k_room = 8192;
+    std::vector<std::array<std::byte, 20>> parameters(k_room + 5, parameters_of(0.5f));
+    std::vector<MeshDraw> meshes(parameters.size(), mesh(0));
+    for (std::size_t index = 0; index < meshes.size(); ++index) {
+        meshes[index].shader = 1;
+        meshes[index].shader_parameters = parameters[index];
+    }
+    const Frame frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes};
+    CHECK(std::ranges::count(draw(frame), "draw 0+3 x1") == k_room);
+    // The next frame has room again.
+    CHECK(std::ranges::count(draw(frame), "draw 0+3 x1") == k_room);
 }

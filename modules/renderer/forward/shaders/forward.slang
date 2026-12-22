@@ -10,6 +10,11 @@
 // files define DREAM_SKINNED, for parts that a skeleton moves (ADR 0036), and the _light_shadows
 // files DREAM_LIGHT_SHADOWS, to read spot and point lights' shadows (ADR 0063).
 //
+// The build also compiles these files once for each of the game's material shaders (ADR 0143), with
+// DREAM_MATERIAL defined: material_surface.slang then includes the game's file, and its functions
+// are called here at three points. material_shadow.slang adds DREAM_MATERIAL_SHADOW, for the same
+// surface drawn into the shadow map. Without DREAM_MATERIAL, nothing here changes.
+//
 // Every shader uses the same bindings, for both graphics APIs (ADR 0013): the uniform block is
 // binding 0 / register b0, the base color texture is binding 1 / registers t0 and s0. The shadow
 // map is texture slot 2: binding 3 / registers t2 and s2 (ADR 0027). The material's other textures
@@ -75,6 +80,10 @@ static const float k_pi = 3.14159265;
 #include "skinning.slang"
 #endif
 
+#if defined(DREAM_MATERIAL)
+#include "material_surface.slang"
+#endif
+
 // Which of a material's textures and emission a part has, as forward_renderer.cpp's
 // MaterialFeature bits. What a part doesn't have isn't read, which saves texture reads on phones.
 // Every pixel of one draw takes the same branches.
@@ -111,6 +120,9 @@ struct VertexInput {
     // The vertex's joints and their weights, after the instance's inputs.
     [[vk::location(14)]] float4 joints : JOINTS0;
     [[vk::location(15)]] float4 weights : WEIGHTS0;
+#elif defined(DREAM_MATERIAL)
+    // The model's vertex color, in the bytes that a skinned part's joints take.
+    [[vk::location(14)]] float4 vertex_color : COLOR1;
 #endif
 };
 
@@ -124,6 +136,10 @@ struct VertexOutput {
     nointerpolation float4 material : MATERIAL0;
     nointerpolation float4 emissive : EMISSIVE0;
     nointerpolation float alpha_cutoff : CUTOFF0;
+#if defined(DREAM_MATERIAL)
+    float4 vertex_color : COLOR1;
+    nointerpolation float2 entity_values : ENTITY0;
+#endif
 };
 
 [shader("vertex")]
@@ -135,12 +151,35 @@ VertexOutput vertex_main(VertexInput input) {
     // Into the model's space by the posed joints, before the instance's own transform.
     skin(input.model_x.w, input.joints, input.weights, p, n, t);
 #endif
+#if defined(DREAM_MATERIAL)
+    game::MaterialVertex vertex;
+    vertex.position = p;
+    vertex.normal = n;
+    vertex.tangent = t;
+    vertex.uv = input.uv;
+#if defined(DREAM_SKINNED)
+    vertex.color = float4(1.0, 1.0, 1.0, 1.0);
+#else
+    vertex.color = input.vertex_color;
+#endif
+    vertex.origin = input.model_w.xyz;
+    // The normals' other two columns carry the entity's own numbers, as the first its cutoff.
+    vertex.entity_values = float2(input.normal_y.w, input.normal_z.w);
+    game::Material.move_vertex(vertex);
+    p = vertex.position;
+    n = vertex.normal;
+    t = vertex.tangent;
+#endif
     // The first column's w is 0, or for a skinned part where its joints start.
     const float4 world = float4(input.model_x.xyz, 0.0) * p.x + input.model_y * p.y +
                          input.model_z * p.z + input.model_w;
 
     VertexOutput output;
+#if defined(DREAM_MATERIAL_SHADOW)
+    output.position = mul(frame.light_view_projection, world);
+#else
     output.position = mul(frame.view_projection, world);
+#endif
     output.world_position = world.xyz;
     output.world_normal = input.normal_x.xyz * n.x + input.normal_y.xyz * n.y +
                           input.normal_z.xyz * n.z;
@@ -151,12 +190,20 @@ VertexOutput vertex_main(VertexInput input) {
     const float mirrored =
         dot(cross(input.model_x.xyz, input.model_y.xyz), input.model_z.xyz) < 0.0 ? -1.0 : 1.0;
     output.world_tangent = float4(tangent, input.tangent.w * mirrored);
+#if defined(DREAM_MATERIAL)
+    output.uv = vertex.uv;
+#else
     output.uv = input.uv;
+#endif
     output.base_color = input.base_color;
     output.material = input.material;
     output.emissive = input.emissive;
     // The instance's alpha cutoff rides in the normals' first column, which is otherwise unused.
     output.alpha_cutoff = input.normal_x.w;
+#if defined(DREAM_MATERIAL)
+    output.vertex_color = vertex.color;
+    output.entity_values = vertex.entity_values;
+#endif
     return output;
 }
 
@@ -493,12 +540,57 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
     }
 }
 
+#if defined(DREAM_MATERIAL)
+// What a game's `surface` is told of the pixel (ADR 0143).
+game::MaterialPixel material_pixel(VertexOutput input, float3 geometric, float3 to_camera) {
+    game::MaterialPixel pixel;
+    pixel.uv = input.uv;
+    pixel.position = input.world_position;
+    pixel.normal = geometric;
+    pixel.tangent = float3(0.0, 0.0, 0.0);
+    pixel.bitangent = float3(0.0, 0.0, 0.0);
+    const float4 tangent = input.world_tangent;
+    if (dot(tangent.xyz, tangent.xyz) >= 1e-12) {
+        // Placed as surface_normal places the normal map, then turned around with a back face.
+        const float3 front = normalize(input.world_normal);
+        const float side = dot(front, geometric) < 0.0 ? -1.0 : 1.0;
+        const float3 t = normalize(tangent.xyz - front * dot(front, tangent.xyz));
+        pixel.tangent = t * side;
+        pixel.bitangent = cross(front, t) * (tangent.w < 0.0 ? -side : side);
+    }
+    pixel.to_camera = to_camera;
+    pixel.color = input.vertex_color;
+    pixel.entity_values = input.entity_values;
+    return pixel;
+}
+#endif
+
+#if defined(DREAM_MATERIAL_SHADOW)
+// The shadow map leaves out the pixels a cut-out material does, by the alpha the game's `surface`
+// gives them. Opaque parts have no fragment shader in the shadow pass.
+[shader("fragment")]
+void fragment_main(VertexOutput input) {
+    game::Surface surface;
+    surface.base_color = base_color_texture.Sample(input.uv) * input.base_color;
+    surface.metallic = saturate(input.material.x);
+    surface.roughness = input.material.y;
+    surface.occlusion = 1.0;
+    surface.emissive = input.emissive.rgb;
+    surface.normal = normalize(input.world_normal);
+    surface.unlit = false;
+    game::Material.surface(material_pixel(input, surface.normal, float3(0.0, 0.0, 0.0)), surface);
+    if (surface.base_color.a < input.alpha_cutoff) {
+        discard;
+    }
+}
+#else
 // Light's units: a white matte surface facing the sun reflects `light_color * intensity`, so the
 // usual 1/pi of the diffuse term and the pi of the light's irradiance cancel out.
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target {
-    const float4 base_color = base_color_texture.Sample(input.uv) * input.base_color;
-#if defined(DREAM_ALPHA_MASK)
+    float4 base_color = base_color_texture.Sample(input.uv) * input.base_color;
+    // A game's `surface` can change the alpha, so its materials are cut out after it.
+#if defined(DREAM_ALPHA_MASK) && !defined(DREAM_MATERIAL)
     if (base_color.a < input.alpha_cutoff) {
         discard;
     }
@@ -508,10 +600,10 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     if (has_feature(input, k_feature_metallic_roughness_map)) {
         metallic_roughness = metallic_roughness_texture.Sample(input.uv);
     }
-    const float metallic = saturate(input.material.x * metallic_roughness.b);
+    float metallic = saturate(input.material.x * metallic_roughness.b);
     // Kept above zero, where the highlight would be a single point.
-    const float roughness = clamp(input.material.y * metallic_roughness.g, 0.045, 1.0);
-    const float alpha = roughness * roughness;
+    float roughness = clamp(input.material.y * metallic_roughness.g, 0.045, 1.0);
+    float alpha = roughness * roughness;
     float occlusion = 1.0;
     if (has_feature(input, k_feature_occlusion_map)) {
         occlusion += input.material.w * (occlusion_texture.Sample(input.uv).r - 1.0);
@@ -530,6 +622,36 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         geometric = -geometric;
         normal = -normal;
     }
+#if defined(DREAM_MATERIAL)
+    game::Surface surface;
+    surface.base_color = base_color;
+    surface.metallic = metallic;
+    surface.roughness = roughness;
+    surface.occlusion = occlusion;
+    surface.emissive = float3(emissive);
+    surface.normal = normal;
+    surface.unlit = false;
+    const game::MaterialPixel pixel = material_pixel(input, geometric, to_camera);
+    game::Material.surface(pixel, surface);
+#if defined(DREAM_ALPHA_MASK)
+    if (surface.base_color.a < input.alpha_cutoff) {
+        discard;
+    }
+#endif
+    base_color = surface.base_color;
+    metallic = saturate(surface.metallic);
+    roughness = clamp(surface.roughness, 0.045, 1.0);
+    alpha = roughness * roughness;
+    occlusion = saturate(surface.occlusion);
+    emissive = relaxed(surface.emissive);
+    normal = normalize(surface.normal);
+    if (surface.unlit) {
+        const float shown = has_feature(input, k_feature_blend) ? base_color.a : 1.0;
+        float3 plain = base_color.rgb * shown + surface.emissive;
+        game::Material.finish(pixel, surface, plain);
+        return float4(plain, shown);
+    }
+#endif
     const float3 to_light = frame.direction_to_light.xyz;
     const float n_dot_v = max(dot(normal, to_camera), 1e-4);
 
@@ -582,5 +704,12 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     // with its alpha, but its reflections and emission don't, as on glass. The output is
     // premultiplied by that alpha.
     const float coverage = has_feature(input, k_feature_blend) ? base_color.a : 1.0;
+#if defined(DREAM_MATERIAL)
+    float3 color = float3(diffuse_light * half(coverage) + specular_light + emissive);
+    game::Material.finish(pixel, surface, color);
+    return float4(color, coverage);
+#else
     return float4(float3(diffuse_light * half(coverage) + specular_light + emissive), coverage);
+#endif
 }
+#endif

@@ -8,6 +8,7 @@
 #include "dream/mesh_simplifier/mesh_simplifier.h"
 #include "dream/renderer/scene_renderer.h"
 #include "dream/rhi/rhi.h"
+#include "dream/runtime/material_shader.h"
 #include "dream/tangent_generator/tangent_generator.h"
 #include "dream/texture_decoder/texture_decoder.h"
 
@@ -88,6 +89,14 @@ struct ModelMaterialData {
     int metallic_roughness_image = -1;
     int occlusion_image = -1;
     int emissive_image = -1;
+
+    // Its name in the file, as Blender's materials have, for the material files to call it by.
+    std::string name{};
+    // What a material file gives it (ADR 0143): the game's shader for it, or none; how far, in the
+    // model's units, that moves a vertex at most; and the shader's parameters.
+    std::string shader{};
+    float shader_moves = 0.0f;
+    MaterialParameters shader_parameters{};
 };
 
 // A box around the vertices one joint of a skin moves, in the skin's bind space.
@@ -254,6 +263,28 @@ struct ClipOptions {
 // clips are left as they were.
 [[nodiscard]] core::Result<void> read_clip_events(ModelData& model, std::string_view text);
 
+// Where a model's material file is (ADR 0143): "models/tree.glb" has "models/tree.materials.toml".
+[[nodiscard]] std::string materials_path(std::string_view model_path);
+// The material file of every model in a folder: "models/materials.toml" for "models/tree.glb".
+[[nodiscard]] std::string folder_materials_path(std::string_view model_path);
+
+// Gives a model's materials the shaders that its own material file and its folder's name (ADR
+// 0143). Each has a table for each material, named as in Blender:
+//
+//     [leaves]
+//     shader = "leaves"      # The game's shaders/leaves.slang.
+//     moves = 0.3            # How far the shader moves a vertex, at most, in meters.
+//     alpha_mode = "mask"    # In place of the model's: "opaque", "mask" or "blend".
+//     double_sided = true    # In place of the model's.
+//     strength = 0.2         # The shader's own parameters, each a number or a list of up to four.
+//
+// `[leaves]` is also for materials called "leaves.001" and so on, as Blender names copies, unless
+// they have a table of their own. The model's file goes before the folder's, table by table. Either
+// text may be empty. On an error, which says which file it is in, the materials are left as they
+// were. Returns the names of the model file's tables that no material has.
+[[nodiscard]] core::Result<std::vector<std::string>>
+read_material_files(ModelData& model, std::string_view model_file, std::string_view folder_file);
+
 // The cooked versions of `data`, which generate_lods has given its versions, made from the model
 // file `source` with `options`.
 [[nodiscard]] std::vector<std::byte> write_cooked_lods(const ModelData& data,
@@ -290,16 +321,26 @@ using ModelFileReader =
 // Reads a binary glTF (.glb) file. Node transforms are baked into the vertices of static meshes,
 // and only triangles with normals are accepted. Skins, joint weights and animations are read into
 // a skeleton, skins and clips (ADR 0036): skinned meshes keep their own space, as glTF says, and
-// meshes that hang from a joint without a skin follow that joint. Morph targets are ignored. Images are PNG, JPEG or KTX2,
-// embedded or in files of their own, which `read_file` reads; textures with the KHR_texture_basisu
-// extension use their KTX2 image. Materials keep their metallic-roughness factors and textures,
-// normal map, occlusion and emission, with KHR_materials_emissive_strength, and their alpha mode,
-// alpha cutoff and double-sidedness; every texture is read with the first texture coordinates.
+// meshes that hang from a joint without a skin follow that joint. Morph targets are ignored. Images
+// are PNG, JPEG or KTX2, embedded or in files of their own, which `read_file` reads; textures with
+// the KHR_texture_basisu extension use their KTX2 image. Materials keep their metallic-roughness
+// factors and textures, normal map, occlusion and emission, with KHR_materials_emissive_strength,
+// and their alpha mode, alpha cutoff and double-sidedness; every texture is read with the first
+// texture coordinates. The first vertex colors, COLOR_0, are read for parts without a skin, for
+// games' material shaders (ADR 0143), white where there are none; the standard surface leaves them
+// out.
 [[nodiscard]] core::Result<ModelData> parse_glb(std::span<const std::byte> file,
                                                 const ModelFileReader& read_file = {});
 
 // A material on the GPU, as the renderer module draws it. Missing textures are invalid handles.
 using ModelMaterial = renderer::MeshMaterial;
+
+// The game's shader for one of a model's materials (ADR 0143). Without one, the standard surface.
+struct ModelMaterialShader {
+    AssetRef<MaterialShader> shader;
+    float moves = 0.0f;
+    MaterialParameters parameters{};
+};
 
 // A model on the GPU, as used by runtime::MeshRenderer.
 struct ModelAsset {
@@ -315,6 +356,8 @@ struct ModelAsset {
     std::string cooked_clip_format{};
     // Each skin's matrices at rest, for drawing a skinned model nothing animates.
     std::vector<std::vector<core::Mat4>> rest_skinning{};
+    // The game's shader for each material, or empty when the model uses none.
+    std::vector<ModelMaterialShader> material_shaders{};
 };
 
 // Puts a model on the GPU. Its cooked images, if any, are read with `decoder`, the project's

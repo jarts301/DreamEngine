@@ -4,6 +4,7 @@
 #include "dream/core/math/matrix.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
+#include "dream/renderer/material_shader.h"
 #include "dream/rhi/rhi.h"
 #include "dream/ui/draw_list.h"
 
@@ -13,6 +14,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -33,7 +35,9 @@ struct MeshVertex {
     // and then normal maps are ignored there (ADR 0033).
     core::Vec4 tangent{};
     // For skinned parts (ADR 0036): up to four joints, as indices into the part's joint matrices,
-    // and how much each moves the vertex, out of 255, adding up to 255. Unused otherwise.
+    // and how much each moves the vertex, out of 255, adding up to 255. For other parts, `joints`
+    // is the vertex's color, red, green, blue and alpha out of 255, which only a game's material
+    // shaders read (ADR 0143), and `weights` is unused.
     std::array<std::uint8_t, 4> joints{};
     std::array<std::uint8_t, 4> weights{};
 };
@@ -122,6 +126,25 @@ struct MeshDraw {
     // k_max_joints. Empty for a part that isn't skinned. `bounds` then holds the posed part.
     // Parts of one skin share one span, which the renderer sends once a frame (ADR 0071).
     std::span<const core::Mat4> joint_matrices;
+    // The game's shader for the part's material (ADR 0143), from load_material_shader, or 0 for the
+    // standard surface, which it also gets when the shader can't be drawn.
+    MaterialShaderId shader = 0;
+    // The shader's parameters, MaterialShaderInfo::size bytes. Parts that share one span, and all
+    // else, can be drawn together.
+    std::span<const std::byte> shader_parameters{};
+    // Whether the shader moves the part's vertices, or cuts holes that change with time, so that
+    // its shadow is drawn with the shader too, every frame. `bounds` then has room for the moves.
+    bool shader_moves = false;
+    // Two numbers for the shader to read that may differ between parts drawn together.
+    core::Vec2 entity_values{};
+};
+
+// How a material that uses one of the game's shaders is drawn, for prepare_material_shader.
+struct MaterialShaderUse {
+    AlphaMode alpha_mode = AlphaMode::Opaque;
+    bool double_sided = false;
+    bool skinned = false;
+    bool moves = false;
 };
 
 // The most joints one skinned part can use: a vertex names its joints as bytes (ADR 0036).
@@ -340,6 +363,8 @@ struct Frame {
     // of which the upper left 3x3 is used, such as a filter for color-blind players (ADR 0103).
     // Without one, the frame costs nothing more.
     std::optional<core::Mat4> color_filter;
+    // The time that the game's material shaders read, in seconds (ADR 0143).
+    float material_time = 0.0f;
 };
 
 // What one frame drew, for profiling and tests.
@@ -439,6 +464,32 @@ public:
     virtual bool set_quality(const Quality& quality) {
         (void)quality;
         return false;
+    }
+
+    // An optional capability (ADR 0143): whether it draws games' material shaders, which the two
+    // functions below load. By default it doesn't, and draws the standard surface.
+    [[nodiscard]] virtual bool draws_material_shaders() const {
+        return false;
+    }
+
+    // Loads the game's material shader `name`, whose files the build put at material_shader_file.
+    // Loading one again, as hot reloading does between frames, keeps its id, and when that fails,
+    // what it had before.
+    [[nodiscard]] virtual core::Result<MaterialShaderInfo>
+    load_material_shader(std::string_view name, const FileReader& read_file) {
+        (void)read_file;
+        return core::Error{core::ErrorCode::NotFound,
+                           "The renderer module draws no material shaders, such as '" +
+                               std::string(name) + "'"};
+    }
+
+    // Makes what drawing the shader this way needs, as making it in the middle of play could show
+    // as a pause. Not required before drawing with it.
+    virtual core::Result<void> prepare_material_shader(MaterialShaderId shader,
+                                                       const MaterialShaderUse& use) {
+        (void)shader;
+        (void)use;
+        return {};
     }
 
     // A line for the log, saying what the renderer chose for this device, such as its HDR format

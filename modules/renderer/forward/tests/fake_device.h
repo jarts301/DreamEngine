@@ -42,6 +42,8 @@ struct FakeDeviceState {
     // Each pipeline made, as it was described, without its spans. A pipeline's handle index is its
     // place here, and binding one records "pipeline <index>".
     std::vector<rhi::PipelineDesc> pipelines;
+    // Whether the device refuses to make pipelines from now on.
+    bool refuse_pipelines = false;
     // What each pass into textures cleared its depth target to, or nothing for keeping it.
     std::vector<std::optional<float>> depth_clears;
 };
@@ -121,6 +123,9 @@ public:
     }
 
     core::Result<rhi::PipelineHandle> create_pipeline(const rhi::PipelineDesc& desc) override {
+        if (m_state.refuse_pipelines) {
+            return core::Error{core::ErrorCode::Unknown, "no more pipelines"};
+        }
         rhi::PipelineDesc kept = desc;
         kept.attributes = {};
         kept.instance_attributes = {};

@@ -147,6 +147,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0140](0140-workflow-safety.md) | Workflows name every action by its commit and check every download; no stored tokens; our own compiler setup, in games too; actionlint, zizmor and ShellCheck on every pull request; caches trimmed |
 | [0141](0141-checking-libraries.md) | Every library asked about daily in OSV, the online services' containers and Gradle too, and its license checked on every pull request; `ktx` without its code that isn't open source |
 | [0142](0142-sanitizers-and-fuzzing.md) | The tests run on Linux under AddressSanitizer and UndefinedBehaviorSanitizer, with every module that needs no window; fuzzers for the files and messages the engine reads, on every pull request and for longer twice a week |
+| [0143](0143-material-shaders.md) | Games write shaders for their materials: small Slang files that change the standard surface, chosen by Blender's material names in a file beside the model, with parameters set by name |
 
 ## Template
 

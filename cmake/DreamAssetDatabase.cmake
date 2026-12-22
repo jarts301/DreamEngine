@@ -2,7 +2,8 @@
 # files it needs, and the bundle it is shipped in. Run with cmake -P after staging:
 #
 #   cmake -DASSETS=<staged folder> -DPLATFORM=<name> -DTEXTURE_COOKER=<name>
-#         [-DBUNDLES=<name>=<root>,<root>|<name>=...] [-DMISSING=error|warning]
+#         [-DBUNDLES=<name>=<root>,<root>|<name>=...] [-DMATERIAL_SHADERS=<name>|<name>...]
+#         [-DMISSING=error|warning]
 #         -P DreamAssetDatabase.cmake
 #
 # It writes <staged folder>/asset_database.toml, which the runtime reads as core::AssetDatabase, and
@@ -12,7 +13,10 @@
 #   .toml, .effect  Every "assets:/..." string, such as a scene's models or an effect's textures.
 #                 A path without its ending, such as a shader's, names every file that starts
 #                 with it and a dot.
-#   .glb          Each image its model refers to by file, beside it, and its cooked .lods and .clips.
+#   .glb          Each image its model refers to by file, beside it, its cooked .lods and .clips, and
+#                 its material files: <model>.materials.toml and its folder's materials.toml.
+#   materials.toml, .materials.toml  The material shaders they name (ADR 0143), which must be among
+#                 MATERIAL_SHADERS, the ones the game's build compiles.
 #   .rml, .rcss   The files their href, src and url() name, beside them.
 #   .tmj, .tsj    Tiled maps and tilesets: the images and tilesets they name, beside them.
 #   .atlas        A sprite atlas the build packed: its image, beside it.
@@ -20,6 +24,7 @@
 # A PNG the build cooked is needed as its .ktx2, the file the game reads. Paths are relative to the
 # assets folder, with forward slashes.
 
+# A script has no project to set its policies, and before CMake 4 it would run with the oldest.
 cmake_minimum_required(VERSION 3.25)
 
 if(NOT DEFINED ASSETS)
@@ -30,6 +35,7 @@ if(NOT DEFINED MISSING)
     set(MISSING error)
 endif()
 set(database_name "asset_database.toml")
+string(REPLACE "|" ";" MATERIAL_SHADERS "${MATERIAL_SHADERS}")
 
 file(GLOB_RECURSE files LIST_DIRECTORIES false RELATIVE "${ASSETS}" "${ASSETS}/*")
 list(REMOVE_ITEM files "${database_name}")
@@ -98,6 +104,23 @@ foreach(file IN LISTS files)
         if(entities)
             set(kind scene)
         endif()
+        if(lower MATCHES "(^|/|\\.)materials\\.toml$")
+            set(kind materials)
+            file(STRINGS "${ASSETS}/${file}" lines REGEX "^[ \t]*shader[ \t]*=")
+            foreach(line IN LISTS lines)
+                if(NOT line MATCHES "^[ \t]*shader[ \t]*=[ \t]*[\"']([^\"']*)[\"']")
+                    continue()
+                endif()
+                set(shader "${CMAKE_MATCH_1}")
+                if(NOT shader IN_LIST MATERIAL_SHADERS)
+                    list(APPEND problems "assets:/${file} names the material shader '${shader}', \
+which isn't among the MATERIAL_SHADERS of the game's dream_add_game")
+                    continue()
+                endif()
+                file(GLOB compiled RELATIVE "${ASSETS}" "${ASSETS}/shaders/materials/${shader}/*")
+                list(APPEND references ${compiled})
+            endforeach()
+        endif()
     elseif(lower MATCHES "\\.glb$")
         set(kind model)
         _dream_folder("${file}" relative_to)
@@ -115,7 +138,8 @@ foreach(file IN LISTS files)
             endforeach()
         endforeach()
         string(REGEX REPLACE "\\.[Gg][Ll][Bb]$" "" stem "${file}")
-        foreach(cooked IN ITEMS "${stem}.lods" "${stem}.clips")
+        foreach(cooked IN ITEMS "${stem}.lods" "${stem}.clips" "${stem}.materials.toml"
+                "${relative_to}materials.toml")
             if(EXISTS "${ASSETS}/${cooked}")
                 list(APPEND references "${cooked}")
             endif()
