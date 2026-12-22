@@ -1,0 +1,54 @@
+name: Known vulnerabilities
+
+# Asks OSV every day which published vulnerabilities the engine's libraries have, at the versions it
+# is built with (ADR 0141). It fails when one has no answer in tools/dependencies.toml, and GitHub
+# then writes to whoever last changed this schedule. The log is public, so it says only how many;
+# `python tools/check_dependencies.py vulnerabilities` says which.
+#
+# It also runs on pull requests that change the libraries. It isn't a required check: a vulnerability
+# published today mustn't stop a pull request that has nothing to do with it.
+#
+# GitHub turns schedules off after 60 days without a commit; the Actions tab turns them on again.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  pull_request:
+    paths:
+      - "vcpkg.json"
+      - "tools/server/vcpkg.json"
+      - "cmake/ports/**"
+      - "templates/android/**"
+      - "tools/online/**.yml"
+      - "tools/check_dependencies.py"
+      - "tools/dependencies.toml"
+      - ".github/workflows/known-vulnerabilities.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: known-vulnerabilities-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Published vulnerabilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Status 2 means that OSV or GitHub didn't answer: it tries once more, later.
+      - name: Ask OSV about every library
+        run: |
+          status=0
+          python3 tools/check_dependencies.py vulnerabilities --public || status=$?
+          if [ "$status" = 2 ]; then
+            sleep 300
+            status=0
+            python3 tools/check_dependencies.py vulnerabilities --public || status=$?
+          fi
+          exit "$status"

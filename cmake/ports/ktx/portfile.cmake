@@ -4,7 +4,11 @@
 # false, and had not yet gone to sleep, missed the wake-up and slept forever, and the destructor
 # joining it waited forever: a texture cook that hangs with no CPU use, more often on a busy machine
 # (docs/adr/0116-texture-cook-hang.md). The patch sets the flag while holding the mutex.
-# Remove this overlay once the baseline has a KTX-Software release whose basisu does so.
+# It also leaves out external/etcdec, whose license isn't open source and isn't one ADR 0022 allows.
+# Only libktx's upload to OpenGL uses it, on devices without ETC2 textures, and the engine doesn't
+# call that (docs/adr/0141-checking-libraries.md).
+# Remove this overlay once the baseline has a KTX-Software release whose basisu sets the flag so, and
+# whose etcdec is left out or open source.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO KhronosGroup/KTX-Software
@@ -21,7 +25,7 @@ vcpkg_from_github(
         job-pool-kill-flag.patch
 )
 file(GLOB third_party "${SOURCE_PATH}/external/*" "${SOURCE_PATH}/external/basisu/zstd" "${SOURCE_PATH}/other_include/*")
-list(FILTER third_party EXCLUDE REGEX "/(astc-encoder|basisu|dfdutils|etcdec|imageio|glm|lodepng|SDL_gesture)\$")
+list(FILTER third_party EXCLUDE REGEX "/(astc-encoder|basisu|dfdutils|imageio|glm|lodepng|SDL_gesture)\$")
 file(REMOVE_RECURSE ${third_party})
 
 vcpkg_list(SET OPTIONS)
@@ -55,6 +59,7 @@ vcpkg_cmake_configure(
     OPTIONS
         -DKTX_GIT_VERSION_FULL=v${VERSION}-vcpkg
         -DKTX_FEATURE_TESTS=OFF
+        -DKTX_FEATURE_ETC_UNPACK=OFF
         -DKTX_FEATURE_LOADTEST_APPS=OFF
         ${FEATURE_OPTIONS}
         ${OPTIONS}

@@ -842,6 +842,11 @@ The engine's workflows and each game's name the actions they use by their commit
 check every file they download; CI checks the workflows and shell scripts themselves on every pull
 request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
 
+`python tools/check_dependencies.py vulnerabilities` asks [OSV](https://osv.dev) which published
+vulnerabilities the engine's libraries have, as a workflow does every day, and `licenses` checks that
+each library's license is one the engine allows, as CI does. See
+[ADR 0141](docs/adr/0141-checking-libraries.md).
+
 The release notes list each merged pull request under Breaking changes, Features or Fixes, from its
 release label; they are the engine's changelog. A breaking change's pull request says in its
 **Upgrading** section what a game must change, and a check refuses one without it.

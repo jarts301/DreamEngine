@@ -74,7 +74,7 @@ services:
   # HTTPS in front of Nakama, with a certificate from Let's Encrypt for $DOMAIN, which must point at
   # this machine before it starts.
   https:
-    image: caddy:2.10-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *logging
     depends_on:
