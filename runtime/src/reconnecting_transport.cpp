@@ -8,6 +8,7 @@
 #include <chrono>
 #include <format>
 #include <limits>
+#include <random>
 #include <string_view>
 #include <utility>
 
@@ -200,10 +201,9 @@ core::Result<ReconnectSettings> ReconnectSettings::read(const core::Config& conf
 
 ReconnectingTransport::ReconnectingTransport(std::unique_ptr<TransportBackend> inner,
                                              ReconnectSettings settings,
-                                             EncryptedTransport* encryption, Clock clock,
-                                             std::uint64_t seed)
+                                             EncryptedTransport* encryption, Clock clock)
     : m_inner(std::move(inner)), m_settings(settings), m_encryption(encryption),
-      m_clock(std::move(clock)), m_random(seed) {}
+      m_clock(std::move(clock)) {}
 
 ReconnectingTransport::~ReconnectingTransport() = default;
 
@@ -215,12 +215,15 @@ double ReconnectingTransport::now() const {
         .count();
 }
 
+// Every bit comes from the system's own randomness, never from a generator started from a seed
+// (ADR 0139).
 ReconnectingTransport::Token ReconnectingTransport::new_token() {
+    std::random_device random;
     Token token{};
     while (std::ranges::all_of(token, [](std::byte b) { return b == std::byte{0}; })) {
-        for (std::size_t i = 0; i < token.size(); i += 8) {
-            const std::uint64_t bits = m_random();
-            for (std::size_t j = 0; j < 8 && i + j < token.size(); ++j) {
+        for (std::size_t i = 0; i < token.size(); i += 4) {
+            const std::uint32_t bits = random();
+            for (std::size_t j = 0; j < 4 && i + j < token.size(); ++j) {
                 token[i + j] = static_cast<std::byte>(bits >> (8 * j));
             }
         }

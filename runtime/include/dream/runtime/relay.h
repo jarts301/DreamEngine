@@ -9,7 +9,6 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <random>
 #include <set>
 #include <span>
 #include <string>
@@ -132,8 +131,7 @@ public:
     // Seconds from any start; the steady clock when empty.
     using Clock = std::function<double()>;
 
-    RelayServer(Network& network, RelayServerSettings settings, Clock clock = {},
-                std::uint64_t seed = std::random_device{}());
+    RelayServer(Network& network, RelayServerSettings settings, Clock clock = {});
 
     // Each frame, after Network::update: acts on its events, and drops connections that said
     // nothing.
@@ -203,7 +201,6 @@ private:
     Network& m_network;
     RelayServerSettings m_settings;
     Clock m_clock;
-    std::mt19937_64 m_random;
     std::map<std::string, Room> m_rooms;
     std::map<net_transport::PeerId, Client> m_clients;
     Stats m_stats;

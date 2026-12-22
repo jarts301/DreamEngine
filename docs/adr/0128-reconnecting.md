@@ -23,7 +23,8 @@ A new layer, `ReconnectingTransport`, wraps the network's transport on top of ev
 `ReconnectingTransport(EncryptedTransport(SimulatedTransport(RelayTransport(backend))))`. Network
 builds it from `[network.reconnect]`, on by default.
 
-- When a player connects, the host gives them a **session**: a random 16-byte token, sent only over
+- When a player connects, the host gives them a **session**: a random 16-byte token
+  ([ADR 0139](0139-secrets-and-untrusted-sizes.md)), sent only over
   the connection, so encrypted whenever the network encrypts. The host's game hears Connected only
   then, and the player's when the host's welcome arrives.
 - Peers keep **numbers of the layer's own**, which stay the same across connections. The

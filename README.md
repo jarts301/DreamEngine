@@ -579,8 +579,9 @@ frame, an `animator` in a scene file plays a clip, and `Animation::play` fades b
 clip = "walk"
 ```
 
-ozz-animation (MIT) comes from an overlay port in `cmake/ports`, which the presets list, as does
-Jolt 5.7.0, newer than vcpkg's baseline has (ADR 0048). The render
+ozz-animation (MIT) comes from an overlay port in `cmake/ports`, which the presets list, as do
+Jolt 5.7.0, newer than vcpkg's baseline has (ADR 0048), and the versions of cgltf, miniaudio,
+dr_libs and brotli that fix published vulnerabilities (ADR 0139). The render
 demo's tentacle has two clips; N or a gamepad's north button fades between them, and
 `samples/animation` plays them at other speeds, backward and once. A clip that walks over the
 ground carries its entity on with it, feet planted: root motion, which `samples/characters` shows
@@ -650,6 +651,8 @@ Games play over a network through six modules, each listed only by the games tha
   `reject_input`. With `anti_cheat = ["server", "null"]`, the runtime's `AntiCheat` scores each
   player's reports, warns them, then disconnects them, and with `[anti_cheat] ban_minutes` bans
   their account ([Security](docs/guides/security.md), [ADR 0121](docs/adr/0121-security.md)).
+  The tokens that let a dropped player back in, and the relay's room keys, come from the system's
+  secure randomness ([ADR 0139](docs/adr/0139-secrets-and-untrusted-sizes.md)).
 - **Online services**: with `online_services = ["nakama", "null"]`, players sign in and matchmaking
   puts them on a free dedicated server through Nakama, a game server you run yourself, with the
   engine's matchmaking module and a Docker Compose file in `tools/online/`

@@ -8,11 +8,17 @@
 
 #include <ktx.h>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <format>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace dream::modules {
 namespace {
@@ -28,6 +34,74 @@ bool is_ktx2(std::span<const std::byte> file) {
 
 core::Error texture_error(std::string message) {
     return core::Error{core::ErrorCode::ParseError, std::move(message)};
+}
+
+// A KTX2 file's header is 80 bytes, then 24 for each level: where it is, its length in the file, and
+// its length once decompressed.
+constexpr std::size_t k_header_bytes = 80;
+constexpr std::size_t k_level_bytes = 24;
+constexpr std::size_t k_basis_lz_header_bytes = 20;
+constexpr std::uint32_t k_basis_lz = 1;
+// The widest and highest texture any graphics API here takes.
+constexpr std::uint32_t k_most_pixels = 16384;
+
+template <typename Number> Number number_at(std::span<const std::byte> file, std::size_t offset) {
+    Number value{};
+    std::memcpy(&value, file.data() + offset, sizeof(value));
+    return value;
+}
+
+// What is wrong with the sizes a file claims, if anything. libktx believes them, and would read past
+// its buffer, or make one too small, for a file made to lie (ADR 0139).
+std::optional<std::string_view> size_problem(std::span<const std::byte> file) {
+    if (file.size() < k_header_bytes) {
+        return "it is cut short";
+    }
+    const auto width = number_at<std::uint32_t>(file, 20);
+    const auto height = number_at<std::uint32_t>(file, 24);
+    if (width > k_most_pixels || height > k_most_pixels) {
+        return "it is larger than 16384 pixels";
+    }
+    if (number_at<std::uint32_t>(file, 28) > 1 || number_at<std::uint32_t>(file, 32) > 1 ||
+        number_at<std::uint32_t>(file, 36) > 1) {
+        return "only flat 2D textures are supported, without layers or faces";
+    }
+    // 0 asks for the levels to be made, and the file has one.
+    const std::uint32_t levels = std::max(number_at<std::uint32_t>(file, 40), 1U);
+    if (levels > rhi::full_mip_chain(width, height) ||
+        file.size() < k_header_bytes + levels * k_level_bytes) {
+        return "it has too many levels";
+    }
+    if (number_at<std::uint32_t>(file, 44) == k_basis_lz &&
+        number_at<std::uint64_t>(file, 72) < k_basis_lz_header_bytes) {
+        return "it is cut short";
+    }
+    // The smallest level comes first and the largest last, and libktx reads from the one to the
+    // end of the other.
+    const auto start =
+        number_at<std::uint64_t>(file, k_header_bytes + (levels - 1) * k_level_bytes);
+    const auto last = number_at<std::uint64_t>(file, k_header_bytes);
+    const auto last_length = number_at<std::uint64_t>(file, k_header_bytes + 8);
+    if (last > file.size() || last_length > file.size() - last) {
+        return "a level is outside the file";
+    }
+    const std::uint64_t end = last + last_length;
+    for (std::uint32_t level = 0; level < levels; ++level) {
+        const std::size_t entry = k_header_bytes + level * k_level_bytes;
+        const auto offset = number_at<std::uint64_t>(file, entry);
+        const auto length = number_at<std::uint64_t>(file, entry + 8);
+        if (offset < start || offset > end || length > end - offset) {
+            return "a level is outside the file";
+        }
+        // No format read here takes more than RGBA8, in whole 4x4 blocks.
+        const std::size_t most =
+            std::size_t{(rhi::mip_size(width, level) + 3) / 4} *
+            ((rhi::mip_size(height, level) + 3) / 4) * 64;
+        if (number_at<std::uint64_t>(file, entry + 16) > most) {
+            return "a level has an unexpected size";
+        }
+    }
+    return std::nullopt;
 }
 
 struct KtxDeleter {
@@ -73,6 +147,9 @@ Target choose_target(const rhi::Device& device, std::uint32_t width, std::uint32
 core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::Device& device) {
     if (!is_ktx2(file)) {
         return texture_error("The file is not a KTX2 texture");
+    }
+    if (const auto problem = size_problem(file)) {
+        return texture_error(std::format("Could not read a KTX2 texture: {}", *problem));
     }
 
     ktxTexture2* raw = nullptr;
@@ -121,6 +198,7 @@ core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::De
                                  .generate_mipmaps = texture->numLevels == 1};
     data.pixels.resize(rhi::texture_bytes(data.desc));
     const ktx_uint8_t* const source = ktxTexture_GetData(ktxTexture(texture.get()));
+    const std::size_t source_bytes = ktxTexture_GetDataSize(ktxTexture(texture.get()));
     std::size_t offset = 0;
     for (std::uint32_t level = 0; level < texture->numLevels; ++level) {
         ktx_size_t level_offset = 0;
@@ -132,6 +210,11 @@ core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::De
             format, rhi::mip_size(width, level), rhi::mip_size(height, level));
         if (ktxTexture_GetImageSize(ktxTexture(texture.get()), level) != expected) {
             return texture_error("A KTX2 texture's level has an unexpected size");
+        }
+        // The size above comes from the texture's width and height, not from what the file holds.
+        if (source == nullptr || level_offset > source_bytes ||
+            expected > source_bytes - level_offset) {
+            return texture_error("A KTX2 texture's level is cut short");
         }
         std::memcpy(data.pixels.data() + offset, source + level_offset, expected);
         offset += expected;
