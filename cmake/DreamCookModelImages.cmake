@@ -11,6 +11,9 @@
 # place. A model without images is copied. The cooked images stay in FOLDER, named by their bytes,
 # so exporting a model again cooks only the images that changed.
 
+# A script has no project to set its policies, and before CMake 4 it would run with the oldest.
+cmake_minimum_required(VERSION 3.25)
+
 foreach(needed IN ITEMS MODEL OUTPUT FOLDER MODEL_COOK KTX COLOR NORMAL LINEAR)
     if(NOT DEFINED ${needed})
         message(FATAL_ERROR "DreamCookModelImages.cmake needs ${needed}")

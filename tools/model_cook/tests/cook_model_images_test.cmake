@@ -4,6 +4,9 @@
 #   cmake -DOUTPUT=<folder> -DMODEL_COOK=<dream_model_cook> -DKTX=<ktx> -DCONFIG=<dream.toml>
 #         -P cook_model_images_test.cmake
 
+# A script has no project to set its policies, and before CMake 4 it would run with the oldest.
+cmake_minimum_required(VERSION 3.25)
+
 set(root "${CMAKE_CURRENT_LIST_DIR}/../../..")
 set(wall "${CMAKE_CURRENT_LIST_DIR}/brick_wall_blender.glb")
 file(REMOVE_RECURSE "${OUTPUT}")
