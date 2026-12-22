@@ -207,6 +207,12 @@ public:
         return m_fixed_steps.step_seconds();
     }
 
+    // How long the game has run, adding up its frames' delta_seconds: it stops while the app is
+    // paused, and a frame that took long counts as a quarter of a second at most.
+    [[nodiscard]] double running_seconds() const noexcept {
+        return m_running_seconds;
+    }
+
     // How far this frame is between the last fixed update and the next, from 0 to 1.
     [[nodiscard]] double fixed_step_alpha() const noexcept {
         return m_fixed_steps.alpha();
@@ -297,6 +303,7 @@ private:
     std::unique_ptr<input_device::InputDevice> m_gamepads;
     platform::SurfaceSize m_surface_size;
     core::FixedTimestep m_fixed_steps;
+    double m_running_seconds = 0.0;
     bool m_running = true;
     bool m_paused = false;
     bool m_has_surface = true;

@@ -16,7 +16,7 @@
 # backend compiles when loading it.
 #
 # Expects: SLANGC, SOURCE, STAGE (vertex, fragment or compute), OUTPUT; optional METAL_SDK and
-# METAL_OPTIONS.
+# METAL_OPTIONS, and OPTIONS, more for slangc, joined with |.
 
 foreach(variable IN ITEMS SLANGC SOURCE STAGE OUTPUT)
     if(NOT DEFINED ${variable})
@@ -24,11 +24,12 @@ foreach(variable IN ITEMS SLANGC SOURCE STAGE OUTPUT)
     endif()
 endforeach()
 
+string(REPLACE "|" ";" options "${OPTIONS}")
 set(raw "${OUTPUT}.raw")
 set(reflection "${OUTPUT}.json")
 execute_process(
     COMMAND "${SLANGC}" "${SOURCE}" -target metal -matrix-layout-column-major
-        -warnings-disable 39001 -entry ${STAGE}_main -stage ${STAGE}
+        -warnings-disable 39001 ${options} -entry ${STAGE}_main -stage ${STAGE}
         -reflection-json "${reflection}" -o "${raw}"
     RESULT_VARIABLE result)
 if(NOT result EQUAL 0)

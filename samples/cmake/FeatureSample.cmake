@@ -1,7 +1,8 @@
 # Builds a feature sample and its checks from one test configuration (samples/README.md).
 #
 # Usage: dream_add_feature_sample(<name> SOURCES <files...> [ASSETS <directories...>]
-#                                 [SHADERS <slang-files...>] APPLICATION_ID <id> DISPLAY_NAME <text>
+#                                 [SHADERS <slang-files...>] [MATERIAL_SHADERS <slang-files...>]
+#                                 APPLICATION_ID <id> DISPLAY_NAME <text>
 #                                 NULL_PASS <regex> [FRAMES <n>] [WARP])
 #
 # Makes dream_<name>, the game itself from dream.toml, and its checks from tests/check.toml.in:
@@ -20,12 +21,13 @@ set(DREAM_SAMPLES_COMMON_DIR "${CMAKE_CURRENT_LIST_DIR}/../common")
 
 function(dream_add_feature_sample name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "WARP" "APPLICATION_ID;DISPLAY_NAME;NULL_PASS;FRAMES"
-        "SOURCES;ASSETS;SHADERS")
+        "SOURCES;ASSETS;SHADERS;MATERIAL_SHADERS")
     if(NOT ARG_FRAMES)
         set(ARG_FRAMES 60)
     endif()
     dream_add_game(dream_${name} SOURCES ${ARG_SOURCES} CONFIG dream.toml ASSETS ${ARG_ASSETS}
-        SHADERS ${ARG_SHADERS} APPLICATION_ID ${ARG_APPLICATION_ID}
+        SHADERS ${ARG_SHADERS} MATERIAL_SHADERS ${ARG_MATERIAL_SHADERS}
+        APPLICATION_ID ${ARG_APPLICATION_ID}
         DISPLAY_NAME "${ARG_DISPLAY_NAME}")
     target_include_directories(dream_${name} PRIVATE "${DREAM_SAMPLES_COMMON_DIR}")
     if(NOT DREAM_BUILD_TESTS)
@@ -88,7 +90,8 @@ quit = ${quit}")
         endif()
         configure_file("${template}" "${config_dir}/${backend}.toml" @ONLY)
         dream_add_game(${target} SOURCES ${ARG_SOURCES} CONFIG "${config_dir}/${backend}.toml"
-            ASSETS ${ARG_ASSETS} tests/reference SHADERS ${ARG_SHADERS})
+            ASSETS ${ARG_ASSETS} tests/reference SHADERS ${ARG_SHADERS}
+            MATERIAL_SHADERS ${ARG_MATERIAL_SHADERS})
         target_include_directories(${target} PRIVATE "${DREAM_SAMPLES_COMMON_DIR}")
     endforeach()
 

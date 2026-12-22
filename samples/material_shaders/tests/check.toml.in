@@ -1,0 +1,71 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample.
+[app]
+window = "hidden"
+title = "Dream Material Shaders Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+
+[input.actions]
+quit = ["key:escape"]
+orbit_left = ["key:a"]
+orbit_right = ["key:d"]
+zoom_in = ["key:w"]
+zoom_out = ["key:s"]
+drag = ["mouse:left"]
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+animation = ["ozz"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+animation = ["ozz"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+animation = ["ozz"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+animation = ["ozz"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+animation = ["ozz"]
+
+[audio]
+muted = true

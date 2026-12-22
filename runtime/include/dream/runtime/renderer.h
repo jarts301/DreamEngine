@@ -9,12 +9,14 @@
 #include "dream/runtime/asset_manager.h"
 #include "dream/runtime/color_filter.h"
 #include "dream/runtime/debug_lines.h"
+#include "dream/runtime/material_shader.h"
 #include "dream/runtime/model.h"
 #include "dream/runtime/world.h"
 #include "dream/tile_map_format/tile_map_format.h"
 #include "dream/ui/draw_list.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -57,6 +59,12 @@ struct MeshRenderer {
     core::Vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
     // Whether it is drawn into the shadow map, so it shadows what is behind it.
     bool casts_shadows = true;
+    // Values in place of its materials' own, for the game's shaders that have them (ADR 0143).
+    // Entities with any get draws of their own, so for many, prefer entity_values.
+    MaterialParameters parameters{};
+    // Two numbers that the game's shaders read as they like, such as how far a box has dissolved.
+    // Entities that differ in these alone are still drawn together.
+    core::Vec2 entity_values{};
 };
 
 // Sunlight. Only the first one in a world is used.
@@ -145,6 +153,10 @@ struct RendererShaders {};
 //     model = "assets:/models/lamp.glb"
 //     tint = [1.0, 0.8, 0.6]            # Optional.
 //     casts_shadows = true              # Optional.
+//     entity_values = [0.5, 0.0]        # Optional, for the game's material shaders (ADR 0143).
+//
+//     [entities.lamp.mesh.parameters]   # Optional, in place of the model's material file's.
+//     strength = 0.4
 //
 //     [entities.main.camera]
 //     vertical_fov = 60.0               # Optional, in degrees.
@@ -172,10 +184,10 @@ struct RendererShaders {};
 //     casts_shadows = true              # Off by default (ADR 0059).
 //
 // Entities with a ParticleEmitter, which runtime::Particles moves on, are drawn too (ADR 0038), and
-// 2D sprites and tile maps through a Camera2D, over the 3D scene (ADR 0039, dream/runtime/sprites.h):
-// initialize also adds the components "camera_2d", "sprite", "sprite_animator", "tile_map" and
-// "parallax" (ADR 0049), and "tile_map_file", for maps from map editors read by the game's
-// tile_map_format module (ADR 0050, dream/runtime/tile_map_files.h). An
+// 2D sprites and tile maps through a Camera2D, over the 3D scene (ADR 0039,
+// dream/runtime/sprites.h): initialize also adds the components "camera_2d", "sprite",
+// "sprite_animator", "tile_map" and "parallax" (ADR 0049), and "tile_map_file", for maps from map
+// editors read by the game's tile_map_format module (ADR 0050, dream/runtime/tile_map_files.h). An
 // "environment" (dream/runtime/environment.h) lights the scene from an HDR image of its
 // surroundings (ADR 0040).
 //
@@ -210,6 +222,13 @@ public:
     }
     [[nodiscard]] const ColorFilter& color_filter() const noexcept {
         return m_color_filter;
+    }
+
+    // The time in seconds that the game's material shaders read (ADR 0143), in place of the App's
+    // running_seconds: one a game keeps itself, to slow or stop the wind with everything else.
+    // Without one again, the App's.
+    void set_material_time(std::optional<double> seconds) {
+        m_material_time = seconds;
     }
 
     // Lines to draw over the next frame, such as Physics3D::debug_draw adds.
@@ -302,6 +321,11 @@ public:
 private:
     class UiTextures;
 
+    // Writes each material's parameters for the game's shaders, for the parts gathered in m_meshes.
+    void place_material_parameters();
+
+    App* m_app = nullptr;
+    std::optional<double> m_material_time;
     std::unique_ptr<renderer::SceneRenderer> m_backend;
     // Makes simpler versions of models as they load, when the project lists one.
     std::unique_ptr<mesh_simplifier::MeshSimplifier> m_simplifier;
@@ -318,6 +342,15 @@ private:
     DebugLines m_debug_lines;
     // Reused every frame, so gathering the scene allocates nothing once it has grown.
     std::vector<renderer::MeshDraw> m_meshes;
+    // The parameters of the frame's material shaders (ADR 0143), and which parts use them.
+    struct MaterialUse {
+        std::size_t mesh = 0;
+        const ModelMaterialShader* material = nullptr;
+        // The entity's own, or null.
+        const MaterialParameters* own = nullptr;
+    };
+    std::vector<MaterialUse> m_material_uses;
+    std::vector<std::byte> m_material_bytes;
     std::vector<renderer::Light> m_lights;
     std::vector<renderer::ParticleBatch> m_particles;
     std::vector<renderer::TrailBatch> m_trails;

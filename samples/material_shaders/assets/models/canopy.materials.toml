@@ -1,0 +1,6 @@
+# The forest sample's leaves, swaying (docs/guides/material-shaders.md). The table's name is the
+# material's, as Blender shows it.
+[canopy]
+shader = "sway"
+moves = 0.3       # How far the shader moves a vertex at most, in the model's units.
+strength = 0.18   # The shader's own parameters. Those left out keep their defaults.

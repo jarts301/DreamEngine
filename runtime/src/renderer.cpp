@@ -16,6 +16,9 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <functional>
+#include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -61,7 +64,11 @@ void register_components(SceneLoader& scenes) {
                    .fallback = std::string(),
                    .help = "A .glb model, such as assets:/models/crate.glb"},
          FieldInfo{.name = "tint", .kind = FieldKind::Color, .fallback = vec3(1, 1, 1)},
-         casts_shadows});
+         casts_shadows,
+         FieldInfo{.name = "entity_values",
+                   .kind = FieldKind::Vec2,
+                   .fallback = std::vector<double>{0.0, 0.0},
+                   .help = "Two numbers for the game's material shaders to read"}});
     scenes.register_component(
         "camera", &read_camera,
         {FieldInfo{.name = "vertical_fov",
@@ -132,6 +139,36 @@ void register_components(SceneLoader& scenes) {
     scenes.register_component("spot_light", &read_spot_light, std::move(spot));
 }
 
+// An entity's own parameters that none of its model's shaders takes. A shader that couldn't be
+// loaded may take any, and a model has none with a renderer module that draws none, such as a
+// server's, so nothing is said then.
+void warn_about_parameters(const ModelAsset& model, const MaterialParameters& parameters,
+                           std::string_view path) {
+    if (model.material_shaders.empty()) {
+        return;
+    }
+    for (const MaterialParameters::Value& value : parameters.values()) {
+        const bool taken =
+            std::ranges::any_of(model.material_shaders, [&](const ModelMaterialShader& material) {
+                if (!material.shader) {
+                    return false;
+                }
+                const renderer::MaterialShaderInfo& info = material.shader->info;
+                return info.id == 0 ||
+                       std::ranges::any_of(info.parameters, [&](const auto& parameter) {
+                           return parameter.name == value.name &&
+                                  parameter.components == value.count;
+                       });
+            });
+        if (!taken) {
+            DREAM_LOG_WARNING(
+                "An entity gives '{}' the parameter '{}' with {} number{}, which none "
+                "of its materials' shaders takes",
+                path, value.name, value.count, value.count == 1 ? "" : "s");
+        }
+    }
+}
+
 core::Result<void> read_mesh(ComponentContext& context) {
     const core::Result<std::string> path = context.data.text("model");
     if (!path.has_value()) {
@@ -149,9 +186,30 @@ core::Result<void> read_mesh(ComponentContext& context) {
     if (!casts_shadows.has_value()) {
         return casts_shadows.error();
     }
-    context.world.registry().emplace<MeshRenderer>(context.entity, std::move(model).value(),
-                                                   extend(tint.value(), 1.0f),
-                                                   casts_shadows.value());
+    const core::Result<core::Vec2> entity_values = context.data.vec2("entity_values", core::Vec2{});
+    if (!entity_values.has_value()) {
+        return entity_values.error();
+    }
+    MaterialParameters parameters;
+    const ComponentData own = context.data.child("parameters");
+    for (const std::string& name : own.keys()) {
+        // A number, or a list of them.
+        const core::Result<float> number = own.number(name, 0.0f);
+        if (number.has_value()) {
+            parameters.set(name, number.value());
+            continue;
+        }
+        const core::Result<std::vector<float>> numbers = own.numbers(name);
+        if (!numbers.has_value() || numbers.value().empty() || numbers.value().size() > 4) {
+            return scene_error(std::format(
+                "The material parameter '{}' must be a number or a list of up to four", name));
+        }
+        parameters.set(name, numbers.value());
+    }
+    warn_about_parameters(*model.value(), parameters, path.value());
+    context.world.registry().emplace<MeshRenderer>(
+        context.entity, std::move(model).value(), extend(tint.value(), 1.0f), casts_shadows.value(),
+        std::move(parameters), entity_values.value());
     return {};
 }
 
@@ -316,7 +374,93 @@ void warn_about_missing_tangents(const ModelData& data, std::string_view path) {
     }
 }
 
-// The [lods] table, which says how simpler versions of models are made.
+// A file's text, or nothing when there is no such file.
+std::string read_text(AssetLoadContext& context, const std::string& path) {
+    const auto file = context.files.read(path);
+    return file.has_value() ? std::string(reinterpret_cast<const char*>(file.value().data()),
+                                          file.value().size())
+                            : std::string();
+}
+
+// Gives a model's materials the shaders that its material files name (ADR 0143). Read as the model
+// loads, so that changing a file reloads it. A mistake leaves the materials as the model has them.
+void read_materials(AssetLoadContext& context, ModelData& data) {
+    const std::string own_path = materials_path(context.path);
+    const std::string own = read_text(context, own_path);
+    const std::string folder = read_text(context, folder_materials_path(context.path));
+    if (own.empty() && folder.empty()) {
+        return;
+    }
+    const core::Result<std::vector<std::string>> unknown = read_material_files(data, own, folder);
+    if (!unknown.has_value()) {
+        DREAM_LOG_WARNING("'{}': {}, so its materials look standard", context.path,
+                          unknown.error().message);
+        return;
+    }
+    for (const std::string& name : unknown.value()) {
+        DREAM_LOG_WARNING("'{}' is for a material '{}', which the model doesn't have", own_path,
+                          name);
+    }
+}
+
+// Loads the shaders that a model's materials name, and has the renderer make what they need now
+// rather than as they are first drawn.
+std::vector<ModelMaterialShader> load_material_shaders(AssetLoadContext& context,
+                                                       const ModelData& data,
+                                                       renderer::SceneRenderer& backend) {
+    if (!backend.draws_material_shaders() ||
+        std::ranges::all_of(data.materials, [](const ModelMaterialData& material) {
+            return material.shader.empty();
+        })) {
+        return {};
+    }
+    std::vector<ModelMaterialShader> shaders(data.materials.size());
+    for (std::size_t index = 0; index < data.materials.size(); ++index) {
+        const ModelMaterialData& material = data.materials[index];
+        if (material.shader.empty()) {
+            continue;
+        }
+        core::Result<AssetRef<MaterialShader>> shader =
+            context.assets.load<MaterialShader>(material_shader_path(material.shader));
+        if (!shader.has_value()) {
+            DREAM_LOG_WARNING("{}", shader.error().message);
+            continue;
+        }
+        const renderer::MaterialShaderInfo& info = shader.value()->info;
+        if (info.id != 0) {
+            for (const std::string& problem :
+                 check_material_parameters(info, material.shader_parameters)) {
+                DREAM_LOG_WARNING("'{}': material '{}' uses the shader '{}', but {}", context.path,
+                                  material.name, material.shader, problem);
+            }
+        }
+        shaders[index] = ModelMaterialShader{.shader = std::move(shader).value(),
+                                             .moves = material.shader_moves,
+                                             .parameters = material.shader_parameters};
+    }
+    for (const ModelPart& part : data.parts) {
+        if (part.material >= shaders.size() || !shaders[part.material].shader) {
+            continue;
+        }
+        const ModelMaterialShader& used = shaders[part.material];
+        const ModelMaterialData& material = data.materials[part.material];
+        if (used.shader->info.id == 0) {
+            continue;
+        }
+        if (const core::Result<void> prepared = backend.prepare_material_shader(
+                used.shader->info.id,
+                renderer::MaterialShaderUse{.alpha_mode = material.alpha_mode,
+                                            .double_sided = material.double_sided,
+                                            .skinned = part.skin >= 0,
+                                            .moves = used.moves > 0.0f});
+            !prepared.has_value()) {
+            DREAM_LOG_WARNING("'{}': the shader '{}' of its material '{}' can't be drawn: {}",
+                              context.path, material.shader, material.name,
+                              prepared.error().message);
+        }
+    }
+    return shaders;
+}
 
 } // namespace
 
@@ -555,6 +699,29 @@ core::Result<void> Renderer::initialize(App& app,
         return shaders.error();
     }
     m_shaders = std::move(shaders).value();
+    m_app = &app;
+
+    // The game's material shaders (ADR 0143), each loaded once, by the models that use them. One
+    // that can't be loaded gives the standard surface, until a reload finds it right; one that
+    // could, and then can't be reloaded, stays as it was, as any asset does.
+    app.assets().register_loader<MaterialShader>(
+        [drawing, loaded = std::make_shared<std::set<std::string, std::less<>>>()](
+            AssetLoadContext& context) -> core::Result<MaterialShader> {
+            const std::string_view name = context.path.substr(context.path.rfind('/') + 1);
+            core::Result<renderer::MaterialShaderInfo> info = drawing->load_material_shader(
+                name, [&context](std::string_view path) { return context.files.read(path); });
+            if (info.has_value()) {
+                loaded->emplace(name);
+                return MaterialShader{.info = std::move(info).value()};
+            }
+            if (loaded->contains(name)) {
+                return info.error();
+            }
+            DREAM_LOG_WARNING("The material shader '{}' can't be loaded, so its materials look "
+                              "standard: {}",
+                              name, info.error().message);
+            return MaterialShader{};
+        });
     m_ui_textures = std::make_unique<UiTextures>(app, *device);
 
     // Reads the textures the build cooked, when the project lists a decoder (ADR 0043). Without
@@ -652,8 +819,9 @@ core::Result<void> Renderer::initialize(App& app,
 
     app.assets().register_loader<ModelAsset>(
         [device, simplifier = m_simplifier.get(), tangents = m_tangents.get(),
-         decoder = m_texture_decoder.get(), options = lod_options.value()](
-            AssetLoadContext& context) -> core::Result<ModelAsset> {
+         decoder = m_texture_decoder.get(), options = lod_options.value(), drawing,
+         said_no_shaders =
+             std::make_shared<bool>(false)](AssetLoadContext& context) -> core::Result<ModelAsset> {
             const auto file = context.files.read(context.path);
             if (!file.has_value()) {
                 return file.error();
@@ -738,7 +906,23 @@ core::Result<void> Renderer::initialize(App& app,
                                                    context.path, made.error().message)};
                 }
             }
-            return create_model_asset(*device, data.value(), decoder);
+            read_materials(context, data.value());
+            core::Result<ModelAsset> asset = create_model_asset(*device, data.value(), decoder);
+            if (asset.has_value()) {
+                asset.value().material_shaders =
+                    load_material_shaders(context, data.value(), *drawing);
+                if (!drawing->draws_material_shaders() && !*said_no_shaders &&
+                    std::ranges::any_of(data.value().materials,
+                                        [](const ModelMaterialData& material) {
+                                            return !material.shader.empty();
+                                        })) {
+                    *said_no_shaders = true;
+                    DREAM_LOG_INFO(
+                        "The renderer module draws no material shaders, so the materials "
+                        "that name one look standard");
+                }
+            }
+            return asset;
         });
 
     register_components(app.scenes());
@@ -758,6 +942,42 @@ core::Result<void> Renderer::initialize(App& app,
     return {};
 }
 
+void Renderer::place_material_parameters() {
+    // Every use of one material shares its bytes, which lets the renderer draw them together, and
+    // each entity with parameters of its own gets a copy with those over it.
+    std::unordered_map<const ModelMaterialShader*, std::size_t> shared;
+    std::vector<std::size_t> places;
+    places.reserve(m_material_uses.size());
+    m_material_bytes.clear();
+    for (const MaterialUse& use : m_material_uses) {
+        const renderer::MaterialShaderInfo& info = use.material->shader->info;
+        if (use.own == nullptr) {
+            const auto [found, added] = shared.try_emplace(use.material, m_material_bytes.size());
+            places.push_back(found->second);
+            if (!added) {
+                continue;
+            }
+        } else {
+            places.push_back(m_material_bytes.size());
+        }
+        const std::size_t start = m_material_bytes.size();
+        // Shaders without parameters still get a place of their own.
+        m_material_bytes.resize(start + std::max<std::size_t>(info.size, sizeof(float)));
+        const std::span<std::byte> bytes = std::span(m_material_bytes).subspan(start, info.size);
+        write_material_defaults(info, bytes);
+        write_material_parameters(info, use.material->parameters, bytes);
+        if (use.own != nullptr) {
+            write_material_parameters(info, *use.own, bytes);
+        }
+    }
+    // Only now that the bytes have stopped moving.
+    for (std::size_t index = 0; index < m_material_uses.size(); ++index) {
+        const MaterialUse& use = m_material_uses[index];
+        m_meshes[use.mesh].shader_parameters =
+            std::span(m_material_bytes).subspan(places[index], use.material->shader->info.size);
+    }
+}
+
 void Renderer::render(const World& world, rhi::CommandList& commands, platform::SurfaceSize size,
                       rhi::ClearColor clear_color) {
     DREAM_PROFILE_ZONE("Draw scene");
@@ -769,7 +989,10 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
 
     renderer::Frame frame{.size = size, .clear_color = clear_color};
     frame.color_filter = color_filter_matrix(m_color_filter);
+    frame.material_time = static_cast<float>(
+        m_material_time.value_or(m_app != nullptr ? m_app->running_seconds() : 0.0));
     m_meshes.clear();
+    m_material_uses.clear();
     if (const std::optional<CameraView> camera = camera_view(world, size); camera.has_value()) {
         frame.view = renderer::View{.view_projection = camera->view_projection,
                                     .eye = camera->eye,
@@ -844,8 +1067,30 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                     .lods = part.lods,
                     .joint_matrices = joints,
                 });
+                if (part.material >= model.material_shaders.size()) {
+                    continue;
+                }
+                const ModelMaterialShader& shaded = model.material_shaders[part.material];
+                if (!shaded.shader || shaded.shader->info.id == 0) {
+                    continue;
+                }
+                renderer::MeshDraw& draw = m_meshes.back();
+                draw.shader = shaded.shader->info.id;
+                draw.entity_values = mesh.entity_values;
+                if (shaded.moves > 0.0f) {
+                    draw.shader_moves = true;
+                    if (!draw.bounds.empty()) {
+                        const Vec3 room{shaded.moves, shaded.moves, shaded.moves};
+                        draw.bounds = core::Aabb{draw.bounds.min - room, draw.bounds.max + room};
+                    }
+                }
+                m_material_uses.push_back(
+                    MaterialUse{.mesh = m_meshes.size() - 1,
+                                .material = &shaded,
+                                .own = mesh.parameters.empty() ? nullptr : &mesh.parameters});
             }
         }
+        place_material_parameters();
         frame.meshes = m_meshes;
 
         // Point and spot lights, where their entities are (ADR 0037).

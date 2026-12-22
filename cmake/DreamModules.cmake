@@ -43,6 +43,11 @@ endfunction()
 # A backend that draws with its own shaders, such as a renderer, lists their Slang files in SHADERS,
 # and every game that links it compiles them with its own (ADR 0030).
 #
+# A renderer that takes games' material shaders lists the Slang files they are compiled through in
+# MATERIAL_VERTEX_SHADERS and MATERIAL_FRAGMENT_SHADERS, by the stage each is compiled for. For each
+# material shader of the game, the build compiles them with DREAM_MATERIAL defined and a folder on
+# the include path that has dream_material_source.slang, which includes the game's file (ADR 0143).
+#
 # A backend that needs an Android permission, such as one that uses the network, lists it in
 # ANDROID_PERMISSIONS, by its name after "android.permission.", such as INTERNET. A game's APK asks
 # for the permissions of the backends it links, and no others (ADR 0043).
@@ -61,8 +66,10 @@ endfunction()
 # Beside its CMakeLists.txt, a backend may also have ios/info.plist and macos/info.plist, keys for
 # the app's Info.plist, and ios/entitlements.plist and macos/entitlements.plist, its entitlements.
 function(dream_add_module interface backend)
+    set(lists SOURCES LIBRARIES SHADERS MATERIAL_VERTEX_SHADERS MATERIAL_FRAGMENT_SHADERS
+        ANDROID_PERMISSIONS ANDROID_DEPENDENCIES APPLE_FRAMEWORKS)
     cmake_parse_arguments(PARSE_ARGV 2 ARG "" "SHADER_SUFFIX;SHADER_TARGET;SHADER_PROFILE"
-        "SOURCES;LIBRARIES;SHADERS;ANDROID_PERMISSIONS;ANDROID_DEPENDENCIES;APPLE_FRAMEWORKS")
+        "${lists}")
 
     set(target dream_module_${interface}_${backend})
     add_library(${target} STATIC ${ARG_SOURCES})
@@ -113,6 +120,16 @@ function(dream_add_module interface backend)
         list(APPEND shaders "${shader}")
     endforeach()
     set_target_properties(${target} PROPERTIES DREAM_MODULE_SHADERS "${shaders}")
+    # What the game's material shaders are compiled through (ADR 0143).
+    foreach(stage IN ITEMS VERTEX FRAGMENT)
+        set(shaders "")
+        foreach(shader IN LISTS ARG_MATERIAL_${stage}_SHADERS)
+            cmake_path(ABSOLUTE_PATH shader BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
+            list(APPEND shaders "${shader}")
+        endforeach()
+        set_target_properties(${target} PROPERTIES
+            DREAM_MODULE_MATERIAL_${stage}_SHADERS "${shaders}")
+    endforeach()
     set_target_properties(${target} PROPERTIES
         DREAM_ANDROID_PERMISSIONS "${ARG_ANDROID_PERMISSIONS}"
         DREAM_ANDROID_DEPENDENCIES "${ARG_ANDROID_DEPENDENCIES}")

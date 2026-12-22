@@ -15,6 +15,13 @@ file(WRITE "${assets}/models/crate.glb"
 file(WRITE "${assets}/models/crate.lods" "lods")
 file(WRITE "${assets}/models/crate.clips" "clips")
 file(WRITE "${assets}/models/textures/crate.ktx2" "ktx2")
+# Its material file, naming a shader the build compiled, and one for every model of the folder.
+file(WRITE "${assets}/models/crate.materials.toml" "[wood]\nshader = \"dissolve\"\n")
+file(WRITE "${assets}/models/materials.toml" "[leaves]\nshader = \"leaves\"\nmoves = 0.2\n")
+foreach(shader IN ITEMS dissolve leaves)
+    file(WRITE "${assets}/shaders/materials/${shader}/forward.vert.spv" "spv")
+    file(WRITE "${assets}/shaders/materials/${shader}/parameters.spv.toml" "size = 0\n")
+endforeach()
 file(WRITE "${assets}/models/ball.glb" "glTF {\"meshes\":[]}")
 file(WRITE "${assets}/scenes/forest.toml" "[entities.crate.mesh]\nmodel = \"assets:/models/crate.glb\"\n\n[entities.music.audio_source]\nsound = \"assets:/sounds/wind.wav\"\npipeline = \"assets:/shaders/solid.vert\"\n")
 file(WRITE "${assets}/scenes/beach.toml" "[entities.crate.mesh]\nmodel = \"assets:/models/crate.glb\"\n[entities.ball.mesh]\nmodel = \"assets:/models/ball.glb\"\n")
@@ -37,6 +44,7 @@ file(WRITE "${assets}/effects/fire.effect" "[emitters.flames]\ntexture = \"asset
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DASSETS=${assets}" -DPLATFORM=windows
         -DTEXTURE_COOKER=ktx2_uastc
         "-DBUNDLES=forest=assets:/scenes/forest.toml|beach=assets:/scenes/beach.toml"
+        "-DMATERIAL_SHADERS=dissolve|leaves"
         -P "${script}"
     RESULT_VARIABLE result ERROR_VARIABLE errors)
 if(NOT result EQUAL 0)
@@ -61,8 +69,8 @@ read_list(needs needs)
 read_list(bundles bundles)
 list(LENGTH paths count)
 list(LENGTH needs needs_count)
-if(NOT count EQUAL 19 OR NOT needs_count EQUAL 19)
-    message(FATAL_ERROR "Expected 19 files and 19 needs, not ${count} and ${needs_count}:\n${text}")
+if(NOT count EQUAL 25 OR NOT needs_count EQUAL 25)
+    message(FATAL_ERROR "Expected 25 files and 25 needs, not ${count} and ${needs_count}:\n${text}")
 endif()
 
 function(expect path kind needed bundle)
@@ -79,7 +87,13 @@ function(expect path kind needed bundle)
     endif()
 endfunction()
 # A PNG the build cooked is needed as its .ktx2, and a path without its ending names each shader.
-expect(models/crate.glb model "models/textures/crate.ktx2|models/crate.lods|models/crate.clips" base)
+expect(models/crate.glb model
+    "models/textures/crate.ktx2|models/crate.lods|models/crate.clips|models/crate.materials.toml|models/materials.toml"
+    base)
+expect(models/crate.materials.toml materials
+    "shaders/materials/dissolve/forward.vert.spv|shaders/materials/dissolve/parameters.spv.toml"
+    base)
+expect(shaders/materials/leaves/forward.vert.spv shader "" base)
 expect(models/crate.clips clips "" base)
 expect(scenes/forest.toml scene
     "models/crate.glb|sounds/wind.wav|shaders/solid.vert.dxbc|shaders/solid.vert.spv" forest)
@@ -87,7 +101,7 @@ expect(scenes/beach.toml scene "models/crate.glb|models/ball.glb" beach)
 # Only the forest needs the wind and the shaders; both need the crate, which stays in the base.
 expect(sounds/wind.wav sound "" forest)
 expect(shaders/solid.vert.spv shader "" forest)
-expect(models/ball.glb model "" beach)
+expect(models/ball.glb model "models/materials.toml" beach)
 expect(models/textures/crate.ktx2 texture "" base)
 expect(ui/menu.rml ui "ui/style.rcss|models/textures/crate.ktx2" base)
 expect(ui/style.rcss style "ui/frame.png" base)
@@ -106,15 +120,26 @@ endif()
 # A scene that names a file the assets don't have fails the step, naming both.
 file(WRITE "${assets}/scenes/broken.toml" "[entities.a.mesh]\nmodel = \"assets:/models/missing.glb\"\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DASSETS=${assets}" -DPLATFORM=windows
-        -DTEXTURE_COOKER=ktx2_uastc -P "${script}"
+        -DTEXTURE_COOKER=ktx2_uastc "-DMATERIAL_SHADERS=dissolve|leaves" -P "${script}"
     RESULT_VARIABLE result ERROR_VARIABLE errors)
 if(result EQUAL 0 OR NOT errors MATCHES "assets:/scenes/broken.toml names assets:/models/missing.glb")
     message(FATAL_ERROR "A missing file should fail the step, naming it:\n${errors}")
 endif()
+# And a material file that names a shader the build doesn't compile.
+file(REMOVE "${assets}/scenes/broken.toml")
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DASSETS=${assets}" -DPLATFORM=windows
+        -DTEXTURE_COOKER=ktx2_uastc -DMATERIAL_SHADERS=leaves -P "${script}"
+    RESULT_VARIABLE result ERROR_VARIABLE errors)
+string(REGEX REPLACE "[ \n]+" " " errors "${errors}")
+if(result EQUAL 0 OR NOT errors MATCHES
+        "assets:/models/crate.materials.toml names the material shader 'dissolve'")
+    message(FATAL_ERROR "An unknown material shader should fail the step, naming it:\n${errors}")
+endif()
 # And a bundle whose root isn't there.
 file(REMOVE "${assets}/scenes/broken.toml")
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DASSETS=${assets}" -DPLATFORM=windows
-        -DTEXTURE_COOKER=ktx2_uastc "-DBUNDLES=cave=assets:/scenes/cave.toml" -P "${script}"
+        -DTEXTURE_COOKER=ktx2_uastc "-DMATERIAL_SHADERS=dissolve|leaves"
+        "-DBUNDLES=cave=assets:/scenes/cave.toml" -P "${script}"
     RESULT_VARIABLE result ERROR_VARIABLE errors)
 if(result EQUAL 0 OR NOT errors MATCHES "Bundle 'cave' starts at assets:/scenes/cave.toml")
     message(FATAL_ERROR "A bundle without its root should fail the step:\n${errors}")

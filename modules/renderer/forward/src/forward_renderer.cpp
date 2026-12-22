@@ -322,6 +322,45 @@ core::Error setting_error(std::string message) {
     return core::Error{core::ErrorCode::InvalidArgument, std::move(message)};
 }
 
+// The lit shaders' inputs: the vertex's own.
+constexpr std::array k_attributes{
+    rhi::VertexAttribute{0, rhi::VertexFormat::Float3, offsetof(MeshVertex, position)},
+    rhi::VertexAttribute{1, rhi::VertexFormat::Float3, offsetof(MeshVertex, normal)},
+    rhi::VertexAttribute{2, rhi::VertexFormat::Float2, offsetof(MeshVertex, uv)},
+    rhi::VertexAttribute{3, rhi::VertexFormat::Float4, offsetof(MeshVertex, tangent)},
+};
+// Each instance's model matrix, normals' matrix and material, after the vertex's own inputs.
+constexpr std::size_t k_instance_vec4s = sizeof(InstanceData) / sizeof(Vec4);
+constexpr std::array<rhi::VertexAttribute, k_instance_vec4s>
+instance_attributes(std::uint32_t first_location, std::size_t count) {
+    std::array<rhi::VertexAttribute, k_instance_vec4s> attributes{};
+    for (std::size_t index = 0; index < count; ++index) {
+        attributes[index] = rhi::VertexAttribute{first_location + static_cast<std::uint32_t>(index),
+                                                 rhi::VertexFormat::Float4,
+                                                 static_cast<std::uint32_t>(index * sizeof(Vec4))};
+    }
+    return attributes;
+}
+constexpr std::array k_instance_attributes = instance_attributes(4, k_instance_vec4s);
+constexpr std::array k_shadow_instance_attributes = instance_attributes(1, 4);
+// Skinned parts' vertices also have their joints and weights, after the instance's inputs.
+constexpr std::array k_skinned_attributes{
+    k_attributes[0],
+    k_attributes[1],
+    k_attributes[2],
+    k_attributes[3],
+    rhi::VertexAttribute{14, rhi::VertexFormat::UByte4Norm, offsetof(MeshVertex, joints)},
+    rhi::VertexAttribute{15, rhi::VertexFormat::UByte4Norm, offsetof(MeshVertex, weights)},
+};
+// Other parts drawn with a game's material shader have their colors there (ADR 0143).
+constexpr std::array k_colored_attributes{
+    k_attributes[0],
+    k_attributes[1],
+    k_attributes[2],
+    k_attributes[3],
+    rhi::VertexAttribute{14, rhi::VertexFormat::UByte4Norm, offsetof(MeshVertex, joints)},
+};
+
 std::string_view format_name(rhi::TextureFormat format) {
     switch (format) {
     case rhi::TextureFormat::Rg11B10Float:
@@ -1122,6 +1161,80 @@ struct Pipelines {
     std::vector<WindowPipeline> window;
 };
 
+// The stages a game's material shader is compiled into (ADR 0143), as the module's CMakeLists.txt
+// lists them.
+enum class MaterialStage : std::uint8_t {
+    Vertex,
+    SkinnedVertex,
+    ShadowVertex,
+    SkinnedShadowVertex,
+    Fragment,
+    MaskedFragment,
+    LightShadowsFragment,
+    MaskedLightShadowsFragment,
+    MaskedShadowFragment,
+    Count,
+};
+constexpr std::size_t k_material_stages = static_cast<std::size_t>(MaterialStage::Count);
+constexpr std::array<std::string_view, k_material_stages> k_material_stage_files{
+    "forward.vert",
+    "forward_skinned.vert",
+    "material_shadow.vert",
+    "material_shadow_skinned.vert",
+    "forward.frag",
+    "forward_masked.frag",
+    "forward_light_shadows.frag",
+    "forward_masked_light_shadows.frag",
+    "material_shadow.frag",
+};
+constexpr bool is_vertex(MaterialStage stage) {
+    return stage <= MaterialStage::SkinnedShadowVertex;
+}
+
+// One way of drawing a material shader, each with a pipeline of its own.
+struct MaterialVariant {
+    // Into the shadow map, where sides and blending don't matter.
+    bool shadow = false;
+    AlphaMode alpha_mode = AlphaMode::Opaque;
+    bool skinned = false;
+    bool double_sided = false;
+    // Reading spot and point lights' shadows (ADR 0063).
+    bool light_shadows = false;
+
+    static constexpr std::size_t k_count = 48;
+    [[nodiscard]] constexpr std::size_t index() const {
+        return ((((shadow ? 1u : 0u) * 3 + static_cast<std::size_t>(alpha_mode)) * 2 +
+                 (skinned ? 1u : 0u)) *
+                    2 +
+                (double_sided ? 1u : 0u)) *
+                   2 +
+               (light_shadows ? 1u : 0u);
+    }
+};
+
+// A game's material shader. Its shaders and pipelines are made as something is drawn, or about to
+// be, that needs them, as most materials need three of the 28 there could be.
+struct MaterialShader {
+    std::string name;
+    MaterialShaderInfo info;
+    std::array<std::vector<std::byte>, k_material_stages> code;
+    std::array<OwnedShader, k_material_stages> shaders;
+    struct Made {
+        MaterialVariant variant;
+        OwnedPipeline pipeline;
+        // For frames with a color filter, when the pipeline draws into the window.
+        OwnedPipeline filtered;
+        bool failed = false;
+    };
+    std::array<Made, MaterialVariant::k_count> pipelines;
+};
+
+// The most that a frame's material shaders' parameters take, which each backend has room for beside
+// the rest of a frame's uniforms. Each draw's start where a uniform block can, at worst every 256
+// bytes, so this is 8192 draws with parameters of up to 60 floats.
+constexpr std::size_t k_material_bytes_per_frame = 2 * 1024 * 1024;
+constexpr std::size_t k_material_block_alignment = 256;
+
 class ForwardRenderer final : public SceneRenderer {
 public:
     explicit ForwardRenderer(core::Config config) : m_config(std::move(config)) {}
@@ -1132,6 +1245,7 @@ public:
     ~ForwardRenderer() override {
         // Before the device's own objects, in no particular order: the device outlives this.
         m_pipelines.reset();
+        m_material_shaders.clear();
         m_shadow_map.reset();
         m_light_texture.reset();
         m_flat_normal.reset();
@@ -1206,6 +1320,15 @@ public:
             return true;
         }
     }
+
+    bool draws_material_shaders() const override {
+        return !k_sprites_only;
+    }
+
+    core::Result<MaterialShaderInfo> load_material_shader(std::string_view name,
+                                                          const FileReader& read_file) override;
+    core::Result<void> prepare_material_shader(MaterialShaderId shader,
+                                               const MaterialShaderUse& use) override;
 
     std::string_view describe() const override {
         return m_description;
@@ -1425,7 +1548,26 @@ private:
     // The 3D scene's pipelines, added to those make_pipelines made, which every renderer of this
     // file draws with.
     core::Result<Pipelines> make_scene_pipelines(const FileReader& read_file, Pipelines made);
+    // The game's shader for a part, or null for the standard surface.
+    [[nodiscard]] MaterialShader* material_shader(MaterialShaderId id) const {
+        return id > 0 && id <= m_material_shaders.size() ? m_material_shaders[id - 1].get()
+                                                         : nullptr;
+    }
+    // The pipeline that draws `shader` this way, made if it isn't yet.
+    core::Result<rhi::PipelineHandle> make_material_pipeline(MaterialShader& shader,
+                                                             const MaterialVariant& variant);
+    // The same, with a failure logged once. An invalid handle then stands for the standard surface.
+    rhi::PipelineHandle material_pipeline(MaterialShader& shader, const MaterialVariant& variant);
+    // Whether a shadow pass draws the part with its own shader: when that moves it, or may change
+    // the holes of a cut-out one. The rest cast the standard shadow, which is cheaper.
+    [[nodiscard]] bool casts_material_shadow(const MeshDraw& mesh) const {
+        return material_shader(mesh.shader) != nullptr &&
+               (mesh.shader_moves || mesh.material.alpha_mode == AlphaMode::Mask);
+    }
     void fit_hdr_targets(platform::SurfaceSize size);
+    [[nodiscard]] rhi::PipelineDesc material_desc(const MaterialShader& shader,
+                                                  const MaterialVariant& variant) const;
+    core::Result<void> make_filtered(const MaterialShader& shader, MaterialShader::Made& made);
     // Makes what a frame with a color filter needs, and says whether it can be drawn with it.
     bool prepare_filter(const Frame& frame);
     // Binds the pipeline, or its twin when the frame is drawn into the color filter's target.
@@ -1443,10 +1585,15 @@ private:
     // tells each part's instance where they start (ADR 0071).
     void prepare_joints(std::span<const MeshDraw> meshes);
     // A signature of the shadow casters `view_projection` sees, as the shadow pass would draw them:
-    // equal signatures draw the same. None when one of them is skinned, as poses change each frame.
+    // equal signatures draw the same. None when one of them is skinned, as poses change each frame,
+    // or moved by the game's shader.
     [[nodiscard]] std::optional<std::uint64_t> caster_signature(std::span<const MeshDraw> meshes,
                                                                 const Mat4& view_projection) const;
 
+    // Sends a material shader's time and parameters for the draws that follow, or says there is no
+    // room left for them this frame.
+    bool send_material_block(rhi::CommandList& commands, const MaterialShader& shader,
+                             std::span<const std::byte> parameters);
     // Draws the parts, or the shadow casters among them, that `view` sees, when one is given,
     // with one instanced draw for the parts that share a range of indices and a texture.
     void draw_meshes(rhi::CommandList& commands, std::span<const MeshDraw> meshes, Pass pass,
@@ -1477,6 +1624,13 @@ private:
     Settings m_project;
     std::string m_description;
     std::unique_ptr<Pipelines> m_pipelines;
+    // The game's material shaders, each at its id less one (ADR 0143).
+    std::vector<std::unique_ptr<MaterialShader>> m_material_shaders;
+    // The block being sent, and how much of the frame's room for them is used.
+    std::vector<std::byte> m_material_block;
+    std::size_t m_material_bytes_used = 0;
+    bool m_warned_material_bytes = false;
+    float m_material_time = 0.0f;
     OwnedTexture m_shadow_map;
     // The point and spot lights of the frame, with their clusters (ADR 0037).
     OwnedTexture m_light_texture;
@@ -1780,31 +1934,6 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
     if (!vertex.has_value()) {
         return vertex.error();
     }
-    constexpr std::array k_attributes{
-        rhi::VertexAttribute{0, rhi::VertexFormat::Float3, offsetof(MeshVertex, position)},
-        rhi::VertexAttribute{1, rhi::VertexFormat::Float3, offsetof(MeshVertex, normal)},
-        rhi::VertexAttribute{2, rhi::VertexFormat::Float2, offsetof(MeshVertex, uv)},
-        rhi::VertexAttribute{3, rhi::VertexFormat::Float4, offsetof(MeshVertex, tangent)},
-    };
-    // Each instance's model matrix, normals' matrix and material, after the vertex's own inputs.
-    constexpr std::size_t k_instance_vec4s = sizeof(InstanceData) / sizeof(Vec4);
-    constexpr auto instance_attributes = [](std::uint32_t first_location, std::size_t count) {
-        std::array<rhi::VertexAttribute, k_instance_vec4s> attributes{};
-        for (std::size_t index = 0; index < count; ++index) {
-            attributes[index] = rhi::VertexAttribute{
-                first_location + static_cast<std::uint32_t>(index), rhi::VertexFormat::Float4,
-                static_cast<std::uint32_t>(index * sizeof(Vec4))};
-        }
-        return attributes;
-    };
-    static constexpr std::array k_instance_attributes = instance_attributes(4, k_instance_vec4s);
-    static constexpr std::array k_shadow_instance_attributes = instance_attributes(1, 4);
-    // Skinned parts' vertices also have their joints and weights, after the instance's inputs.
-    static constexpr std::array k_skinned_attributes{
-        k_attributes[0], k_attributes[1], k_attributes[2], k_attributes[3],
-        rhi::VertexAttribute{14, rhi::VertexFormat::UByte4Norm, offsetof(MeshVertex, joints)},
-        rhi::VertexAttribute{15, rhi::VertexFormat::UByte4Norm, offsetof(MeshVertex, weights)},
-    };
     const core::Result<rhi::ShaderHandle> skinned_vertex =
         shader("forward_skinned.vert", rhi::ShaderStage::Vertex);
     if (!skinned_vertex.has_value()) {
@@ -2412,6 +2541,12 @@ void ForwardRenderer::prepare_meshes(const Frame& frame, bool boxes) {
             .emissive = extend(mesh.material.emissive, material_features(mesh.material)),
         };
 
+        // The entity's own numbers for the game's shader ride in the other two columns' w.
+        if (mesh.shader != 0) {
+            m_instances[index].normals[1].w = mesh.entity_values.x;
+            m_instances[index].normals[2].w = mesh.entity_values.y;
+        }
+
         // The simplest version whose error stays under the limit on screen, at the part's nearest
         // point to the camera.
         Chosen chosen{mesh.first_index, mesh.index_count, false};
@@ -2463,6 +2598,17 @@ std::optional<std::uint64_t> ForwardRenderer::caster_signature(std::span<const M
         }
         if (!mesh.joint_matrices.empty()) {
             return std::nullopt;
+        }
+        if (casts_material_shadow(mesh)) {
+            if (mesh.shader_moves) {
+                return std::nullopt;
+            }
+            mix(mesh.shader);
+            for (const std::byte value : mesh.shader_parameters) {
+                hash = (hash ^ static_cast<std::uint64_t>(value)) * 1099511628211ULL;
+            }
+            mix_float(mesh.entity_values.x);
+            mix_float(mesh.entity_values.y);
         }
         mix(static_cast<std::uint32_t>(index));
         mix(mesh.vertices.index);
@@ -2827,6 +2973,235 @@ void ForwardRenderer::prepare_joints(std::span<const MeshDraw> meshes) {
     }
 }
 
+core::Result<MaterialShaderInfo>
+ForwardRenderer::load_material_shader(std::string_view name, const FileReader& read_file) {
+    auto made = std::make_unique<MaterialShader>();
+    made->name = std::string(name);
+    const std::string_view suffix = m_device->shader_file_suffix();
+    const auto parameters =
+        read_file(material_shader_file(name, std::format("parameters{}.toml", suffix)));
+    if (!parameters.has_value()) {
+        return parameters.error();
+    }
+    core::Result<MaterialShaderInfo> info = parse_material_parameters(std::string_view(
+        reinterpret_cast<const char*>(parameters.value().data()), parameters.value().size()));
+    if (!info.has_value()) {
+        return info.error();
+    }
+    made->info = std::move(info).value();
+    for (std::size_t stage = 0; stage < k_material_stages; ++stage) {
+        auto code = read_file(
+            material_shader_file(name, std::format("{}{}", k_material_stage_files[stage], suffix)));
+        if (!code.has_value()) {
+            return code.error();
+        }
+        made->code[stage] = std::move(code).value();
+    }
+
+    const auto known = std::ranges::find_if(
+        m_material_shaders,
+        [&](const std::unique_ptr<MaterialShader>& shader) { return shader->name == name; });
+    made->info.id = static_cast<MaterialShaderId>(known - m_material_shaders.begin() + 1);
+    if (known == m_material_shaders.end()) {
+        m_material_shaders.push_back(std::move(made));
+        return m_material_shaders.back()->info;
+    }
+    // Loaded again: everything the old one draws with is made first, so one that can't be leaves
+    // the old one drawing. Between frames, so nothing still draws with it.
+    for (const MaterialShader::Made& old : (*known)->pipelines) {
+        if (old.pipeline.exists()) {
+            if (const auto again = make_material_pipeline(*made, old.variant); !again.has_value()) {
+                return again.error();
+            }
+        }
+    }
+    *known = std::move(made);
+    return (*known)->info;
+}
+
+core::Result<void> ForwardRenderer::prepare_material_shader(MaterialShaderId id,
+                                                            const MaterialShaderUse& use) {
+    MaterialShader* const shader = material_shader(id);
+    if (shader == nullptr) {
+        return core::Error{core::ErrorCode::NotFound,
+                           std::format("There is no material shader {}", id)};
+    }
+    MaterialVariant variant{
+        .alpha_mode = use.alpha_mode, .skinned = use.skinned, .double_sided = use.double_sided};
+    if (const auto made = make_material_pipeline(*shader, variant); !made.has_value()) {
+        return made.error();
+    }
+    if (m_project.spot_shadows > 0 || m_project.point_shadows > 0) {
+        variant.light_shadows = true;
+        if (const auto made = make_material_pipeline(*shader, variant); !made.has_value()) {
+            return made.error();
+        }
+    }
+    const bool casts =
+        use.alpha_mode == AlphaMode::Mask || (use.moves && use.alpha_mode == AlphaMode::Opaque);
+    if (casts && m_project.shadow_resolution > 0) {
+        if (const auto made =
+                make_material_pipeline(*shader, MaterialVariant{.shadow = true,
+                                                                .alpha_mode = use.alpha_mode,
+                                                                .skinned = use.skinned});
+            !made.has_value()) {
+            return made.error();
+        }
+    }
+    return {};
+}
+
+// The stages one way of drawing a material shader uses. An opaque caster has no fragment shader.
+std::pair<MaterialStage, std::optional<MaterialStage>> stages_of(const MaterialVariant& variant) {
+    const bool masked = variant.alpha_mode == AlphaMode::Mask;
+    if (variant.shadow) {
+        return {variant.skinned ? MaterialStage::SkinnedShadowVertex : MaterialStage::ShadowVertex,
+                masked ? std::optional(MaterialStage::MaskedShadowFragment) : std::nullopt};
+    }
+    return {variant.skinned ? MaterialStage::SkinnedVertex : MaterialStage::Vertex,
+            variant.light_shadows
+                ? (masked ? MaterialStage::MaskedLightShadowsFragment
+                          : MaterialStage::LightShadowsFragment)
+                : (masked ? MaterialStage::MaskedFragment : MaterialStage::Fragment)};
+}
+
+// The same state as the standard surface's pipelines, in make_scene_pipelines.
+rhi::PipelineDesc ForwardRenderer::material_desc(const MaterialShader& shader,
+                                                 const MaterialVariant& variant) const {
+    const auto [vertex, fragment] = stages_of(variant);
+    rhi::PipelineDesc desc{
+        .vertex_shader = shader.shaders[static_cast<std::size_t>(vertex)].get(),
+        .fragment_shader = fragment.has_value()
+                               ? shader.shaders[static_cast<std::size_t>(*fragment)].get()
+                               : rhi::ShaderHandle{},
+        .vertex_stride = sizeof(MeshVertex),
+        .attributes = variant.skinned ? std::span<const rhi::VertexAttribute>(k_skinned_attributes)
+                                      : std::span<const rhi::VertexAttribute>(k_colored_attributes),
+        .instance_stride = sizeof(InstanceData),
+        .instance_attributes = k_instance_attributes,
+    };
+    if (variant.shadow) {
+        desc.cull = rhi::CullMode::None;
+        desc.depth_bias = 1.0f;
+        desc.slope_depth_bias = 1.5f;
+        desc.depth_target = k_depth_format;
+        return desc;
+    }
+    const bool blended = variant.alpha_mode == AlphaMode::Blend;
+    desc.blend = blended ? rhi::BlendMode::PremultipliedAlpha : rhi::BlendMode::Opaque;
+    desc.depth_write = !blended;
+    if (variant.double_sided) {
+        desc.cull = rhi::CullMode::None;
+    }
+    desc.color_target = m_project.hdr_format;
+    desc.depth_target =
+        m_project.hdr_format.has_value() ? std::optional(k_depth_format) : std::nullopt;
+    return desc;
+}
+
+core::Result<void> ForwardRenderer::make_filtered(const MaterialShader& shader,
+                                                  MaterialShader::Made& made) {
+    rhi::PipelineDesc desc = material_desc(shader, made.variant);
+    desc.color_target = k_filter_format;
+    desc.depth_target = k_depth_format;
+    const core::Result<rhi::PipelineHandle> created = m_device->create_pipeline(desc);
+    if (!created.has_value()) {
+        return created.error();
+    }
+    made.filtered = OwnedPipeline(*m_device, created.value());
+    return {};
+}
+
+core::Result<rhi::PipelineHandle>
+ForwardRenderer::make_material_pipeline(MaterialShader& shader, const MaterialVariant& variant) {
+    MaterialShader::Made& made = shader.pipelines[variant.index()];
+    if (made.pipeline.exists()) {
+        return made.pipeline.get();
+    }
+    const auto [vertex, fragment] = stages_of(variant);
+    for (const std::optional<MaterialStage> stage : {std::optional(vertex), fragment}) {
+        if (!stage.has_value()) {
+            continue;
+        }
+        OwnedShader& compiled = shader.shaders[static_cast<std::size_t>(*stage)];
+        if (!compiled.exists()) {
+            const auto created = m_device->create_shader(
+                is_vertex(*stage) ? rhi::ShaderStage::Vertex : rhi::ShaderStage::Fragment,
+                shader.code[static_cast<std::size_t>(*stage)]);
+            if (!created.has_value()) {
+                return created.error();
+            }
+            compiled = OwnedShader(*m_device, created.value());
+        }
+    }
+    const core::Result<rhi::PipelineHandle> created =
+        m_device->create_pipeline(material_desc(shader, variant));
+    if (!created.has_value()) {
+        return created.error();
+    }
+    made.variant = variant;
+    made.pipeline = OwnedPipeline(*m_device, created.value());
+    return made.pipeline.get();
+}
+
+rhi::PipelineHandle ForwardRenderer::material_pipeline(MaterialShader& shader,
+                                                       const MaterialVariant& variant) {
+    MaterialShader::Made& made = shader.pipelines[variant.index()];
+    if (made.failed) {
+        return {};
+    }
+    const auto failed = [&](const core::Error& error) {
+        DREAM_LOG_WARNING(
+            "The material shader '{}' can't be drawn, so its materials look standard: "
+            "{}",
+            shader.name, error.message);
+        made.failed = true;
+        return rhi::PipelineHandle{};
+    };
+    const core::Result<rhi::PipelineHandle> pipeline = make_material_pipeline(shader, variant);
+    if (!pipeline.has_value()) {
+        return failed(pipeline.error());
+    }
+    // With a color filter and no HDR, the scene is drawn into the filter's target.
+    if (m_filtering && !variant.shadow && !m_project.hdr_format.has_value()) {
+        if (!made.filtered.exists()) {
+            if (const core::Result<void> twin = make_filtered(shader, made); !twin.has_value()) {
+                return failed(twin.error());
+            }
+        }
+        return made.filtered.get();
+    }
+    return pipeline.value();
+}
+
+bool ForwardRenderer::send_material_block(rhi::CommandList& commands, const MaterialShader& shader,
+                                          std::span<const std::byte> parameters) {
+    // MaterialBlock in dream/material.slang: the clock, then the parameters. Whole vec4s, as blocks
+    // are, with zeros for parameters the caller didn't give.
+    const std::size_t size = (sizeof(Vec4) + shader.info.size + 15) / 16 * 16;
+    const std::size_t room = (size + k_material_block_alignment - 1) / k_material_block_alignment *
+                             k_material_block_alignment;
+    if (m_material_bytes_used + room > k_material_bytes_per_frame) {
+        if (!m_warned_material_bytes) {
+            DREAM_LOG_WARNING("The frame has too many draws with their own material parameters, so "
+                              "some aren't drawn; use entity_values for what differs between many "
+                              "entities");
+            m_warned_material_bytes = true;
+        }
+        return false;
+    }
+    m_material_bytes_used += room;
+    m_material_block.assign(size, std::byte{0});
+    const Vec4 clock{m_material_time, 0.0f, 0.0f, 0.0f};
+    std::memcpy(m_material_block.data(), &clock, sizeof(clock));
+    const std::size_t given = std::min<std::size_t>(parameters.size(), shader.info.size);
+    if (given > 0) {
+        std::memcpy(m_material_block.data() + sizeof(clock), parameters.data(), given);
+    }
+    commands.set_draw_uniforms(m_material_block);
+    return true;
+}
+
 void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const MeshDraw> meshes,
                                   Pass pass, const core::Frustum* view, FrameStats& stats) {
     const bool casters = is_shadow(pass);
@@ -2849,21 +3224,28 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         return;
     }
 
+    const auto with_shader = [&](const MeshDraw& mesh) {
+        return casters ? casts_material_shadow(mesh) : material_shader(mesh.shader) != nullptr;
+    };
     // Parts that draw the same indices with the same textures and sides become one draw, whatever
     // their material's factors. Opaque shadows ignore textures; cut-out ones need the base color.
+    // Parts drawn with a game's shader also share its parameters, by where they are in memory, and
+    // the shader may read every texture.
     const auto key = [&](std::uint32_t index) {
         const MeshDraw& mesh = meshes[index];
         const Chosen& chosen = m_chosen[index];
         const MeshMaterial& material = mesh.material;
+        const bool shaded = with_shader(mesh);
         const auto texture = [&](rhi::TextureHandle handle) {
-            return casters ? rhi::TextureHandle{} : handle;
+            return casters && (!shaded || pass == Pass::Shadow) ? rhi::TextureHandle{} : handle;
         };
         // Skinned parts each read their own joints, so they share draws too, but not with parts
         // that aren't skinned, whose pipelines differ.
         const bool skinned = !mesh.joint_matrices.empty();
         return std::make_tuple(
-            !casters && material.double_sided, skinned, mesh.vertices, mesh.indices,
-            chosen.first_index, chosen.index_count,
+            !casters && material.double_sided, skinned, shaded ? mesh.shader : 0,
+            shaded ? reinterpret_cast<std::uintptr_t>(mesh.shader_parameters.data()) : 0,
+            mesh.vertices, mesh.indices, chosen.first_index, chosen.index_count,
             pass == Pass::Shadow ? rhi::TextureHandle{} : material.base_color_texture,
             texture(material.normal_texture), texture(material.metallic_roughness_texture),
             texture(material.occlusion_texture), texture(material.emissive_texture));
@@ -2917,6 +3299,8 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
     rhi::PipelineHandle bound_pipeline;
     rhi::BufferHandle bound_vertices;
     rhi::BufferHandle bound_indices;
+    MaterialShaderId sent_shader = 0;
+    const std::byte* sent_parameters = nullptr;
     for (std::size_t first = 0; first < m_order.size();) {
         std::size_t last = first + 1;
         while (last < m_order.size() && last - first < k_max_instances_per_draw &&
@@ -2932,7 +3316,29 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         const auto count = static_cast<std::uint32_t>(last - first);
         first = last;
 
-        if (const rhi::PipelineHandle wanted = pipeline_for(mesh); wanted != bound_pipeline) {
+        rhi::PipelineHandle wanted;
+        if (with_shader(mesh)) {
+            MaterialShader& shader = *material_shader(mesh.shader);
+            wanted = material_pipeline(
+                shader, MaterialVariant{.shadow = casters,
+                                        .alpha_mode = mesh.material.alpha_mode,
+                                        .skinned = !mesh.joint_matrices.empty(),
+                                        .double_sided = !casters && mesh.material.double_sided,
+                                        .light_shadows = !casters && m_light_shadows_in_frame});
+            // Its time and parameters, when they aren't those of the draw before.
+            if (wanted.is_valid() &&
+                (sent_shader != mesh.shader || sent_parameters != mesh.shader_parameters.data())) {
+                if (!send_material_block(commands, shader, mesh.shader_parameters)) {
+                    continue;
+                }
+                sent_shader = mesh.shader;
+                sent_parameters = mesh.shader_parameters.data();
+            }
+        }
+        if (!wanted.is_valid()) {
+            wanted = pipeline_for(mesh);
+        }
+        if (wanted != bound_pipeline) {
             bind(commands, wanted);
             bound_pipeline = wanted;
         }
@@ -2947,9 +3353,9 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
             commands.bind_index_buffer(mesh.indices, rhi::IndexFormat::UInt32);
             bound_indices = mesh.indices;
         }
-        if (pass == Pass::ShadowMasked) {
+        if (pass == Pass::ShadowMasked && !with_shader(mesh)) {
             commands.bind_texture(mesh.material.base_color_texture);
-        } else if (!casters) {
+        } else if (pass != Pass::Shadow) {
             const MeshMaterial& material = mesh.material;
             commands.bind_texture(material.base_color_texture);
             // Without a normal map, a flat one, which leaves the surface's normal as it is.
@@ -3386,6 +3792,18 @@ bool ForwardRenderer::prepare_filter(const Frame& frame) {
         }
         pipeline.filtered = OwnedPipeline(*m_device, created.value());
     }
+    // Material shaders' twins, only for those that draw into the window: without HDR.
+    if (depth) {
+        for (const std::unique_ptr<MaterialShader>& shader : m_material_shaders) {
+            for (MaterialShader::Made& made : shader->pipelines) {
+                if (made.pipeline.exists() && !made.variant.shadow && !made.filtered.exists()) {
+                    if (core::Result<void> twin = make_filtered(*shader, made); !twin.has_value()) {
+                        return failed(twin.error());
+                    }
+                }
+            }
+        }
+    }
     if (m_filter_size == frame.size) {
         return true;
     }
@@ -3502,6 +3920,8 @@ FrameStats ForwardRenderer::render(rhi::CommandList& commands, const Frame& fram
 FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame& frame) {
     FrameStats stats;
 
+    m_material_time = frame.material_time;
+    m_material_bytes_used = 0;
     // The frame's uniforms, which every pass reads, or nothing without a camera.
     std::optional<FrameUniforms> uniforms;
     bool shadows = false;

@@ -29,6 +29,18 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/sprites.slang
         ${forward_dir}/shaders/ui.slang
         ${forward_dir}/shaders/color_filter.slang
+    # The game's material shaders are compiled through these (ADR 0143).
+    MATERIAL_VERTEX_SHADERS
+        ${forward_dir}/shaders/forward.slang
+        ${forward_dir}/shaders/forward_skinned.slang
+        ${forward_dir}/shaders/material_shadow.slang
+        ${forward_dir}/shaders/material_shadow_skinned.slang
+    MATERIAL_FRAGMENT_SHADERS
+        ${forward_dir}/shaders/forward.slang
+        ${forward_dir}/shaders/forward_masked.slang
+        ${forward_dir}/shaders/forward_light_shadows.slang
+        ${forward_dir}/shaders/forward_masked_light_shadows.slang
+        ${forward_dir}/shaders/material_shadow.slang
 )
 target_compile_definitions(dream_module_renderer_forward_plus PRIVATE DREAM_FORWARD_PLUS)
 

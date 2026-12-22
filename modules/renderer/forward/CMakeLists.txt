@@ -27,6 +27,18 @@ dream_add_module(renderer forward
         shaders/sprites.slang
         shaders/ui.slang
         shaders/color_filter.slang
+    # The game's material shaders are compiled through these (ADR 0143).
+    MATERIAL_VERTEX_SHADERS
+        shaders/forward.slang
+        shaders/forward_skinned.slang
+        shaders/material_shadow.slang
+        shaders/material_shadow_skinned.slang
+    MATERIAL_FRAGMENT_SHADERS
+        shaders/forward.slang
+        shaders/forward_masked.slang
+        shaders/forward_light_shadows.slang
+        shaders/forward_masked_light_shadows.slang
+        shaders/material_shadow.slang
 )
 
 if(DREAM_BUILD_TESTS)
