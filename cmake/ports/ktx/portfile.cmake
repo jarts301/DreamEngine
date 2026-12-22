@@ -1,5 +1,5 @@
-# KTX-Software 4.4.2 as vcpkg's own port at the engine's baseline, plus job-pool-kill-flag.patch and
-# refuse-broken-tables.patch.
+# KTX-Software 4.4.2 as vcpkg's own port at the engine's baseline, plus job-pool-kill-flag.patch,
+# refuse-broken-tables.patch and free-as-allocated.patch.
 # Basis Universal's job_pool, which `ktx create` makes for each texture it encodes, set its kill flag
 # and woke its workers without holding the mutex they wait on. A worker that had just found the flag
 # false, and had not yet gone to sleep, missed the wake-up and slept forever, and the destructor
@@ -10,9 +10,11 @@
 # call that (docs/adr/0141-checking-libraries.md).
 # refuse-broken-tables.patch makes libktx refuse an ETC1S texture whose tables Basis Universal can't
 # read, instead of decoding with what was read (docs/adr/0142-sanitizers-and-fuzzing.md).
+# free-as-allocated.patch gives the memory for those tables to malloc when encoding, since libktx
+# frees it with free; new[], as before, needs delete[].
 # Remove this overlay once the baseline has a KTX-Software release whose basisu sets the flag so,
-# whose etcdec is left out or open source, and which checks what decode_palettes and decode_tables
-# return.
+# whose etcdec is left out or open source, which checks what decode_palettes and decode_tables
+# return, and which allocates those tables with malloc.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO KhronosGroup/KTX-Software
@@ -28,6 +30,7 @@ vcpkg_from_github(
         ktxread-libtool.diff
         job-pool-kill-flag.patch
         refuse-broken-tables.patch
+        free-as-allocated.patch
 )
 file(GLOB third_party "${SOURCE_PATH}/external/*" "${SOURCE_PATH}/external/basisu/zstd" "${SOURCE_PATH}/other_include/*")
 list(FILTER third_party EXCLUDE REGEX "/(astc-encoder|basisu|dfdutils|imageio|glm|lodepng|SDL_gesture)\$")

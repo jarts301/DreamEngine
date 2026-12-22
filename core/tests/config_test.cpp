@@ -252,7 +252,8 @@ role = "server"
 // Found by fuzz/settings_fuzzer.cpp (ADR 0142).
 TEST_CASE("Config refuses tables whose name isn't one") {
     for (const std::string_view text : {"[=]", "[,a]", "[a.=]", "[[=]]", "[\n]", "[", "[[", "[a.",
-                                        "a.=1", "a = {=1}", "a = {b=1,=2}"}) {
+                                        "a.=1", "a = {=1}", "a = {b=1,=2}",
+                                        "a = \xC3\xA9", "a = [1\xC3\xA9]"}) {
         CAPTURE(text);
         const Result<Config> result = Config::parse(text);
         REQUIRE_FALSE(result.has_value());

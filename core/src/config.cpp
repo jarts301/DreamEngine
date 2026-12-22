@@ -10,14 +10,7 @@
 #define TOML_EXCEPTIONS 0
 #define TOML_ENABLE_FORMATTERS 0
 #define TOML_ENABLE_WINDOWS_COMPAT 0
-// toml++ states what it expects of the text, such as that a key starts with a letter, before it
-// checks it. Debug builds end the program there, and release builds tell the compiler that it holds,
-// so broken text has undefined results. Without either, its own checks refuse the text (ADR 0142).
-#define TOML_ASSERT(expr) static_assert(true)
-#pragma push_macro("NDEBUG")
-#undef NDEBUG
 #include <toml++/toml.hpp>
-#pragma pop_macro("NDEBUG")
 
 namespace dream::core {
 namespace {

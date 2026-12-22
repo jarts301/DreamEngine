@@ -358,8 +358,14 @@ jobs:
           "$root/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
 
-      - name: Configure, build and test
-        run: cmake --workflow --preset linux-sanitize
+      - name: Configure and build
+        id: build
+        run: |
+          cmake --preset linux-sanitize
+          cmake --build --preset linux-sanitize
+
+      - name: Test
+        run: ctest --preset linux-sanitize
 
       - name: Save vcpkg's built libraries
         if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
@@ -368,8 +374,10 @@ jobs:
           path: vcpkg-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
-      # The log is public, so it doesn't say what was found.
+      # Also after a failed test, so that one run shows both. The log is public, so it doesn't say
+      # what was found.
       - name: Run the fuzzers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 tools/run_fuzzers.py --build build/linux-sanitize --same --public
 
   # A game's dedicated server in its Linux container (ADR 0117), built as games build theirs, and
