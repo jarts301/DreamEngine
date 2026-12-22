@@ -1,8 +1,9 @@
 # vcpkg's own port at the engine's baseline, with validate-overflow.patch: cgltf 1.15's validation
 # let sizes overflow, so a crafted model passed it and was then read past its buffer
 # (CVE-2026-75148, CVE-2026-32845 and CVE-2026-112019). It is cgltf's pull requests #293 and #296,
-# which aren't merged yet (ADR 0139). Remove this overlay once the baseline has a cgltf release
-# with them.
+# which aren't merged yet (ADR 0139). unaligned-numbers.patch copies numbers out of a file instead
+# of reading them where they are, which C allows only at some addresses (ADR 0142). Remove this
+# overlay once the baseline has a cgltf release with all three.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO jkuhlmann/cgltf
@@ -11,6 +12,7 @@ vcpkg_from_github(
     HEAD_REF master
     PATCHES
         validate-overflow.patch
+        unaligned-numbers.patch
 )
 
 file(COPY "${SOURCE_PATH}/cgltf.h" DESTINATION "${CURRENT_PACKAGES_DIR}/include")

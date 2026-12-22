@@ -92,7 +92,8 @@ if(DREAM_BUILD_TESTS)
         target_link_libraries(dream_crash_probe PRIVATE dream::core)
         dream_configure_target(dream_crash_probe)
 
-        if(NOT CMAKE_CROSSCOMPILING)
+        # A sanitizer reports a crash itself, before the engine can.
+        if(NOT CMAKE_CROSSCOMPILING AND NOT DREAM_SANITIZE)
             if(WIN32)
                 set(reason_null_pointer "Access violation, writing address 0x0000000000000000")
                 set(reason_stack_overflow "Stack overflow")

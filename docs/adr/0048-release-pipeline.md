@@ -86,6 +86,11 @@ publishes the files as a draft of the game's GitHub release, symbols included, a
 every version's. Started from the Actions tab, with a version to build, it is a dry run that
 publishes nothing.
 
+The run keeps its artifacts for five days, not GitHub's usual 90: they only carry the files to the
+publish step, and the release has its own copies. Five days leave time to run a failed publish again,
+or to try a dry run's files. A private repository's artifacts count against its owner's storage on
+GitHub, which a few releases would fill.
+
 It runs on a self-hosted runner, a machine of the game's makers, which costs no minutes and keeps
 its build folders and vcpkg's libraries between runs, so a release rebuilds only what changed. The
 runner's environment gives the SDK, vcpkg and Android's tools, as a developer's does, and it needs

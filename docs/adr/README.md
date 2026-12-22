@@ -146,6 +146,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0139](0139-secrets-and-untrusted-sizes.md) | Session tokens and room keys straight from the system's randomness; sizes in KTX2 and glTF files checked before they are read; cgltf, miniaudio, dr_libs and brotli patched or updated by overlay ports |
 | [0140](0140-workflow-safety.md) | Workflows name every action by its commit and check every download; no stored tokens; our own compiler setup, in games too; actionlint, zizmor and ShellCheck on every pull request; caches trimmed |
 | [0141](0141-checking-libraries.md) | Every library asked about daily in OSV, the online services' containers and Gradle too, and its license checked on every pull request; `ktx` without its code that isn't open source |
+| [0142](0142-sanitizers-and-fuzzing.md) | The tests run on Linux under AddressSanitizer and UndefinedBehaviorSanitizer, with every module that needs no window; fuzzers for the files and messages the engine reads, on every pull request and for longer twice a week |
 | [0143](0143-material-shaders.md) | Games write shaders for their materials: small Slang files that change the standard surface, chosen by Blender's material names in a file beside the model, with parameters set by name |
 | [0144](0144-textures-inside-models.md) | The images inside a `.glb`, as Blender exports them, cooked at build time as their materials use them, and put back in the copy of the model the game ships |
 

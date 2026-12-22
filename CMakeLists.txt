@@ -70,6 +70,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # setting in dream_configure_target.
 string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 
+include(cmake/DreamSanitizers.cmake)
 include(cmake/DreamTargets.cmake)
 include(cmake/DreamModules.cmake)
 include(cmake/DreamGame.cmake)
@@ -97,7 +98,8 @@ if(DREAM_BUILD_TESTS)
         add_test(NAME dream_cook_texture
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/cook_texture_test"
                 -P "${PROJECT_SOURCE_DIR}/cmake/tests/cook_texture_test.cmake")
-        # The servers' vcpkg.json (ADR 0117) keeps to the engine's baseline and libraries.
+        # The servers' vcpkg.json (ADR 0117) and the sanitizers' (ADR 0142) keep to the engine's
+        # baseline and libraries.
         add_test(NAME dream_server_manifest
             COMMAND ${CMAKE_COMMAND} "-DSOURCE=${PROJECT_SOURCE_DIR}"
                 -P "${PROJECT_SOURCE_DIR}/cmake/tests/server_manifest_test.cmake")
@@ -118,6 +120,13 @@ add_subdirectory(core)
 add_subdirectory(interfaces)
 add_subdirectory(libraries)
 add_subdirectory(runtime)
+
+if(DREAM_BUILD_ALL_MODULES)
+    dream_add_all_modules()
+endif()
+if(DREAM_BUILD_FUZZERS)
+    add_subdirectory(fuzz)
+endif()
 
 # Tools that run on the build machine, such as packing a PC game's assets, and `dream`, which makes
 # new game projects.

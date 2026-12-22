@@ -57,6 +57,7 @@ Their backends remain selectable like any other. They are frozen:
 
 Work targets Windows and Android. Linux code paths stay as they are, and are kept compiling where
 Android shares them, but Linux isn't built or tested in CI and isn't a supported platform for now.
+(Since [ADR 0142](0142-sanitizers-and-fuzzing.md), CI builds and tests what needs no window on Linux.)
 
 ## Consequences
 
