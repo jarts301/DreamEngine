@@ -13,7 +13,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <random>
 #include <span>
 #include <string>
 #include <vector>
@@ -85,7 +84,7 @@ public:
     // to again has the identity it had.
     ReconnectingTransport(std::unique_ptr<net_transport::TransportBackend> inner,
                           ReconnectSettings settings, EncryptedTransport* encryption = nullptr,
-                          Clock clock = {}, std::uint64_t seed = std::random_device{}());
+                          Clock clock = {});
     ~ReconnectingTransport() override;
 
     [[nodiscard]] bool available() const override;
@@ -231,7 +230,6 @@ private:
     ReconnectSettings m_settings;
     EncryptedTransport* m_encryption = nullptr;
     Clock m_clock;
-    std::mt19937_64 m_random;
     bool m_hosting = false;
     // The players a host takes. Its transport takes twice as many connections, so a player's new
     // one gets in while its old one, dead without a word, still holds a place.

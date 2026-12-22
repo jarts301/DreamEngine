@@ -143,6 +143,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0136](0136-android-release-signing.md) | Android releases signed with an upload key kept outside every repository: `DREAM_ANDROID_SIGNING` names its `signing.properties`, only the path reaches the build, and bundles and releases stop without it; Play App Signing holds the app's key; `dream upload-key` makes one; target API 36 |
 | [0137](0137-human-made-art.md) | Art in the engine and in games made with it is provided by a person, never made by AI, not even as a stand-in; text for players may be written by AI as a placeholder marked `[PLACEHOLDER]` until a person replaces it |
 | [0138](0138-icons-on-windows-and-android.md) | One `ICON` for every platform: sizes made at build time by `dream_icon_cook`, in a Windows program's resources and in Android's adaptive icon |
+| [0139](0139-secrets-and-untrusted-sizes.md) | Session tokens and room keys straight from the system's randomness; sizes in KTX2 and glTF files checked before they are read; cgltf, miniaudio, dr_libs and brotli patched or updated by overlay ports |
 
 ## Template
 

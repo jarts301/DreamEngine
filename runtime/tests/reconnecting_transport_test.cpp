@@ -211,9 +211,9 @@ struct Pair {
         auto player_inner = std::make_unique<NetTransport>(net);
         player_wire = player_inner.get();
         host = std::make_unique<ReconnectingTransport>(std::move(host_inner), settings, nullptr,
-                                                       [this] { return time; }, 1);
+                                                       [this] { return time; });
         player = std::make_unique<ReconnectingTransport>(std::move(player_inner), settings,
-                                                         nullptr, [this] { return time; }, 2);
+                                                         nullptr, [this] { return time; });
         REQUIRE(host->host({.port = 7000, .max_peers = max_peers, .channels = 4}).has_value());
         const core::Result<PeerId> connected = player->connect({.address = "x", .port = 7000});
         REQUIRE(connected.has_value());
@@ -438,7 +438,7 @@ TEST_CASE("A player gets back in while its old connection still holds its place"
     CHECK(Pair::values(pair.host_heard, Delivery::Reliable) == std::vector<int>{9});
     // A new player is turned away: the match has its players.
     ReconnectingTransport third(std::make_unique<NetTransport>(pair.net), {}, nullptr,
-                                [&pair] { return pair.time; }, 3);
+                                [&pair] { return pair.time; });
     REQUIRE(third.connect({.address = "x", .port = 7000}).has_value());
     std::vector<Event> heard;
     for (int i = 0; i < 4; ++i) {
@@ -454,12 +454,12 @@ TEST_CASE("A host turns away a player of another version, which is told why") {
     Net net;
     double time = 0.0;
     const auto clock = [&time] { return time; };
-    ReconnectingTransport host(std::make_unique<NetTransport>(net), {}, nullptr, clock, 1);
+    ReconnectingTransport host(std::make_unique<NetTransport>(net), {}, nullptr, clock);
     host.set_game_version("1.4");
     REQUIRE(host.host({.port = 7000, .channels = 4}).has_value());
     std::vector<Event> host_heard;
     const auto play = [&](std::string version) {
-        ReconnectingTransport player(std::make_unique<NetTransport>(net), {}, nullptr, clock, 2);
+        ReconnectingTransport player(std::make_unique<NetTransport>(net), {}, nullptr, clock);
         player.set_game_version(std::move(version));
         REQUIRE(player.connect({.address = "x", .port = 7000}).has_value());
         std::vector<Event> heard;

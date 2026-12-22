@@ -7,8 +7,10 @@
 #include <ktx.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <ostream> // Needed for doctest to print std::string.
@@ -188,4 +190,65 @@ TEST_CASE("The KTX decoder rejects files that aren't KTX2 textures") {
     std::vector<std::byte> broken = make_ktx2(4, 4, true, false);
     broken.resize(40);
     CHECK_FALSE(load_ktx2(broken, device).has_value());
+}
+
+// Sizes in a file's header (width, height, levels) and its first levels' index entries, by where
+// they are. A file that lies about them must be refused, not read past its end (ADR 0139).
+TEST_CASE("The KTX decoder refuses files whose sizes are not what they hold") {
+    FakeDeviceState state;
+    const FakeDevice device(state);
+    constexpr std::size_t k_width = 20;
+    constexpr std::size_t k_height = 24;
+    constexpr std::size_t k_levels = 40;
+    constexpr std::size_t k_level_0 = 80;
+    constexpr std::size_t k_level_1 = 104;
+    const auto put = [](std::vector<std::byte>& file, std::size_t offset, auto value) {
+        REQUIRE(offset + sizeof(value) <= file.size());
+        std::memcpy(file.data() + offset, &value, sizeof(value));
+    };
+
+    for (const bool uastc : {false, true}) {
+        CAPTURE(uastc);
+        const std::vector<std::byte> good = make_ktx2(8, 8, uastc, true);
+        REQUIRE(load_ktx2(good, device).has_value());
+
+        // Larger than its pixels.
+        for (const std::uint32_t size : {16U, 256U, 16384U, 65536U, 0xffffffffU}) {
+            CAPTURE(size);
+            std::vector<std::byte> larger = good;
+            put(larger, k_width, size);
+            put(larger, k_height, size);
+            CHECK_FALSE(load_ktx2(larger, device).has_value());
+        }
+        std::vector<std::byte> levels = good;
+        put(levels, k_levels, std::uint32_t{0xffffffff});
+        CHECK_FALSE(load_ktx2(levels, device).has_value());
+
+        // A level outside the file, or reaching past its end, around the largest number too.
+        for (const std::size_t entry : {k_level_0, k_level_1}) {
+            for (const std::uint64_t value :
+                 {std::uint64_t{0}, std::uint64_t{good.size()}, std::uint64_t{1} << 32,
+                  ~std::uint64_t{0} - 15}) {
+                CAPTURE(entry);
+                CAPTURE(value);
+                std::vector<std::byte> moved = good;
+                put(moved, entry, value);
+                CHECK_FALSE(load_ktx2(moved, device).has_value());
+                if (value == 0 && entry != k_level_0) {
+                    continue; // The level's size comes from the texture's, and it is all there.
+                }
+                std::vector<std::byte> stretched = good;
+                put(stretched, entry + 8, value);
+                put(stretched, entry + 16, value);
+                CHECK_FALSE(load_ktx2(stretched, device).has_value());
+            }
+        }
+        // Cut short anywhere.
+        for (std::size_t size = 0; size < good.size(); ++size) {
+            CAPTURE(size);
+            const std::vector<std::byte> cut(good.begin(),
+                                             good.begin() + static_cast<std::ptrdiff_t>(size));
+            CHECK_FALSE(load_ktx2(cut, device).has_value());
+        }
+    }
 }

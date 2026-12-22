@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -686,6 +687,45 @@ TEST_CASE("parse_glb keeps a skinned mesh in its own space, with joints and weig
     skinning_matrices(data.skins[0], rest_model_space(data.skeleton), skinning);
     const core::Vec3 bound = core::transform_point(skinning[1], data.vertices[2].position);
     CHECK(bound.y == Approx(1.0f));
+}
+
+// Counts so large that their sizes in bytes overflow to something small (ADR 0139).
+TEST_CASE("parse_glb refuses counts that reach past the file's data") {
+    const std::string node = R"({"mesh":0})";
+    const std::string good = model_json(node, k_attributes);
+    REQUIRE(parse_glb(make_glb(good, triangle_binary())).has_value());
+
+    const auto replaced = [](std::string text, std::string_view from, std::string_view to) {
+        REQUIRE(text.find(from) != std::string::npos);
+        for (std::size_t at = text.find(from); at != std::string::npos;
+             at = text.find(from, at + to.size())) {
+            text.replace(at, from.size(), to);
+        }
+        return text;
+    };
+    SUBCASE("in an accessor") {
+        std::string json = replaced(good, R"("count":3,"type":"VEC)",
+                                    R"("count":4611686018427387904,"type":"VEC)");
+        CHECK_FALSE(parse_glb(make_glb(json, triangle_binary())).has_value());
+    }
+    SUBCASE("in a sparse accessor") {
+        const std::string json = replaced(
+            good, R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"})",
+            R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3","sparse":{
+"count":4611686018427387904,"indices":{"bufferView":0,"componentType":5125},
+"values":{"bufferView":1}}})");
+        CHECK_FALSE(parse_glb(make_glb(json, triangle_binary())).has_value());
+    }
+}
+
+TEST_CASE("parse_glb refuses a skin with fewer inverse bind matrices than joints") {
+    std::vector<std::byte> file = skinned_glb();
+    constexpr std::string_view k_two = R"("count":2,"type":"MAT4")";
+    const auto text = std::as_bytes(std::span(k_two));
+    const auto found = std::ranges::search(file, text);
+    REQUIRE_FALSE(found.empty());
+    *(found.begin() + 8) = std::byte{'1'};
+    CHECK_FALSE(parse_glb(file).has_value());
 }
 
 TEST_CASE("parse_glb gives a mesh hanging from a joint a rigid skin") {

@@ -639,6 +639,20 @@ core::Result<ModelData> parse_glb(std::span<const std::byte> file,
     if (cgltf_validate(gltf.get()) != cgltf_result_success) {
         return model_error("The model's contents are inconsistent");
     }
+    // cgltf multiplies counts without looking for overflow, and what it doesn't check is checked
+    // here, so no index below reaches past an accessor's end (ADR 0139).
+    for (cgltf_size index = 0; index < gltf->accessors_count; ++index) {
+        if (gltf->accessors[index].count > std::numeric_limits<std::uint32_t>::max()) {
+            return model_error("The model has too many of something: more than 32 bits count");
+        }
+    }
+    for (cgltf_size index = 0; index < gltf->skins_count; ++index) {
+        const cgltf_skin& skin = gltf->skins[index];
+        if (skin.inverse_bind_matrices != nullptr &&
+            skin.inverse_bind_matrices->count < skin.joints_count) {
+            return model_error("A skin has fewer inverse bind matrices than joints");
+        }
+    }
 
     ModelData model;
     std::map<const cgltf_material*, std::uint32_t> materials;

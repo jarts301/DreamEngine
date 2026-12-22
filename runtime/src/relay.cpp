@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstring>
 #include <format>
+#include <random>
 #include <utility>
 
 namespace dream::runtime {
@@ -25,6 +26,13 @@ using net_transport::TransportBackend;
 using relay::Message;
 
 namespace {
+
+// A number from `least` to `most` for a secret: from the system's own randomness, never from a
+// generator started from a seed (ADR 0139).
+template <typename Number> Number secret_number(Number least, Number most) {
+    std::random_device random;
+    return std::uniform_int_distribution<Number>(least, most)(random);
+}
 
 // Bytes for the relay's own messages.
 class Out {
@@ -297,10 +305,8 @@ core::Result<RelaySettings> RelaySettings::read(const core::Config& config) {
 
 // The relay's side -----------------------------------------------------------------------------
 
-RelayServer::RelayServer(Network& network, RelayServerSettings settings, Clock clock,
-                         std::uint64_t seed)
-    : m_network(network), m_settings(std::move(settings)), m_clock(std::move(clock)),
-      m_random(seed) {
+RelayServer::RelayServer(Network& network, RelayServerSettings settings, Clock clock)
+    : m_network(network), m_settings(std::move(settings)), m_clock(std::move(clock)) {
     if (m_network.reconnecting() != nullptr) {
         DREAM_LOG_ERROR("The relay's own network must not reconnect, since players reach it "
                         "under their sessions: set [network.reconnect] enabled = false");
@@ -548,8 +554,7 @@ void RelayServer::join_room(PeerId peer, Client& client, std::uint8_t channels,
     const auto host = m_clients.find(room->second.host);
     const bool direct = host != m_clients.end() && client.direct && host->second.direct &&
                         !client.address.empty() && !host->second.address.empty();
-    const std::uint32_t token =
-        direct ? std::uniform_int_distribution<std::uint32_t>(1, 0xffffffff)(m_random) : 0;
+    const std::uint32_t token = direct ? secret_number<std::uint32_t>(1, 0xffffffff) : 0;
     Out guest_in(Message::GuestIn);
     guest_in.u32(guest);
     if (host != m_clients.end() && host->second.version >= 4) {
@@ -648,7 +653,7 @@ std::string RelayServer::new_key() {
     std::string key;
     constexpr std::string_view digits = "0123456789abcdef";
     for (std::size_t i = 0; i < relay::k_key_length; ++i) {
-        key.push_back(digits[std::uniform_int_distribution<std::size_t>(0, 15)(m_random)]);
+        key.push_back(digits[secret_number<std::size_t>(0, 15)]);
     }
     return key;
 }
@@ -657,8 +662,8 @@ std::string RelayServer::new_code() {
     for (int attempt = 0; attempt < 100; ++attempt) {
         std::string code = m_settings.code_prefix;
         while (code.size() < relay::k_code_length) {
-            code.push_back(relay::k_code_letters[std::uniform_int_distribution<std::size_t>(
-                0, relay::k_code_letters.size() - 1)(m_random)]);
+            code.push_back(relay::k_code_letters[secret_number<std::size_t>(
+                0, relay::k_code_letters.size() - 1)]);
         }
         if (!m_rooms.contains(code)) {
             return code;

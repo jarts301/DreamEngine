@@ -64,6 +64,19 @@ TEST_CASE("PortAudio decodes WAV files and knows their length") {
     CHECK_FALSE(device->create_sound(garbage, true).has_value());
 }
 
+// Its format's length is a small negative number to a reader that keeps it in 32 bits with a sign:
+// the one before read the same bytes forever (ADR 0139).
+TEST_CASE("PortAudio refuses a WAV file whose chunk claims 4 GiB") {
+    const auto device = make_device();
+    std::vector<std::byte> file = conformance::make_wav(0.1f);
+    file[16] = std::byte{0xf7};
+    file[17] = file[18] = file[19] = std::byte{0xff};
+    // The length of an extension to the format, none, which a chunk longer than 16 bytes has.
+    file.insert(file.begin() + 36, 2, std::byte{0});
+    CHECK_FALSE(device->create_sound(file, false).has_value());
+    CHECK_FALSE(device->create_sound(file, true).has_value());
+}
+
 TEST_CASE("PortAudio mixes playing voices, and finished ones go away") {
     using namespace conformance;
     const auto device = make_device();
