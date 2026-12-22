@@ -3,7 +3,7 @@
 [app]
 window = "hidden"
 organization = "DreamEngine"
-name = "TopplerCheck"       # Its own storage, apart from a player's saved progress.
+name = "TopplerCheckWarpDirectX12" # Its own storage, apart from a player's and the other checks'.
 title = "Screenshot Check"
 width = 960
 height = 540

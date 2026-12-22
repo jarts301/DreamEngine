@@ -2,7 +2,7 @@
 [app]
 window = "hidden"
 organization = "DreamEngine"
-name = "TopplerCheck"       # Its own storage, apart from a player's saved progress.
+name = "TopplerCheck" # Its own storage, apart from a player's and the other checks'.
 title = "Toppler Check"
 max_fps = 120
 fixed_rate = 120
