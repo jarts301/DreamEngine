@@ -88,3 +88,6 @@ and rocks; the platformer's pixel art by
 [tools/make_sprite_art.py](../tools/make_sprite_art.py), and the top-down garden's art and first map by
 [tools/make_top_down_art.py](../tools/make_top_down_art.py). The fonts are Lato, under the
 [SIL Open Font License](assets/fonts/LICENSE-Lato.txt).
+
+The scripts are from before [ADR 0137](../docs/adr/0137-human-made-art.md) and make no new art: a new
+sample's art comes from a person, and so will what replaces theirs.
