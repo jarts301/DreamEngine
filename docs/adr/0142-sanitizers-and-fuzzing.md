@@ -60,6 +60,12 @@ would have the same mistake. The fuzzers find it again on a PC.
   found by reading, while writing its fuzzer.
 - **Models.** cgltf read numbers where they lie in the file, which C++ allows only at some
   addresses. A patch in its overlay port copies them out first.
+- **2D physics.** Chipmunk's release builds let the compiler assume that no number is infinite, while
+  Chipmunk gives an infinite mass to what can't move. With Clang, things fell through the ground.
+  Its overlay port builds it without that option. The tests on other systems use debug builds of the
+  libraries, or MSVC, which never had it.
+- **CMake.** The script that writes a game's asset database didn't say which CMake it is for, so it
+  failed with any before version 4.
 - **Writing.** The archive writer gave `fwrite` no address for an empty asset, and libktx's encoder
   took memory one way and gave it back another. Neither did harm on the systems the engine runs on.
 

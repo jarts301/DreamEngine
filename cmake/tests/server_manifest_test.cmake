@@ -3,6 +3,8 @@
 # with the same library versions as the engine, and only libraries the engine's own vcpkg.json
 # lists, so nothing is added there alone.
 # Usage: cmake -DSOURCE=<engine folder> -P server_manifest_test.cmake
+cmake_minimum_required(VERSION 3.25)
+
 file(READ "${SOURCE}/vcpkg.json" engine)
 string(JSON engine_baseline GET "${engine}" builtin-baseline)
 
