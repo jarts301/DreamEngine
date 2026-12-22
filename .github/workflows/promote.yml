@@ -40,10 +40,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BETA: ${{ inputs.beta }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           fetch-tags: true
+          # The steps below push the stable tag and delete the betas'.
+          persist-credentials: true
 
       - name: Work out the stable release
         id: plan
@@ -77,7 +79,7 @@ jobs:
             cp "$file" "release/${name/$beta_version/$STABLE}"
           done
           ls release
-          (cd release && sha256sum *.zip | tee SHA256SUMS)
+          (cd release && sha256sum -- *.zip | tee SHA256SUMS)
 
       - name: Tag the stable release
         if: steps.plan.outputs.tagged == 'false'
@@ -90,6 +92,7 @@ jobs:
             exit 0
           fi
           cat push.log
+          # shellcheck disable=SC2016 # The backquotes are in GitHub's message.
           if grep -q 'without `workflows` permission' push.log; then
             command="git push origin $COMMIT:refs/tags/engine-v$STABLE"
             echo "::error::GitHub doesn't let this workflow tag $BETA's commit, because a workflow file changed after it. Nothing was published. In your copy of the repository, run: $command  Then run Promote again with $BETA."

@@ -21,6 +21,7 @@ if(NOT output MATCHES "Made 'Space Crates'")
 endif()
 
 foreach(file IN ITEMS CMakeLists.txt CMakePresets.json vcpkg.json dream.toml README.md CLAUDE.md .gitignore
+        .github/actions/msvc-environment/action.yml
         .github/workflows/release.yml
         src/space_crates.cpp assets/scenes/main.toml assets/models/crate.glb
         assets/models/textures/crate.png)

@@ -127,6 +127,7 @@ git grep -n -F "[PLACEHOLDER]" -- . ":!README.md" ":!CLAUDE.md"
 | `assets/scenes/main.toml` | The first scene |
 | `assets/models/` | Models, with their textures in `textures/`, which the build cooks |
 | `.github/workflows/release.yml` | The release workflow, run by a tag such as `v1.4.2` |
+| `.github/actions/msvc-environment/` | What sets up Visual Studio's compiler for that workflow |
 | `CLAUDE.md` | The rules AI assistants follow here |
 | `vcpkg.json` | The engine's libraries, from the SDK's own `vcpkg.json`, and any of the game's own. When you move to another SDK, `dream update` brings it and `find_package` in step |
 

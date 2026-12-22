@@ -1,0 +1,18 @@
+# Workflows name each action by its commit, and this opens one pull request a month that moves them
+# to newer ones (ADR 0140). vcpkg's libraries aren't here: Dependabot only moves the whole baseline.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /templates/game/.github/workflows
+    schedule:
+      interval: monthly
+    # A week, in which a bad release is usually found out.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    # Games' release workflow, which the SDK carries, uses most of the same actions.
+    labels: ["release: fix"]

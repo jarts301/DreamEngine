@@ -1,0 +1,43 @@
+name: Trim caches
+
+# GitHub keeps 10 GB of caches for the repository, and removes the ones used longest ago when there
+# are more, which made builds start without their libraries. When a pull request closes, this
+# removes its caches, which nothing else can read, and every branch's caches but the newest of each
+# kind, since a change to the libraries saves a new one and leaves the old.
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: trim-caches
+  cancel-in-progress: false
+
+jobs:
+  trim:
+    name: Trim caches
+    # A pull request from a fork gets no right to remove anything.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Remove the caches nothing will read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOSED: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | {id, ref, key, created_at, size_in_bytes}' | jq -s . > caches.json
+          # A key is its kind, then a hash of what the cache holds.
+          jq -r --arg closed "refs/pull/$CLOSED/merge" '
+            (map(select(.ref == $closed)) +
+             (map(select(.ref | startswith("refs/heads/")))
+              | group_by([.ref, (.key | sub("-[0-9a-f]{64}$"; ""))])
+              | map(sort_by(.created_at) | .[:-1]) | add // []))
+            | .[] | [.id, .ref, .key, .size_in_bytes] | @tsv' caches.json > remove.tsv
+          while IFS=$'\t' read -r id ref key size; do
+            echo "Removing $key of $ref, $((size / 1000000)) MB"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || echo "::warning::$key wasn't removed."
+          done < remove.tsv

@@ -1,0 +1,5 @@
+rules:
+  # Promote pushes the stable tag and deletes the betas' with the checkout's own token. It runs only
+  # when started by hand, and only this repository's scripts.
+  artipacked:
+    ignore: [promote.yml]
