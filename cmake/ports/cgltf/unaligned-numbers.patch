@@ -1,0 +1,85 @@
+diff --git a/cgltf.h b/cgltf.h
+--- a/cgltf.h
++++ b/cgltf.h
+@@ -2220,16 +2220,45 @@
+ 	}
+ }
+ 
++// Numbers in a file may be anywhere, not only where the processor would have them.
++static int16_t cgltf_load_i16(const void* in)
++{
++	int16_t value;
++	memcpy(&value, in, sizeof(value));
++	return value;
++}
++
++static uint16_t cgltf_load_u16(const void* in)
++{
++	uint16_t value;
++	memcpy(&value, in, sizeof(value));
++	return value;
++}
++
++static uint32_t cgltf_load_u32(const void* in)
++{
++	uint32_t value;
++	memcpy(&value, in, sizeof(value));
++	return value;
++}
++
++static float cgltf_load_f32(const void* in)
++{
++	float value;
++	memcpy(&value, in, sizeof(value));
++	return value;
++}
++
+ static cgltf_ssize cgltf_component_read_integer(const void* in, cgltf_component_type component_type)
+ {
+ 	switch (component_type)
+ 	{
+ 		case cgltf_component_type_r_16:
+-			return *((const int16_t*) in);
++			return cgltf_load_i16(in);
+ 		case cgltf_component_type_r_16u:
+-			return *((const uint16_t*) in);
++			return cgltf_load_u16(in);
+ 		case cgltf_component_type_r_32u:
+-			return *((const uint32_t*) in);
++			return cgltf_load_u32(in);
+ 		case cgltf_component_type_r_8:
+ 			return *((const int8_t*) in);
+ 		case cgltf_component_type_r_8u:
+@@ -2244,9 +2273,9 @@
+ 	switch (component_type)
+ 	{
+ 		case cgltf_component_type_r_16u:
+-			return *((const uint16_t*) in);
++			return cgltf_load_u16(in);
+ 		case cgltf_component_type_r_32u:
+-			return *((const uint32_t*) in);
++			return cgltf_load_u32(in);
+ 		case cgltf_component_type_r_8u:
+ 			return *((const uint8_t*) in);
+ 		default:
+@@ -2258,7 +2287,7 @@
+ {
+ 	if (component_type == cgltf_component_type_r_32f)
+ 	{
+-		return *((const float*) in);
++		return cgltf_load_f32(in);
+ 	}
+ 
+ 	if (normalized)
+@@ -2267,9 +2296,9 @@
+ 		{
+ 			// note: glTF spec doesn't currently define normalized conversions for 32-bit integers
+ 			case cgltf_component_type_r_16:
+-				return *((const int16_t*) in) / (cgltf_float)32767;
++				return cgltf_load_i16(in) / (cgltf_float)32767;
+ 			case cgltf_component_type_r_16u:
+-				return *((const uint16_t*) in) / (cgltf_float)65535;
++				return cgltf_load_u16(in) / (cgltf_float)65535;
+ 			case cgltf_component_type_r_8:
+ 				return *((const int8_t*) in) / (cgltf_float)127;
+ 			case cgltf_component_type_r_8u:

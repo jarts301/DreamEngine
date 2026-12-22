@@ -2,11 +2,12 @@ name: CI
 
 # Test CI (release plan, step 1): every pull request, and every push to main and to release
 # branches, checks the layer rules, the libraries' licenses and the workflows themselves, builds and
-# tests the engine on Windows, builds it and the samples' APKs for Android, and builds a dedicated
-# server's Linux container and plays a match against it. Debug builds only: the release build, the
+# tests the engine on Windows, builds it and the samples' APKs for Android, tests what needs no
+# window on Linux with checks of every use of memory, and builds a dedicated server's Linux
+# container and plays a match against it. Debug builds only: the release build, the
 # slower one, runs when releasing (release.yml). It can also be run by hand from the Actions tab.
 #
-# A change to documentation only skips the Windows, Android and container builds, and so does the
+# A change to documentation only skips the Windows, Android, Linux and container builds, and so does the
 # merge of a `release: none` pull request, which passed them before it merged. The one check the
 # rulesets require from here is "CI passed", which waits for the others and fails if any of them
 # failed, so job names can change without touching the rulesets.
@@ -319,6 +320,66 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
+  # The tests of everything that needs no window, and the fuzzers, with checks of every use of
+  # memory (ADR 0142). The fuzzers try the same inputs each time; fuzzing.yml searches for longer.
+  sanitizers:
+    name: Sanitizers and fuzzers (linux-sanitize)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CTEST_PARALLEL_LEVEL: 4
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Clang, Ninja and autotools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libclang-rt-18-dev ninja-build autoconf autoconf-archive automake libtool
+
+      - name: Restore vcpkg's built libraries
+        id: vcpkg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vcpkg-cache
+          key: vcpkg-linux-sanitize-${{ hashFiles('tools/sanitize/vcpkg.json', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: vcpkg-linux-sanitize-
+
+      - name: Set up vcpkg at the pinned baseline
+        run: |
+          mkdir -p vcpkg-cache
+          baseline=$(jq -r '."builtin-baseline"' tools/sanitize/vcpkg.json)
+          root="$RUNNER_TEMP/vcpkg"
+          git clone https://github.com/microsoft/vcpkg "$root"
+          git -C "$root" checkout "$baseline"
+          "$root/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+
+      - name: Configure and build
+        id: build
+        run: |
+          cmake --preset linux-sanitize
+          cmake --build --preset linux-sanitize
+
+      - name: Test
+        run: ctest --preset linux-sanitize
+
+      - name: Save vcpkg's built libraries
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vcpkg-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+      # Also after a failed test, so that one run shows both. The log is public, so it doesn't say
+      # what was found.
+      - name: Run the fuzzers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 tools/run_fuzzers.py --build build/linux-sanitize --same --public
+
   # A game's dedicated server in its Linux container (ADR 0117), built as games build theirs, and
   # a match against it from a second container of the same image, as two scripted guests.
   server:
@@ -533,7 +594,7 @@ jobs:
 
   passed:
     name: CI passed
-    needs: [changes, layers, libraries, workflows, windows, android, server]
+    needs: [changes, layers, libraries, workflows, windows, android, sanitizers, server]
     if: always()
     runs-on: ubuntu-24.04
     steps:

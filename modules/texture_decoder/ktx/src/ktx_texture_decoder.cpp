@@ -41,9 +41,15 @@ core::Error texture_error(std::string message) {
 constexpr std::size_t k_header_bytes = 80;
 constexpr std::size_t k_level_bytes = 24;
 constexpr std::size_t k_basis_lz_header_bytes = 20;
+// The description of a format with one channel, the shortest there is.
+constexpr std::uint32_t k_format_bytes = 44;
 constexpr std::uint32_t k_basis_lz = 1;
 // The widest and highest texture any graphics API here takes.
 constexpr std::uint32_t k_most_pixels = 16384;
+
+// Vulkan's numbers for the two formats a texture may already be stored in.
+constexpr ktx_uint32_t k_vk_format_r8g8b8a8_unorm = 37;
+constexpr ktx_uint32_t k_vk_format_r8g8b8a8_srgb = 43;
 
 template <typename Number> Number number_at(std::span<const std::byte> file, std::size_t offset) {
     Number value{};
@@ -75,6 +81,38 @@ std::optional<std::string_view> size_problem(std::span<const std::byte> file) {
     if (number_at<std::uint32_t>(file, 44) == k_basis_lz &&
         number_at<std::uint64_t>(file, 72) < k_basis_lz_header_bytes) {
         return "it is cut short";
+    }
+    // The blocks before the levels: what the texels are, notes about the file, which aren't read, and
+    // what BasisLZ levels share.
+    const auto outside = [&](std::uint64_t offset, std::uint64_t length) {
+        return offset > file.size() || length > file.size() - offset;
+    };
+    const auto format = number_at<std::uint32_t>(file, 48);
+    const auto format_length = number_at<std::uint32_t>(file, 52);
+    if (outside(format, format_length) ||
+        outside(number_at<std::uint32_t>(file, 56), number_at<std::uint32_t>(file, 60)) ||
+        outside(number_at<std::uint64_t>(file, 64), number_at<std::uint64_t>(file, 72))) {
+        return "a block is outside the file";
+    }
+    // Its own length, then blocks that each say their size in the upper half of their second number.
+    // libktx goes from one to the next by it, so without this an empty one would keep it there.
+    if (format_length < k_format_bytes) {
+        return "its format's description is cut short";
+    }
+    for (std::uint32_t at = 4; at < format_length;) {
+        const std::uint32_t left = format_length - at;
+        const std::uint32_t size =
+            left < 8 ? 0 : number_at<std::uint32_t>(file, std::size_t{format} + at + 4) >> 16;
+        if (size < 8 || size > left) {
+            return "its format's description is broken";
+        }
+        at += size;
+    }
+    // RGBA8 has no blocks of texels, so its description says 1x1x1x1, each one less.
+    const auto stored = number_at<std::uint32_t>(file, 12);
+    if ((stored == k_vk_format_r8g8b8a8_unorm || stored == k_vk_format_r8g8b8a8_srgb) &&
+        number_at<std::uint32_t>(file, std::size_t{format} + 16) != 0) {
+        return "its format's description is of another format";
     }
     // The smallest level comes first and the largest last, and libktx reads from the one to the
     // end of the other.
@@ -111,10 +149,6 @@ struct KtxDeleter {
 };
 
 using KtxPointer = std::unique_ptr<ktxTexture2, KtxDeleter>;
-
-// Vulkan's numbers for the two formats a texture may already be stored in.
-constexpr ktx_uint32_t k_vk_format_r8g8b8a8_unorm = 37;
-constexpr ktx_uint32_t k_vk_format_r8g8b8a8_srgb = 43;
 
 struct Target {
     rhi::TextureFormat format;
@@ -155,7 +189,7 @@ core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::De
     ktxTexture2* raw = nullptr;
     const KTX_error_code created = ktxTexture2_CreateFromMemory(
         reinterpret_cast<const ktx_uint8_t*>(file.data()), file.size(),
-        KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &raw);
+        KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT | KTX_TEXTURE_CREATE_SKIP_KVDATA_BIT, &raw);
     if (created != KTX_SUCCESS) {
         return texture_error(std::format("Could not read a KTX2 texture: {}",
                                          ktxErrorString(created)));

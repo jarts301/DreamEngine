@@ -4,3 +4,5 @@
 gradlew text eol=lf
 *.jar binary
 tools/git-hooks/* text eol=lf
+# Read as they are, byte for byte.
+fuzz/seeds/* -text

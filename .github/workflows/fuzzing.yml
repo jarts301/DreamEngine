@@ -1,0 +1,81 @@
+name: Fuzzing
+
+# Runs the fuzzers for longer than ci.yml does, twice a week (ADR 0142): each feeds broken files and
+# messages to the engine for half an hour, starting from what earlier runs found reaches new code.
+# It fails when one crashes the engine, and GitHub then writes to whoever last changed this
+# schedule. The log is public, so it says only which fuzzer; docs/guides/fuzzing.md says how to see
+# the rest.
+#
+# GitHub turns schedules off after 60 days without a commit; the Actions tab turns them on again.
+on:
+  schedule:
+    # Twice, since GitHub drops a cache, such as those inputs, that nothing read for a week.
+    - cron: "23 3 * * 0,3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzzing-${{ github.ref }}
+
+jobs:
+  fuzz:
+    name: Fuzzers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Clang, Ninja and autotools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libclang-rt-18-dev ninja-build autoconf autoconf-archive automake libtool
+
+      # Built by ci.yml's runs on main.
+      - name: Restore vcpkg's built libraries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vcpkg-cache
+          key: vcpkg-linux-sanitize-${{ hashFiles('tools/sanitize/vcpkg.json', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: vcpkg-linux-sanitize-
+
+      - name: Set up vcpkg at the pinned baseline
+        run: |
+          mkdir -p vcpkg-cache
+          baseline=$(jq -r '."builtin-baseline"' tools/sanitize/vcpkg.json)
+          root="$RUNNER_TEMP/vcpkg"
+          git clone https://github.com/microsoft/vcpkg "$root"
+          git -C "$root" checkout "$baseline"
+          "$root/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+
+      - name: Configure and build
+        run: |
+          cmake --preset linux-sanitize
+          cmake --build --preset linux-sanitize
+
+      # The inputs earlier runs kept because they reach new code. One that crashes the engine isn't
+      # among them: libFuzzer writes those elsewhere, and they stay on the runner.
+      - name: Restore the inputs found so far
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus
+          key: fuzz-corpus-run-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+
+      - name: Run the fuzzers
+        run: >-
+          python3 tools/run_fuzzers.py --build build/linux-sanitize --corpus fuzz-corpus
+          --seconds 1800 --public
+
+      - name: Save the inputs found
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus
+          key: fuzz-corpus-run-${{ github.run_id }}

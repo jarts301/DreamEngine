@@ -210,7 +210,8 @@ Result<void> ArchiveWriter::add(std::string_view path, std::span<const std::byte
     const std::array<std::byte, k_alignment> padding{};
     const std::uint64_t pad = (k_alignment - m_position % k_alignment) % k_alignment;
     if (std::fwrite(padding.data(), 1, static_cast<std::size_t>(pad), m_file) != pad ||
-        std::fwrite(data.data(), 1, data.size(), m_file) != data.size()) {
+        // An empty asset may have no address, which fwrite doesn't take.
+        (!data.empty() && std::fwrite(data.data(), 1, data.size(), m_file) != data.size())) {
         return archive_error(ErrorCode::IoError, std::format("Could not write '{}'", path));
     }
     m_position += pad;

@@ -153,8 +153,8 @@ a secret to keep for no gain.
 
 - **Test CI comes back on for pull requests** (step 1 below). Without it, betas would be the first
   build of each change on GitHub. The repository is public, so GitHub's standard machines cost
-  nothing. Pull requests run the layer check, the Windows debug build and tests, and the Android
-  build; the release build, the slower one, runs only when releasing.
+  nothing. Pull requests run the layer check, the Windows debug build and tests, the Android build,
+  and the tests under sanitizers on Linux; the release build, the slower one, runs only when releasing.
 - CI stays fast enough to wait for: games that use the same shaders in the same formats share one
   compiled set instead of compiling it each (about 17,000 identical compiles on Windows before),
   Windows runs its tests 4 at a time, and a pull request that only changes Markdown files skips the
@@ -164,6 +164,9 @@ a secret to keep for no gain.
   request's caches are removed ([ADR 0140](adr/0140-workflow-safety.md)).
 - The libraries' licenses are checked beside them, and a workflow asks every day whether any library
   has a published vulnerability ([ADR 0141](adr/0141-checking-libraries.md)).
+- A Linux job runs the tests that need no window with checks of every use of memory, and the fuzzers
+  over the same inputs each time. Another workflow runs the fuzzers for longer twice a week
+  ([ADR 0142](adr/0142-sanitizers-and-fuzzing.md)).
 - Tags made with the workflow's own token don't start other workflows, so one workflow builds,
   tests, tags and publishes, in that order; a failed build leaves no tag.
 - Each release carries `SHA256SUMS`, and a build provenance attestation from

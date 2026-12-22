@@ -47,9 +47,10 @@ std::vector<ktx_uint8_t> two_colors(std::uint32_t width, std::uint32_t height) {
 }
 
 // Makes a KTX2 file the way the build's cooking does, with libktx's own encoder: sRGB, one level,
-// or every level when `mipmaps`, each a box filter of the one before, and UASTC when `uastc`.
+// or every level when `mipmaps`, each a box filter of the one before, and UASTC when `uastc` or
+// ETC1S when `etc1s`.
 std::vector<std::byte> make_ktx2(std::uint32_t width, std::uint32_t height, bool uastc,
-                                 bool mipmaps) {
+                                 bool mipmaps, bool etc1s = false) {
     ktxTextureCreateInfo info{};
     info.vkFormat = k_vk_format_r8g8b8a8_srgb;
     info.baseWidth = width;
@@ -78,11 +79,13 @@ std::vector<std::byte> make_ktx2(std::uint32_t width, std::uint32_t height, bool
         REQUIRE(ktxTexture_SetImageFromMemory(ktxTexture(texture), index, 0, 0, level.data(),
                                               level.size()) == KTX_SUCCESS);
     }
-    if (uastc) {
+    if (uastc || etc1s) {
         ktxBasisParams params{};
         params.structSize = sizeof(params);
-        params.uastc = KTX_TRUE;
+        params.uastc = uastc ? KTX_TRUE : KTX_FALSE;
         params.threadCount = 1;
+        params.compressionLevel = 1;
+        params.qualityLevel = 128;
         REQUIRE(ktxTexture2_CompressBasisEx(texture, &params) == KTX_SUCCESS);
     }
 
@@ -200,6 +203,8 @@ TEST_CASE("The KTX decoder refuses files whose sizes are not what they hold") {
     constexpr std::size_t k_width = 20;
     constexpr std::size_t k_height = 24;
     constexpr std::size_t k_levels = 40;
+    constexpr std::size_t k_format = 48;
+    constexpr std::size_t k_notes = 56;
     constexpr std::size_t k_level_0 = 80;
     constexpr std::size_t k_level_1 = 104;
     const auto put = [](std::vector<std::byte>& file, std::size_t offset, auto value) {
@@ -223,6 +228,33 @@ TEST_CASE("The KTX decoder refuses files whose sizes are not what they hold") {
         std::vector<std::byte> levels = good;
         put(levels, k_levels, std::uint32_t{0xffffffff});
         CHECK_FALSE(load_ktx2(levels, device).has_value());
+
+        // The format's description outside the file, or shorter than its own block says.
+        for (const std::uint32_t value : {0U, 16U, 43U, 0x8000002cU, 0xffffffffU}) {
+            CAPTURE(value);
+            std::vector<std::byte> description = good;
+            put(description, k_format + 4, value);
+            CHECK_FALSE(load_ktx2(description, device).has_value());
+        }
+        // A second block, which is empty: the description reaches over the notes after it.
+        std::uint32_t format = 0;
+        std::uint32_t format_length = 0;
+        std::memcpy(&format, good.data() + k_format, sizeof(format));
+        std::memcpy(&format_length, good.data() + k_format + 4, sizeof(format_length));
+        std::vector<std::byte> empty_block = good;
+        put(empty_block, k_format + 4, format_length + 16);
+        put(empty_block, format, format_length + 16);
+        put(empty_block, format + format_length, std::uint64_t{0});
+        CHECK_FALSE(load_ktx2(empty_block, device).has_value());
+
+        // Blocks of another size than the format's.
+        std::vector<std::byte> blocks = good;
+        put(blocks, format + 16, std::uint32_t{0xfa00});
+        CHECK_FALSE(load_ktx2(blocks, device).has_value());
+
+        std::vector<std::byte> notes = good;
+        put(notes, k_notes + 4, std::uint32_t{0x80000000});
+        CHECK_FALSE(load_ktx2(notes, device).has_value());
 
         // A level outside the file, or reaching past its end, around the largest number too.
         for (const std::size_t entry : {k_level_0, k_level_1}) {
@@ -251,4 +283,28 @@ TEST_CASE("The KTX decoder refuses files whose sizes are not what they hold") {
             CHECK_FALSE(load_ktx2(cut, device).has_value());
         }
     }
+}
+
+// Found by fuzz/ktx2_fuzzer.cpp (ADR 0142).
+TEST_CASE("The KTX decoder refuses ETC1S textures whose tables are broken") {
+    FakeDeviceState state;
+    const FakeDevice device(state);
+    std::vector<std::byte> file = make_ktx2(8, 8, false, true, true);
+    REQUIRE(load_ktx2(file, device).has_value());
+
+    // The tables come last in the data all levels share, whose own header says how long they are.
+    const auto number_at = [&]<typename T>(std::size_t offset, T value) {
+        REQUIRE(offset + sizeof(T) <= file.size());
+        std::memcpy(&value, file.data() + offset, sizeof(T));
+        return value;
+    };
+    const auto shared = static_cast<std::size_t>(number_at(64, std::uint64_t{}));
+    const auto shared_size = static_cast<std::size_t>(number_at(72, std::uint64_t{}));
+    const std::size_t tables_size = number_at(shared + 12, std::uint32_t{});
+    REQUIRE(tables_size > 0);
+    REQUIRE(tables_size < shared_size);
+    REQUIRE(shared + shared_size <= file.size());
+    std::fill_n(file.begin() + static_cast<std::ptrdiff_t>(shared + shared_size - tables_size),
+                tables_size, std::byte{0});
+    CHECK_FALSE(load_ktx2(file, device).has_value());
 }

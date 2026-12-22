@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <ostream> // Needed for doctest to print std::string.
+#include <span>
 #include <string>
 #include <vector>
 
@@ -90,6 +91,17 @@ TEST_CASE("Radiance HDR files are read flat and run-length encoded") {
     auto short_file = hdr_file(16, 3, {128, 64, 32, 129}, false);
     short_file.resize(short_file.size() - 10);
     CHECK_FALSE(decode_hdr(short_file).has_value());
+}
+
+TEST_CASE("A Radiance file that claims more pixels than it holds is refused before room is made") {
+    for (const char* size : {"-Y 32768 +X 32768", "-Y 32768 +X 32767", "-Y 32768 +X 1"}) {
+        CAPTURE(size);
+        const std::string text =
+            std::string("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n") + size + "\n" + "some pixels";
+        CHECK_FALSE(decode_hdr(std::as_bytes(std::span(text))).has_value());
+    }
+    // The smallest an encoded image gets: whole runs only.
+    CHECK(decode_hdr(hdr_file(254, 2, {128, 64, 32, 129}, true)).has_value());
 }
 
 TEST_CASE("An even environment gives the same light at every level, matte included") {

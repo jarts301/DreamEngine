@@ -361,6 +361,14 @@ core::Result<HdrImage> decode_hdr(std::span<const std::byte> file) {
         width > 32768 || height > 32768) {
         return hdr_error("only images stored top to bottom, as -Y h +X w, are read");
     }
+    // The least a scanline takes: runs of 127 for each component, or its pixels where runs can't be.
+    // A file that claims more pixels than it can hold would otherwise get gigabytes (ADR 0142).
+    const auto pixels = static_cast<std::size_t>(width);
+    const std::size_t least = width >= 8 && width < 32768 ? 4 + 4 * 2 * ((pixels + 126) / 127)
+                                                          : pixels * 4;
+    if (size - at < least * static_cast<std::size_t>(height)) {
+        return hdr_error("it ends early");
+    }
     HdrImage image{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), {}};
     image.pixels.resize(std::size_t{image.width} * image.height * 3);
     std::vector<std::uint8_t> scanline(std::size_t{image.width} * 4);
