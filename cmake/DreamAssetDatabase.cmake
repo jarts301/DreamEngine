@@ -24,6 +24,9 @@
 # A PNG the build cooked is needed as its .ktx2, the file the game reads. Paths are relative to the
 # assets folder, with forward slashes.
 
+# A script has no project to set its policies, and before CMake 4 it would run with the oldest.
+cmake_minimum_required(VERSION 3.25)
+
 if(NOT DEFINED ASSETS)
     message(FATAL_ERROR "DreamAssetDatabase.cmake needs ASSETS")
 endif()

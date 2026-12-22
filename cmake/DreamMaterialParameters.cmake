@@ -11,6 +11,9 @@
 # Expects: SLANGC, SOURCE (the renderer's shader), MATERIAL (the game's file, for messages), OUTPUT,
 # FORMAT and PROFILE (slangc's target and profile), OPTIONS (more for slangc, joined with |).
 
+# A script has no project to set its policies, and before CMake 4 it would run with the oldest.
+cmake_minimum_required(VERSION 3.25)
+
 foreach(variable IN ITEMS SLANGC SOURCE MATERIAL OUTPUT FORMAT PROFILE OPTIONS)
     if(NOT DEFINED ${variable})
         message(FATAL_ERROR "DreamMaterialParameters.cmake needs ${variable}.")
