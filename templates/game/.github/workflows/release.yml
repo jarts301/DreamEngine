@@ -79,7 +79,9 @@ jobs:
           npx --yes @sentry/cli@4.8.0 debug-files upload --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT $symbols
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # Tried twice, as the publish below is: see there.
+      # Tried twice, as the publish below is: see there. Kept five days, enough to run a failed publish
+      # again or to try a dry run's files: the release has its own copies, and a private repository's
+      # artifacts count against its owner's storage on GitHub.
       - name: Keep the files with the run
         id: keep
         continue-on-error: true
@@ -88,6 +90,7 @@ jobs:
           name: release-${{ matrix.preset }}
           path: build/${{ matrix.preset }}/__GAME_NAME___release/*
           overwrite: true
+          retention-days: 5
 
       - name: Wait before trying again
         if: steps.keep.outcome == 'failure'
@@ -101,6 +104,7 @@ jobs:
           name: release-${{ matrix.preset }}
           path: build/${{ matrix.preset }}/__GAME_NAME___release/*
           overwrite: true
+          retention-days: 5
 
   publish:
     name: Publish a draft release
