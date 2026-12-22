@@ -1,16 +1,12 @@
-# The vcpkg.json that dedicated servers build with (tools/server, ADR 0117) must name the engine's
-# vcpkg baseline, so a server is built with the same library versions as its game, and only
-# libraries the engine's own vcpkg.json lists, so nothing is added there alone.
+# The other vcpkg.json files, which dedicated servers (tools/server, ADR 0117) and the builds with
+# sanitizers (tools/sanitize, ADR 0142) use, must name the engine's vcpkg baseline, so each is built
+# with the same library versions as the engine, and only libraries the engine's own vcpkg.json
+# lists, so nothing is added there alone.
 # Usage: cmake -DSOURCE=<engine folder> -P server_manifest_test.cmake
-file(READ "${SOURCE}/vcpkg.json" engine)
-file(READ "${SOURCE}/tools/server/vcpkg.json" server)
+cmake_minimum_required(VERSION 3.25)
 
+file(READ "${SOURCE}/vcpkg.json" engine)
 string(JSON engine_baseline GET "${engine}" builtin-baseline)
-string(JSON server_baseline GET "${server}" builtin-baseline)
-if(NOT engine_baseline STREQUAL server_baseline)
-    message(FATAL_ERROR "tools/server/vcpkg.json's builtin-baseline is ${server_baseline}, but the "
-                        "engine's is ${engine_baseline}: change both together")
-endif()
 
 # A dependency is a name, or an object with one.
 function(_dependency_names manifest out)
@@ -30,11 +26,18 @@ function(_dependency_names manifest out)
 endfunction()
 
 _dependency_names("${engine}" engine_names)
-_dependency_names("${server}" server_names)
-foreach(name IN LISTS server_names)
-    if(NOT name IN_LIST engine_names)
-        message(FATAL_ERROR "tools/server/vcpkg.json lists ${name}, which the engine's vcpkg.json "
-                            "doesn't")
+foreach(file IN ITEMS tools/server/vcpkg.json tools/sanitize/vcpkg.json)
+    file(READ "${SOURCE}/${file}" manifest)
+    string(JSON baseline GET "${manifest}" builtin-baseline)
+    if(NOT engine_baseline STREQUAL baseline)
+        message(FATAL_ERROR "${file}'s builtin-baseline is ${baseline}, but the engine's is "
+                            "${engine_baseline}: change them together")
     endif()
+    _dependency_names("${manifest}" names)
+    foreach(name IN LISTS names)
+        if(NOT name IN_LIST engine_names)
+            message(FATAL_ERROR "${file} lists ${name}, which the engine's vcpkg.json doesn't")
+        endif()
+    endforeach()
 endforeach()
-message(STATUS "The servers' vcpkg.json keeps to the engine's")
+message(STATUS "The other vcpkg.json files keep to the engine's")

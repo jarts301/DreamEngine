@@ -100,6 +100,43 @@
       }
     },
     {
+      "name": "sanitize-base",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "DREAM_SANITIZE": "ON",
+        "DREAM_BUILD_FUZZERS": "ON",
+        "DREAM_BUILD_ALL_MODULES": "ON",
+        "DREAM_SERVERS_ONLY": "ON",
+        "VCPKG_MANIFEST_DIR": "${sourceDir}/tools/sanitize",
+        "DREAM_BUILD_SAMPLES": "OFF",
+        "DREAM_BUILD_EDITOR": "OFF",
+        "DREAM_INSTALL_SDK": "OFF"
+      }
+    },
+    {
+      "name": "linux-sanitize",
+      "displayName": "Linux x64 with sanitizers and fuzzers",
+      "description": "The tests of everything that needs no window, with AddressSanitizer and UndefinedBehaviorSanitizer, and the fuzzers (ADR 0142)",
+      "inherits": "sanitize-base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "environment": { "CC": "clang", "CXX": "clang++" },
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_CXX_FLAGS_DEBUG": "-O1 -g",
+        "VCPKG_TARGET_TRIPLET": "x64-linux-sanitize",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
+      }
+    },
+    {
+      "name": "windows-sanitize",
+      "displayName": "Windows x64 with AddressSanitizer and fuzzers",
+      "description": "As linux-sanitize, with MSVC's AddressSanitizer alone, to run the fuzzers on a PC (ADR 0142)",
+      "inherits": ["sanitize-base", "windows-base"],
+      "cacheVariables": { "CMAKE_CXX_FLAGS_DEBUG": "/O2 /Ob1" }
+    },
+    {
       "name": "windows-debug",
       "displayName": "Windows x64 Debug",
       "inherits": "windows-base",
@@ -156,6 +193,13 @@
   ],
   "buildPresets": [
     { "name": "linux-server", "configurePreset": "linux-server" },
+    {
+      "name": "linux-sanitize",
+      "description": "Goes on after an error, so that CI's log has them all",
+      "configurePreset": "linux-sanitize",
+      "nativeToolOptions": ["-k", "0"]
+    },
+    { "name": "windows-sanitize", "configurePreset": "windows-sanitize" },
     { "name": "windows-debug", "configurePreset": "windows-debug" },
     { "name": "windows-release", "configurePreset": "windows-release" },
     { "name": "macos-debug", "configurePreset": "macos-debug" },
@@ -167,6 +211,18 @@
     { "name": "android-arm64-release", "configurePreset": "android-arm64-release" }
   ],
   "testPresets": [
+    {
+      "name": "linux-sanitize",
+      "configurePreset": "linux-sanitize",
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 600 }
+    },
+    {
+      "name": "windows-sanitize",
+      "configurePreset": "windows-sanitize",
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 600 }
+    },
     {
       "name": "windows-debug",
       "configurePreset": "windows-debug",
@@ -193,6 +249,22 @@
     }
   ],
   "workflowPresets": [
+    {
+      "name": "linux-sanitize",
+      "steps": [
+        { "type": "configure", "name": "linux-sanitize" },
+        { "type": "build", "name": "linux-sanitize" },
+        { "type": "test", "name": "linux-sanitize" }
+      ]
+    },
+    {
+      "name": "windows-sanitize",
+      "steps": [
+        { "type": "configure", "name": "windows-sanitize" },
+        { "type": "build", "name": "windows-sanitize" },
+        { "type": "test", "name": "windows-sanitize" }
+      ]
+    },
     {
       "name": "windows-debug",
       "steps": [

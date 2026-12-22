@@ -35,8 +35,14 @@ function(dream_configure_target target)
         # Engine structs give every field a default, so designated initializers name only the
         # fields that differ, which Clang would otherwise warn about. The options are for C and
         # C++ alone: Swift, which modules on Apple platforms may use, takes none of them (ADR 0106).
+        # Before version 19, Clang has no option for these alone.
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19)
+            set(designated -Wno-missing-field-initializers)
+        else()
+            set(designated -Wno-missing-designated-field-initializers)
+        endif()
         set(options -Wall -Wextra -Wpedantic -Wconversion -Wshadow -fno-exceptions -fno-rtti
-            -Wno-missing-designated-field-initializers)
+            ${designated})
         target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:${options}>")
         if(DREAM_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>")
@@ -80,5 +86,11 @@ function(dream_add_test name)
 
     if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME ${name} COMMAND ${name})
+        if(DREAM_SANITIZE)
+            # An allocation too large fails, as it does without the sanitizer, which would otherwise
+            # end the program: some tests check what the engine then does.
+            set_tests_properties(${name} PROPERTIES
+                ENVIRONMENT "ASAN_OPTIONS=allocator_may_return_null=1")
+        endif()
     endif()
 endfunction()

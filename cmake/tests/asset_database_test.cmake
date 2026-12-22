@@ -2,6 +2,8 @@
 # -DOUTPUT=<an empty folder to use>. It writes the assets, runs the step, and checks what each file
 # needs, the bundles, and that a missing file fails the step with its name.
 
+cmake_minimum_required(VERSION 3.25)
+
 if(NOT OUTPUT)
     message(FATAL_ERROR "Pass -DOUTPUT=<folder>")
 endif()
