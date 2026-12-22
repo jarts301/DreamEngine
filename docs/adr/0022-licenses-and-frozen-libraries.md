@@ -26,7 +26,7 @@ more:
 
 | License | Examples in the engine |
 |---|---|
-| MIT, MIT No Attribution | Jolt, Box2D, EnTT, RmlUi, Dear ImGui, toml++, volk, Chipmunk2D, PortAudio |
+| MIT, MIT No Attribution, ISC | Jolt, Box2D, EnTT, RmlUi, Dear ImGui, toml++, volk, Chipmunk2D, PortAudio |
 | Apache 2.0, with or without the LLVM exception | Slang, the Vulkan validation layers |
 | BSD 2-Clause and 3-Clause, and BSD-style ones such as FreeType's | FreeType, bzip2 |
 | zlib, and zlib-style ones such as libpng's | SDL3, zlib, libpng |
@@ -37,7 +37,8 @@ licenses is used under one from the table. Platform SDKs, such as the Windows SD
 NDK, are part of the platform, not dependencies, and aren't covered. Assets keep their own
 licenses, such as the sample fonts' SIL Open Font License.
 
-A new dependency names its license in the ADR or commit that adds it.
+A new dependency names its license in the ADR or commit that adds it. CI checks every library's
+license against this table (ADR [0141](0141-checking-libraries.md)).
 
 ### The in-house libraries are frozen
 

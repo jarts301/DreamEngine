@@ -1,10 +1,10 @@
 name: CI
 
 # Test CI (release plan, step 1): every pull request, and every push to main and to release
-# branches, checks the layer rules and the workflows themselves, builds and tests the engine on
-# Windows, builds it and the samples' APKs for Android, and builds a dedicated server's Linux
-# container and plays a match against it. Debug builds only: the release build, the slower one,
-# runs when releasing (release.yml). It can also be run by hand from the Actions tab.
+# branches, checks the layer rules, the libraries' licenses and the workflows themselves, builds and
+# tests the engine on Windows, builds it and the samples' APKs for Android, and builds a dedicated
+# server's Linux container and plays a match against it. Debug builds only: the release build, the
+# slower one, runs when releasing (release.yml). It can also be run by hand from the Actions tab.
 #
 # A change to documentation only skips the Windows, Android and container builds, and so does the
 # merge of a `release: none` pull request, which passed them before it merged. The one check the
@@ -97,6 +97,22 @@ jobs:
 
       - name: Test the release version tool
         run: python3 tools/test_release_version.py
+
+  # Every library's license is one ADR 0022 allows (ADR 0141). Their published vulnerabilities are
+  # checked daily instead, by known-vulnerabilities.yml.
+  libraries:
+    name: Libraries' licenses
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the checker
+        run: python3 tools/test_check_dependencies.py
+
+      - name: Check the licenses
+        run: python3 tools/check_dependencies.py licenses
 
   # The workflows and scripts themselves (ADR 0140): actionlint finds mistakes in workflows, with
   # ShellCheck for the scripts inside them, and zizmor ways to attack them, such as an action not
@@ -517,7 +533,7 @@ jobs:
 
   passed:
     name: CI passed
-    needs: [changes, layers, workflows, windows, android, server]
+    needs: [changes, layers, libraries, workflows, windows, android, server]
     if: always()
     runs-on: ubuntu-24.04
     steps:

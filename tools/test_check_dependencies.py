@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Tests for check_dependencies.py. Run with: python tools/test_check_dependencies.py"""
+
+import json
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+import check_dependencies as check
+from check_dependencies import CheckError, Library
+
+ALLOWED = {"MIT", "Zlib", "Apache-2.0", "Apache-2.0 WITH LLVM-exception"}
+
+
+class PlatformTest(unittest.TestCase):
+    def test_expressions(self):
+        for expression, expected in [
+                (None, True), ("windows", True), ("!windows", False), ("android | ios", False),
+                ("!android & !ios", True), ("!(windows & x64)", False), ("linux, x64", True),
+                ("!uwp & (windows | osx)", True)]:
+            self.assertEqual(check.platform_matches(expression, {"windows", "x64"}), expected,
+                             expression)
+
+    def test_one_it_cannot_read(self):
+        with self.assertRaises(CheckError):
+            check.platform_matches("windows ; import", {"windows"})
+
+
+class WantedPortsTest(unittest.TestCase):
+    def wanted(self, dependencies, ports, names=("windows",)):
+        return check.wanted_ports({"dependencies": dependencies}, [(set(names), [{"linux"}])],
+                                  lambda name: {"name": name} | ports.get(name, {}))
+
+    def test_follows_dependencies_and_default_features(self):
+        ports = {"a": {"dependencies": ["b"], "default-features": ["zip"],
+                       "features": {"zip": {"dependencies": ["z"]}, "x": {"dependencies": ["y"]}}}}
+        self.assertEqual(self.wanted(["a"], ports), ["a", "b", "z"])
+
+    def test_only_the_project_turns_default_features_off(self):
+        ports = {"a": {"default-features": ["zip"], "features": {"zip": {"dependencies": ["z"]}}},
+                 "b": {"dependencies": [{"name": "a", "default-features": False}]}}
+        self.assertEqual(self.wanted([{"name": "a", "default-features": False}], ports), ["a"])
+        self.assertEqual(self.wanted(["b"], ports), ["a", "b", "z"])
+
+    def test_a_feature_that_asks_for_its_own_port(self):
+        ports = {"a": {"features": {
+            "all": {"dependencies": [{"name": "a", "features": ["one"]}]},
+            "one": {"dependencies": ["z"]}}}}
+        self.assertEqual(self.wanted([{"name": "a", "features": ["all"]}], ports), ["a", "z"])
+
+    def test_platforms_of_the_target_and_of_the_build_machine(self):
+        dependencies = [{"name": "target", "platform": "linux"},
+                        {"name": "tool", "host": True, "platform": "windows"}]
+        ports = {"tool": {"dependencies": [{"name": "for-linux", "platform": "linux"},
+                                           {"name": "for-windows", "platform": "windows"}]}}
+        self.assertEqual(self.wanted(dependencies, ports), ["for-linux", "tool"])
+
+
+class SourcesTest(unittest.TestCase):
+    def test_github_and_gitlab(self):
+        text = '''
+            # vcpkg_from_github(REPO old/one REF v1)
+            string(REPLACE "." "-" WITH_HYPHENS "${VERSION}")
+            vcpkg_from_gitlab(GITLAB_URL https://gitlab.example.org/ OUT_SOURCE_PATH P
+                REPO fonts/fonts REF "VER-${WITH_HYPHENS}" SHA512 0)
+            set(COMMIT abc)
+            vcpkg_from_github(OUT_SOURCE_PATH P REPO a/b REF ${COMMIT} HEAD_REF main)'''
+        self.assertEqual(check.port_sources(text, "2.14.3"), [
+            ("https://gitlab.example.org/fonts/fonts", "VER-2-14-3"), ("https://github.com/a/b", "abc")])
+
+    def test_a_ref_it_cannot_read(self):
+        with self.assertRaises(CheckError):
+            check.port_sources("vcpkg_from_github(REPO a/b REF v${SOMETHING})", "1")
+
+    def test_a_port_with_no_source(self):
+        with self.assertRaisesRegex(CheckError, "where zip's code comes from"):
+            check.port_library("zip", {"version": "1"}, "", {})
+
+    def test_a_commit_is_asked_as_one(self):
+        self.assertEqual(check.osv_query("https://github.com/a/b", "a" * 40), {"commit": "a" * 40})
+
+    def test_notes_read_at_another_version(self):
+        with self.assertRaisesRegex(CheckError, "read it again"):
+            check.port_library("a", {"version": "2"}, "", {"version": "1", "license": "MIT"})
+
+
+class OtherTest(unittest.TestCase):
+    OTHER = {"name": "Web", "files": ["one.yml", "two.yml"], "pattern": r"web:([\d.]+)",
+             "ecosystem": "Go", "package": "web", "as": "v{version}"}
+
+    def read(self, one, two):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "one.yml").write_text(one)
+            Path(folder, "two.yml").write_text(two)
+            return check.other_library(Path(folder), self.OTHER)
+
+    def test_version(self):
+        library = self.read("image: web:1.2.3-alpine", "image: web:1.2.3-alpine")
+        self.assertEqual(library.version, "1.2.3")
+        self.assertEqual(library.queries[0]["version"], "v1.2.3")
+
+    def test_files_that_disagree_or_say_nothing(self):
+        for two in ("web:1.2.4", "web:"):
+            with self.assertRaises(CheckError):
+                self.read("web:1.2.3" if two != "web:" else "", two)
+
+
+class LicenseTest(unittest.TestCase):
+    def test_expressions(self):
+        for expression, expected in [
+                ("MIT", True), ("GPL-2.0-only", False), ("GPL-2.0-only OR MIT", True),
+                ("MIT AND GPL-2.0-only", False), ("Zlib AND (GPL-3.0-only OR MIT)", True),
+                ("MIT OR GPL-2.0-only AND LGPL-2.1-only", True),
+                ("Apache-2.0 WITH LLVM-exception", True), ("Zlib WITH LLVM-exception", False)]:
+            self.assertEqual(check.license_allowed(expression, ALLOWED), expected, expression)
+
+    def test_one_it_cannot_read(self):
+        for expression in ("(MIT", "MIT MIT", "MIT AND"):
+            with self.assertRaises(CheckError, msg=expression):
+                check.license_allowed(expression, ALLOWED)
+
+    def test_problems(self):
+        libraries = [Library("good", "1", "MIT"), Library("copyleft", "1", "GPL-3.0-only"),
+                     Library("silent", "1"), Library("tool", "1", license_matters=False)]
+        problems = check.check_licenses(libraries, ALLOWED)
+        self.assertEqual([p.split()[0] for p in problems], ["copyleft", "silent"])
+
+
+class VulnerabilitiesTest(unittest.TestCase):
+    LIBRARY = Library("zip", "1.0", "MIT", [{"commit": "zip"}])
+    FOUND = {"id": "GHSA-1", "aliases": ["CVE-1"]}
+
+    def check(self, *answers, known=True):
+        def ask(query):
+            return [self.FOUND] if query == {"commit": "zip"} or known else []
+        open_ones, unneeded = check.check_vulnerabilities([self.LIBRARY], list(answers), ask)
+        return [v["id"] for _, v in open_ones], unneeded
+
+    def answer(self, **changes):
+        return {"id": "CVE-1", "library": "zip", "version": "1.0", "reason": "."} | changes
+
+    def test_without_an_answer(self):
+        self.assertEqual(self.check(), (["GHSA-1"], []))
+
+    def test_answered_by_any_of_its_names(self):
+        self.assertEqual(self.check(self.answer()), ([], []))
+
+    def test_an_answer_for_another_version_or_library(self):
+        for changes in ({"version": "0.9"}, {"library": "zap"}):
+            answer = self.answer(**changes)
+            self.assertEqual(self.check(answer), (["GHSA-1"], [answer]))
+
+    def test_one_vulnerability_under_two_names(self):
+        twice = [self.FOUND, {"id": "GO-1", "aliases": ["GHSA-1", "CVE-1"]}]
+        open_ones, _ = check.check_vulnerabilities([self.LIBRARY], [], lambda query: twice)
+        self.assertEqual(len(open_ones), 1)
+
+    def test_an_osv_that_knows_nothing(self):
+        with self.assertRaisesRegex(CheckError, "can't be trusted"):
+            self.check(known=False)
+
+
+class DataTest(unittest.TestCase):
+    def test_every_answer_is_whole(self):
+        root = Path(__file__).resolve().parent
+        data = tomllib.loads((root / "dependencies.toml").read_text(encoding="utf-8"))
+        for answer in data["answered"]:
+            self.assertEqual(set(answer), {"id", "library", "version", "reason"}, json.dumps(answer))
+
+
+if __name__ == "__main__":
+    unittest.main()

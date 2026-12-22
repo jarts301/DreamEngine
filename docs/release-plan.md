@@ -162,6 +162,8 @@ a secret to keep for no gain.
 - The workflows and shell scripts are checked too, in a job of about a minute beside the others.
   Actions are named by their commits, downloads are checked by their SHA-256, and a closed pull
   request's caches are removed ([ADR 0140](adr/0140-workflow-safety.md)).
+- The libraries' licenses are checked beside them, and a workflow asks every day whether any library
+  has a published vulnerability ([ADR 0141](adr/0141-checking-libraries.md)).
 - Tags made with the workflow's own token don't start other workflows, so one workflow builds,
   tests, tags and publishes, in that order; a failed build leaves no tag.
 - Each release carries `SHA256SUMS`, and a build provenance attestation from

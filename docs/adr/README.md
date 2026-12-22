@@ -145,6 +145,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0138](0138-icons-on-windows-and-android.md) | One `ICON` for every platform: sizes made at build time by `dream_icon_cook`, in a Windows program's resources and in Android's adaptive icon |
 | [0139](0139-secrets-and-untrusted-sizes.md) | Session tokens and room keys straight from the system's randomness; sizes in KTX2 and glTF files checked before they are read; cgltf, miniaudio, dr_libs and brotli patched or updated by overlay ports |
 | [0140](0140-workflow-safety.md) | Workflows name every action by its commit and check every download; no stored tokens; our own compiler setup, in games too; actionlint, zizmor and ShellCheck on every pull request; caches trimmed |
+| [0141](0141-checking-libraries.md) | Every library asked about daily in OSV, the online services' containers and Gradle too, and its license checked on every pull request; `ktx` without its code that isn't open source |
 
 ## Template
 
