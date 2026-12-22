@@ -10,6 +10,7 @@
 
     <application
         android:label="${dreamDisplayName}"
+        android:icon="${dreamIcon}"
         android:allowBackup="false"
         android:appCategory="game"
         android:enableOnBackInvokedCallback="false"

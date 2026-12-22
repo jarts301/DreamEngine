@@ -1,0 +1,13 @@
+{
+  "name": "dream-icon-cook",
+  "version": "1",
+  "description": "DreamEngine's icon cook tool, built for the build machine, which makes a game's icon at each size Android needs at build time when the engine's build can't build it itself (ADR 0138). Raise the version whenever tools/icon_cook changes, so vcpkg rebuilds it",
+  "license": "MIT",
+  "dependencies": [
+    "stb",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    }
+  ]
+}

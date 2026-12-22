@@ -139,6 +139,7 @@ elseif(NOT CMAKE_CROSSCOMPILING)
         add_subdirectory(tools/model_cook)
     endif()
     add_subdirectory(tools/atlas_cook)
+    add_subdirectory(tools/icon_cook)
 endif()
 
 if(DREAM_BUILD_SAMPLES)

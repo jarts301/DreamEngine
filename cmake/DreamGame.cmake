@@ -22,8 +22,10 @@
 # over both. The game knows it as runtime::game_version(), its crash reports carry it, and so do its
 # program's file properties on Windows and its APK's or bundle's versionName and versionCode.
 #
-# ICON is the game's icon, a square PNG of at least 1024x1024, which a Mac's .app shows in Finder
-# and the Dock (ADR 0086). Without it the app has the system's plain one.
+# ICON is the game's icon, one square PNG of at least 1024x1024 for every platform, with its subject
+# inside the middle two thirds, as phones cut the corners off. The build makes each size from it:
+# for Windows, in the program itself; for Android, an adaptive icon (ADR 0138); and for the .app of
+# Macs and iPhones (ADR 0086, 0088). Without it the game has the system's plain one.
 #
 # The shaders of the modules the game links, such as its renderer's, are compiled with its own.
 #
@@ -103,6 +105,11 @@ function(dream_add_game name)
         endif()
     endforeach()
     _dream_game_version(${name} "${ARG_VERSION}" version version_code)
+    set(icon "")
+    if(ARG_ICON)
+        cmake_path(ABSOLUTE_PATH ARG_ICON NORMALIZE OUTPUT_VARIABLE icon)
+        _dream_check_icon(${name} "${icon}")
+    endif()
 
     if(ANDROID)
         set(native_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}_native")
@@ -127,6 +134,9 @@ function(dream_add_game name)
         DREAM_GAME_VERSION_CODE "${version_code}")
     if(WIN32)
         _dream_version_resource(${name} "${version}" "${ARG_DISPLAY_NAME}")
+        if(icon)
+            _dream_icon_resource(${name} "${icon}")
+        endif()
     endif()
     dream_link_modules(${name} CONFIG "${ARG_CONFIG}" MODULE_DIRS ${ARG_MODULE_DIRS})
 
@@ -245,7 +255,7 @@ function(dream_add_game name)
     if(ANDROID)
         if(ARG_APPLICATION_ID)
             _dream_add_apk(${name} "${native_dir}" "${staged_dir}" "${ARG_APPLICATION_ID}"
-                "${ARG_DISPLAY_NAME}")
+                "${ARG_DISPLAY_NAME}" "${icon}")
             if(TARGET ${name}_apk)
                 add_dependencies(${name}_apk ${name}_assets)
                 add_dependencies(${name}_aab ${name}_assets)
@@ -255,13 +265,6 @@ function(dream_add_game name)
     else()
         add_dependencies(${name} ${name}_assets)
 
-        set(icon "")
-        if(ARG_ICON)
-            cmake_path(ABSOLUTE_PATH ARG_ICON NORMALIZE OUTPUT_VARIABLE icon)
-            if(NOT EXISTS "${icon}")
-                message(FATAL_ERROR "${name}'s ICON, ${icon}, doesn't exist")
-            endif()
-        endif()
         # The game ready to hand out: the program, and its assets packed into assets.pak, which it
         # reads in place of the assets folder. See docs/adr/0024-texture-cooking.md. On macOS, an
         # .app with them inside (ADR 0085), and on iOS, an .app and an .ipa (ADR 0088).
@@ -554,6 +557,65 @@ BEGIN
     END
 END
 " @ONLY)
+    target_sources(${name} PRIVATE "${resource}")
+endfunction()
+
+# Stops the build unless `icon`, a whole path, is a square PNG of at least 1024x1024, reading its
+# size from the file's first bytes. CMake configures again when the file changes, to check it again.
+function(_dream_check_icon name icon)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${icon}")
+    if(NOT EXISTS "${icon}" OR IS_DIRECTORY "${icon}")
+        message(FATAL_ERROR "${name}'s ICON, ${icon}, doesn't exist")
+    endif()
+    # A PNG's signature, then its header: 13 bytes, "IHDR", and the width and height.
+    file(READ "${icon}" header LIMIT 24 HEX)
+    if(NOT header MATCHES "^89504e470d0a1a0a0000000d49484452(........)(........)$")
+        message(FATAL_ERROR "${name}'s ICON, ${icon}, isn't a PNG image")
+    endif()
+    math(EXPR width "0x${CMAKE_MATCH_1}")
+    math(EXPR height "0x${CMAKE_MATCH_2}")
+    if(NOT width EQUAL height OR width LESS 1024)
+        message(FATAL_ERROR "${name}'s ICON, ${icon}, is ${width}x${height}: it must be square, "
+                            "and at least 1024x1024")
+    endif()
+endfunction()
+
+# The icon cook tool, which makes ICON into what Windows and Android need (ADR 0138). PC builds
+# build it themselves; cross-compiled builds, such as Android's, take it from the dream-icon-cook
+# port, which vcpkg builds for the build machine. Sets `cook` to run it and `cook_depends` to what a
+# command running it depends on.
+macro(_dream_find_icon_cook)
+    if(TARGET dream_icon_cook)
+        set(cook "$<TARGET_FILE:dream_icon_cook>")
+        set(cook_depends dream_icon_cook)
+    else()
+        file(GLOB cook_dirs "${VCPKG_INSTALLED_DIR}/*/tools/dream-icon-cook")
+        find_program(DREAM_ICON_COOK dream_icon_cook HINTS ${cook_dirs} NO_DEFAULT_PATH
+            NO_CMAKE_FIND_ROOT_PATH)
+        if(NOT DREAM_ICON_COOK)
+            message(FATAL_ERROR "There is no icon cook tool to make an ICON with: build with the "
+                "engine's vcpkg.json, whose dream-atlas-cook port brings it")
+        endif()
+        set(cook "${DREAM_ICON_COOK}")
+        set(cook_depends "${DREAM_ICON_COOK}")
+    endif()
+endmacro()
+
+# The icon in a Windows program's resources, which Explorer, the taskbar and the game's window show:
+# SDL gives its windows the program's first icon.
+function(_dream_icon_resource name icon)
+    _dream_find_icon_cook()
+    set(ico "${CMAKE_CURRENT_BINARY_DIR}/${name}_icon.ico")
+    add_custom_command(
+        OUTPUT "${ico}"
+        COMMAND "${cook}" windows "${icon}" "${ico}"
+        DEPENDS "${icon}" ${cook_depends}
+        COMMENT "Making ${name}'s icon"
+        VERBATIM)
+    set(resource "${CMAKE_CURRENT_BINARY_DIR}/${name}_icon.rc")
+    file(CONFIGURE OUTPUT "${resource}" CONTENT "1 ICON \"${name}_icon.ico\"\n" @ONLY)
+    # The resource compiler doesn't tell the build that it read the icon.
+    set_source_files_properties("${resource}" PROPERTIES OBJECT_DEPENDS "${ico}")
     target_sources(${name} PRIVATE "${resource}")
 endfunction()
 
@@ -982,7 +1044,7 @@ function(_dream_compile_shaders target out_dir_var formats)
     add_dependencies(${target}_shaders ${set_target})
 endfunction()
 
-function(_dream_add_apk name native_dir asset_dirs application_id display_name)
+function(_dream_add_apk name native_dir asset_dirs application_id display_name icon)
     # The APK has to carry the C++ runtime that the game was linked against.
     find_file(DREAM_LIBCXX_SHARED libc++_shared.so
         PATHS "${ANDROID_TOOLCHAIN_ROOT}/sysroot/usr/lib/aarch64-linux-android"
@@ -1018,6 +1080,25 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name)
             list(APPEND application_parts "${module_dir}/android/application.xml")
         endif()
     endforeach()
+    # The game's icon, a resource folder that the build makes (ADR 0138).
+    set(icon_resource "")
+    if(icon)
+        _dream_find_icon_cook()
+        set(icon_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}_icon")
+        set(icon_files "${icon_dir}/mipmap-anydpi-v26/dream_icon.xml")
+        foreach(density IN ITEMS mdpi hdpi xhdpi xxhdpi xxxhdpi)
+            list(APPEND icon_files "${icon_dir}/mipmap-${density}/dream_icon_image.png")
+        endforeach()
+        add_custom_command(
+            OUTPUT ${icon_files}
+            COMMAND "${cook}" android "${icon}" "${icon_dir}"
+            DEPENDS "${icon}" ${cook_depends}
+            COMMENT "Making ${name}'s icon"
+            VERBATIM)
+        add_custom_target(${name}_icon DEPENDS ${icon_files})
+        list(APPEND res_dirs "${icon_dir}")
+        set(icon_resource "@mipmap/dream_icon")
+    endif()
     list(JOIN java_dirs "," java_dirs)
     list(JOIN res_dirs "," res_dirs)
     list(JOIN manifest_parts "," manifest_parts)
@@ -1075,6 +1156,7 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name)
         "-PdreamBuildDir=${output_dir}"
         "-PdreamApplicationId=${application_id}"
         "-PdreamDisplayName=${display_name}"
+        "-PdreamIcon=${icon_resource}"
         "-PdreamNativeDir=${native_dir}"
         "-PdreamAssetDirs=${asset_dirs}"
         "-PdreamJavaDirs=${java_dirs}"
@@ -1130,4 +1212,9 @@ function(_dream_add_apk name native_dir asset_dirs application_id display_name)
         USES_TERMINAL
         VERBATIM)
     add_dependencies(${name}_release ${name})
+    if(TARGET ${name}_icon)
+        add_dependencies(${name}_apk ${name}_icon)
+        add_dependencies(${name}_aab ${name}_icon)
+        add_dependencies(${name}_release ${name}_icon)
+    endif()
 endfunction()

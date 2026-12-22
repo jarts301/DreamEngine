@@ -55,6 +55,21 @@ once with `dream upload-key <folder>`, and set `DREAM_ANDROID_SIGNING` in the en
 `signing.properties` it writes, or to `debug` to try a release that Google Play won't take. See the
 engine's `docs/guides/google-play.md`.
 
+## The game's icon
+
+Until you give it one, the game has the system's plain icon. Put a square PNG of at least 1024x1024
+beside `CMakeLists.txt`, and name it there:
+
+```cmake
+dream_add_game(__GAME_NAME__
+    ICON icon.png
+    ...
+```
+
+The build makes every size from it, for the Windows program, the Android app and Apple's `.app`, and
+makes them again when the image changes. Draw to the edges, with no transparent parts, and keep the
+subject inside the middle two thirds: phones cut the corners off, many to a circle.
+
 ## Releasing
 
 The game's version is in `CMakeLists.txt`, as `project(__GAME_NAME__ VERSION ...)`. A release is a
