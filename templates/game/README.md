@@ -104,6 +104,20 @@ The SDK's editor opens this project's scene, as `[editor]` in `dream.toml` says:
 Its Play button builds and starts the game, and while the game runs each save reaches it: the game
 loads its scene again when the file changes. See the editor's section in the engine's README.
 
+## Art and text
+
+The game's art, such as models, textures, icons, music and sounds, is made by people, not by AI. The
+crate and the ground this project starts with were made by a script: replace them before a release.
+
+Text for players that AI wrote is a placeholder, and starts with `[PLACEHOLDER]` until a person
+replaces it. This lists what is left:
+
+```powershell
+git grep -n -F "[PLACEHOLDER]" -- . ":!README.md" ":!CLAUDE.md"
+```
+
+`CLAUDE.md` tells AI assistants these rules.
+
 ## What is where
 
 | Path | Holds |
@@ -113,6 +127,7 @@ loads its scene again when the file changes. See the editor's section in the eng
 | `assets/scenes/main.toml` | The first scene |
 | `assets/models/` | Models, with their textures in `textures/`, which the build cooks |
 | `.github/workflows/release.yml` | The release workflow, run by a tag such as `v1.4.2` |
+| `CLAUDE.md` | The rules AI assistants follow here |
 | `vcpkg.json` | The engine's libraries, from the SDK's own `vcpkg.json`, and any of the game's own. When you move to another SDK, `dream update` brings it and `find_package` in step |
 
 The engine's guides, in the SDK's `docs/guides/`, cover materials, lighting, sprites, particles,

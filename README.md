@@ -287,6 +287,15 @@ As the game grows, it adds to what the template has:
   from `tools/online/` ([Online play](#online-play)).
 - **Releases**, from the release workflow the template brings ([Releases](#releases)).
 
+### Art and text are made by people
+
+In the engine and in the games made with it, models, textures, images, icons, animations, fonts,
+music, sounds and other art are provided by a person, never made by AI, not even as a stand-in. Text
+that players read may be written by AI as a placeholder that starts with `[PLACEHOLDER]`, until a
+person replaces it with their own. The samples' art and the crate and ground that a new project
+starts with were made by scripts before this rule: replace them in your game. `CLAUDE.md`, here and
+in each new project, tells AI assistants so. See [ADR 0137](docs/adr/0137-human-made-art.md).
+
 ## Edit scenes
 
 The editor opens a project's scene file, shows it, and saves it back:

@@ -45,6 +45,19 @@ behind interfaces or choices:
 The 3D renderer was the largest of these. It is now the `renderer` interface, with the `forward`
 and `null` modules ([ADR 0030](adr/0030-renderer-module.md)).
 
+### The second rule: art is made by people
+
+Models, textures, images, icons, animations, fonts, music, sounds and other art, in the engine and
+in every game made with it, are provided by a person and never made by AI, not even as a stand-in.
+A step that needs art waits for it, and says what it needs. Text that players read may be written by
+AI as a placeholder that starts with `[PLACEHOLDER]`, until a person replaces it
+([ADR 0137](adr/0137-human-made-art.md)).
+
+| Art still to be made by a person | Made until now by |
+|---|---|
+| The game template's crate and ground, which every new game starts with | A script, `tools/make_sample_models.py` |
+| The samples' models, textures, sprites, sounds, sky and particle images | Scripts, `tools/make_*.py` |
+
 ## 2. Making a game today
 
 ### The steps
