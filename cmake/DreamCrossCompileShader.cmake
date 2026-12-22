@@ -3,7 +3,8 @@
 # SPIR-V, and SPIRV-Cross turns that into GLSL for desktop OpenGL or OpenGL ES.
 #
 # Expects: SLANGC, SPIRV_CROSS, SHADER_RELAX, SOURCE, STAGE (vertex, fragment or compute), OUTPUT,
-# LANGUAGE (glsl or essl), VERSION (such as 430 or 310).
+# LANGUAGE (glsl or essl), VERSION (such as 430 or 310); optional OPTIONS, more for slangc, joined
+# with |.
 
 foreach(variable IN ITEMS SLANGC SPIRV_CROSS SHADER_RELAX SOURCE STAGE OUTPUT LANGUAGE VERSION)
     if(NOT DEFINED ${variable})
@@ -11,10 +12,11 @@ foreach(variable IN ITEMS SLANGC SPIRV_CROSS SHADER_RELAX SOURCE STAGE OUTPUT LA
     endif()
 endforeach()
 
+string(REPLACE "|" ";" options "${OPTIONS}")
 set(spirv "${OUTPUT}.spv")
 execute_process(
     COMMAND "${SLANGC}" "${SOURCE}" -target spirv -profile spirv_1_3 -DDREAM_SPIRV=1
-        -matrix-layout-column-major -warnings-disable 39001
+        -matrix-layout-column-major -warnings-disable 39001 ${options}
         -entry ${STAGE}_main -stage ${STAGE} -o "${spirv}"
     RESULT_VARIABLE result)
 if(NOT result EQUAL 0)

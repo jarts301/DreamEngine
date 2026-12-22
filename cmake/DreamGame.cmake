@@ -1,7 +1,8 @@
 # Builds a game for the current platform. See docs/adr/0007-platform-and-game-loop.md.
 #
 # Usage: dream_add_game(<name> SOURCES <files...> CONFIG <toml-file> [ASSETS <directories...>]
-#                       [SHADERS <slang-files...>] [APPLICATION_ID <id> DISPLAY_NAME <text>]
+#                       [SHADERS <slang-files...>] [MATERIAL_SHADERS <slang-files...>]
+#                       [APPLICATION_ID <id> DISPLAY_NAME <text>]
 #                       [VERSION <major.minor.patch>] [ICON <png>] [MODULE_DIRS <folders...>]
 #                       [SERVER])
 #
@@ -34,6 +35,10 @@
 # assets:/shaders/<file>.vert and .frag, plus the suffix given by rhi::Device::shader_file_suffix.
 # They are compiled once for each format that the game's graphics backends load, so the module
 # lists in CONFIG decide the formats; see dream_add_module.
+#
+# MATERIAL_SHADERS are the game's own looks for its models' materials (ADR 0143), each a file such as
+# shaders/leaves.slang that a model's material file names as "leaves". They are compiled through the
+# shaders of the game's renderer module, for each format too. See docs/guides/material-shaders.md.
 #
 # On PC this creates an executable, with the assets copied next to it, and a <name>_package target:
 # a folder with the program and assets.pak, or on macOS an .app. On Android it creates libmain.so
@@ -73,11 +78,12 @@ set(DREAM_COOK_TEXTURE_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/DreamCookTexture.cmake"
 
 function(dream_add_game name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "SERVER;_SERVER_BUILD"
-        "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION;ICON" "SOURCES;SHADERS;ASSETS;MODULE_DIRS")
+        "CONFIG;APPLICATION_ID;DISPLAY_NAME;VERSION;ICON"
+        "SOURCES;SHADERS;MATERIAL_SHADERS;ASSETS;MODULE_DIRS")
     # The dedicated server (ADR 0117), from the same sources, on desktops only.
     if(ARG_SERVER AND NOT ANDROID AND NOT IOS)
         set(server_arguments SOURCES ${ARG_SOURCES} CONFIG "${ARG_CONFIG}" _SERVER_BUILD)
-        foreach(list_option IN ITEMS SHADERS ASSETS MODULE_DIRS)
+        foreach(list_option IN ITEMS SHADERS MATERIAL_SHADERS ASSETS MODULE_DIRS)
             if(ARG_${list_option})
                 list(APPEND server_arguments ${list_option} ${ARG_${list_option}})
             endif()
@@ -154,6 +160,8 @@ function(dream_add_game name)
         target_compile_definitions(${name} PRIVATE DREAM_START_THROUGH_SDL)
     endif()
 
+    set(material_vertex "")
+    set(material_fragment "")
     # A game that lists a profiler counts its heap allocations, which costs a little on every one,
     # so games that don't list one are left alone. See docs/adr/0016-profiling-resources.md.
     foreach(module_target IN LISTS module_targets)
@@ -161,10 +169,20 @@ function(dream_add_game name)
         if(module_shaders)
             list(APPEND ARG_SHADERS ${module_shaders})
         endif()
+        foreach(stage IN ITEMS vertex fragment)
+            string(TOUPPER ${stage} upper_stage)
+            get_target_property(module_shaders ${module_target}
+                DREAM_MODULE_MATERIAL_${upper_stage}_SHADERS)
+            if(module_shaders)
+                list(APPEND material_${stage} ${module_shaders})
+            endif()
+        endforeach()
     endforeach()
     # Modules built from the same files, such as forward and forward_plus (ADR 0037), share their
     # shaders, compiled once.
     list(REMOVE_DUPLICATES ARG_SHADERS)
+    list(REMOVE_DUPLICATES material_vertex)
+    list(REMOVE_DUPLICATES material_fragment)
     list(FILTER module_targets INCLUDE REGEX "^dream_module_profiler_")
     if(module_targets)
         target_sources(${name} PRIVATE "${DreamEngine_SOURCE_DIR}/runtime/entry/heap_counting.cpp")
@@ -194,6 +212,38 @@ function(dream_add_game name)
                            "so they are not compiled.")
         endif()
     endif()
+    # The game's material shaders, compiled through its renderer's (ADR 0143). A server, or a game
+    # whose renderer takes none, compiles nothing, but its models may still name them.
+    set(material_names "")
+    set(material_sources "")
+    foreach(material IN LISTS ARG_MATERIAL_SHADERS)
+        cmake_path(ABSOLUTE_PATH material NORMALIZE)
+        cmake_path(GET material STEM material_name)
+        if(NOT EXISTS "${material}")
+            message(FATAL_ERROR "${name} lists the material shader ${material}, which isn't there")
+        endif()
+        if(NOT material_name MATCHES "^[A-Za-z0-9_-]+$")
+            message(FATAL_ERROR "${name}'s material shader ${material} needs a name of letters, "
+                "digits, _ and -, which its models' material files call it by")
+        endif()
+        if(material_name IN_LIST material_names)
+            message(FATAL_ERROR "${name} has two material shaders called ${material_name}")
+        endif()
+        list(APPEND material_names "${material_name}")
+        list(APPEND material_sources "${material}")
+    endforeach()
+    if(material_sources)
+        dream_module_shader_formats(${name} shader_formats)
+        if(shader_formats AND material_vertex AND material_fragment)
+            _dream_compile_material_shaders(${name} material_dir "${shader_formats}"
+                "${material_vertex}" "${material_fragment}" ${material_sources})
+            list(APPEND shader_dirs "${material_dir}")
+        else()
+            message(STATUS "${name} has material shaders, but its modules don't draw them, so they "
+                           "are not compiled.")
+        endif()
+    endif()
+    list(JOIN material_names "|" material_names)
     set(textures_cooked OFF)
     if(DREAM_COOK_TEXTURES)
         _dream_cook_textures(${name} "${generated_assets}" "${ARG_CONFIG}" textures_cooked
@@ -251,9 +301,10 @@ function(dream_add_game name)
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamStageAssets.cmake"
         COMMAND ${CMAKE_COMMAND} "-DASSETS=${staged_dir}" "-DPLATFORM=${DREAM_PLATFORM}"
             "-DTEXTURE_COOKER=${texture_cooker}" "-DBUNDLES=${bundles}"
+            "-DMATERIAL_SHADERS=${material_names}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamAssetDatabase.cmake"
         VERBATIM)
-    foreach(made IN ITEMS shaders textures models atlases)
+    foreach(made IN ITEMS shaders material_shaders textures models atlases)
         if(TARGET ${name}_${made})
             add_dependencies(${name}_assets ${name}_${made})
         endif()
@@ -949,6 +1000,88 @@ function(_dream_find_metal_compiler)
     set(metal_options "${options}" PARENT_SCOPE)
 endfunction()
 
+# Adds the command that compiles one stage of one Slang shader to `output`. `format` is one of
+# dream_module_shader_formats', `what` names the shader in the build's output, `options` are more for
+# slangc, such as include folders, and the shader is compiled again when one of `depends` changes.
+function(_dream_shader_command output source stage format what options depends)
+    string(REPLACE "|" ";" format "${format}")
+    list(GET format 0 suffix)
+    list(GET format 1 slang_target)
+    list(GET format 2 profile)
+    cmake_path(GET output PARENT_PATH output_dir)
+    # Joined with |, as a ; in a command's argument would split it.
+    list(JOIN options "|" joined_options)
+
+    # vcpkg installs this for the build machine, in a folder named after that machine's triplet.
+    file(GLOB slang_dirs "${VCPKG_INSTALLED_DIR}/*/tools/shader-slang")
+    find_program(DREAM_SLANGC slangc HINTS ${slang_dirs}
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+
+    # Shaders give push constants a DirectX register next to [[vk::push_constant]] (ADR 0013). When
+    # compiling SPIR-V, Slang also reads that register as a Vulkan binding, as DXC would, and warns
+    # that it overlaps the texture's binding even though a push constant gets no binding at all.
+    # Warning 39001 is that false alarm, so it is turned off.
+    set(common_options -matrix-layout-column-major -warnings-disable 39001)
+
+    if(slang_target STREQUAL "metal")
+        # The Metal Shading Language, with storage buffers moved clear of the uniform
+        # blocks and each binding checked (ADR 0090), compiled into a Metal library
+        # where Xcode's Metal compiler is installed (ADR 0091).
+        _dream_find_metal_compiler()
+        set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamMetalShader.cmake")
+        add_custom_command(
+            OUTPUT "${output}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
+            COMMAND ${CMAKE_COMMAND} -DSLANGC=${DREAM_SLANGC} -DSOURCE=${source}
+                -DSTAGE=${stage} -DOUTPUT=${output} -DMETAL_SDK=${metal_sdk}
+                -DMETAL_OPTIONS=${metal_options}
+                "-DOPTIONS=${joined_options}" -P "${script}"
+            DEPENDS ${depends} "${script}"
+            COMMENT "Compiling ${what} to ${suffix}"
+            VERBATIM)
+    elseif(slang_target STREQUAL "glsl" OR slang_target STREQUAL "essl")
+        # Through SPIR-V and SPIRV-Cross, for the OpenGL backends (ADR 0026). The
+        # profile is the GLSL version.
+        _dream_find_spirv_cross()
+        _dream_find_shader_relax()
+        set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamCrossCompileShader.cmake")
+        add_custom_command(
+            OUTPUT "${output}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
+            COMMAND ${CMAKE_COMMAND} -DSLANGC=${DREAM_SLANGC}
+                -DSPIRV_CROSS=${DREAM_SPIRV_CROSS} -DSHADER_RELAX=${relax}
+                -DSOURCE=${source}
+                -DSTAGE=${stage} -DOUTPUT=${output} -DLANGUAGE=${slang_target}
+                -DVERSION=${profile} "-DOPTIONS=${joined_options}" -P "${script}"
+            DEPENDS ${depends} "${script}" ${relax_depends}
+            COMMENT "Compiling ${what} to ${suffix}"
+            VERBATIM)
+    else()
+        # Shaders can tell SPIR-V apart, where some semantics differ (ADR 0066), and
+        # its halves become floats marked RelaxedPrecision (ADR 0078).
+        set(target_options "")
+        set(relax_commands "")
+        set(relax_depends "")
+        if(slang_target STREQUAL "spirv")
+            set(target_options -DDREAM_SPIRV=1)
+            _dream_find_shader_relax()
+            set(relax_commands COMMAND "${relax}" "${output}" "${output}")
+        endif()
+        add_custom_command(
+            OUTPUT "${output}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
+            COMMAND "${DREAM_SLANGC}" "${source}"
+                -target ${slang_target} -profile ${profile}
+                ${common_options} ${target_options} ${options}
+                -entry ${stage}_main -stage ${stage}
+                -o "${output}"
+            ${relax_commands}
+            DEPENDS ${depends} ${relax_depends}
+            COMMENT "Compiling ${what} to ${suffix}"
+            VERBATIM)
+    endif()
+endfunction()
+
 # Compiles Slang shaders on the build machine, so a game ships only the compiled result. `formats`
 # is the list from dream_module_shader_formats, and every shader is compiled once per format: its
 # vertex and fragment stages, or for a file whose name ends in _compute, its compute stage alone
@@ -980,17 +1113,6 @@ function(_dream_compile_shaders target out_dir_var formats)
     endif()
     set(output_dir "${set_dir}/shaders")
 
-    # vcpkg installs this for the build machine, in a folder named after that machine's triplet.
-    file(GLOB slang_dirs "${VCPKG_INSTALLED_DIR}/*/tools/shader-slang")
-    find_program(DREAM_SLANGC slangc HINTS ${slang_dirs}
-        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
-
-    # Shaders give push constants a DirectX register next to [[vk::push_constant]] (ADR 0013). When
-    # compiling SPIR-V, Slang also reads that register as a Vulkan binding, as DXC would, and warns
-    # that it overlaps the texture's binding even though a push constant gets no binding at all.
-    # Warning 39001 is that false alarm, so it is turned off.
-    set(common_options -matrix-layout-column-major -warnings-disable 39001)
-
     # A shader may #include another, such as forward_masked.slang including forward.slang, or a file
     # that is only included, such as skinning.slang, so each is compiled again when any Slang file
     # beside the target's shaders changes. There are only a few.
@@ -1005,11 +1127,7 @@ function(_dream_compile_shaders target out_dir_var formats)
 
     set(outputs "")
     foreach(format IN LISTS formats)
-        string(REPLACE "|" ";" format "${format}")
-        list(GET format 0 suffix)
-        list(GET format 1 slang_target)
-        list(GET format 2 profile)
-
+        string(REGEX REPLACE "\\|.*" "" suffix "${format}")
         foreach(source IN LISTS ARGN)
             cmake_path(ABSOLUTE_PATH source NORMALIZE)
             cmake_path(GET source STEM stem)
@@ -1022,62 +1140,8 @@ function(_dream_compile_shaders target out_dir_var formats)
             foreach(stage IN LISTS stages)
                 string(SUBSTRING ${stage} 0 4 short_stage)
                 set(output "${output_dir}/${stem}.${short_stage}${suffix}")
-                if(slang_target STREQUAL "metal")
-                    # The Metal Shading Language, with storage buffers moved clear of the uniform
-                    # blocks and each binding checked (ADR 0090), compiled into a Metal library
-                    # where Xcode's Metal compiler is installed (ADR 0091).
-                    _dream_find_metal_compiler()
-                    set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamMetalShader.cmake")
-                    add_custom_command(
-                        OUTPUT "${output}"
-                        COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
-                        COMMAND ${CMAKE_COMMAND} -DSLANGC=${DREAM_SLANGC} -DSOURCE=${source}
-                            -DSTAGE=${stage} -DOUTPUT=${output} -DMETAL_SDK=${metal_sdk}
-                            -DMETAL_OPTIONS=${metal_options} -P "${script}"
-                        DEPENDS ${all_sources} "${script}"
-                        COMMENT "Compiling ${stem} ${stage} shader to ${suffix}"
-                        VERBATIM)
-                elseif(slang_target STREQUAL "glsl" OR slang_target STREQUAL "essl")
-                    # Through SPIR-V and SPIRV-Cross, for the OpenGL backends (ADR 0026). The
-                    # profile is the GLSL version.
-                    _dream_find_spirv_cross()
-                    _dream_find_shader_relax()
-                    set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamCrossCompileShader.cmake")
-                    add_custom_command(
-                        OUTPUT "${output}"
-                        COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
-                        COMMAND ${CMAKE_COMMAND} -DSLANGC=${DREAM_SLANGC}
-                            -DSPIRV_CROSS=${DREAM_SPIRV_CROSS} -DSHADER_RELAX=${relax}
-                            -DSOURCE=${source}
-                            -DSTAGE=${stage} -DOUTPUT=${output} -DLANGUAGE=${slang_target}
-                            -DVERSION=${profile} -P "${script}"
-                        DEPENDS ${all_sources} "${script}" ${relax_depends}
-                        COMMENT "Compiling ${stem} ${stage} shader to ${suffix}"
-                        VERBATIM)
-                else()
-                    # Shaders can tell SPIR-V apart, where some semantics differ (ADR 0066), and
-                    # its halves become floats marked RelaxedPrecision (ADR 0078).
-                    set(target_options "")
-                    set(relax_commands "")
-                    set(relax_depends "")
-                    if(slang_target STREQUAL "spirv")
-                        set(target_options -DDREAM_SPIRV=1)
-                        _dream_find_shader_relax()
-                        set(relax_commands COMMAND "${relax}" "${output}" "${output}")
-                    endif()
-                    add_custom_command(
-                        OUTPUT "${output}"
-                        COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
-                        COMMAND "${DREAM_SLANGC}" "${source}"
-                            -target ${slang_target} -profile ${profile}
-                            ${common_options} ${target_options}
-                            -entry ${stage}_main -stage ${stage}
-                            -o "${output}"
-                        ${relax_commands}
-                        DEPENDS ${all_sources} ${relax_depends}
-                        COMMENT "Compiling ${stem} ${stage} shader to ${suffix}"
-                        VERBATIM)
-                endif()
+                _dream_shader_command("${output}" "${source}" ${stage} "${format}"
+                    "${stem} ${stage} shader" "" "${all_sources}")
                 list(APPEND outputs "${output}")
             endforeach()
         endforeach()
@@ -1085,6 +1149,86 @@ function(_dream_compile_shaders target out_dir_var formats)
 
     add_custom_target(${set_target} DEPENDS ${outputs})
     add_dependencies(${target}_shaders ${set_target})
+endfunction()
+
+# Compiles the game's material shaders through the renderer modules' (ADR 0143): each file of ARGN,
+# once for each of the `vertex` and `fragment` shaders and each format, into
+# shaders/materials/<file>/<shader>.<stage><suffix>, with where each of its parameters is, for that
+# format, in shaders/materials/<file>/parameters<suffix>.toml. <out_dir_var> is set to the folder
+# that holds them. As with other shaders, games with the same ones share them.
+function(_dream_compile_material_shaders target out_dir_var formats vertex fragment)
+    string(SHA1 set_key "${formats}|${vertex}|${fragment}|${ARGN}|${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    string(SUBSTRING "${set_key}" 0 12 set_key)
+    set(set_dir "${CMAKE_BINARY_DIR}/dream_shader_sets/${set_key}")
+    set(${out_dir_var} "${set_dir}" PARENT_SCOPE)
+    set(set_target dream_shader_set_${set_key})
+    add_custom_target(${target}_material_shaders)
+    add_dependencies(${target} ${target}_material_shaders)
+    if(TARGET ${set_target})
+        add_dependencies(${target}_material_shaders ${set_target})
+        return()
+    endif()
+
+    set(contract_dir "${DreamEngine_SOURCE_DIR}/interfaces/renderer/shaders")
+    file(GLOB depends CONFIGURE_DEPENDS "${contract_dir}/dream/*.slang")
+    foreach(source IN LISTS vertex fragment)
+        cmake_path(GET source PARENT_PATH source_dir)
+        file(GLOB neighbours CONFIGURE_DEPENDS "${source_dir}/*.slang")
+        list(APPEND depends ${neighbours})
+    endforeach()
+    list(REMOVE_DUPLICATES depends)
+    set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamMaterialParameters.cmake")
+
+    set(outputs "")
+    foreach(material IN LISTS ARGN)
+        cmake_path(GET material STEM name)
+        cmake_path(GET material PARENT_PATH material_dir)
+        file(GLOB neighbours CONFIGURE_DEPENDS "${material_dir}/*.slang")
+        # What the renderer's shaders include in the game's name. Not among the game's assets.
+        set(source_dir "${CMAKE_BINARY_DIR}/dream_material_sources/${set_key}/${name}")
+        file(CONFIGURE OUTPUT "${source_dir}/dream_material_source.slang" CONTENT
+"// Made by the build for ${name} (ADR 0143).
+#include \"dream/material_prelude.slang\"
+#include \"${material}\"
+" @ONLY)
+        set(options -DDREAM_MATERIAL=1 "-I${source_dir}" "-I${contract_dir}" "-I${material_dir}")
+        set(output_dir "${set_dir}/shaders/materials/${name}")
+        foreach(format IN LISTS formats)
+            string(REGEX REPLACE "\\|.*" "" suffix "${format}")
+            foreach(stage IN ITEMS vertex fragment)
+                string(SUBSTRING ${stage} 0 4 short_stage)
+                foreach(source IN LISTS ${stage})
+                    cmake_path(GET source STEM stem)
+                    set(output "${output_dir}/${stem}.${short_stage}${suffix}")
+                    _dream_shader_command("${output}" "${source}" ${stage} "${format}"
+                        "material shader ${name} in ${stem} ${stage}" "${options}"
+                        "${depends};${neighbours};${material}")
+                    list(APPEND outputs "${output}")
+                endforeach()
+            endforeach()
+
+            # The compiler says where it put each parameter, which differs between formats.
+            string(REPLACE "|" ";" parts "${format}")
+            list(GET parts 1 slang_target)
+            list(GET parts 2 profile)
+            list(GET fragment 0 source)
+            list(JOIN options "|" joined_options)
+            set(output "${output_dir}/parameters${suffix}.toml")
+            add_custom_command(
+                OUTPUT "${output}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
+                COMMAND ${CMAKE_COMMAND} -DSLANGC=${DREAM_SLANGC} -DSOURCE=${source}
+                    -DMATERIAL=${material} -DOUTPUT=${output} -DFORMAT=${slang_target}
+                    -DPROFILE=${profile} "-DOPTIONS=${joined_options}" -P "${script}"
+                DEPENDS ${depends} ${neighbours} "${material}" "${script}"
+                COMMENT "Reading material shader ${name}'s parameters for ${suffix}"
+                VERBATIM)
+            list(APPEND outputs "${output}")
+        endforeach()
+    endforeach()
+
+    add_custom_target(${set_target} DEPENDS ${outputs})
+    add_dependencies(${target}_material_shaders ${set_target})
 endfunction()
 
 function(_dream_add_apk name native_dir asset_dirs application_id display_name icon)

@@ -231,7 +231,9 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vcpkg-cache
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+          # The libraries' own name only when all of them were built, which the build's files show:
+          # a cache is never written again, so a part of them would stay a part.
+          key: ${{ hashFiles('build/windows-debug/build.ninja') != '' && steps.vcpkg-cache.outputs.cache-primary-key || format('vcpkg-windows-debug-run-{0}', github.run_id) }}
 
   android:
     name: Android (android-arm64-debug)
@@ -285,7 +287,9 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vcpkg-cache
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+          # The libraries' own name only when all of them were built, which the build's files show:
+          # a cache is never written again, so a part of them would stay a part.
+          key: ${{ hashFiles('build/android-arm64-debug/build.ninja') != '' && steps.vcpkg-cache.outputs.cache-primary-key || format('vcpkg-android-debug-{0}-run-{1}', env.NDK_VERSION, github.run_id) }}
 
       # GitHub's Ubuntu images come with the Android SDK and a JDK.
       - name: Install the Android SDK packages
@@ -372,7 +376,9 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vcpkg-cache
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+          # The libraries' own name only when all of them were built, which the build's files show:
+          # a cache is never written again, so a part of them would stay a part.
+          key: ${{ hashFiles('build/linux-sanitize/build.ninja') != '' && steps.vcpkg-cache.outputs.cache-primary-key || format('vcpkg-linux-sanitize-run-{0}', github.run_id) }}
 
       # Also after a failed test, so that one run shows both. The log is public, so it doesn't say
       # what was found.

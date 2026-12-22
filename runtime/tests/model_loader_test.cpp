@@ -1,6 +1,7 @@
 #include "dream/runtime/model.h"
 
 #include "fake_device.h"
+#include "test_models.h"
 
 #include <doctest/doctest.h>
 
@@ -20,6 +21,7 @@ using namespace dream::runtime;
 using doctest::Approx;
 using dream::runtime::tests::FakeDevice;
 using dream::runtime::tests::FakeDeviceState;
+using namespace dream::runtime::tests;
 
 namespace {
 
@@ -34,79 +36,6 @@ constexpr unsigned char k_png[] = {
 std::span<const std::byte> png_file() {
     return std::as_bytes(std::span(k_png));
 }
-
-void append_u32(std::vector<std::byte>& out, std::uint32_t value) {
-    const auto* const bytes = reinterpret_cast<const std::byte*>(&value);
-    out.insert(out.end(), bytes, bytes + 4);
-}
-
-// Packs JSON and binary data into a .glb file.
-std::vector<std::byte> make_glb(std::string json, const std::vector<std::byte>& binary) {
-    while (json.size() % 4 != 0) {
-        json.push_back(' ');
-    }
-    std::vector<std::byte> padded = binary;
-    while (padded.size() % 4 != 0) {
-        padded.push_back(std::byte{0});
-    }
-
-    std::vector<std::byte> file;
-    append_u32(file, 0x46546C67);
-    append_u32(file, 2);
-    append_u32(file, static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + padded.size()));
-    append_u32(file, static_cast<std::uint32_t>(json.size()));
-    append_u32(file, 0x4E4F534A);
-    const auto text = std::as_bytes(std::span(json));
-    file.insert(file.end(), text.begin(), text.end());
-    append_u32(file, static_cast<std::uint32_t>(padded.size()));
-    append_u32(file, 0x004E4942);
-    file.insert(file.end(), padded.begin(), padded.end());
-    return file;
-}
-
-template <typename T> void append(std::vector<std::byte>& out, std::span<const T> values) {
-    const auto bytes = std::as_bytes(values);
-    out.insert(out.end(), bytes.begin(), bytes.end());
-}
-
-// One triangle in the XY plane, facing +Z.
-constexpr float k_positions[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
-constexpr float k_normals[] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
-constexpr float k_uvs[] = {0, 0, 1, 0, 0, 1};
-constexpr std::uint16_t k_indices[] = {0, 1, 2};
-
-std::vector<std::byte> triangle_binary() {
-    std::vector<std::byte> binary;
-    append<float>(binary, k_positions);
-    append<float>(binary, k_normals);
-    append<float>(binary, k_uvs);
-    append<std::uint16_t>(binary, k_indices);
-    return binary;
-}
-
-constexpr const char* k_views = R"("bufferViews":[
-{"buffer":0,"byteOffset":0,"byteLength":36},
-{"buffer":0,"byteOffset":36,"byteLength":36},
-{"buffer":0,"byteOffset":72,"byteLength":24},
-{"buffer":0,"byteOffset":96,"byteLength":6}])";
-
-constexpr const char* k_accessors = R"("accessors":[
-{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
-{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
-{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},
-{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}])";
-
-std::string model_json(const std::string& node, const std::string& attributes,
-                       const std::string& extra = {}) {
-    return std::format(
-        R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{}],
-"meshes":[{{"primitives":[{{"attributes":{},"indices":3,"material":0}}]}}],
-"materials":[{{"pbrMetallicRoughness":{{"baseColorFactor":[0.5,0.25,0.75,1]}}}}],
-"buffers":[{{"byteLength":104}}],{},{}{}}})",
-        node, attributes, k_views, k_accessors, extra);
-}
-
-constexpr const char* k_attributes = R"({"POSITION":0,"NORMAL":1,"TEXCOORD_0":2})";
 
 } // namespace
 
@@ -951,4 +880,136 @@ TEST_CASE("read_clip_options reads [clips]") {
     CHECK_FALSE(read("[clips]\ncook = 1").has_value());
     CHECK_FALSE(read("[clips]\ntolerance = 0.5").has_value());
     CHECK_FALSE(read("[clips]\ntolerance = -0.001").has_value());
+}
+
+namespace {
+
+// The triangle with a color for each vertex, as Blender exports painted ones.
+std::vector<std::byte> colored_triangle(const std::string& material_name) {
+    std::string json =
+        model_json(R"({"mesh":0})", R"({"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":4})");
+    const auto replace = [&](std::string_view from, std::string_view to) {
+        const std::size_t at = json.find(from);
+        REQUIRE(at != std::string::npos);
+        json.replace(at, from.size(), to);
+    };
+    replace(R"("byteLength":6})",
+            R"("byteLength":6},{"buffer":0,"byteOffset":104,"byteLength":12})");
+    replace(R"("count":3,"type":"SCALAR"})",
+            R"("count":3,"type":"SCALAR"},
+{"bufferView":4,"componentType":5121,"normalized":true,"count":3,"type":"VEC4"})");
+    replace(R"("byteLength":104)", R"("byteLength":116)");
+    replace(R"({"pbrMetallicRoughness")",
+            std::format(R"({{"name":"{}","pbrMetallicRoughness")", material_name));
+    std::vector<std::byte> binary = triangle_binary();
+    binary.resize(104);
+    constexpr std::uint8_t k_colors[] = {255, 0, 0, 255, 0, 128, 0, 255, 10, 20, 30, 40};
+    append<std::uint8_t>(binary, k_colors);
+    return make_glb(std::move(json), binary);
+}
+
+ModelData with_materials(std::vector<std::string> names) {
+    ModelData data;
+    for (std::string& name : names) {
+        data.materials.push_back(ModelMaterialData{.name = std::move(name)});
+    }
+    return data;
+}
+
+} // namespace
+
+TEST_CASE("parse_glb reads vertex colors and materials' names, for material shaders (ADR 0143)") {
+    const auto model = parse_glb(colored_triangle("leaves.001"));
+    REQUIRE(model.has_value());
+    REQUIRE(model.value().vertices.size() == 3);
+    CHECK(model.value().vertices[0].joints == std::array<std::uint8_t, 4>{255, 0, 0, 255});
+    CHECK(model.value().vertices[1].joints == std::array<std::uint8_t, 4>{0, 128, 0, 255});
+    CHECK(model.value().vertices[2].joints == std::array<std::uint8_t, 4>{10, 20, 30, 40});
+    REQUIRE(model.value().materials.size() == 1);
+    CHECK(model.value().materials[0].name == "leaves.001");
+
+    // White without colors.
+    const auto plain =
+        parse_glb(make_glb(model_json(R"({"mesh":0})", k_attributes), triangle_binary()));
+    REQUIRE(plain.has_value());
+    CHECK(plain.value().vertices[0].joints == std::array<std::uint8_t, 4>{255, 255, 255, 255});
+}
+
+TEST_CASE("A model's material files are beside it") {
+    CHECK(materials_path("assets:/models/tree.glb") == "assets:/models/tree.materials.toml");
+    CHECK(materials_path("tree") == "tree.materials.toml");
+    CHECK(folder_materials_path("assets:/models/tree.glb") == "assets:/models/materials.toml");
+    CHECK(folder_materials_path("tree.glb") == "materials.toml");
+}
+
+TEST_CASE("Material files give materials their shaders, the model's file first") {
+    ModelData data = with_materials({"leaves", "leaves.001", "leaves.002", "bark", "stone", ""});
+    const auto unknown = read_material_files(data,
+                                             R"(
+[leaves]
+shader = "sway"
+moves = 0.3
+strength = 0.2
+tip = [1.0, 0.5, 0.25]
+
+["leaves.002"]
+shader = "still"
+
+[petals]
+shader = "sway"
+)",
+                                             R"(
+[leaves]
+shader = "folder"
+
+[bark]
+shader = "moss"
+alpha_mode = "mask"
+double_sided = true
+
+[elsewhere]
+shader = "moss"
+)");
+    REQUIRE(unknown.has_value());
+    // The folder's file is for other models too, so only the model's own names are told.
+    CHECK(unknown.value() == std::vector<std::string>{"petals"});
+
+    CHECK(data.materials[0].shader == "sway");
+    CHECK(data.materials[0].shader_moves == doctest::Approx(0.3f));
+    const MaterialParameters& parameters = data.materials[0].shader_parameters;
+    REQUIRE(parameters.find("strength") != nullptr);
+    CHECK(parameters.find("strength")->count == 1);
+    REQUIRE(parameters.find("tip") != nullptr);
+    CHECK(parameters.find("tip")->count == 3);
+    CHECK(parameters.find("tip")->value.y == doctest::Approx(0.5f));
+    CHECK(parameters.values().size() == 2);
+
+    // Blender's copies use the first one's table, unless they have their own.
+    CHECK(data.materials[1].shader == "sway");
+    CHECK(data.materials[2].shader == "still");
+    CHECK(data.materials[2].shader_parameters.empty());
+
+    CHECK(data.materials[3].shader == "moss");
+    CHECK(data.materials[3].alpha_mode == renderer::AlphaMode::Mask);
+    CHECK(data.materials[3].double_sided);
+    CHECK(data.materials[4].shader.empty());
+    CHECK(data.materials[5].shader.empty());
+}
+
+TEST_CASE("A mistake in a material file leaves the materials alone, and says where it is") {
+    for (const std::string_view mistake :
+         {"shader = 3", "shader = \"a\"\nmoves = -1.0", "shader = \"a\"\nalpha_mode = \"soft\"",
+          "shader = \"a\"\ndouble_sided = 1", "shader = \"a\"\nx = [1, 2, 3, 4, 5]",
+          "shader = \"a\"\nx = \"red\"", "strength = 0.2", "shader ="}) {
+        CAPTURE(mistake);
+        ModelData data = with_materials({"bark", "leaves"});
+        const auto result = read_material_files(
+            data, std::format("[bark]\nshader = \"moss\"\n[leaves]\n{}\n", mistake), "");
+        REQUIRE_FALSE(result.has_value());
+        CHECK(data.materials[0].shader.empty());
+    }
+    ModelData data = with_materials({"leaves"});
+    const auto folder = read_material_files(data, "", "[leaves");
+    REQUIRE_FALSE(folder.has_value());
+    CHECK(folder.error().message.find("the folder's material file") != std::string::npos);
 }

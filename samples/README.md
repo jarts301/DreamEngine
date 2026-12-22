@@ -12,6 +12,7 @@ ones that show each feature.
 | Feature sample | Shows | Guide |
 |---|---|---|
 | [materials](materials) | Plastic and metal from mirror-smooth to fully rough, a normal-mapped wall, gold, blended glass, a cut-out fence and a glowing lamp | [Materials](../docs/guides/materials.md) |
+| [material_shaders](material_shaders) | The game's own shaders on shared models: swaying leaves, dissolving crates, light around a character and a rippling pool | [Material shaders](../docs/guides/material-shaders.md) |
 | [lights](lights) | 240 colored point lights circling over a courtyard at night and spot lights sweeping it, the pillars casting their shadows, and a lantern whose shadows fall every way, with `forward_plus` | [Lighting](../docs/guides/lighting.md) |
 | [compute](compute) | A grid of colored cells filled by a compute shader in a storage buffer and drawn over the window, through the graphics interface alone | [Compute](../docs/guides/compute.md) |
 | [shadows](shadows) | A low sun turning over a long avenue, shadowed to 60 m in four cascades, with a cut-out fence's lattice in its shadow | [ADR 0029](../docs/adr/0029-directional-shadows.md) |

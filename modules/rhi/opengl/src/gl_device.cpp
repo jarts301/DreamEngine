@@ -2038,7 +2038,10 @@ void main() {
         write_buffer(GL_UNIFORM_BUFFER, m_uniform_ring, offset, data);
         m_gl.BindBufferRange(GL_UNIFORM_BUFFER, binding, m_uniform_ring,
                              static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(slot_bytes));
-        m_uniform_offset = offset + slot_bytes;
+        // A per-draw block is often far below its most, and what a shader reads past what was
+        // written is anything, by the interface, so the next block can be there.
+        m_uniform_offset =
+            offset + (binding == k_draw_block_binding && !data.empty() ? data.size() : slot_bytes);
     }
 
     // Copies data into this frame's vertex memory, four-byte aligned. Returns the offset, or

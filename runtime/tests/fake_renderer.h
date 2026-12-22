@@ -2,7 +2,10 @@
 
 #include "dream/renderer/scene_renderer.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -39,6 +42,9 @@ struct FakeFrame {
     std::optional<renderer::View> view;
     std::optional<renderer::Sunlight> sun;
     std::vector<renderer::MeshDraw> meshes;
+    // Each mesh's shader_parameters, copied (ADR 0143).
+    std::vector<std::vector<std::byte>> shader_parameters;
+    float material_time = 0.0f;
     std::vector<renderer::Light> lights;
     std::vector<FakeParticleBatch> particles;
     std::vector<FakeTrailBatch> trails;
@@ -57,6 +63,12 @@ struct FakeRendererState {
     // Whether it draws presets differently, and each one it was given (ADR 0105).
     bool takes_quality = false;
     std::vector<renderer::Quality> qualities;
+    // The material shaders it can load, by name, each load asked for, and each way of drawing one
+    // it was told to prepare (ADR 0143).
+    bool draws_material_shaders = true;
+    std::map<std::string, renderer::MaterialShaderInfo, std::less<>> material_shaders;
+    std::vector<std::string> material_loads;
+    std::vector<renderer::MaterialShaderUse> material_uses;
 };
 
 // A renderer module that records what the runtime gives it, and only clears the window.
@@ -83,6 +95,26 @@ public:
         return m_state.takes_quality;
     }
 
+    bool draws_material_shaders() const override {
+        return m_state.draws_material_shaders;
+    }
+
+    core::Result<renderer::MaterialShaderInfo>
+    load_material_shader(std::string_view name, const renderer::FileReader&) override {
+        m_state.material_loads.emplace_back(name);
+        const auto found = m_state.material_shaders.find(name);
+        if (found == m_state.material_shaders.end()) {
+            return core::Error{core::ErrorCode::NotFound, "no such material shader"};
+        }
+        return found->second;
+    }
+
+    core::Result<void> prepare_material_shader(renderer::MaterialShaderId,
+                                               const renderer::MaterialShaderUse& use) override {
+        m_state.material_uses.push_back(use);
+        return {};
+    }
+
     renderer::FrameStats render(rhi::CommandList& commands,
                                 const renderer::Frame& frame) override {
         FakeFrame copy{.size = frame.size,
@@ -90,12 +122,18 @@ public:
                        .view = frame.view,
                        .sun = frame.sun,
                        .meshes = {frame.meshes.begin(), frame.meshes.end()},
+                       .shader_parameters = {},
+                       .material_time = frame.material_time,
                        .lights = {frame.lights.begin(), frame.lights.end()},
                        .particles = {},
                        .sprite_view = frame.sprite_view,
                        .sprites = {},
                        .lines = {frame.lines.begin(), frame.lines.end()},
                        .ui_layers = {}};
+        for (const renderer::MeshDraw& mesh : frame.meshes) {
+            copy.shader_parameters.emplace_back(mesh.shader_parameters.begin(),
+                                                mesh.shader_parameters.end());
+        }
         for (const renderer::ParticleBatch& batch : frame.particles) {
             copy.particles.push_back(
                 FakeParticleBatch{.particles = {batch.particles.begin(), batch.particles.end()},

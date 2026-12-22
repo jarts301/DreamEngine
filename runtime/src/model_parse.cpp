@@ -147,6 +147,7 @@ core::Result<std::uint32_t> add_material(const cgltf_material* material, ModelDa
     data.metallic = 1.0f;
     data.roughness = 1.0f;
     if (material != nullptr) {
+        data.name = material->name != nullptr ? material->name : "";
         switch (material->alpha_mode) {
         case cgltf_alpha_mode_mask:
             data.alpha_mode = renderer::AlphaMode::Mask;
@@ -264,6 +265,7 @@ core::Result<void> add_primitive(const cgltf_primitive& primitive, const core::M
     const cgltf_accessor* tangent = nullptr;
     const cgltf_accessor* joints = nullptr;
     const cgltf_accessor* weights = nullptr;
+    const cgltf_accessor* color = nullptr;
     for (cgltf_size index = 0; index < primitive.attributes_count; ++index) {
         const cgltf_attribute& attribute = primitive.attributes[index];
         if (attribute.type == cgltf_attribute_type_position) {
@@ -278,6 +280,8 @@ core::Result<void> add_primitive(const cgltf_primitive& primitive, const core::M
             joints = attribute.data;
         } else if (attribute.type == cgltf_attribute_type_weights && attribute.index == 0) {
             weights = attribute.data;
+        } else if (attribute.type == cgltf_attribute_type_color && attribute.index == 0) {
+            color = attribute.data;
         }
     }
     if (binding.weighted && (joints == nullptr || weights == nullptr)) {
@@ -346,6 +350,16 @@ core::Result<void> add_primitive(const cgltf_primitive& primitive, const core::M
         } else if (binding.skin >= 0) {
             vertex.joints = {binding.rigid_joint, 0, 0, 0};
             vertex.weights = {255, 0, 0, 0};
+        } else {
+            // The bytes for the joints hold the vertex's color, for games' material shaders.
+            std::array<cgltf_float, 4> value{1.0f, 1.0f, 1.0f, 1.0f};
+            if (color != nullptr) {
+                cgltf_accessor_read_float(color, index, value.data(), 4);
+            }
+            for (std::size_t channel = 0; channel < 4; ++channel) {
+                vertex.joints[channel] = static_cast<std::uint8_t>(
+                    std::lround(std::clamp(value[channel], 0.0f, 1.0f) * 255.0f));
+            }
         }
         model.vertices.push_back(vertex);
     }

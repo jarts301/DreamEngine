@@ -29,6 +29,8 @@ add_library(dream_runtime STATIC
     src/on_screen_keyboard.cpp
     src/color_filter.cpp
     src/localization.cpp
+    src/material_files.cpp
+    src/material_shader.cpp
     src/memory_budget.cpp
     src/memory_guard.cpp
     src/model_loader.cpp

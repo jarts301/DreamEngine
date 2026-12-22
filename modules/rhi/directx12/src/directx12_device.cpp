@@ -1917,8 +1917,9 @@ private:
     }
 
     // Writes the uniform block to this frame's upload memory and points the root signature at it.
-    // Copies `data` into this frame's constant memory, keeping `reserved` bytes from where it
-    // starts, and binds it at a root parameter.
+    // Copies `data` into this frame's constant memory and binds it at a root parameter. `reserved`
+    // bytes from where it starts stay inside the memory, since shaders may read them, though the
+    // next block starts right after what was written.
     void upload_constants(std::span<const std::byte> data, UINT64 reserved, UINT root_parameter,
                           bool compute = false) {
         FrameSlot& frame = m_frames[m_frame_index];
@@ -1947,7 +1948,9 @@ private:
             m_list->SetGraphicsRootConstantBufferView(root_parameter,
                                                       chunk.address + frame.constant_offset);
         }
-        frame.constant_offset += reserved;
+        constexpr UINT64 k_alignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+        frame.constant_offset +=
+            (std::max<UINT64>(data.size(), 1) + k_alignment - 1) / k_alignment * k_alignment;
     }
 
     void upload_uniforms() {

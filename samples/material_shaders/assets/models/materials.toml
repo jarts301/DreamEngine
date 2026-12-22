@@ -1,0 +1,15 @@
+# For every model in this folder, except materials that the model's own file names.
+[crate]
+shader = "dissolve"
+alpha_mode = "mask"   # The model's is opaque, and the shader cuts holes in it,
+double_sided = true   # through which its other sides show.
+
+[walker]
+shader = "rim"
+
+[ball]
+shader = "rim"
+
+[ground]
+shader = "ripples"
+alpha_mode = "blend"  # Seen through.

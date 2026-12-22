@@ -5,15 +5,20 @@
 #include "fake_device.h"
 #include "fake_platform.h"
 #include "fake_renderer.h"
+#include "test_models.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <format>
 #include <memory>
 #include <optional>
 #include <ostream> // Needed for doctest to print std::string.
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace dream;
@@ -533,4 +538,159 @@ TEST_CASE_FIXTURE(RenderFixture, "Renderer gives point and spot lights where the
     CHECK(spot->outer_angle == Approx(20.0f * 3.14159265f / 180.0f));
     CHECK(spot->casts_shadows);
     CHECK(point->casts_shadows);
+}
+
+namespace {
+
+std::vector<std::byte> text_file(std::string_view text) {
+    const auto bytes = std::as_bytes(std::span(text));
+    return {bytes.begin(), bytes.end()};
+}
+
+float parameter_at(const FakeFrame& frame, std::size_t mesh, std::size_t offset) {
+    float value = 0.0f;
+    REQUIRE(mesh < frame.shader_parameters.size());
+    REQUIRE(frame.shader_parameters[mesh].size() >= offset + sizeof(value));
+    std::memcpy(&value, frame.shader_parameters[mesh].data() + offset, sizeof(value));
+    return value;
+}
+
+// A game with one model, whose material a file gives the shader "sway".
+struct MaterialFixture : RenderFixture {
+    MaterialFixture() {
+        std::string json = model_json(R"({"mesh":0})", k_attributes);
+        const std::string_view material = R"({"pbrMetallicRoughness")";
+        json.replace(json.find(material), material.size(),
+                     R"({"name":"leaves","pbrMetallicRoughness")");
+        state.assets["models/tree.glb"] = make_glb(json, triangle_binary());
+        state.assets["models/tree.materials.toml"] =
+            text_file("[leaves]\nshader = \"sway\"\nmoves = 0.5\nstrength = 0.2\n");
+        renderer_state.material_shaders["sway"] = renderer::MaterialShaderInfo{
+            .id = 3,
+            .size = 28,
+            .parameters = {
+                {.name = "strength", .offset = 0, .components = 1, .fallback = {0.9f, 0, 0, 0}},
+                {.name = "tip", .offset = 16, .components = 3, .fallback = {1, 2, 3, 0}}}};
+    }
+
+    // Draws a scene once.
+    void draw(std::string_view scene, std::optional<double> time = std::nullopt) {
+        in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
+            auto world = app.scenes().parse(scene);
+            REQUIRE(world.has_value());
+            world.value()->update_transforms();
+            renderer.set_material_time(time);
+            renderer.render(*world.value(), commands, k_size);
+        });
+    }
+};
+
+} // namespace
+
+TEST_CASE_FIXTURE(MaterialFixture,
+                  "A material file gives a model's parts the game's shader (ADR 0143)") {
+    draw(R"(
+[entities.cam.camera]
+[entities.a.mesh]
+model = "assets:/models/tree.glb"
+entity_values = [0.25, 4.0]
+[entities.b.mesh]
+model = "assets:/models/tree.glb"
+[entities.c.mesh]
+model = "assets:/models/tree.glb"
+[entities.c.mesh.parameters]
+tip = [7.0, 8.0, 9.0]
+)",
+         42.0);
+
+    const FakeFrame& frame = last_frame();
+    CHECK(frame.material_time == Approx(42.0f));
+    REQUIRE(frame.meshes.size() == 3);
+    CHECK(renderer_state.material_loads == std::vector<std::string>{"sway"});
+    REQUIRE(renderer_state.material_uses.size() == 1);
+    CHECK(renderer_state.material_uses[0].moves);
+    CHECK_FALSE(renderer_state.material_uses[0].skinned);
+
+    std::size_t own = 0;
+    std::size_t with_values = 0;
+    std::vector<const std::byte*> shared;
+    for (std::size_t index = 0; index < 3; ++index) {
+        const renderer::MeshDraw& mesh = frame.meshes[index];
+        CHECK(mesh.shader == 3);
+        CHECK(mesh.shader_moves);
+        // Room for the moves around the triangle, from 0 to 1.
+        CHECK(mesh.bounds.min.x == Approx(-0.5f));
+        CHECK(mesh.bounds.max.x == Approx(1.5f));
+        // The file's value over the shader's default.
+        CHECK(parameter_at(frame, index, 0) == Approx(0.2f));
+        if (parameter_at(frame, index, 16) == 7.0f) {
+            ++own;
+            CHECK(parameter_at(frame, index, 24) == 9.0f);
+        } else {
+            CHECK(parameter_at(frame, index, 20) == 2.0f);
+            shared.push_back(mesh.shader_parameters.data());
+        }
+        with_values += mesh.entity_values == core::Vec2{0.25f, 4.0f} ? 1 : 0;
+    }
+    CHECK(own == 1);
+    CHECK(with_values == 1);
+    // The other two share their bytes, which is how they are drawn together.
+    REQUIRE(shared.size() == 2);
+    CHECK(shared[0] == shared[1]);
+}
+
+TEST_CASE_FIXTURE(MaterialFixture, "Without its shader, a material keeps the standard surface") {
+    const std::string_view scene = "[entities.cam.camera]\n[entities.a.mesh]\n"
+                                   "model = \"assets:/models/tree.glb\"\n";
+    SUBCASE("it can't be loaded") {
+        renderer_state.material_shaders.clear();
+    }
+    SUBCASE("the renderer module draws none") {
+        renderer_state.draws_material_shaders = false;
+    }
+    SUBCASE("the file has a mistake") {
+        state.assets["models/tree.materials.toml"] = text_file("[leaves]\nmoves = 1.0\n");
+    }
+    draw(scene);
+    const FakeFrame& frame = last_frame();
+    REQUIRE(frame.meshes.size() == 1);
+    CHECK(frame.meshes[0].shader == 0);
+    CHECK(frame.meshes[0].shader_parameters.empty());
+    CHECK_FALSE(frame.meshes[0].shader_moves);
+}
+
+TEST_CASE_FIXTURE(MaterialFixture, "A mesh's parameters must be one to four numbers") {
+    in_frame([&](App& app, Renderer&, rhi::CommandList&) {
+        for (const std::string_view value : {"\"red\"", "[]", "[1, 2, 3, 4, 5]", "true"}) {
+            CAPTURE(value);
+            const auto world = app.scenes().parse(
+                std::format("[entities.a.mesh]\nmodel = \"assets:/models/tree.glb\"\n"
+                            "[entities.a.mesh.parameters]\ntip = {}\n",
+                            value));
+            REQUIRE_FALSE(world.has_value());
+            CHECK(world.error().message.find("'tip'") != std::string::npos);
+        }
+    });
+}
+
+TEST_CASE("MaterialParameters keep one value for each name") {
+    MaterialParameters parameters;
+    CHECK(parameters.empty());
+    parameters.set("strength", 0.5f);
+    parameters.set("color", Vec3{1.0f, 2.0f, 3.0f});
+    parameters.set("strength", core::Vec2{4.0f, 5.0f});
+    REQUIRE(parameters.values().size() == 2);
+    CHECK(parameters.find("strength")->count == 2);
+    CHECK(parameters.find("strength")->value == core::Vec4{4.0f, 5.0f, 0.0f, 0.0f});
+    CHECK(parameters.find("other") == nullptr);
+
+    const renderer::MaterialShaderInfo info{
+        .size = 4, .parameters = {{.name = "strength", .offset = 0, .components = 1}}};
+    const std::vector<std::string> problems = check_material_parameters(info, parameters);
+    REQUIRE(problems.size() == 2);
+    CHECK(problems[0].find("takes 1 numbers, not 2") != std::string::npos);
+    CHECK(problems[1].find("no parameter 'color'") != std::string::npos);
+
+    parameters.remove("strength");
+    CHECK(parameters.find("strength") == nullptr);
 }

@@ -16,8 +16,10 @@ if(DREAM_SANITIZE)
         string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
         add_compile_options(/fsanitize=address)
         add_link_options(/INCREMENTAL:NO)
-        # vcpkg's libraries aren't built with these checks, and the two would otherwise not link.
-        add_compile_definitions(_DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION)
+        # vcpkg's libraries aren't built with these checks, and the two would otherwise not link. The
+        # last is newer compilers', which mark std::optional too.
+        add_compile_definitions(_DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION
+            _DISABLE_OPTIONAL_ANNOTATION)
     else()
         # vptr needs RTTI, which the engine is built without (ADR 0002). The first problem ends the
         # program, so a test can't pass with one.

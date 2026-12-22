@@ -14,6 +14,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | Guide | What it covers |
 |---|---|
 | [Materials](docs/guides/materials.md) | Making models that look right: metallic-roughness textures, normal maps and transparency |
+| [Material shaders](docs/guides/material-shaders.md) | Your own looks for Blender materials: wind, dissolving, water or a toon look, on top of the engine's lighting |
 | [Lighting](docs/guides/lighting.md) | The sun, point lights and spot lights: placing them, their shadows, and how bright to make them |
 | [Environment lighting and bloom](docs/guides/environment.md) | Light from the surroundings, from environment images, and bloom |
 | [Particles](docs/guides/particles.md) | Emitters and their settings, flipbooks, trails and effect files, on the CPU or the GPU, and how to make common effects |
@@ -459,6 +460,12 @@ colors. Materials can be opaque, cut out by their alpha, as for leaves and fence
 as for glass, and double-sided. [Materials](docs/guides/materials.md) explains how to make models
 that look right, and [ADR 0033](docs/adr/0033-pbr-materials-and-normal-maps.md) and
 [ADR 0034](docs/adr/0034-transparency.md) record the design.
+
+A game can write **material shaders**: small Slang files that move vertices, change the surface or
+finish the lit color, while the engine keeps doing the lighting, shadows and skinning. A file beside
+the model gives them to materials by their names in Blender, with parameters that scenes and code can
+change. See [Material shaders](docs/guides/material-shaders.md) and
+[ADR 0143](docs/adr/0143-material-shaders.md).
 
 On Mali phones the lighting math runs partly at 16-bit precision: shaders write `half` for values
 that tolerate it, and at build time `dream_shader_relax` turns those into 32-bit floats marked

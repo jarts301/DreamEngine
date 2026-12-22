@@ -50,6 +50,9 @@ tangent_generator = ["mikktspace", "null"]
 
 Nothing else needs setting. Materials have no `[renderer]` settings of their own.
 
+For looks this surface can't give, such as leaves in the wind or water, a game writes
+[material shaders](material-shaders.md).
+
 ## What a material is
 
 Every part of a model has one material, with these properties. Each factor is multiplied by its
@@ -295,7 +298,8 @@ These are not supported yet. Each is a later step on the roadmap.
   clearcoat, transmission, sheen and `KHR_texture_transform`.
 - **A second UV map**: every texture uses the first.
 - **`.gltf` files**, and cooking images embedded in a `.glb`.
-- **Materials set from code or scene files**: only the tint. Materials come from the model.
+- **Materials set from code or scene files**: only the tint, and the parameters of the game's own
+  [material shaders](material-shaders.md). Materials come from the model.
 
 ## How it works inside
 

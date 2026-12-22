@@ -497,6 +497,7 @@ core::Result<void> App::run(Game& game) {
                 // The same moment of the game on every machine, for screenshot tests.
                 time.delta_seconds = m_fixed_steps.step_seconds();
             }
+            m_running_seconds += time.delta_seconds;
             // Before the game's updates, which read where the cursor is (ADR 0075).
             m_input.move_cursor(static_cast<float>(time.delta_seconds), m_surface_size);
             const int fixed_steps = m_fixed_steps.advance(time.delta_seconds);
