@@ -176,16 +176,25 @@ Then *File → Export → glTF 2.0* with:
 | Mesh → UVs | On | Every texture uses the first UV map. |
 | Transform → +Y Up | On | The engine's Y axis points up. |
 
-Blender's `.glb` holds its images inside the file. They work, with the right color space for each
-use, but they load as PNG or JPEG, uncompressed on the GPU at 4 bytes per pixel, and the build
-can't cook them. That is fine for trying a model and costly for shipping many. The build cooks
-images that a `.glb` refers to as files in a `textures/` folder beside it, as the samples' models
-do (`tools/make_sample_models.py` writes them). Reading `.gltf` files, whose images are always
-separate, is on the roadmap.
+Blender's `.glb` holds its images inside the file, and that is all you need: the build cooks them
+into compressed KTX2, each as its material uses it, whatever its name
+([ADR 0144](../adr/0144-textures-inside-models.md)). After a new export, only the images that changed
+are cooked again.
+
+- Under *Material → Images*, leave the format on *Automatic*, or pick *JPEG* for smaller source
+  files. **Don't pick *WebP***: the engine can't read it, and the material goes without its texture.
+- Don't use one image both as a color and as data, such as a base color that is also the roughness.
+  The build says so and leaves it uncompressed. Save a copy for the second use.
+- The platform must list `texture_decoder = ["ktx", "null"]`, as new projects do. Without it, the
+  images stay as they are, and the build says so.
+
+Images can also be files in a `textures/` folder beside the model, which several models can share.
+The samples' models do that.
 
 ### Textures
 
-**Name data textures by what they hold.** The build cooks every PNG in a `textures/` folder into
+**Name data textures by what they hold**, when they are files of their own. Images inside a `.glb`
+need no such names. The build cooks every PNG in a `textures/` folder into
 compressed KTX2 (ADR 0024), and the name decides how its smaller mip levels are made:
 
 | Name ends in | Cooked as | Use for |
@@ -297,7 +306,7 @@ These are not supported yet. Each is a later step on the roadmap.
 - **glTF extensions** besides `KHR_texture_basisu` and `KHR_materials_emissive_strength`, such as
   clearcoat, transmission, sheen and `KHR_texture_transform`.
 - **A second UV map**: every texture uses the first.
-- **`.gltf` files**, and cooking images embedded in a `.glb`.
+- **`.gltf` files**, and **WebP** images. Export a `.glb` with PNG or JPEG images.
 - **Materials set from code or scene files**: only the tint, and the parameters of the game's own
   [material shaders](material-shaders.md). Materials come from the model.
 

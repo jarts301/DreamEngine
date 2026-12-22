@@ -41,7 +41,7 @@ Models refer to their textures by file name, as glTF allows, so the sample model
 textures in `models/textures` rather than inside the `.glb`. When a model names `x.png` and
 `x.ktx2` exists beside it, the loader takes the cooked one. Models that use the
 `KHR_texture_basisu` extension, or embed KTX2 images, load the same way. Embedded PNG and JPEG
-images still load as before.
+images still load as before. ([ADR 0144](0144-textures-inside-models.md) cooks them too.)
 
 ### The graphics interface
 

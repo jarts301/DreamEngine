@@ -124,6 +124,10 @@ core::Result<int> add_texture(const cgltf_texture_view& view, bool color, ModelD
         : texture->has_basisu && texture->basisu_image != nullptr ? texture->basisu_image
                                                                    : texture->image;
     if (source == nullptr) {
+        if (texture != nullptr && texture->has_webp) {
+            DREAM_LOG_WARNING("A material's texture is a WebP image, which isn't read, so the "
+                              "material goes without it; export the model with PNG or JPEG images");
+        }
         return -1;
     }
     if (view.texcoord != 0) {
