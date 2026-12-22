@@ -90,5 +90,6 @@ Libraries already load on phones with 16 KB memory pages: the NDK, r30, aligns t
   installs, and so must one from Google Play, which has Google's signature.
 - The Android SDK's platform 36 must be installed.
 - `targetSdk` is raised again when Google Play's next deadline comes, each August.
-- How the engine behaves on Android 16 itself was not checked: the test phones have Android 13 and
-  14.
+- Toppler Valley 0.2.0, signed this way, was accepted by Google Play's internal testing on
+  2026-12-21, and ran from there on a Galaxy A57 with Android 17. Tablets and foldables, where
+  targeting API 36 changes orientation, were not checked.
