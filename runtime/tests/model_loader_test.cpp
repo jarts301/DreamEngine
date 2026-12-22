@@ -515,8 +515,9 @@ namespace {
 
 // A skinned triangle on a two-joint chain under an armature node, as Blender exports one, with a
 // step-interpolated quarter turn of the child joint at one second, and an unskinned triangle
-// hanging from the child joint.
-std::vector<std::byte> skinned_glb() {
+// hanging from the child joint. The mesh names its joints with accessor 3, in bytes, or with 9, the
+// same ones in 16 bits.
+std::vector<std::byte> skinned_glb(int joints = 3) {
     std::vector<std::byte> binary;
     append<float>(binary, k_positions);                                         // 0, 36 bytes.
     append<float>(binary, k_normals);                                           // 36.
@@ -536,8 +537,10 @@ std::vector<std::byte> skinned_glb() {
     const float half = std::sqrt(0.5f);
     const float rotations[] = {0, 0, 0, 1, 0, 0, half, half};                   // 300.
     append<float>(binary, std::span<const float>(rotations));
+    constexpr std::uint16_t k_wide_joints[] = {0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0}; // 332.
+    append<std::uint16_t>(binary, k_wide_joints);
 
-    const std::string json = R"({"asset":{"version":"2.0"},"scene":0,
+    std::string json = R"({"asset":{"version":"2.0"},"scene":0,
 "scenes":[{"nodes":[0,1]}],
 "nodes":[{"mesh":0,"skin":0},{"name":"Armature","translation":[0,0,5],"children":[2]},
 {"name":"root","children":[3]},{"name":"tip","translation":[0,1,0],"children":[4]},{"mesh":1}],
@@ -546,12 +549,12 @@ std::vector<std::byte> skinned_glb() {
 {"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":5}]}],
 "animations":[{"name":"bend","samplers":[{"input":7,"output":8,"interpolation":"STEP"}],
 "channels":[{"sampler":0,"target":{"node":3,"path":"rotation"}}]}],
-"buffers":[{"byteLength":332}],
+"buffers":[{"byteLength":356}],
 "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
 {"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":12},
 {"buffer":0,"byteOffset":108,"byteLength":48},{"buffer":0,"byteOffset":156,"byteLength":6},
 {"buffer":0,"byteOffset":164,"byteLength":128},{"buffer":0,"byteOffset":292,"byteLength":8},
-{"buffer":0,"byteOffset":300,"byteLength":32}],
+{"buffer":0,"byteOffset":300,"byteLength":32},{"buffer":0,"byteOffset":332,"byteLength":24}],
 "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
 {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
 {"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},
@@ -560,7 +563,11 @@ std::vector<std::byte> skinned_glb() {
 {"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},
 {"bufferView":6,"componentType":5126,"count":2,"type":"MAT4"},
 {"bufferView":7,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
-{"bufferView":8,"componentType":5126,"count":2,"type":"VEC4"}]})";
+{"bufferView":8,"componentType":5126,"count":2,"type":"VEC4"},
+{"bufferView":9,"componentType":5123,"count":3,"type":"VEC4"}]})";
+    constexpr std::string_view k_joints_of_mesh = R"("JOINTS_0":3)";
+    json.replace(json.find(k_joints_of_mesh), k_joints_of_mesh.size(),
+                 std::format(R"("JOINTS_0":{})", joints));
     return make_glb(json, binary);
 }
 
@@ -655,6 +662,23 @@ TEST_CASE("parse_glb refuses a skin with fewer inverse bind matrices than joints
     REQUIRE_FALSE(found.empty());
     *(found.begin() + 8) = std::byte{'1'};
     CHECK_FALSE(parse_glb(file).has_value());
+}
+
+// Undefined behavior unless each number is copied out first, which the sanitizers watch for
+// (ADR 0142).
+TEST_CASE("parse_glb reads a file at an address that suits none of its numbers") {
+    const std::vector<std::byte> file = skinned_glb(9);
+    std::vector<std::byte> moved(1);
+    moved.insert(moved.end(), file.begin(), file.end());
+    const core::Result<ModelData> model = parse_glb(std::span(moved).subspan(1));
+    REQUIRE_MESSAGE(model.has_value(), model.error().message);
+    const ModelData& data = model.value();
+    REQUIRE(data.vertices.size() == 6);
+    CHECK(data.vertices[1].position.x == 1.0f);
+    CHECK(data.vertices[1].joints[1] == 1);
+    CHECK(data.vertices[2].joints[0] == 1);
+    REQUIRE(data.indices.size() == 6);
+    CHECK(data.indices[2] == 2);
 }
 
 TEST_CASE("parse_glb gives a mesh hanging from a joint a rigid skin") {
