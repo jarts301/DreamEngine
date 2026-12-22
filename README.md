@@ -838,6 +838,10 @@ and a checked beta is promoted to stable from the Actions tab, which asks for on
 owner's PC when a workflow file changed after the beta. See
 [ADR 0110](docs/adr/0110-sdk-releases-from-every-merge.md).
 
+The engine's workflows and each game's name the actions they use by their commits, and the engine's
+check every file they download; CI checks the workflows and shell scripts themselves on every pull
+request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
+
 The release notes list each merged pull request under Breaking changes, Features or Fixes, from its
 release label; they are the engine's changelog. A breaking change's pull request says in its
 **Upgrading** section what a game must change, and a check refuses one without it.

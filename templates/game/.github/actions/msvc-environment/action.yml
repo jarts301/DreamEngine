@@ -1,0 +1,33 @@
+name: MSVC environment
+description: Puts Visual Studio's newest C++ compiler for x64 on the PATH of the steps that follow.
+
+# What opening an "x64 Native Tools Command Prompt" does: it runs Visual Studio's own vcvars64.bat
+# and passes on the variables that it changed.
+runs:
+  using: composite
+  steps:
+    - name: Find Visual Studio and read its environment
+      shell: powershell
+      run: |
+        $ErrorActionPreference = "Stop"
+        # As UTF-8, so a folder's name with other letters than English ones comes out whole.
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        if (-not (Test-Path $vswhere)) { throw "Visual Studio isn't installed: there is no $vswhere" }
+        $found = & $vswhere -latest -products * -utf8 -property installationPath `
+          -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+        if (-not $found) { throw "No Visual Studio here has the C++ tools for x64" }
+        $batch = "$found\VC\Auxiliary\Build\vcvars64.bat"
+
+        $lines = cmd /d /c "chcp 65001 >nul & call `"$batch`" >nul && set"
+        if ($LASTEXITCODE -ne 0) { throw "$batch failed" }
+
+        $changed = foreach ($line in $lines) {
+          $name, $value = $line -split "=", 2
+          if ($name -and $value -and $name -ne "PROMPT" -and [Environment]::GetEnvironmentVariable($name) -cne $value) {
+            "$name=$value"
+          }
+        }
+        if (-not ($changed -match "^VCToolsVersion=")) { throw "$batch set up no compiler" }
+        [IO.File]::AppendAllLines($env:GITHUB_ENV, [string[]]$changed)
+        $changed -match "^VCToolsVersion="

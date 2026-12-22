@@ -17,6 +17,9 @@ name: Release
 #
 # Optional: with a SENTRY_AUTH_TOKEN secret and SENTRY_ORG and SENTRY_PROJECT variables in the
 # repository's settings, the symbols are uploaded to Sentry too, which needs Node.js on the runner.
+#
+# Other people's actions run on your machine, so each is named by its commit, which nobody can move
+# to other code as they can a version's tag; the comment beside it says which version it is.
 on:
   push:
     tags: ["v*"]
@@ -28,7 +31,7 @@ on:
         default: "0.0.1"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -42,13 +45,13 @@ jobs:
     env:
       VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           clean: false
 
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+      - name: Set up the compiler
+        uses: ./.github/actions/msvc-environment
 
       - name: Build the release
         shell: powershell
@@ -65,20 +68,22 @@ jobs:
         shell: powershell
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
         run: |
           $ErrorActionPreference = "Stop"
           $folder = "build/${{ matrix.preset }}/__GAME_NAME___release"
           $symbols = "$env:RUNNER_TEMP/symbols-${{ matrix.preset }}"
           if (Test-Path $symbols) { Remove-Item -Recurse -Force $symbols }
           Expand-Archive -Path (Get-ChildItem "$folder/*-symbols.zip").FullName -DestinationPath $symbols
-          npx --yes @sentry/cli debug-files upload --org "${{ vars.SENTRY_ORG }}" --project "${{ vars.SENTRY_PROJECT }}" $symbols
+          npx --yes @sentry/cli@4.8.0 debug-files upload --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT $symbols
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Tried twice, as the publish below is: see there.
       - name: Keep the files with the run
         id: keep
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ matrix.preset }}
           path: build/${{ matrix.preset }}/__GAME_NAME___release/*
@@ -91,7 +96,7 @@ jobs:
 
       - name: Keep the files with the run, a second try
         if: steps.keep.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ matrix.preset }}
           path: build/${{ matrix.preset }}/__GAME_NAME___release/*
@@ -102,13 +107,15 @@ jobs:
     needs: build
     if: github.ref_type == 'tag'
     runs-on: [self-hosted, windows]
+    permissions:
+      contents: write
     steps:
       # The runner keeps its folder between runs, so an earlier release's files would be published too.
       - name: Empty the release folder
         shell: powershell
         run: if (Test-Path release) { Remove-Item -Recurse -Force release }
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: release
           merge-multiple: true
@@ -119,7 +126,7 @@ jobs:
       - name: Publish
         id: publish
         continue-on-error: true
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: true
           name: __GAME_TITLE__ ${{ github.ref_name }}
@@ -133,7 +140,7 @@ jobs:
 
       - name: Publish, a second try
         if: steps.publish.outcome == 'failure'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: true
           name: __GAME_TITLE__ ${{ github.ref_name }}

@@ -8,7 +8,7 @@
 #
 # with the compose files this machine runs: services.yml, relay.yml or servers.yml.
 set -u
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 if [ -f .env ]; then
     # Only the two settings this needs, without running the file.
     DOMAIN="$(sed -n 's/^DOMAIN=//p' .env | tail -n 1)"

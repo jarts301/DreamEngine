@@ -34,8 +34,9 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
 
@@ -107,15 +108,27 @@ jobs:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
       # The runner has 4 cores; the tests run 4 at a time.
       CTEST_PARALLEL_LEVEL: 4
+      NINJA_VERSION: v1.13.2
+      NINJA_SHA256: 07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          arch: x64
+          persist-credentials: false
+
+      # The game template's own action, so both are the same.
+      - name: Set up the compiler
+        uses: ./templates/game/.github/actions/msvc-environment
 
       - name: Install Ninja
-        run: choco install ninja --no-progress -y
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/ninja.zip"
+          curl.exe -fsSL --retry 3 -o $zip "https://github.com/ninja-build/ninja/releases/download/$env:NINJA_VERSION/ninja-win.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($sha -ne $env:NINJA_SHA256) { throw "ninja-win.zip isn't the file expected: its SHA-256 is $sha" }
+          Expand-Archive $zip "$env:RUNNER_TEMP/ninja"
+          "$env:RUNNER_TEMP/ninja" >> $env:GITHUB_PATH
 
       # The compiler names the build's tools, which matter to vcpkg's libraries as much as to ours.
       - name: Name the compiler
@@ -126,7 +139,7 @@ jobs:
       # doesn't build every library again.
       - name: Restore vcpkg's built libraries
         id: vcpkg-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: vcpkg-cache
           key: vcpkg-windows-release-${{ hashFiles('vcpkg.json', 'cmake/ports/**', 'cmake/triplets/**') }}
@@ -146,13 +159,13 @@ jobs:
       # At the release's version, which the engine, `dream version` and the SDK report.
       - name: Configure, build and test
         run: |
-          cmake --preset windows-release "-DDREAM_RELEASE_VERSION=${{ env.VERSION }}"
+          cmake --preset windows-release "-DDREAM_RELEASE_VERSION=$env:VERSION"
           cmake --build --preset windows-release
           ctest --preset windows-release
 
       - name: Save vcpkg's built libraries
         if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: vcpkg-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
@@ -185,12 +198,12 @@ jobs:
       # Lets anyone check, with `gh attestation verify`, that a file was built here from this commit.
       - name: Attest where the files were built
         if: github.event_name == 'push'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: release/*.zip
 
       - name: Keep the files with the run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: DreamEngine-${{ env.VERSION }}-sdk-windows
           path: release/*
@@ -206,14 +219,14 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: DreamEngine-${{ env.VERSION }}-sdk-windows
           path: release
 
       - name: List the files' checksums
         working-directory: release
-        run: sha256sum *.zip | tee SHA256SUMS
+        run: sha256sum -- *.zip | tee SHA256SUMS
 
       # The tag is made here, on the commit that was built, as the release is published.
       - name: Publish the pre-release

@@ -3,7 +3,7 @@
 check="$(git rev-parse --git-common-dir)/hooks/never_merge_offline_web.sh"
 zero=0000000000000000000000000000000000000000
 status=0
-while read -r local_ref local_sha remote_ref remote_sha; do
+while read -r _ local_sha remote_ref _; do
     case "$remote_ref" in
         refs/heads/main | refs/heads/master) ;;
         *) continue ;;
