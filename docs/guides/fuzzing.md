@@ -20,6 +20,8 @@ python tools/run_fuzzers.py --build build/windows-sanitize --seconds 60
 on from there.
 
 The same presets run the engine's tests under the sanitizers: `ctest --preset windows-sanitize`.
+`windows-full-sanitize` has no fuzzers, and checks the graphics, windows, sound and samples too: build
+it in the same way, then `ctest --preset windows-full-sanitize`. Its build folder takes about 30 GB.
 
 ## When one finds something
 

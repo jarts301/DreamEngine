@@ -849,7 +849,8 @@ each library's license is one the engine allows, as CI does. See
 
 The `linux-sanitize` and `windows-sanitize` presets run the tests with checks of every use of memory,
 and build the fuzzers in `fuzz/`, which give the engine broken files and messages to find what crashes
-it. CI runs both on Linux for every pull request, and the fuzzers for longer twice a week.
+it. CI runs both on Linux for every pull request, and the fuzzers for longer twice a week. Once a week
+it also runs all of the Windows build's tests with those checks, from `windows-full-sanitize`.
 [Fuzzing](docs/guides/fuzzing.md) says how to run them; see
 [ADR 0142](docs/adr/0142-sanitizers-and-fuzzing.md).
 

@@ -89,7 +89,8 @@ if(DREAM_BUILD_TESTS)
         dream_add_game(dream_hello_game_crash SOURCES src/hello_game.cpp CONFIG tests/crash.toml
             ASSETS assets)
 
-        if(NOT CMAKE_CROSSCOMPILING)
+        # A sanitizer reports the crash itself, before the engine can.
+        if(NOT CMAKE_CROSSCOMPILING AND NOT DREAM_SANITIZE)
             if(WIN32)
                 set(crash_reason "Access violation, writing address 0x0000000000000000")
             else()

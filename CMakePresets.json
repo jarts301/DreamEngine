@@ -137,6 +137,18 @@
       "cacheVariables": { "CMAKE_CXX_FLAGS_DEBUG": "/O2 /Ob1" }
     },
     {
+      "name": "windows-full-sanitize",
+      "displayName": "Windows x64 with AddressSanitizer, all of it",
+      "description": "All that windows-debug builds and tests, graphics, windows and the editor too, with MSVC's AddressSanitizer, as a workflow runs it every week (ADR 0142)",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS_DEBUG": "/O2 /Ob1",
+        "DREAM_SANITIZE": "ON",
+        "DREAM_INSTALL_SDK": "OFF"
+      }
+    },
+    {
       "name": "windows-debug",
       "displayName": "Windows x64 Debug",
       "inherits": "windows-base",
@@ -200,6 +212,12 @@
       "nativeToolOptions": ["-k", "0"]
     },
     { "name": "windows-sanitize", "configurePreset": "windows-sanitize" },
+    {
+      "name": "windows-full-sanitize",
+      "description": "Goes on after an error, so that CI's log has them all",
+      "configurePreset": "windows-full-sanitize",
+      "nativeToolOptions": ["-k", "0"]
+    },
     { "name": "windows-debug", "configurePreset": "windows-debug" },
     { "name": "windows-release", "configurePreset": "windows-release" },
     { "name": "macos-debug", "configurePreset": "macos-debug" },
@@ -222,6 +240,12 @@
       "configurePreset": "windows-sanitize",
       "output": { "outputOnFailure": true },
       "execution": { "timeout": 600 }
+    },
+    {
+      "name": "windows-full-sanitize",
+      "configurePreset": "windows-full-sanitize",
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 1200 }
     },
     {
       "name": "windows-debug",
