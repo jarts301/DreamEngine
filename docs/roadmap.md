@@ -77,12 +77,14 @@ AI as a placeholder that starts with `[PLACEHOLDER]`, until a person replaces it
        ASSETS assets
        APPLICATION_ID com.studio.mygame
        DISPLAY_NAME "My Game"
+       ICON icon.png                 # One square PNG; without it, the engine's icon.
    )
    ```
 
    This builds a Windows executable, or on Android a native library and a `<name>_apk` target. It
    compiles the game's Slang shaders for every graphics backend it lists, cooks its textures, stages
-   its assets, and on PC adds a `<name>_package` target that writes `assets.pak`.
+   its assets, makes its icon for each platform (ADR 0138), and on PC adds a `<name>_package`
+   target that writes `assets.pak`.
 3. **Write `dream.toml`.** It sets the window, the module lists per platform, input bindings, and
    each system's settings:
 
@@ -161,7 +163,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Networking | Players on one local network or a dedicated server: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with; worlds kept in sync, with interpolation and prediction; servers in a Linux container; every message encrypted, and a server's identity checked. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; analytics, once the player agrees; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
-| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the game's upload key for Google Play (ADR 0136). |
+| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the game's upload key for Google Play (ADR 0136); each with the game's icon, made from one image (ADR 0138). |
 
 Good fits today: puzzle and physics games, arcade and casual mobile games, 2D platformers and
 pixel-art games, top-down 2D games, small 3D scenes with props and animated characters, games
@@ -238,14 +240,15 @@ What is already done is in [section 4](#4-the-plan), phase by phase, with the sa
 - Play Billing for in-app purchases, and Play Games Services for achievements and saved games.
   These are proprietary SDKs, so they are game modules too (ADR 0083).
 - The Data safety form and a privacy policy. A consent dialog (UMP) if there are ads or analytics.
-- Adaptive icons, store screenshots, and the release-build crash and vitals data Play shows.
+- An adaptive icon, which the build makes from the game's `ICON` (ADR 0138); store screenshots, the
+  listing's own icon, and the release-build crash and vitals data Play shows.
 
 **App Store (iOS and iPadOS) and Mac App Store**
 - Code signing, provisioning profiles, App Store Connect, TestFlight.
 - StoreKit for purchases, Game Center for achievements and leaderboards, iCloud for saves. These
   are system frameworks, so the restriction is Apple's terms, not the license policy.
-- A privacy manifest, app icons and launch screens, ProMotion frame pacing, and safe areas (the
-  engine already reports these).
+- A privacy manifest and app icons, which exist (ADR 0109, 0088), launch screens, ProMotion frame
+  pacing, and safe areas (the engine already reports these).
 - On the Mac outside the store: notarization. Macs with Apple silicon only, without universal
   binaries for Intel Macs (ADR 0087).
 
@@ -323,7 +326,7 @@ it.
 | [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
 | [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account |
-| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, and signed Android releases, installed from Google Play | Store modules, signed Windows builds and Steam depots, Linux |
+| [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
 
@@ -475,7 +478,7 @@ goes on first.
 | Ahead of the phase | `sdl3` on macOS and iOS, with windows, input, touch and gamepads; `miniaudio` on CoreAudio; pausing, resuming, losing the surface and low memory, written for Android; safe areas reported to games; Slang, which compiles to Metal as well | ADR [0007](adr/0007-platform-and-game-loop.md), [0008](adr/0008-rhi-and-shaders.md), [0012](adr/0012-audio-and-ui.md), [0035](adr/0035-gamepads.md) | `hello_game`, `input` |
 | macOS on MoltenVK | `macos-debug` and `macos-release` presets for Apple silicon, in the engine and the game template; windows that draw into a Metal layer; the `vulkan` module on MoltenVK; a `[modules.macos]` table in every configuration, without OpenGL; the crash handler, process statistics and heap counting on Apple platforms; all tests pass, and every sample's picture matches its reference on an M1 Pro | ADR [0084](adr/0084-macos-on-moltenvk.md) | All |
 | Mac `.app` packages | `<game>_package` makes a signed `.app` carrying the Vulkan loader and MoltenVK, so players need no Vulkan SDK; `<game>_release` zips it, with its `.dSYM` apart | ADR [0085](adr/0085-mac-app-packages.md) | — |
-| Mac icons and textures | `dream_add_game`'s `ICON` becomes the `.app`'s icon; cooked textures load as ASTC 4x4 on Apple silicon | ADR [0086](adr/0086-mac-icons-and-textures.md) | `materials`, for the textures |
+| Mac icons and textures | `dream_add_game`'s `ICON` becomes the `.app`'s icon, as it does on Windows and Android since (Phase 15); cooked textures load as ASTC 4x4 on Apple silicon | ADR [0086](adr/0086-mac-icons-and-textures.md) | `materials`, for the textures |
 | Apple silicon only | No universal binaries for Intel Macs, and packages carry arm64 code alone | ADR [0087](adr/0087-apple-silicon-only.md) | — |
 | iOS on MoltenVK | `ios-arm64` and `ios-simulator` presets for iOS 16.3, in the engine and the game template; MoltenVK linked into the program; a `[modules.ios]` table in every configuration; `.app` and `.ipa` packages with icons, signed from settings outside the repository; played in the Simulator, with touch and safe areas, and on an iPhone 11 | ADR [0088](adr/0088-ios-on-moltenvk.md) | `toppler` |
 | iOS on a device | An `orientation` setting in `[app]`, for iOS and Android; pausing, resuming and losing the surface checked on an iPhone 11; menus dimming past the safe area | ADR [0089](adr/0089-orientation-and-the-ios-lifecycle.md) | `toppler` |
@@ -532,6 +535,7 @@ Android, macOS and iOS.
 | Right-to-left text and Apple displays | Arabic, Hebrew, Persian and Urdu in `rmlui`, in Unicode's order and with letters joined, and the engine's own menus mirrored for them; vsync on Metal; the Mac's own full screen followed and saved; 120 Hz allowed on ProMotion iPhones, not yet tried on one | ADR [0107](adr/0107-right-to-left-text-and-mac-displays.md) | `display`, `settings_menu` |
 | Consent and analytics | `consent` with `null` and `local`, and the runtime's `Consent`, which keeps the player's answers about analytics, crash reports and personalized ads, with nothing sent until they agree; `analytics` with `null`, `local_log` and `posthog`, and the runtime's `Analytics`; their rows in the settings menu; HTTP requests from Macs and iPhones | ADR [0108](adr/0108-consent-and-analytics.md) | `privacy` |
 | Privacy on each platform | A privacy manifest in each Mac and iPhone package, merged from what the engine and each module declare; crash reports in the player's data folder in packaged Mac apps, uploaded from there and from the iPhone Simulator; HTTP requests on Linux through the system's libcurl | ADR [0109](adr/0109-privacy-on-each-platform.md) | `privacy` |
+| Icons on every platform | `dream_add_game`'s `ICON`, one square PNG, becomes the Windows program's icon, which Explorer, the taskbar and the window show, and Android's adaptive icon at each density in the APK and the App Bundle, as it did Apple's; made at build time by the engine's own `dream_icon_cook`, again when the image changes, with an error that says why an image can't be used; a game that names none has the engine's icon, which its owner provided | ADR [0138](adr/0138-icons-on-windows-and-android.md), [0086](adr/0086-mac-icons-and-textures.md) | All |
 
 **Missing, in the order planned**
 

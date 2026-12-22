@@ -58,6 +58,10 @@ android {
         versionCode = dreamProperty("dreamVersionCode").toIntOrNull() ?: 1
         versionName = dreamProperty("dreamVersionName").ifEmpty { "1.0" }
         manifestPlaceholders["dreamDisplayName"] = dreamProperty("dreamDisplayName")
+        // The game's icon, which CMake makes into a resource (ADR 0138), or the system's plain one
+        // for a build without the tool that makes it.
+        manifestPlaceholders["dreamIcon"] =
+            dreamProperty("dreamIcon").ifEmpty { "@android:drawable/sym_def_app_icon" }
         ndk {
             abiFilters += "arm64-v8a"
         }

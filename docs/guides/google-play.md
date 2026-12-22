@@ -90,5 +90,6 @@ key, on the Play Console's app signing page, and the upload key's too for APKs y
 |---|---|
 | A bundle | `<game>_aab`, `<game>_release` |
 | Target API 36, since August 2026 | The template targets 36. Google raises it each August, and the engine follows |
+| An icon, for the app and the store page | The app's is made from the PNG that `dream_add_game`'s `ICON` names. The store page's, 512x512, is uploaded in the Play Console |
 | 64-bit code | Only `arm64-v8a` is built |
 | 16 KB memory pages | The NDK aligns libraries for them. A library a game adds, prebuilt, must be too |

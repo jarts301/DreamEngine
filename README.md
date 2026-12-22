@@ -783,8 +783,26 @@ Configure with `-DDREAM_COOK_TEXTURES=OFF` to ship the PNGs for every game. See
 On PC, `cmake --build <folder> --target <game>_package` puts the program and an `assets.pak`
 holding all its assets in `<game>_package/`, ready to hand out. See
 [ADR 0024](docs/adr/0024-texture-cooking.md). On macOS it makes `<game>_package/<name>.app`, which
-carries the Vulkan loader and MoltenVK from the Vulkan SDK, so players need no SDK, and the icon
-that `dream_add_game`'s `ICON` names; see [ADR 0085](docs/adr/0085-mac-app-packages.md) and
+carries the Vulkan loader and MoltenVK from the Vulkan SDK, so players need no SDK; see
+[ADR 0085](docs/adr/0085-mac-app-packages.md).
+
+## The game's icon
+
+`dream_add_game`'s `ICON` names one square PNG of at least 1024x1024, and the build makes every
+platform's icon from it: in the `.exe`, for Explorer, the taskbar and the window; in the APK and the
+App Bundle, as an adaptive icon for each screen density; and in the `.app` on Macs and iPhones. They
+are made again when the image changes, and the build stops, saying why, if it can't be used. A game
+without an `ICON` has the engine's, `cmake/icons/dream_engine.png`, as the samples and the editor do.
+
+```cmake
+dream_add_game(my_game
+    ICON icon.png
+    ...
+```
+
+Draw to the edges, with no transparent parts, and keep the subject inside the middle two thirds:
+phones cut the corners off, many to a circle. See
+[ADR 0138](docs/adr/0138-icons-on-windows-and-android.md) and
 [ADR 0086](docs/adr/0086-mac-icons-and-textures.md).
 
 ## Releases

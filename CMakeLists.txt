@@ -126,8 +126,9 @@ if(DREAM_SERVERS_ONLY)
     # The relay (ADR 0123), a server of the engine's own, for its container.
     add_subdirectory(tools/relay)
 elseif(NOT CMAKE_CROSSCOMPILING)
-    # First, as every game's SPIR-V shaders go through it (ADR 0078).
+    # First, as every game's SPIR-V shaders and icon go through them (ADR 0078, 0138).
     add_subdirectory(tools/shader_relax)
+    add_subdirectory(tools/icon_cook)
     add_subdirectory(tools/pack)
     add_subdirectory(tools/dream)
     add_subdirectory(tools/relay)

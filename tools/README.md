@@ -10,6 +10,7 @@ are not part of a shipped game.
 | `pack/` | `dream_pack`, which packs a PC game's assets into `assets.pak`, and each of its bundles into `<bundle>.pak` (ADR 0024, 0047). |
 | `model_cook/` | `dream_model_cook`, which makes models' levels of detail at build time (ADR 0042). |
 | `atlas_cook/` | `dream_atlas_cook`, which packs folders of sprite images into atlases at build time (ADR 0052). |
+| `icon_cook/` | `dream_icon_cook`, which makes a game's icon at each size Windows and Android need at build time (ADR 0138). |
 | `shader_relax/` | `dream_shader_relax`, which turns compiled SPIR-V shaders' 16-bit floats into 32-bit ones marked RelaxedPrecision at build time (ADR 0078). |
 | `relay/` | `dream_relay`, the relay that passes on players' encrypted messages when they can't reach each other, in rooms joined by a code (ADR 0123). A room waits `host_grace_seconds` for a host that dropped to take it back (ADR 0128). `dream_relay_server` is the same for a container, built with `server/Dockerfile`. |
 | `check_layers.py` | Fails if code breaks the layer rules. Needs Python 3 and runs in CI. |
