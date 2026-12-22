@@ -193,7 +193,12 @@
   ],
   "buildPresets": [
     { "name": "linux-server", "configurePreset": "linux-server" },
-    { "name": "linux-sanitize", "configurePreset": "linux-sanitize" },
+    {
+      "name": "linux-sanitize",
+      "description": "Goes on after an error, so that CI's log has them all",
+      "configurePreset": "linux-sanitize",
+      "nativeToolOptions": ["-k", "0"]
+    },
     { "name": "windows-sanitize", "configurePreset": "windows-sanitize" },
     { "name": "windows-debug", "configurePreset": "windows-debug" },
     { "name": "windows-release", "configurePreset": "windows-release" },
