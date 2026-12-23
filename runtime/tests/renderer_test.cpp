@@ -440,6 +440,46 @@ TEST_CASE_FIXTURE(RenderFixture, "Renderer gives no fog in a world without one")
     CHECK_FALSE(last_frame().fog.has_value());
 }
 
+TEST_CASE_FIXTURE(RenderFixture, "Renderer gives the first wind, and none in a world without") {
+    const std::string_view scene = R"(
+[entities.cam.camera]
+target = [0.0, 0.0, -1.0]
+
+[entities.breeze.wind]
+direction = [0.0, 0.0, -2.0]
+strength = 1.5
+gusts = 0.25
+)";
+    in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
+        auto world = app.scenes().parse(scene);
+        REQUIRE(world.has_value());
+        world.value()->update_transforms();
+        renderer.render(*world.value(), commands, k_size);
+        CHECK(app.scenes().parse("[entities.plain.wind]\n").has_value());
+
+        for (const std::string_view mistake :
+             {"direction = [0, 1, 0]", "direction = 3", "strength = -1.0", "strength = nan",
+              "gusts = 1.5", "gusts = -0.5", "speed = 2.0"}) {
+            CAPTURE(mistake);
+            CHECK_FALSE(
+                app.scenes().parse(std::format("[entities.a.wind]\n{}\n", mistake)).has_value());
+        }
+    });
+    const std::optional<renderer::Wind> wind = last_frame().wind;
+    REQUIRE(wind.has_value());
+    CHECK(wind->direction.z == Approx(-2.0f));
+    CHECK(wind->strength == Approx(1.5f));
+    CHECK(wind->gusts == Approx(0.25f));
+
+    World calm;
+    in_frame([&](App&, Renderer& renderer, rhi::CommandList& commands) {
+        add_camera(calm);
+        calm.update_transforms();
+        renderer.render(calm, commands, k_size);
+    });
+    CHECK_FALSE(last_frame().wind.has_value());
+}
+
 TEST_CASE_FIXTURE(RenderFixture, "Renderer reports a mistake in a mesh component") {
     std::string message;
     in_frame([&](App& app, Renderer&, rhi::CommandList&) {

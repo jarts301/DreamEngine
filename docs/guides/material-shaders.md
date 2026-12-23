@@ -21,16 +21,14 @@ Leaves that sway. In the game's `shaders/sway.slang`:
 
 ```slang
 struct Parameters {
-    [Default(0.15)] float strength;             // How far the top moves.
-    [Default(1.6)] float speed;
+    [Default(0.15)] float strength;             // How far the tips move in a normal wind.
     [Default(1.25, 1.2, 0.8)] float3 bent_color;
 };
 #include "dream/material.slang"
 
 struct Material : IMaterial {
     static override void move_vertex(inout MaterialVertex v) {
-        const float sway = sin(time() * parameters().speed + v.origin.x);
-        v.position.x += sway * parameters().strength * v.color.r;
+        v.position += wind_on(v) * parameters().strength * v.color.r;
     }
 
     static override void surface(MaterialPixel p, inout Surface s) {
@@ -52,8 +50,15 @@ And beside `assets/models/tree.glb`, in `assets/models/tree.materials.toml`:
 ```toml
 [leaves]                # The material's name, as Blender shows it.
 shader = "sway"         # shaders/sway.slang
-moves = 0.3             # How far the shader moves a vertex, at most.
+moves = 0.35            # How far the shader moves a vertex, at most.
 strength = 0.2          # The shader's own parameters.
+```
+
+And in the scene, [the wind](#wind) that moves them:
+
+```toml
+[entities.breeze.wind]
+direction = [1.0, 0.0, 0.4]
 ```
 
 `Parameters` always comes first, even when it is empty (`struct Parameters {};`), and then the
@@ -77,6 +82,8 @@ position, rotation and scale.
 | `uv` | Texture coordinates, which the pixels read every texture with |
 | `color` | The model's vertex color, white where it has none. What is written here reaches the pixels |
 | `origin` | Where the entity is in the world, for making copies differ |
+| `world_position` | Where the vertex is in the world, before it is moved |
+| `to_model` | Turns a direction in the world into the model's space: `mul(v.to_model, direction)` |
 | `entity_values` | The entity's own two numbers |
 
 **`surface(MaterialPixel p, inout Surface s)`** gets the surface as the model's textures and factors
@@ -102,6 +109,7 @@ All three can call:
 |---|---|
 | `parameters()` | The shader's `Parameters` |
 | `time()` | The game's time, in seconds |
+| `wind()`, `wind_at(position)`, `wind_on(vertex)` | The scene's [wind](#wind) |
 
 `surface` and `finish` can also call:
 
@@ -111,7 +119,8 @@ All three can call:
 | `sun_direction()`, `sun_color()` | Toward the sun, and its light |
 | `camera_position()` | In the world |
 
-The shader's own functions and constants can have any names, also the engine's.
+The shader's own functions and constants can have any names, also the engine's, other than those in
+these tables.
 
 ## Parameters
 
@@ -174,6 +183,45 @@ A material with `alpha_mode = "mask"` always casts the shadow of its holes. When
 them, set a small `moves`, such as `0.001`: spot and point lights otherwise keep the shadow they drew
 before.
 
+## Wind
+
+A scene has one **`wind`**, which every material shader can read, so leaves, grass, flags and water
+all move together. It moves nothing by itself.
+
+```toml
+[entities.breeze.wind]
+direction = [1.0, 0.0, 0.4]
+strength = 1.0
+gusts = 0.5
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `direction` | `[1, 0, 0]` | Where it blows, along the ground. Its length and its height don't matter |
+| `strength` | 1 | 1 is the wind that shaders are made for, 0 is none, and 2 a storm |
+| `gusts` | 0.5 | How much gusts add and take away: 0 is steady, and 1 dies down between gusts |
+
+| Function | Gives |
+|---|---|
+| `wind_on(v)` | In `move_vertex`: the wind at that vertex, gusts included, in the model's space, so a tree leans with the wind however it is turned |
+| `wind_at(position)` | The wind at a place in the world, gusts included |
+| `wind()` | The wind without its gusts, in the world, such as for the way that waves run |
+
+Each is a `float3` as long as the wind is strong, and 0 in a scene without a wind.
+
+- **`moves` must cover the strongest wind** with its gusts: how far the shader moves a vertex in a
+  wind of 1, times `strength * (1 + gusts)`.
+- **For a storm**, change `strength` and `gusts` as the game runs, a little each frame:
+
+  ```cpp
+  auto& wind = world.registry().get<runtime::Wind>(world.find("breeze"));
+  wind.strength = 1.0f + storm;
+  ```
+
+- **Set `direction` once**, when the scene loads. Turning it while the game runs moves the gusts to
+  other places, which shows as a jump far from the middle of the world. With `gusts = 0` it doesn't.
+- Particles and physics don't read it. Give them their own.
+
 ## In Blender
 
 - **Name the materials.** The name in the material slot is what the material file uses.
@@ -205,6 +253,7 @@ m_renderer.set_material_time(m_game_seconds);
 | The model disappears near the screen's edge | It moves farther than `moves` says | Raise `moves` |
 | The shadow doesn't move | `moves` is missing | Add it |
 | Holes draw as solid color | The material is opaque | `alpha_mode = "mask"` |
+| Nothing moves in the wind | The scene has no `wind`, or its `strength` is 0 | Add one |
 | Nothing moves, and vertex colors decide how much | The model has black, or no useful, vertex colors | Export them, or don't multiply by `color` |
 | "too many draws with their own material parameters" | Thousands of entities have their own | Use `entity_values` |
 

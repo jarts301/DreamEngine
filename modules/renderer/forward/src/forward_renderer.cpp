@@ -1002,6 +1002,23 @@ std::array<Vec4, 4> fog_uniforms(const Fog& fog, const View& camera, bool sun) {
             Vec4{camera.z_far, std::clamp(fog.sky, 0.0f, 1.0f), 0.0f, 0.0f}};
 }
 
+// The time and the wind as material shaders read them (ADR 0147): MaterialBlock::clock.
+Vec4 material_clock(const Frame& frame) {
+    Vec4 clock{frame.material_time, 0.0f, 0.0f, 0.0f};
+    if (!frame.wind.has_value()) {
+        return clock;
+    }
+    const Wind& wind = *frame.wind;
+    const float length = std::hypot(wind.direction.x, wind.direction.z);
+    // One that blows straight up or down, or nowhere, is none.
+    if (length > 1e-6f && wind.strength > 0.0f) {
+        clock.y = wind.direction.x / length * wind.strength;
+        clock.z = wind.direction.z / length * wind.strength;
+        clock.w = std::clamp(wind.gusts, 0.0f, 1.0f);
+    }
+    return clock;
+}
+
 // The color behind a scene without a sky, as sky.slang has the fog cover the horizon.
 rhi::ClearColor fogged_background(rhi::ClearColor clear, const std::array<Vec4, 4>& fog) {
     const float path = std::max(fog[3].x - fog[1].y, 0.0f);
@@ -1738,7 +1755,7 @@ private:
     std::vector<std::byte> m_material_block;
     std::size_t m_material_bytes_used = 0;
     bool m_warned_material_bytes = false;
-    float m_material_time = 0.0f;
+    Vec4 m_material_clock;
     OwnedTexture m_shadow_map;
     // The point and spot lights of the frame, with their clusters (ADR 0037).
     OwnedTexture m_light_texture;
@@ -3346,8 +3363,8 @@ rhi::PipelineHandle ForwardRenderer::material_pipeline(MaterialShader& shader,
 
 bool ForwardRenderer::send_material_block(rhi::CommandList& commands, const MaterialShader& shader,
                                           std::span<const std::byte> parameters) {
-    // MaterialBlock in dream/material.slang: the clock, then the parameters. Whole vec4s, as blocks
-    // are, with zeros for parameters the caller didn't give.
+    // MaterialBlock in dream/material.slang: the time and wind, then the parameters. Whole vec4s,
+    // as blocks are, with zeros for parameters the caller didn't give.
     const std::size_t size = (sizeof(Vec4) + shader.info.size + 15) / 16 * 16;
     const std::size_t room = (size + k_material_block_alignment - 1) / k_material_block_alignment *
                              k_material_block_alignment;
@@ -3362,11 +3379,10 @@ bool ForwardRenderer::send_material_block(rhi::CommandList& commands, const Mate
     }
     m_material_bytes_used += room;
     m_material_block.assign(size, std::byte{0});
-    const Vec4 clock{m_material_time, 0.0f, 0.0f, 0.0f};
-    std::memcpy(m_material_block.data(), &clock, sizeof(clock));
+    std::memcpy(m_material_block.data(), &m_material_clock, sizeof(m_material_clock));
     const std::size_t given = std::min<std::size_t>(parameters.size(), shader.info.size);
     if (given > 0) {
-        std::memcpy(m_material_block.data() + sizeof(clock), parameters.data(), given);
+        std::memcpy(m_material_block.data() + sizeof(m_material_clock), parameters.data(), given);
     }
     commands.set_draw_uniforms(m_material_block);
     return true;
@@ -4196,7 +4212,7 @@ FrameStats ForwardRenderer::render(rhi::CommandList& commands, const Frame& fram
 FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame& frame) {
     FrameStats stats;
 
-    m_material_time = frame.material_time;
+    m_material_clock = material_clock(frame);
     m_material_bytes_used = 0;
     rhi::ClearColor clear_color = frame.clear_color;
     // The frame's uniforms, which every pass reads, or nothing without a camera.

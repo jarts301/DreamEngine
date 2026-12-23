@@ -46,6 +46,7 @@ struct FakeFrame {
     std::vector<std::vector<std::byte>> shader_parameters;
     float material_time = 0.0f;
     std::optional<renderer::Fog> fog;
+    std::optional<renderer::Wind> wind;
     std::vector<renderer::Light> lights;
     std::vector<FakeParticleBatch> particles;
     std::vector<FakeTrailBatch> trails;
@@ -126,6 +127,7 @@ public:
                        .shader_parameters = {},
                        .material_time = frame.material_time,
                        .fog = frame.fog,
+                       .wind = frame.wind,
                        .lights = {frame.lights.begin(), frame.lights.end()},
                        .particles = {},
                        .sprite_view = frame.sprite_view,
