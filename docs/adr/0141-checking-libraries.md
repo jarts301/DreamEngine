@@ -26,12 +26,17 @@ building anything. `tools/dependencies.toml` holds what vcpkg doesn't say. It ma
   patch of ours fixes, is **answered** in `tools/dependencies.toml` with its reason, for that version
   only: moving the library asks again. Each run first asks about versions known to be vulnerable, so
   a database that stops answering doesn't look like good news.
+  The **actions** that the workflows use, the engine's and those `dream new` gives a game, are asked
+  about too, by the version beside each and by its commit. GitHub's own alerts skip actions named by
+  their commit, as these are ([ADR 0140](0140-workflow-safety.md)). OSV finds nothing when asked about
+  a version of an action, so the script asks for all of its vulnerabilities and compares the versions
+  itself.
 - **Licenses**: each library's must be one ADR 0022 allows. Where vcpkg doesn't say it, a person reads
   it and writes it down with the version, and the check fails when the version changes.
 
 They run at different times:
 
-- `known-vulnerabilities.yml` runs **every day**, and on pull requests that change the libraries. It
+- `known-vulnerabilities.yml` runs **every day**, and on pull requests that change the libraries or the workflows. It
   isn't required to merge, so a vulnerability published today doesn't stop other work. When it
   fails, GitHub writes to the maintainer. Its log is public, so it says how many, and the script says
   which when run on a PC.
@@ -48,11 +53,14 @@ The first runs led to these changes:
 Rejected: a scanner such as Trivy or OSV-Scanner, which read lock files that vcpkg doesn't have; and
 opening an issue for each vulnerability, which would tell everyone before it is fixed.
 
+`SECURITY.md` says how to report a vulnerability in private, and which versions get fixes.
+
 ## Consequences
 
 - A library that moves can fail CI until somebody reads its license again.
 - What a library carries inside it, such as Basis Universal in `ktx` or the code in Slang's release,
   is asked about only under the library's own name.
+- What an action downloads while it runs isn't asked about.
 - The containers' own systems, Alpine and Ubuntu, aren't asked about: pull their images again to
   update them.
 - A vulnerability that nobody has published, or that OSV hasn't tied to a repository, isn't found.

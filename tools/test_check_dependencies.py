@@ -175,6 +175,54 @@ class VulnerabilitiesTest(unittest.TestCase):
             self.check(known=False)
 
 
+class ActionsTest(unittest.TestCase):
+    COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+    def read(self, *uses):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / ".github/workflows/ci.yml"
+            file.parent.mkdir(parents=True)
+            file.write_text("steps:\n" + "".join(f"      - uses: {u}\n" for u in uses),
+                            encoding="utf-8")
+            return check.read_actions(Path(folder))
+
+    def test_each_action_once_by_its_repository(self):
+        found = self.read(f"actions/cache/save@{self.COMMIT} # v6.1.0", "./.github/actions/ours",
+                          f"actions/cache/restore@{self.COMMIT} # v6.1.0")
+        self.assertEqual([(a.name, a.version) for a in found], [("actions/cache", "6.1.0")])
+        self.assertIn({"commit": self.COMMIT}, found[0].queries)
+
+    def test_one_it_cannot_read(self):
+        for used in ("actions/cache@v6", f"actions/cache@{self.COMMIT}", "docker://alpine:3"):
+            with self.assertRaisesRegex(CheckError, "can't read which action"):
+                self.read(used)
+
+    def test_versions_inside_and_outside_a_range(self):
+        def affects(version, *events, versions=()):
+            return check.affects({"affected": [{
+                "package": {"name": "A/b"}, "versions": list(versions),
+                "ranges": [{"type": "ECOSYSTEM", "events": list(events)}]}]}, {"name": "a/b"}, version)
+        fixed = [{"introduced": "4.0.0"}, {"fixed": "4.1.3"}]
+        for version, expected in [("3.9", False), ("4", True), ("4.1.2", True), ("4.1.3", False),
+                                  ("4.10", False), ("10.0.0", False)]:
+            self.assertEqual(affects(version, *fixed), expected, version)
+        self.assertTrue(affects("45.0.7", {"introduced": "0"}, {"last_affected": "45.0.7"}))
+        self.assertFalse(affects("45.0.8", {"introduced": "0"}, {"last_affected": "45.0.7"}))
+        self.assertTrue(affects("5", *fixed, {"introduced": "5"}))
+        self.assertTrue(affects("9", versions=["v9"]))
+        self.assertTrue(affects("1", {"introduced": "0"}, {"fixed": "2-beta"}))
+
+    def test_asks_by_name_alone_and_compares_the_version_itself(self):
+        answer = json.dumps({"vulns": [{"id": "G", "affected": [{"package": {"name": "a/b"}, "ranges": [
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2"}]}]}]}]}).encode()
+        for version, expected in (("1", ["G"]), ("2", [])):
+            with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(answer)) as asked:
+                found = check.ask_osv({"package": {"ecosystem": "GitHub Actions", "name": "a/b"},
+                                       "version": version})
+            self.assertEqual([v["id"] for v in found], expected)
+            self.assertNotIn("version", json.loads(asked.call_args[0][0].data))
+
+
 class ReleaseListTest(unittest.TestCase):
     ANSWERS = [{"id": "CVE-1", "library": "zip", "version": "1.0", "reason": "Patched."},
                {"id": "CVE-2", "library": "zip", "version": "0.9", "reason": "An older one."}]
@@ -245,6 +293,10 @@ class AskOsvTest(unittest.TestCase):
 
 
 class DataTest(unittest.TestCase):
+    def test_reads_every_action_of_the_repository(self):
+        actions = {a.name for a in check.read_actions(Path(__file__).resolve().parents[1])}
+        self.assertLessEqual({"actions/checkout", "softprops/action-gh-release"}, actions)
+
     def test_every_answer_is_whole(self):
         root = Path(__file__).resolve().parent
         data = tomllib.loads((root / "dependencies.toml").read_text(encoding="utf-8"))

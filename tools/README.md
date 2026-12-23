@@ -17,7 +17,7 @@ are not part of a shipped game.
 | `test_check_layers.py` | Tests for `check_layers.py`. |
 | `check_release_label.py` | The **Release label** check: a pull request carries exactly one `release:` label, and a `release: breaking` one raises the version line in `CMakeLists.txt` (docs/release-plan.md). Runs in CI. |
 | `test_check_release_label.py` | Tests for `check_release_label.py`. |
-| `check_dependencies.py` | Checks the libraries' licenses, asks OSV for their published vulnerabilities, and those of a release's list with `--release`, and writes that list (ADR 0141, 0145). What vcpkg doesn't say is in `dependencies.toml`. Needs Python 3.11 or later, and runs in CI. |
+| `check_dependencies.py` | Checks the libraries' licenses, asks OSV for their published vulnerabilities and the workflows' actions', and those of a release's list with `--release`, and writes that list (ADR 0141, 0145). What vcpkg doesn't say is in `dependencies.toml`. Needs Python 3.11 or later, and runs in CI. |
 | `library_list.py` | The form of a release's list of libraries, for `check_dependencies.py`. |
 | `test_check_dependencies.py` | Tests for both. |
 | `retry.py` | Runs a command that downloads again when a server doesn't answer, for CI and the servers' container build (ADR 0140). |
