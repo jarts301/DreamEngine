@@ -2,13 +2,17 @@
 """Checks the libraries the engine is built with (docs/adr/0141-checking-libraries.md).
 
 Usage: python tools/check_dependencies.py licenses
-       python tools/check_dependencies.py vulnerabilities [--public]
+       python tools/check_dependencies.py vulnerabilities [--public] [--release <file>]
        python tools/check_dependencies.py list
+       python tools/check_dependencies.py write-list --version 0.6.0 --output <file>
 
 `licenses` fails if a library's license isn't one ADR 0022 allows. `vulnerabilities` asks OSV, at
 osv.dev, which published vulnerabilities each library's version has, and fails on any that
 tools/dependencies.toml doesn't answer. With --public it says only how many, for logs anyone can
-read. `list` prints the libraries, their sources and their licenses.
+read. With --release it asks about the libraries of a published release instead, from the
+`-libraries.cdx.json` among its files, with the answers that release had. `list` prints the
+libraries, their sources and their licenses, and `write-list` writes that file for a release of the
+commit checked out (docs/adr/0145-libraries-of-each-release.md).
 
 The libraries are every port that vcpkg.json and tools/server/vcpkg.json bring on any platform, read
 from cmake/ports and from vcpkg at the pinned baseline, without building anything, and what
@@ -20,6 +24,7 @@ Exits with status 1 when a check fails, and 2 when it couldn't be made, such as 
 
 import argparse
 import concurrent.futures
+import http.client
 import json
 import os
 import re
@@ -28,10 +33,12 @@ import sys
 import tempfile
 import time
 import tomllib
-import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
+
+import library_list
 
 VCPKG_URL = "https://github.com/microsoft/vcpkg"
 OSV_URL = "https://api.osv.dev/v1/query"
@@ -72,6 +79,11 @@ class Library:
     license: str | None = None
     queries: list = field(default_factory=list)
     license_matters: bool = True
+    sources: list = field(default_factory=list)  # (repository, ref) pairs.
+    port_version: int = 0
+    patches: list = field(default_factory=list)  # Ours, from the repository's root.
+    built_for: set = field(default_factory=set)  # Platforms, whether or not a game uses it there.
+    build_tool_on: set = field(default_factory=set)  # Computers that build the engine with it.
 
 
 # --- What vcpkg would install ---------------------------------------------------------------------
@@ -91,13 +103,18 @@ def platform_matches(expression, names):
     return eval("".join(words) or "True", {"__builtins__": {}})  # Only the words made above.
 
 
+PLATFORMS = {"windows": "windows", "linux": "linux", "osx": "macos", "android": "android",
+             "ios": "ios"}
+
+
 def wanted_ports(manifest, builds, read_manifest):
-    """The names of every port `manifest` brings, with its features, in any of `builds`."""
+    """Every port `manifest` brings, with its features, in any of `builds`: by name, the platforms
+    it is built for, and those of the build machines it runs on."""
     # Only the project's own manifest can turn a port's default features off: vcpkg ignores it when
     # another port asks for that.
     without_defaults = {d["name"] for d in manifest["dependencies"]
                         if isinstance(d, dict) and not d.get("default-features", True)}
-    found = set()
+    found = {}
     for target, hosts in builds:
         for host in hosts:
             seen = set()
@@ -123,13 +140,15 @@ def wanted_ports(manifest, builds, read_manifest):
                         if step in seen:
                             continue
                         seen.add(step)
-                        found.add(name)
+                        used = found.setdefault(name, (set(), set()))
+                        used["native" in its_names].update(
+                            PLATFORMS[n] for n in its_names & PLATFORMS.keys())
                         source = port if feature is None else port["features"][feature]
                         more = [d for d in source.get("dependencies", [])
                                 # A port's feature may ask for the port itself, with others.
                                 if d != name]
                         pending.append((more, its_names))
-    return sorted(found)
+    return found
 
 
 def port_version(manifest):
@@ -223,8 +242,9 @@ def port_library(name, manifest, portfile, notes):
     if not sources:
         raise CheckError(f"can't tell where {name}'s code comes from: give its sources in "
                          "tools/dependencies.toml")
-    return Library(name, version, license, [osv_query(*s) for s in dict.fromkeys(sources)],
-                   not notes.get("build-only", False))
+    sources = list(dict.fromkeys(sources))
+    return Library(name, version, license, [osv_query(*s) for s in sources],
+                   not notes.get("build-only", False), sources, manifest.get("port-version", 0))
 
 
 def other_library(root, other):
@@ -247,8 +267,9 @@ def read_libraries(root, data, scratch):
     if server["builtin-baseline"] != baseline:
         raise CheckError("vcpkg.json and tools/server/vcpkg.json have different baselines")
     ports = Ports(root, baseline, find_vcpkg(baseline, scratch))
-    names = set(wanted_ports(engine, ENGINE_BUILDS, ports.manifest))
-    names |= set(wanted_ports(server, SERVER_BUILDS, ports.manifest))
+    used = [wanted_ports(engine, ENGINE_BUILDS, ports.manifest),
+            wanted_ports(server, SERVER_BUILDS, ports.manifest)]
+    names = {n for ports_used in used for n in ports_used}
     # The engine's own tools are ports too, so that vcpkg builds them for the build machine.
     names = {n for n in names if not n.startswith("dream-") and not BUILD_SCRIPTS.match(n)}
     notes = data.get("ports", {})
@@ -257,6 +278,13 @@ def read_libraries(root, data, scratch):
         raise CheckError(f"tools/dependencies.toml has ports nothing uses: {', '.join(unused)}")
     libraries = [port_library(n, ports.manifest(n), ports.read(n, "portfile.cmake"),
                               notes.get(n, {})) for n in sorted(names)]
+    for library in libraries:
+        for ports_used in used:
+            built_for, build_tool_on = ports_used.get(library.name, (set(), set()))
+            library.built_for |= built_for
+            library.build_tool_on |= build_tool_on
+        library.patches = [p.relative_to(root).as_posix() for p in
+                           sorted((root / "cmake/ports" / library.name).glob("*.patch"))]
     return libraries + [other_library(root, other) for other in data.get("other", [])]
 
 
@@ -328,7 +356,8 @@ def ask_osv(query):
                 with urllib.request.urlopen(request, timeout=30) as response:
                     answer = json.load(response)
                 break
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
+            # OSError has the network's own errors, such as a connection closed before the answer.
+            except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
                 if attempt == 3:
                     raise CheckError(f"osv.dev didn't answer: {error}") from error
                 time.sleep(2 ** attempt)
@@ -373,10 +402,40 @@ def summary_of(vulnerability):
 
 # --- The command ----------------------------------------------------------------------------------
 
-def run(command, root, public):
+def read_release(file):
+    """A published release's version, libraries and answers."""
+    try:
+        version, libraries, answers = library_list.read(file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, library_list.ListError) as error:
+        raise CheckError(f"can't read {file}: {error}") from error
+    return version, [Library(name, version, queries=queries)
+                     for name, version, queries in libraries], answers
+
+
+def write_list(libraries, answers, root, version, output):
+    done = git(root, "log", "-1", "--format=%H %ct")
+    if done.returncode != 0:
+        raise CheckError("can't read the commit that the release is made from")
+    commit, seconds = done.stdout.split()
+    time = datetime.fromtimestamp(int(seconds), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    output.write_text(library_list.write(libraries, answers, version, commit, time),
+                      encoding="utf-8", newline="\n")
+    print(f"{output}: {len(libraries)} libraries")
+
+
+def run(options):
+    command, root = options.command, options.root
     data = tomllib.loads((root / "tools/dependencies.toml").read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
-        libraries = read_libraries(root, data, scratch)
+    answers, release = data.get("answered", []), None
+    if options.release:
+        release, libraries, answers = read_release(options.release)
+    else:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+            libraries = read_libraries(root, data, scratch)
+
+    if command == "write-list":
+        write_list(libraries, answers, root, options.version, options.output)
+        return 0
 
     if command == "list":
         for library in libraries:
@@ -391,14 +450,15 @@ def run(command, root, public):
         print("\n".join(problems) or f"The licenses of {checked} libraries are allowed.")
         return 1 if problems else 0
 
-    open_ones, unneeded = check_vulnerabilities(libraries, data.get("answered", []))
-    for answer in unneeded:
+    open_ones, unneeded = check_vulnerabilities(libraries, answers)
+    for answer in unneeded if release is None else []:
         print(f"Nothing needs the answer about {answer['id']} in {answer['library']} "
               f"{answer['version']} any more: remove it from tools/dependencies.toml.")
     if not open_ones:
-        print(f"No published vulnerability without an answer in {len(libraries)} libraries.")
+        of = f" of DreamEngine {release}" if release else ""
+        print(f"No published vulnerability without an answer in {len(libraries)} libraries{of}.")
         return 0
-    if public:
+    if options.public:
         print(f"Published vulnerabilities without an answer: {len(open_ones)}. See which on your "
               "PC, with: python tools/check_dependencies.py vulnerabilities")
         return 1
@@ -406,19 +466,31 @@ def run(command, root, public):
         names = ", ".join([vulnerability["id"], *vulnerability.get("aliases", [])])
         print(f"{library.name} {library.version}: {names}\n    {summary_of(vulnerability)}\n"
               f"    https://osv.dev/vulnerability/{vulnerability['id']}")
-    print("Move each library to a fixed version, patch it, or answer it in tools/dependencies.toml.")
+    if release:
+        print(f"DreamEngine {release} has these libraries, and so can games made with it.")
+    else:
+        print("Move each library to a fixed version, patch it, or answer it in "
+              "tools/dependencies.toml.")
     return 1
 
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("command", choices=["licenses", "vulnerabilities", "list"])
+    parser.add_argument("command", choices=["licenses", "vulnerabilities", "list", "write-list"])
     parser.add_argument("--public", action="store_true",
                         help="say how many vulnerabilities there are, and not which")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--release", type=Path, metavar="FILE",
+                        help="ask about the libraries of a release, from its -libraries.cdx.json")
+    parser.add_argument("--version", help="the release that write-list is for")
+    parser.add_argument("--output", type=Path, help="the file that write-list makes")
     options = parser.parse_args(arguments)
+    if options.release and options.command != "vulnerabilities":
+        parser.error("--release goes with vulnerabilities")
+    if options.command == "write-list" and not (options.version and options.output):
+        parser.error("write-list needs --version and --output")
     try:
-        return run(options.command, options.root, options.public)
+        return run(options)
     except CheckError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

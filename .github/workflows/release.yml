@@ -3,8 +3,9 @@ name: Release
 # Engine releases (docs/release-plan.md, ADR 0110). Every merge into main or a release branch makes
 # a beta, such as engine-v0.3.0-beta.2, unless every pull request merged since the last release is
 # `release: none`. It builds and tests the Windows release at that version, makes the SDK, and only
-# then tags the merge and publishes a pre-release with the SDK, the tools' symbols, SHA256SUMS and
-# a build provenance attestation. promote.yml makes a checked beta stable.
+# then tags the merge and publishes a pre-release with the SDK, the tools' symbols, the list of its
+# libraries (ADR 0145), SHA256SUMS and a build provenance attestation. promote.yml makes a checked
+# beta stable.
 #
 # Tags made with this workflow's own token start no other workflow, so this one does everything in
 # order, and a failed build leaves no tag. One release runs at a time for each branch; when several
@@ -123,7 +124,7 @@ jobs:
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP/ninja.zip"
-          curl.exe -fsSL --retry 3 -o $zip "https://github.com/ninja-build/ninja/releases/download/$env:NINJA_VERSION/ninja-win.zip"
+          curl.exe -fsSL --retry 5 --retry-all-errors -o $zip "https://github.com/ninja-build/ninja/releases/download/$env:NINJA_VERSION/ninja-win.zip"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
           if ($sha -ne $env:NINJA_SHA256) { throw "ninja-win.zip isn't the file expected: its SHA-256 is $sha" }
@@ -151,15 +152,15 @@ jobs:
           New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
           $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
           $root = "$env:RUNNER_TEMP/vcpkg"
-          git clone https://github.com/microsoft/vcpkg $root
+          python tools/retry.py -- git clone https://github.com/microsoft/vcpkg $root
           git -C $root checkout $baseline
-          & "$root/bootstrap-vcpkg.bat" -disableMetrics
+          python tools/retry.py -- "$root/bootstrap-vcpkg.bat" -disableMetrics
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
 
       # At the release's version, which the engine, `dream version` and the SDK report.
       - name: Configure, build and test
         run: |
-          cmake --preset windows-release "-DDREAM_RELEASE_VERSION=$env:VERSION"
+          python tools/retry.py --if-download-fails -- cmake --preset windows-release "-DDREAM_RELEASE_VERSION=$env:VERSION"
           cmake --build --preset windows-release
           ctest --preset windows-release
 
@@ -180,6 +181,11 @@ jobs:
           $reported = & "$sdk/bin/dream.exe" version
           if ($reported -ne "DreamEngine $env:VERSION") { throw "The SDK says '$reported', not $env:VERSION" }
           New-Item -ItemType Directory -Force release | Out-Null
+          # The libraries and their versions, beside the SDK and in it (ADR 0145).
+          $list = "release/DreamEngine-$env:VERSION-libraries.cdx.json"
+          python tools/check_dependencies.py write-list --version $env:VERSION --output $list
+          if ($LASTEXITCODE -ne 0) { throw "The list of libraries couldn't be written" }
+          Copy-Item $list "$sdk/libraries.cdx.json"
           # A zip keeps file times without a time zone, and this runner's clock is UTC, so unzipped
           # west of UTC, files made just now would be dated in the future, and a game's Ninja would
           # regenerate its build until it gives up. A day before the commit is in the past for every
@@ -202,7 +208,7 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: release/*.zip
+          subject-path: release/*
 
       - name: Keep the files with the run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -228,7 +234,7 @@ jobs:
 
       - name: List the files' checksums
         working-directory: release
-        run: sha256sum -- *.zip | tee SHA256SUMS
+        run: sha256sum -- DreamEngine-* | tee SHA256SUMS
 
       # The tag is made here, on the commit that was built, as the release is published.
       - name: Publish the pre-release

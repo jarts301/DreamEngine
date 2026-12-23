@@ -33,7 +33,8 @@ allow only as a squash-merged pull request:
 3. **It builds and tests the Windows release at that version**, with `DREAM_RELEASE_VERSION`, which
    the engine, `dream version` and the installed SDK report, and checks that the SDK says so.
 4. **Only then does it tag the merge and publish a pre-release** with
-   `DreamEngine-<version>-sdk-windows.zip`, the tools' symbols, `SHA256SUMS`, and notes that
+   `DreamEngine-<version>-sdk-windows.zip`, the tools' symbols, `SHA256SUMS`, the list of its
+   libraries ([ADR 0145](0145-libraries-of-each-release.md)), and notes that
    `.github/release.yml` sorts by label. A build provenance attestation from
    [actions/attest-build-provenance](https://github.com/actions/attest-build-provenance) lets
    anyone check with `gh attestation verify` that a file was built by this workflow from that
