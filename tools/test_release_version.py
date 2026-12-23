@@ -94,6 +94,15 @@ class PromotionTest(unittest.TestCase):
         tags = ["engine-v0.3.0", "engine-v0.3.1-beta.1", "engine-v0.4.0", "engine-v0.2.9"]
         self.assertEqual(promotion("engine-v0.3.1-beta.1", tags)[1], "engine-v0.3.0")
 
+    def test_deletes_betas_left_of_a_number_already_stable(self):
+        tags = ["engine-v0.5.2", "engine-v0.5.2-beta.9", "engine-v0.5.3-beta.1", "engine-v0.5.3-beta.2"]
+        self.assertEqual(promotion("engine-v0.5.3-beta.2", tags)[2],
+                         ["engine-v0.5.2-beta.9", "engine-v0.5.3-beta.1", "engine-v0.5.3-beta.2"])
+
+    def test_keeps_betas_of_other_numbers_not_stable_yet(self):
+        tags = ["engine-v0.4.0", "engine-v0.4.1-beta.1", "engine-v0.5.0-beta.1", "engine-v0.6.0-beta.1"]
+        self.assertEqual(promotion("engine-v0.5.0-beta.1", tags)[2], ["engine-v0.5.0-beta.1"])
+
     def test_refuses_what_isnt_a_beta(self):
         for tag in ("engine-v0.3.0", "0.3.0-beta.1", "engine-v0.3.0-rc.1"):
             with self.assertRaisesRegex(VersionError, "isn't a beta tag"):

@@ -871,8 +871,8 @@ GitHub release, symbols included, to check and publish by hand, and uploads the 
 [ADR 0048](docs/adr/0048-release-pipeline.md). The engine publishes its SDK by itself instead: each
 merge that gives games something makes a beta on the
 [Releases page](https://github.com/jarts301/DreamEngine/releases), such as `engine-v0.3.2-beta.6`,
-and a checked beta is promoted to stable from the Actions tab, which asks for one command from the
-owner's PC when a workflow file changed after the beta. See
+and a checked beta is promoted to stable from the Actions tab, which also deletes the betas no longer
+needed, and asks for one command from the owner's PC when a workflow file changed after the beta. See
 [ADR 0110](docs/adr/0110-sdk-releases-from-every-merge.md).
 
 The engine's workflows and each game's name the actions they use by their commits, and the engine's

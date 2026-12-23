@@ -49,7 +49,8 @@ a fix, whose files stay with the run.
 `.github/workflows/promote.yml`, started from the Actions tab with a beta's tag, tags the same
 commit as the stable, `engine-v0.3.0`, and publishes **the beta's own files** under the stable's
 name, with the notes since the previous stable, as **Latest**. Then it deletes that number's betas,
-releases and tags. The renamed files keep the beta's bytes, so the beta's attestation covers them,
+releases and tags, and any left of a number already stable: a beta that was still building when its
+number was promoted is published after it. The renamed files keep the beta's bytes, so the beta's attestation covers them,
 and the SDK inside still says `0.3.0-beta.4` in `dream version`: it names the build that was
 checked. Before promoting, the beta passes the checks run before a release until now: every PC
 graphics backend, both phones, and Toppler Valley built with it; the workflow's description lists
