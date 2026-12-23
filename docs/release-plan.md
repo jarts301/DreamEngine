@@ -179,7 +179,7 @@ a secret to keep for no gain.
   label into **Breaking changes**, **Features** and **Fixes**, leaving `release: none` out.
   The Releases page is the changelog; no `CHANGELOG.md` is kept, since a bot would have to commit it.
 - Betas pile up, one per merge. When a stable is promoted, the betas of its number are deleted,
-  releases and tags; stables are kept forever.
+  releases and tags, with any left of a number already stable; stables are kept forever.
 
 SDKs for macOS and Linux join the release when their CI does: macOS with Phase 14's Apple builds in
 CI, Linux with Phase 15's Linux step. Until then, the release has the Windows SDK only, as now.

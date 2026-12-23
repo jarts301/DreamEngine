@@ -15,8 +15,9 @@ each one's label, and the strongest counts. It reads:
 
 is for the Promote workflow: it prints, as name=value lines for $GITHUB_OUTPUT, the stable version
 the beta becomes (stable=0.3.0), the newest stable before it, whose notes the new ones follow
-(previous=engine-v0.2.3, or empty), and that number's betas, which promoting deletes
-(betas=engine-v0.3.0-beta.1 ...). It fails when the stable is already tagged.
+(previous=engine-v0.2.3, or empty), and the betas that promoting deletes
+(betas=engine-v0.3.0-beta.1 ...): that number's, and any left of a number already stable, as when a
+beta was still building while its number was promoted. It fails when the stable is already tagged.
 
 The next stable number is the line's own until it is released, then one patch past the newest
 stable in the line: with engine-v0.3.2 tagged, it is 0.3.3. The beta is one past the newest beta of
@@ -79,7 +80,7 @@ def strongest_label(labels):
 
 
 def promotion(beta_tag, tags):
-    """What promoting beta_tag makes: (stable version, previous stable tag or None, its betas)."""
+    """What promoting beta_tag makes: (stable version, previous stable tag or None, betas to delete)."""
     parsed = parse_tag(beta_tag)
     if parsed is None or parsed[3] is None:
         raise VersionError(f"'{beta_tag}' isn't a beta tag, such as {TAG_PREFIX}0.3.0-beta.4")
@@ -91,8 +92,9 @@ def promotion(beta_tag, tags):
         raise VersionError(f"{TAG_PREFIX}{format_version(*stable)} is already released")
     earlier = [version[:3] for version in versions if version[3] is None and version[:3] < stable]
     previous = TAG_PREFIX + format_version(*max(earlier)) if earlier else None
-    betas = sorted((version for version in versions if version[:3] == stable and version[3] is not None),
-                   key=lambda version: version[3])
+    # Betas of a number that isn't stable yet stay, such as a fix being prepared for an older line.
+    done = {version[:3] for version in versions if version[3] is None} | {stable}
+    betas = sorted(version for version in versions if version[3] is not None and version[:3] in done)
     return format_version(*stable), previous, [TAG_PREFIX + format_version(*beta) for beta in betas]
 
 
