@@ -5,8 +5,8 @@ name: Promote
 # beta's own files under the stable's name, so what was checked is what ships, with the notes since
 # the previous stable, marks it Latest, and deletes that number's betas, releases and tags.
 #
-# The files keep the beta's build inside: the SDK's `dream version` says 0.3.0-beta.4, which names
-# exactly the build that was checked.
+# The files keep the beta's build inside: the SDK's `dream version` and the list of libraries say
+# 0.3.0-beta.4, which names exactly the build that was checked.
 #
 # GitHub doesn't let a workflow's own token tag a commit whose workflow files differ from the
 # default branch's, which happens when one changes after the beta. The run then stops before
@@ -72,14 +72,14 @@ jobs:
           STABLE: ${{ steps.plan.outputs.stable }}
         run: |
           beta_version="${BETA#engine-v}"
-          gh release download "$BETA" --repo "$GITHUB_REPOSITORY" --dir beta --pattern '*.zip'
+          gh release download "$BETA" --repo "$GITHUB_REPOSITORY" --dir beta --pattern 'DreamEngine-*'
           mkdir release
-          for file in beta/*.zip; do
+          for file in beta/*; do
             name=$(basename "$file")
             cp "$file" "release/${name/$beta_version/$STABLE}"
           done
           ls release
-          (cd release && sha256sum -- *.zip | tee SHA256SUMS)
+          (cd release && sha256sum -- DreamEngine-* | tee SHA256SUMS)
 
       - name: Tag the stable release
         if: steps.plan.outputs.tagged == 'false'

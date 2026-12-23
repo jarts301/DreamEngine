@@ -854,6 +854,16 @@ vulnerabilities the engine's libraries have, as a workflow does every day, and `
 each library's license is one the engine allows, as CI does. See
 [ADR 0141](docs/adr/0141-checking-libraries.md).
 
+Each release lists its libraries in `DreamEngine-<version>-libraries.cdx.json`, which is also in the
+SDK as `libraries.cdx.json`. To ask whether a release you made a game with has a library with a
+vulnerability published since:
+
+```bash
+python tools/check_dependencies.py vulnerabilities --release C:/DreamEngineSDK/libraries.cdx.json
+```
+
+See [ADR 0145](docs/adr/0145-libraries-of-each-release.md).
+
 The `linux-sanitize` and `windows-sanitize` presets run the tests with checks of every use of memory,
 and build the fuzzers in `fuzz/`, which give the engine broken files and messages to find what crashes
 it. CI runs both on Linux for every pull request, and the fuzzers for longer twice a week. Once a week

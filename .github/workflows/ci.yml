@@ -115,6 +115,10 @@ jobs:
       - name: Check the licenses
         run: python3 tools/check_dependencies.py licenses
 
+      # As a release does (ADR 0145), so that one doesn't fail for it after a long build.
+      - name: Write the list of libraries
+        run: python3 tools/check_dependencies.py write-list --version 0.0.0 --output "$RUNNER_TEMP/libraries.cdx.json"
+
   # The workflows and scripts themselves (ADR 0140): actionlint finds mistakes in workflows, with
   # ShellCheck for the scripts inside them, and zizmor ways to attack them, such as an action not
   # named by its commit. The game template's are checked too.
