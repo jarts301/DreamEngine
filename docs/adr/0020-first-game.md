@@ -34,8 +34,9 @@ starts the first level, turns the music down from the pause menu, then on each l
 first gold crate still standing is on screen, as a player would, and tries a lost level once more.
 At the end it reads its save back and logs `cleared=10 stars=... saved_stars=... saved_music=0.30`.
 CTest runs it with no graphics device or sound hardware, with the first backends and, on Windows,
-the second ones. On PC its storage is named `TopplerCheck`, apart from a player's. On Android, user
-storage belongs to the app's package whatever the name, so a scripted APK shares a player's save.
+the second ones. On PC each check's storage has a name of its own, such as `TopplerCheckWarp`, apart
+from a player's and from the other checks', which may run at the same time. On Android, user storage
+belongs to the app's package whatever the name, so a scripted APK shares a player's save.
 
 ### What the game changed in the engine
 
