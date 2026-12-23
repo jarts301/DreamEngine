@@ -8,7 +8,7 @@ are not part of a shipped game.
 | `dream/` | The `dream` command: `dream new <name>` makes a game project from `templates/game` (ADR 0045). Installed into the SDK's `bin` folder. |
 | `editor/` | `dream_editor`, which edits a project's scene files, with Play through hot reload (ADR 0046). Installed into the SDK's `editor` folder. |
 | `pack/` | `dream_pack`, which packs a PC game's assets into `assets.pak`, and each of its bundles into `<bundle>.pak` (ADR 0024, 0047). |
-| `model_cook/` | `dream_model_cook`, which makes models' levels of detail at build time (ADR 0042). |
+| `model_cook/` | `dream_model_cook`, which makes models' levels of detail, builds their clips, and takes out and puts back the images inside them for cooking, at build time (ADR 0042, 0072, 0144). |
 | `atlas_cook/` | `dream_atlas_cook`, which packs folders of sprite images into atlases at build time (ADR 0052). |
 | `icon_cook/` | `dream_icon_cook`, which makes a game's icon at each size Windows and Android need at build time (ADR 0138). |
 | `shader_relax/` | `dream_shader_relax`, which turns compiled SPIR-V shaders' 16-bit floats into 32-bit ones marked RelaxedPrecision at build time (ADR 0078). |
