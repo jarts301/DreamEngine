@@ -33,6 +33,7 @@ add_library(dream_runtime STATIC
     src/material_shader.cpp
     src/memory_budget.cpp
     src/memory_guard.cpp
+    src/model_images.cpp
     src/model_loader.cpp
     src/model_parse.cpp
     src/connection_gate.cpp
@@ -111,6 +112,7 @@ if(DREAM_BUILD_TESTS)
             tests/tile_map_files_test.cpp
             tests/sprite_atlas_test.cpp
             tests/memory_budget_test.cpp
+            tests/model_images_test.cpp
             tests/model_loader_test.cpp
             tests/encrypted_transport_test.cpp
             tests/network_test.cpp

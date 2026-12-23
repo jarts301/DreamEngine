@@ -455,7 +455,7 @@ out of date. See [ADR 0032](docs/adr/0032-instancing-and-lods.md) and
 Surfaces use glTF's metallic-roughness materials: base color, metallic, roughness, normal,
 occlusion and emissive maps, lit with a physically based model. Normal maps need tangents, which a
 model's file may have; listing `tangent_generator = ["mikktspace", "null"]` makes them for models
-that don't. Textures named like `rock_normal.png` or `rock_orm.png` are cooked as data rather than
+that don't. Texture files named like `rock_normal.png` or `rock_orm.png` are cooked as data rather than
 colors. Materials can be opaque, cut out by their alpha, as for leaves and fences, or blended,
 as for glass, and double-sided. [Materials](docs/guides/materials.md) explains how to make models
 that look right, and [ADR 0033](docs/adr/0033-pbr-materials-and-normal-maps.md) and
@@ -771,9 +771,10 @@ where the game fills the screen.
 
 PNG files in a `textures` folder among a game's assets are cooked at build time into KTX2 files,
 which the game transcodes to BC7 on PCs and ASTC on phones and Apple silicon, with their mipmaps
-made in advance. A model that names `textures/crate.png` loads the cooked `textures/crate.ktx2`. A
-project picks its texture cooker in `dream.toml`, for every platform or one, such as smaller ETC1S
-files on phones:
+made in advance. A model that names `textures/crate.png` loads the cooked `textures/crate.ktx2`. The
+images inside a `.glb`, as Blender exports them, are cooked too, each as its material uses it ([ADR
+0144](docs/adr/0144-textures-inside-models.md)). A project picks its texture cooker in `dream.toml`,
+for every platform or one, such as smaller ETC1S files on phones:
 
 ```toml
 [cook]
