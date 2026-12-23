@@ -602,9 +602,10 @@ jobs:
           docker run --name ranked-guests --network host arcade-duo-server:ci \
             duo.role=guests duo.online=true duo.ranked=true duo.scripted=true \
             online_services.nakama.url=http://127.0.0.1:7350 | tee "$RUNNER_TEMP/ranked.log"
-          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 online_matches=2 .* ranked_results=4 rematches=1 history=2 leaderboard=[2-9] around_me=yes " \
+          grep -E "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 online_matches=2 .* ranked_results=4 rematches=1 history=2 leaderboard=[2-9] around_me=yes .* coins=[1-9][0-9]* data_kept=yes" \
             "$RUNNER_TEMP/ranked.log"
           docker compose -f tools/online/docker-compose.yml logs server-ranked 2>&1 | grep -E "scored -?[0-9]+: rated [0-9]+, was 1500"
+          docker compose -f tools/online/docker-compose.yml logs server-ranked 2>&1 | grep -E "now has [1-9][0-9]* coins"
 
       # A cheater on a server found through Nakama: the server disconnects it and bans its
       # account, and Nakama then refuses it a match.

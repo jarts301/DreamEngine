@@ -652,3 +652,151 @@ TEST_CASE("An unranked mode is matched at once, and has no results") {
     server.take();
     CHECK(server.find(EventKind::Failed) != nullptr);
 }
+
+namespace {
+
+DataEntry entry(std::string key, std::string value, std::string version = "",
+                DataKind kind = DataKind::Player, std::string player = "") {
+    return DataEntry{.player = std::move(player),
+                     .kind = kind,
+                     .key = std::move(key),
+                     .value = std::move(value),
+                     .version = std::move(version)};
+}
+
+// The one event a call answers with.
+Event only(OnlineService& service) {
+    const std::vector<Event> events = poll(service);
+    REQUIRE(events.size() == 1);
+    return events.front();
+}
+
+std::string sign_in(OnlineService& service) {
+    REQUIRE(service.start({}).has_value());
+    service.sign_in();
+    for (const Event& event : poll(service)) {
+        if (event.kind == EventKind::SignedIn) {
+            return event.player;
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+TEST_CASE("A player's data is saved, loaded, changed and removed, never over an unseen copy") {
+    const auto ana = make();
+    const std::string id = sign_in(*ana);
+    REQUIRE_FALSE(id.empty());
+    CHECK(ana->player_data());
+    ana->load_data(1, {});
+    Event event = only(*ana);
+    CHECK(event.kind == EventKind::DataLoaded);
+    CHECK(event.ticket == 1);
+    CHECK(event.from.id == id);
+    CHECK(event.data.empty());
+
+    const std::vector<DataEntry> first{entry("deck", "[1,2]"), entry("options", "{}")};
+    ana->save_data(2, first);
+    event = only(*ana);
+    REQUIRE(event.kind == EventKind::DataSaved);
+    REQUIRE(event.data.size() == 2);
+    const std::string version = event.data[0].version;
+    CHECK_FALSE(version.empty());
+
+    // As another device would, not having seen the deck: nothing is saved, the options neither.
+    const std::vector<DataEntry> blind{entry("options", "{\"a\":1}", event.data[1].version),
+                                       entry("deck", "[9]")};
+    ana->save_data(3, blind);
+    event = only(*ana);
+    REQUIRE(event.kind == EventKind::DataConflict);
+    REQUIRE(event.data.size() == 1);
+    CHECK(event.data[0].value == "[1,2]");
+    CHECK(event.data[0].version == version);
+
+    ana->save_data(4, std::vector{entry("deck", "", version)});
+    event = only(*ana);
+    CHECK(event.kind == EventKind::DataSaved);
+    CHECK(event.data.at(0).version.empty());
+    const std::vector<std::string> keys{"deck", "options"};
+    ana->load_data(5, keys);
+    event = only(*ana);
+    REQUIRE(event.data.size() == 1);
+    CHECK(event.data[0].key == "options");
+    CHECK(event.data[0].value == "{}");
+}
+
+TEST_CASE("Only a server gives players data, to several at once or to none") {
+    const auto ana = make();
+    const auto ben = make();
+    const auto server = make();
+    const std::string ana_id = sign_in(*ana);
+    const std::string ben_id = sign_in(*ben);
+    ana->save_data(1, std::vector{entry("coins", "999", "", DataKind::Server)});
+    CHECK(only(*ana).kind == EventKind::Failed);
+
+    server->save_player_data(2, std::vector{entry("coins", "5", "", DataKind::Server, ana_id),
+                                            entry("coins", "7", "", DataKind::Server, ben_id)});
+    Event event = only(*server);
+    REQUIRE(event.kind == EventKind::DataSaved);
+    const std::string ana_version = event.data.at(0).version;
+    ben->load_data(3, {});
+    event = only(*ben);
+    REQUIRE(event.data.size() == 1);
+    CHECK(event.data[0].kind == DataKind::Server);
+    CHECK(event.data[0].value == "7");
+
+    // One out of date holds back the other.
+    server->save_player_data(
+        4, std::vector{entry("coins", "10", ana_version, DataKind::Server, ana_id),
+                       entry("coins", "14", "old", DataKind::Server, ben_id)});
+    event = only(*server);
+    CHECK(event.kind == EventKind::DataConflict);
+    REQUIRE(event.data.size() == 1);
+    CHECK(event.data[0].player == ben_id);
+    server->load_player_data(5, ana_id, {});
+    event = only(*server);
+    CHECK(event.from.id == ana_id);
+    CHECK(event.data.at(0).value == "5");
+
+    server->save_player_data(6, std::vector{entry("coins", "1", "", DataKind::Server, "nobody")});
+    CHECK(only(*server).kind == EventKind::Failed);
+    server->save_player_data(7, std::vector{entry("deck", "1", "", DataKind::Player, ana_id)});
+    CHECK(only(*server).kind == EventKind::Failed);
+}
+
+TEST_CASE("A player's data has limits") {
+    const auto ana = make();
+    REQUIRE_FALSE(sign_in(*ana).empty());
+    for (std::size_t i = 0; i < k_most_data_entries; ++i) {
+        ana->save_data(1, std::vector{entry("key" + std::to_string(i), "x")});
+        CHECK(only(*ana).kind == EventKind::DataSaved);
+    }
+    ana->save_data(1, std::vector{entry("one_more", "x")});
+    CHECK(only(*ana).kind == EventKind::Failed);
+
+    const auto problem = [](DataEntry one) {
+        return !data_problem(std::vector{std::move(one)}, false).empty();
+    };
+    CHECK_FALSE(problem(entry("a.b-c_1", "caf\u00e9 \U0001F0A1")));
+    CHECK_FALSE(problem(entry("a", std::string(k_longest_data_value, 'x'))));
+    CHECK(problem(entry("a", std::string(k_longest_data_value + 1, 'x'))));
+    CHECK(problem(entry("", "x")));
+    CHECK(problem(entry("a b", "x")));
+    CHECK(problem(entry(std::string(65, 'a'), "x")));
+    CHECK(problem(entry("a", std::string("a\0b", 3))));
+    CHECK(problem(entry("a", "\xC3")));
+    CHECK(problem(entry("a", "\xC0\xAF")));
+    CHECK(problem(entry("a", "\xED\xA0\x80")));
+    CHECK(problem(entry("a", "\xF4\x90\x80\x80")));
+    CHECK_FALSE(data_problem({}, false).empty());
+    CHECK_FALSE(data_problem(std::vector(9, entry("a", "x")), false).empty());
+    CHECK_FALSE(data_problem(std::vector(2, entry("a", "x")), false).empty());
+    std::vector<DataEntry> large;
+    for (int i = 0; i < 5; ++i) {
+        large.push_back(entry("k" + std::to_string(i), std::string(k_longest_data_value, 'x')));
+    }
+    CHECK_FALSE(data_problem(large, false).empty());
+    large.pop_back();
+    CHECK(data_problem(large, false).empty());
+}

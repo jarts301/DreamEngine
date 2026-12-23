@@ -21,7 +21,8 @@
 // Names, friends, what players are doing, lobbies, checks of players and bans work between the
 // instances in the program, as the `nakama` backend's do between programs, and arrive at the next
 // poll. So does ranked play: a ranked mode's players wait until another of a close rating waits
-// too and a server of the mode is free, as with Nakama, and its server reports the result.
+// too and a server of the mode is free, as with Nakama, and its server reports the result. What a
+// game keeps for each player (ADR 0150) lasts as long as the program.
 
 #include "dream/core/config.h"
 #include "dream/core/json_text.h"
@@ -129,6 +130,9 @@ struct Shared {
     std::map<std::string, std::map<std::string, Rating>> ratings;
     // The newest first.
     std::map<std::string, std::vector<PastMatch>> history;
+    // What the game keeps for each player (ADR 0150), by the player, then the kind and key.
+    std::map<std::string, std::map<std::pair<DataKind, std::string>, DataEntry>> data;
+    std::uint64_t next_data_version = 1;
 };
 
 Shared& shared() {
@@ -828,7 +832,114 @@ public:
                   .leaderboard = leaderboard_part(std::move(board), m_player, range, count)});
     }
 
+    bool player_data() const override {
+        return true;
+    }
+
+    void load_data(std::uint32_t ticket, std::span<const std::string> keys) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (signed_in(state)) {
+            load_entries(state, ticket, m_player, keys);
+        } else {
+            failed("Loading a player's data", "the player isn't signed in", ticket);
+        }
+    }
+
+    void save_data(std::uint32_t ticket, std::span<const DataEntry> entries) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!signed_in(state)) {
+            failed("Saving a player's data", "the player isn't signed in", ticket);
+            return;
+        }
+        std::vector<DataEntry> mine(entries.begin(), entries.end());
+        for (DataEntry& entry : mine) {
+            entry.player = m_player;
+        }
+        save_entries(state, ticket, mine, false);
+    }
+
+    void load_player_data(std::uint32_t ticket, std::string_view player_id,
+                          std::span<const std::string> keys) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        load_entries(state, ticket, std::string(player_id), keys);
+    }
+
+    void save_player_data(std::uint32_t ticket, std::span<const DataEntry> entries) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        save_entries(state, ticket, entries, true);
+    }
+
 private:
+    void load_entries(Shared& state, std::uint32_t ticket, const std::string& player,
+                      std::span<const std::string> keys) {
+        Event event{.kind = EventKind::DataLoaded, .from = Player{.id = player}, .ticket = ticket};
+        for (const auto& [id, entry] : state.data[player]) {
+            if (keys.empty() || std::ranges::find(keys, id.second) != keys.end()) {
+                event.data.push_back(entry);
+            }
+        }
+        m_pending.push_back(std::move(event));
+    }
+
+    // All of them, or none when one isn't the copy there is now.
+    void save_entries(Shared& state, std::uint32_t ticket, std::span<const DataEntry> entries,
+                      bool as_server) {
+        constexpr std::string_view what = "Saving a player's data";
+        if (const std::string_view problem = data_problem(entries, as_server); !problem.empty()) {
+            failed(what, problem, ticket);
+            return;
+        }
+        Event event{.kind = EventKind::DataSaved,
+                    .from = Player{.id = entries.front().player},
+                    .ticket = ticket};
+        std::map<std::string, std::size_t> added;
+        for (const DataEntry& entry : entries) {
+            if (!state.players.contains(entry.player)) {
+                failed(what, "there is no such player", ticket);
+                return;
+            }
+            auto& kept = state.data[entry.player];
+            const auto now = kept.find({entry.kind, entry.key});
+            if ((now == kept.end() ? std::string() : now->second.version) != entry.version) {
+                event.kind = EventKind::DataConflict;
+                event.data.push_back(
+                    now != kept.end()
+                        ? now->second
+                        : DataEntry{.player = entry.player, .kind = entry.kind, .key = entry.key});
+            }
+            added[entry.player] += now == kept.end() && !entry.value.empty() ? 1 : 0;
+        }
+        if (event.kind == EventKind::DataConflict) {
+            m_pending.push_back(std::move(event));
+            return;
+        }
+        for (const auto& [player, more] : added) {
+            const auto of_kind = std::ranges::count_if(state.data[player], [&](const auto& kept) {
+                return kept.first.first == entries.front().kind;
+            });
+            if (more > 0 && static_cast<std::size_t>(of_kind) + more > k_most_data_entries) {
+                failed(what, "A player has 32 entries of each kind at most", ticket);
+                return;
+            }
+        }
+        for (DataEntry entry : entries) {
+            auto& kept = state.data[entry.player];
+            if (entry.value.empty()) {
+                kept.erase({entry.kind, entry.key});
+                entry.version.clear();
+            } else {
+                entry.version = std::to_string(state.next_data_version++);
+                kept[{entry.kind, entry.key}] = entry;
+            }
+            event.data.push_back(std::move(entry));
+        }
+        m_pending.push_back(std::move(event));
+    }
+
     [[nodiscard]] bool is_ranked(std::string_view mode) const {
         return std::ranges::find(m_ranked_modes, base_mode(mode)) != m_ranked_modes.end();
     }

@@ -275,6 +275,44 @@ std::vector<PlayerResult> results_from(yyjson_val* object, const char* key) {
     return results;
 }
 
+// Entries of a player's data (ADR 0150), at most every one of both kinds.
+std::vector<DataEntry> data_from(yyjson_val* object) {
+    std::vector<DataEntry> entries;
+    for (yyjson_val* entry : objects_at(object, "entries", 2 * k_most_data_entries)) {
+        entries.push_back(DataEntry{.player = text_at(entry, "player"),
+                                    .kind = text_at(entry, "kind") == "server" ? DataKind::Server
+                                                                               : DataKind::Player,
+                                    .key = text_at(entry, "key"),
+                                    .value = text_at(entry, "value"),
+                                    .version = text_at(entry, "version")});
+    }
+    return entries;
+}
+
+// The keys to load, as a JSON field with the comma before it; nothing for all of them.
+std::string keys_field(std::span<const std::string> keys, std::string_view before) {
+    if (keys.empty()) {
+        return {};
+    }
+    std::string text = std::string(before) + "\"keys\":[";
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        text += (i == 0 ? "" : ",") + core::json_string(keys[i]);
+    }
+    return text + "]";
+}
+
+std::string entries_payload(std::span<const DataEntry> entries) {
+    std::string text = "{\"entries\":[";
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const DataEntry& entry = entries[i];
+        text += std::format("{}{{\"player\":{},\"key\":{},\"value\":{},\"version\":{}}}",
+                            i == 0 ? "" : ",", core::json_string(entry.player),
+                            core::json_string(entry.key), core::json_string(entry.value),
+                            core::json_string(entry.version));
+    }
+    return text + "]}";
+}
+
 Activity activity_from(std::string_view text) {
     if (text == "online") {
         return Activity::Online;
@@ -775,7 +813,77 @@ public:
         });
     }
 
+    bool player_data() const override {
+        return true;
+    }
+
+    void load_data(std::uint32_t ticket, std::span<const std::string> keys) override {
+        data_call("dream_data_load", "{" + keys_field(keys, "") + "}", false, k_loading, ticket,
+                  {});
+    }
+
+    void save_data(std::uint32_t ticket, std::span<const DataEntry> entries) override {
+        data_call("dream_data_save", entries_payload(entries), false, k_saving, ticket, {},
+                  data_problem(entries, false));
+    }
+
+    void load_player_data(std::uint32_t ticket, std::string_view player_id,
+                          std::span<const std::string> keys) override {
+        data_call("dream_player_data_load",
+                  "{\"player\":" + core::json_string(player_id) + keys_field(keys, ",") + "}", true,
+                  k_loading, ticket, std::string(player_id));
+    }
+
+    void save_player_data(std::uint32_t ticket, std::span<const DataEntry> entries) override {
+        data_call("dream_player_data_save", entries_payload(entries), true, k_saving, ticket,
+                  entries.empty() ? std::string() : entries.front().player,
+                  data_problem(entries, true));
+    }
+
 private:
+    static constexpr std::string_view k_loading = "Loading a player's data";
+    static constexpr std::string_view k_saving = "Saving a player's data";
+
+    // Loads or saves data (ADR 0150), as the player, or as a server with the HTTP key, for
+    // `player`. With a `problem`, says that instead.
+    void data_call(std::string_view rpc_name, std::string payload, bool as_server,
+                   std::string_view what, std::uint32_t ticket, std::string player,
+                   std::string_view problem = {}) {
+        if (problem.empty() && as_server && m_settings.http_key.empty()) {
+            problem = "it needs online_services.nakama.http_key";
+        }
+        queue([this, rpc_name, payload = std::move(payload), as_server, what, ticket,
+               player = std::move(player), problem] {
+            if (!problem.empty()) {
+                fail(what, core::Error{core::ErrorCode::InvalidArgument, std::string(problem)},
+                     ticket);
+                return;
+            }
+            const core::Result<std::string> answer = rpc(rpc_name, payload, as_server);
+            if (!answer.has_value()) {
+                fail(what, answer.error(), ticket);
+                return;
+            }
+            const Json json(answer.value());
+            if (yyjson_val* entries = value_at(json.root(), "entries");
+                entries == nullptr || !yyjson_is_arr(entries)) {
+                // An empty table is an object in Lua's JSON.
+                if (entries == nullptr || !yyjson_is_obj(entries) || yyjson_obj_size(entries) > 0) {
+                    fail(what,
+                         core::Error{core::ErrorCode::ParseError, "the answer has no entries"},
+                         ticket);
+                    return;
+                }
+            }
+            push(Event{.kind = what == k_loading                  ? EventKind::DataLoaded
+                               : flag_at(json.root(), "conflict") ? EventKind::DataConflict
+                                                                  : EventKind::DataSaved,
+                       .from = Player{.id = as_server ? player : m_player},
+                       .ticket = ticket,
+                       .data = data_from(json.root())});
+        });
+    }
+
     // The id of the server this program offered; empty when it offered none.
     std::string offered_id() {
         const std::scoped_lock lock(m_mutex);

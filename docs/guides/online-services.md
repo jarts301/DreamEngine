@@ -66,7 +66,7 @@ all of this.
 | Backend | What it does |
 |---|---|
 | `nakama` | Nakama over its HTTP API, on a thread of its own. Signs in with an id it makes for the device and keeps in a user file, and asks matchmaking again each second while a player waits. Keeps Nakama's realtime socket open where the platform can, so lobbies and friends change as they happen ([below](#changes-as-they-happen)); without it, asks what friends do each `presence_seconds` (5) and a lobby's state each `poll_seconds` (1). |
-| `local` | Within one program, for tests: matchmaking hands out the server offered in the same program, or `[online_services.local]`'s `address`, `port` and `server_key`. Names, friends, lobbies and bans are shared by every player in the program. |
+| `local` | Within one program, for tests: matchmaking hands out the server offered in the same program, or `[online_services.local]`'s `address`, `port` and `server_key`. Names, friends, lobbies, bans and players' data are shared by every player in the program, and last as long as it runs. |
 | `null` | No services: every request fails. |
 
 ## Signing in
@@ -461,6 +461,67 @@ rematch starts on the same server once both players ask. A player who leaves a r
 it. "Standings" shows the player's last ten ranked matches and the leaderboard, at the top or around
 them. The check `dream_arcade_duo_ranked_check` plays two ranked matches with the local services,
 and CI plays them through Nakama.
+
+## Data for each player
+
+A game can keep up to 32 entries of each kind for each player, each a key and up to 16 KB of text,
+usually JSON (ADR [0150](../adr/0150-player-data.md)):
+
+| Kind | Who changes it | For |
+|---|---|---|
+| `DataKind::Player` | The player's game, so a cheater too | Options, a chosen deck |
+| `DataKind::Server` | Only a dedicated server | Coins, unlocked cards, rewards |
+
+The player and the game's servers can read both. A player loads their data and saves their own:
+
+```cpp
+m_online.load_data(k_my_data);           // Every entry, or only the keys given after it.
+
+// Later, among events():
+case online_services::EventKind::DataLoaded:
+    for (const online_services::DataEntry& entry : event.data) {
+        if (entry.key == "deck") { m_deck = entry; }
+    }
+    break;
+
+// When the player chooses another deck:
+m_deck.key = "deck";
+m_deck.value = "[4, 8, 15]";
+m_online.save_data(k_my_data, std::span(&m_deck, 1));
+```
+
+The number is the game's own, and comes back as `event.ticket`, to tell answers apart.
+
+**A save changes the copy it was loaded from.** `entry.version` says which that is, and is empty for
+an entry that isn't there yet. The answer is one of these:
+
+- `DataSaved`: `event.data` has the entries with their new versions. Keep them for the next save.
+- `DataConflict`: another device or server changed an entry first, and nothing was saved. `event.data`
+  has the copies there are now. Work the change out again from those, and save again.
+- `Failed`: nothing was saved, or the answer was lost on its way. Load again before trying again.
+
+Wait for the answer before saving the same entry again. An empty value removes an entry.
+
+A dedicated server, which has Nakama's HTTP key, loads any player's data and saves the second kind.
+Up to 8 entries are saved together, all or none:
+
+```cpp
+m_online.load_player_data(k_reward, winner.id, coins_key);
+// ...then, from what DataLoaded gave for both players:
+m_online.save_player_data(k_reward, std::vector{winner_coins, loser_coins});
+```
+
+Three things to know:
+
+- **Never keep anything of value in a player's own entries.** A server that uses them, such as a deck,
+  checks them first: that the player has those cards.
+- **A player who reinstalls the game or changes phones is a new player**, as the account is the
+  device's ([Signing in](#signing-in)).
+- **Put the new `dream.lua` on Nakama before a game that uses this.** It also refuses direct writes to
+  the engine's collections, whose names start with `dream_`, through Nakama's own storage calls.
+
+In `arcade_duo`, the server gives coins after each ranked match, and "Standings" shows them and
+remembers which leaderboard the player last looked at.
 
 ## What is not here yet
 

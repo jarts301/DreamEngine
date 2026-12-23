@@ -171,6 +171,29 @@ TEST_CASE("Online services without a module are unavailable, and every request f
     CHECK(online.events().empty());
 }
 
+TEST_CASE("Data for players fails, with its ticket, without a module that keeps it") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    OnlineServices online;
+    const auto check_all_fail = [&] {
+        CHECK_FALSE(online.player_data());
+        online.load_data(1);
+        online.save_data(2, {});
+        online.load_player_data(3, "player-1");
+        online.save_player_data(4, {});
+        online.update();
+        REQUIRE(online.events().size() == 4);
+        std::uint32_t ticket = 1;
+        for (const Event& event : online.events()) {
+            CHECK(event.kind == EventKind::Failed);
+            CHECK(event.ticket == ticket++);
+        }
+    };
+    check_all_fail();
+    REQUIRE(online.initialize(app, std::make_unique<LobbyFake>()).has_value());
+    check_all_fail();
+}
+
 TEST_CASE("Online services keep the device id in the file given, and send through the platform") {
     FakeState state;
     App app{std::make_unique<FakePlatform>(state), k_config};

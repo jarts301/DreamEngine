@@ -72,6 +72,21 @@ such match is recorded, for its server to report once:
 Each ranked mode's ratings are one object, as the social one is, and each player's history an
 object of their own.
 
+What a game keeps for each player (ADR 0150): named entries of text, "player" ones that the player's
+game changes, and "server" ones that only a dedicated server does. An entry is {"player", "kind",
+"key", "value", "version"}; saving gives the version loaded, "" for a new one, and an empty value
+removes it:
+
+  dream_data_load        a player: {"keys"?} -> {"entries"}, of both kinds; all without "keys"
+  dream_data_save        a player: {"entries"}, their own "player" ones -> {"entries"} with their
+                         new versions, or {"conflict": true, "entries": the current copies of those
+                         that changed} and nothing saved
+  dream_player_data_load a server, with the runtime's HTTP key: {"player", "keys"?} -> {"entries"}
+  dream_player_data_save a server: {"entries"}, "server" ones of one or more players -> the same
+
+Players' programs can't write to collections starting with "dream_" through Nakama's own storage
+calls, which would let them make "server" entries.
+
 Players with Nakama's realtime socket open (ADR 0133) hear of changes at once, as notifications
 that aren't kept for those not connected:
 
@@ -1526,3 +1541,192 @@ nk.register_rpc(lobby_invite, "dream_lobby_invite")
 nk.register_rpc(lobby_find, "dream_lobby_find")
 nk.register_rpc(lobby_start, "dream_lobby_start")
 nk.register_rpc(ban, "dream_ban")
+
+-- What a game keeps for each player (ADR 0150) ---------------------------------------------------
+
+local DATA_COLLECTIONS = { player = "dream_player_data", server = "dream_server_data" }
+local LONGEST_KEY = 64
+local LONGEST_VALUE = 16 * 1024
+local MOST_ENTRIES = 32
+local MOST_SAVED = 8
+local MOST_SAVED_BYTES = 64 * 1024
+
+local function valid_key(key)
+  return type(key) == "string" and #key >= 1 and #key <= LONGEST_KEY and
+    string.find(key, "^[%w_%-%.]+$") ~= nil
+end
+
+-- An entry as players and servers see it. `object` is Nakama's, or nil for one that isn't there.
+-- Its version is one of this module's, new at each write: Nakama's own is the same for the same
+-- value, so it can't tell an entry that changed and changed back.
+local function data_entry(user, kind, key, object)
+  return {
+    player = user, kind = kind, key = key,
+    value = object ~= nil and object.value.text or "",
+    version = object ~= nil and object.value.version or "",
+  }
+end
+
+local function load_data(user, keys)
+  local entries = {}
+  if keys ~= nil then
+    if type(keys) ~= "table" or #keys > 2 * MOST_ENTRIES then
+      error("Give the entries' keys")
+    end
+    local reads = {}
+    for _, key in ipairs(keys) do
+      if not valid_key(key) then
+        error("Give the entries' keys")
+      end
+      for _, collection in pairs(DATA_COLLECTIONS) do
+        table.insert(reads, { collection = collection, key = key, user_id = user })
+      end
+    end
+    for _, object in ipairs(#reads > 0 and nk.storage_read(reads) or {}) do
+      local kind = object.collection == DATA_COLLECTIONS.server and "server" or "player"
+      table.insert(entries, data_entry(user, kind, object.key, object))
+    end
+  else
+    for kind, collection in pairs(DATA_COLLECTIONS) do
+      -- A page more than there can be.
+      for _, object in ipairs((nk.storage_list(user, collection, 100, ""))) do
+        table.insert(entries, data_entry(user, kind, object.key, object))
+      end
+    end
+  end
+  table.sort(entries, function(a, b)
+    return a.kind == b.kind and a.key < b.key or a.kind < b.kind
+  end)
+  return nk.json_encode({ entries = entries })
+end
+
+-- Saves entries of one kind, of `user`, or of the player each names.
+local function save_data(entries, kind, user)
+  if type(entries) ~= "table" or #entries < 1 or #entries > MOST_SAVED then
+    error("Save 1 to 8 entries at a time")
+  end
+  local collection = DATA_COLLECTIONS[kind]
+  local bytes, seen, reads = 0, {}, {}
+  for _, entry in ipairs(entries) do
+    if type(entry) ~= "table" or not valid_key(entry.key) or type(entry.value) ~= "string" or
+      type(entry.version) ~= "string" then
+      error("Give each entry's key, value and version")
+    end
+    if #entry.value > LONGEST_VALUE then
+      error("An entry holds 16 KB at most")
+    end
+    bytes = bytes + #entry.value
+    local owner = user or entry.player
+    if type(owner) ~= "string" or owner == "" or #owner > 64 then
+      error("Say whose entry it is")
+    end
+    owner = string.lower(owner)
+    if seen[owner .. " " .. entry.key] then
+      error("Save each entry once")
+    end
+    seen[owner .. " " .. entry.key] = true
+    table.insert(reads, { collection = collection, key = entry.key, user_id = owner })
+  end
+  if bytes > MOST_SAVED_BYTES then
+    error("Save 64 KB at a time at most")
+  end
+
+  -- What is there now, by owner and key, and the entries that aren't the copies given.
+  local function current()
+    local found, conflicts = {}, {}
+    for _, object in ipairs(nk.storage_read(reads)) do
+      found[object.user_id .. " " .. object.key] = object
+    end
+    for i, entry in ipairs(entries) do
+      local now = data_entry(reads[i].user_id, kind, entry.key,
+                             found[reads[i].user_id .. " " .. entry.key])
+      if now.version ~= entry.version then
+        table.insert(conflicts, now)
+      end
+    end
+    return found, conflicts
+  end
+  local found, conflicts = current()
+  if #conflicts > 0 then
+    return nk.json_encode({ conflict = true, entries = conflicts })
+  end
+
+  local writes, deletes, saved, added = {}, {}, {}, {}
+  for i, entry in ipairs(entries) do
+    local owner = reads[i].user_id
+    local before = found[owner .. " " .. entry.key]
+    local version = ""
+    if entry.value ~= "" then
+      version = nk.uuid_v4()
+      table.insert(writes, {
+        collection = collection, key = entry.key, user_id = owner,
+        value = { text = entry.value, version = version },
+        version = before ~= nil and before.version or "*",
+        permission_read = 0, permission_write = 0,
+      })
+      if before == nil then
+        added[owner] = (added[owner] or 0) + 1
+      end
+    elseif before ~= nil then
+      table.insert(deletes, { collection = collection, key = entry.key, user_id = owner,
+                              version = before.version })
+      added[owner] = (added[owner] or 0) - 1
+    end
+    table.insert(saved, { player = owner, kind = kind, key = entry.key, value = entry.value,
+                          version = version })
+  end
+  for owner, more in pairs(added) do
+    if more > 0 and #(nk.storage_list(owner, collection, 100, "")) + more > MOST_ENTRIES then
+      error("A player has 32 entries of each kind at most")
+    end
+  end
+  -- Together or not at all, and only over the copies just read.
+  local written, why = pcall(nk.multi_update, {}, writes, deletes, {}, false)
+  if not written then
+    local _, changed = current()
+    if #changed > 0 then
+      return nk.json_encode({ conflict = true, entries = changed })
+    end
+    nk.logger_warn("Saving players' data failed: " .. tostring(why))
+    error("The entries couldn't be saved")
+  end
+  return nk.json_encode({ entries = saved })
+end
+
+nk.register_rpc(function(context, payload)
+  local user = player_of(context)
+  return load_data(user, request_of(payload).keys)
+end, "dream_data_load")
+
+nk.register_rpc(function(context, payload)
+  local user = player_of(context)
+  return save_data(request_of(payload).entries, "player", user)
+end, "dream_data_save")
+
+nk.register_rpc(function(context, payload)
+  only_servers(context, "read other players' data")
+  local request = request_of(payload)
+  return load_data(string.lower(string_field(request, "player", 64)), request.keys)
+end, "dream_player_data_load")
+
+nk.register_rpc(function(context, payload)
+  only_servers(context, "give players anything")
+  return save_data(request_of(payload).entries, "server", nil)
+end, "dream_player_data_save")
+
+-- Nakama lets a player's program write objects of its own in any collection, with any permissions:
+-- not in the engine's, whose objects are the module's alone. A game's own collections are left as
+-- they are. Refusing gives nil, which Nakama answers as a call that isn't there.
+local function guard_storage(field)
+  return function(_, payload)
+    for _, object in ipairs(payload[field] or {}) do
+      if string.sub(string.lower(tostring(object.collection)), 1, 6) == "dream_" then
+        return nil
+      end
+    end
+    return payload
+  end
+end
+
+nk.register_req_before(guard_storage("objects"), "WriteStorageObjects")
+nk.register_req_before(guard_storage("object_ids"), "DeleteStorageObjects")

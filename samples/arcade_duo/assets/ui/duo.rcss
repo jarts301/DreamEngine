@@ -167,7 +167,7 @@
     text-align: center;
 }
 
-#standings_status, #result_status {
+#coins, #standings_status, #result_status {
     margin-top: 4dp;
     font-size: 13dp;
     color: #ffffffcc;

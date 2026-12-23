@@ -34,7 +34,7 @@ class App;
 //
 // A project that lists no online_services module has none: every request is answered with
 // Failed. So are names, friends, lobbies, checks of players and bans (ADR 0122), and ranked play
-// (ADR 0131), with a module that hasn't them, as `null`.
+// (ADR 0131), and data kept for players (ADR 0150), with a module that hasn't them, as `null`.
 //
 // It keeps what the events said: the player's id, name and session, their friends, and the lobby
 // they are in.
@@ -131,6 +131,20 @@ public:
     void request_leaderboard(std::string_view mode, online_services::LeaderboardRange range,
                              std::uint32_t count);
 
+    // Whether the module keeps data for each player (ADR 0150): what their game saves, and what
+    // only a dedicated server gives them. `ticket` is the game's choice, and comes back with the
+    // answer. No keys loads every entry.
+    [[nodiscard]] bool player_data() const {
+        return m_service != nullptr && m_service->player_data();
+    }
+    void load_data(std::uint32_t ticket = 0, std::span<const std::string> keys = {});
+    void save_data(std::uint32_t ticket, std::span<const online_services::DataEntry> entries);
+    // For a dedicated server.
+    void load_player_data(std::uint32_t ticket, std::string_view player_id,
+                          std::span<const std::string> keys = {});
+    void save_player_data(std::uint32_t ticket,
+                          std::span<const online_services::DataEntry> entries);
+
     // What the events said so far. Empty before signing in.
     [[nodiscard]] const std::string& player() const noexcept {
         return m_player;
@@ -160,6 +174,8 @@ private:
     online_services::OnlineService* social_service(std::uint32_t ticket = 0);
     // The module, when it has ranked play; otherwise answers Failed and gives null.
     online_services::OnlineService* ranked_service();
+    // The module, when it keeps data for players; otherwise answers Failed and gives null.
+    online_services::OnlineService* data_service(std::uint32_t ticket);
 
     std::unique_ptr<online_services::OnlineService> m_service;
     std::vector<online_services::Event> m_events;
