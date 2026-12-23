@@ -52,6 +52,8 @@ KNOWN_BAD = [
     {"package": {"ecosystem": "Go", "name": "github.com/caddyserver/caddy/v2"},
      "version": "2.10.0"},
     {"package": {"ecosystem": "Bitnami", "name": "postgresql"}, "version": "16.1.0"},
+    {"package": {"ecosystem": "GitHub Actions", "name": "tj-actions/changed-files"},
+     "version": "45.0.7"},
 ]
 
 # What vcpkg calls each platform the engine is built for, and those of the machines that build it.
@@ -63,6 +65,9 @@ ENGINE_BUILDS = [
     ({"ios", "arm64", "static"}, [MAC]),
 ]
 SERVER_BUILDS = [(LINUX | {"static"}, [LINUX])]
+
+# Where workflows are, the engine's and those of the games `dream new` makes.
+WORKFLOW_FOLDERS = [".github", "templates/game/.github"]
 
 # vcpkg's own build scripts, which put no code in the engine or its tools.
 BUILD_SCRIPTS = re.compile(r"vcpkg-")
@@ -288,6 +293,65 @@ def read_libraries(root, data, scratch):
     return libraries + [other_library(root, other) for other in data.get("other", [])]
 
 
+# --- The workflows' actions -----------------------------------------------------------------------
+
+def read_actions(root):
+    """The actions the workflows use, each named by its commit with its version beside it
+    (docs/adr/0140-workflow-safety.md)."""
+    found = {}
+    for folder in WORKFLOW_FOLDERS:
+        for file in sorted((root / folder).rglob("*.y*ml")):
+            for used in re.findall(r"^[\s-]*uses:\s*(.+?)\s*$", file.read_text(encoding="utf-8"),
+                                   re.MULTILINE):
+                if used.startswith("./"):
+                    continue
+                match = re.fullmatch(r"([\w.-]+/[\w.-]+)(?:/[\w./-]+)?@([0-9a-f]{40}) # v([\d.]+)", used)
+                if not match:
+                    raise CheckError(f"can't read which action this is, in {file}: {used}")
+                name, commit, version = match.groups()
+                found[name, version, commit] = Library(name, version, None, [
+                    {"package": {"ecosystem": "GitHub Actions", "name": name}, "version": version},
+                    {"commit": commit}], False)
+    return [found[key] for key in sorted(found)]
+
+
+def version_numbers(version):
+    """1.2.0 as (1, 2), so that it equals 1.2, or None when it isn't only numbers."""
+    if not re.fullmatch(r"v?\d+(\.\d+)*", version):
+        return None
+    numbers = [int(n) for n in version.removeprefix("v").split(".")]
+    while numbers and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def affects(vulnerability, package, version):
+    """Whether a vulnerability is in one version of a package. OSV compares versions itself for the
+    other ecosystems. What can't be compared counts as affected, for a person to look at."""
+    ours = version_numbers(version)
+    for affected in vulnerability.get("affected", []):
+        if affected.get("package", {}).get("name", "").lower() != package["name"].lower():
+            continue
+        if version in [v.removeprefix("v") for v in affected.get("versions", [])]:
+            return True
+        for one_range in affected.get("ranges", []):
+            if one_range["type"] == "GIT":  # The question about the commit covers it.
+                continue
+            inside = False
+            for event in one_range["events"]:
+                (kind, limit), = event.items()
+                limit = version_numbers(limit)
+                if ours is None or limit is None:
+                    return True
+                if kind == "introduced" and ours >= limit:
+                    inside = True
+                elif (kind == "fixed" and ours >= limit) or (kind == "last_affected" and ours > limit):
+                    inside = False
+            if inside:
+                return True
+    return False
+
+
 # --- Licenses -------------------------------------------------------------------------------------
 
 def license_allowed(expression, allowed):
@@ -347,6 +411,11 @@ def check_licenses(libraries, allowed):
 
 def ask_osv(query):
     """The published vulnerabilities that match one query, every page of them."""
+    package, version = query.get("package", {}), query.get("version")
+    # OSV answers that an action has none when asked about a version of it, whatever the version.
+    compare = package.get("ecosystem") == "GitHub Actions"
+    if compare:
+        query = {"package": package}
     found, page = [], None
     while True:
         body = json.dumps(query | ({"page_token": page} if page else {})).encode()
@@ -364,7 +433,8 @@ def ask_osv(query):
         found += answer.get("vulns", [])
         page = answer.get("next_page_token")
         if not page:
-            return [v for v in found if "withdrawn" not in v]
+            return [v for v in found if "withdrawn" not in v
+                    and (not compare or affects(v, package, version))]
 
 
 def check_vulnerabilities(libraries, answers, ask=ask_osv):
@@ -450,12 +520,13 @@ def run(options):
         print("\n".join(problems) or f"The licenses of {checked} libraries are allowed.")
         return 1 if problems else 0
 
-    open_ones, unneeded = check_vulnerabilities(libraries, answers)
+    actions = read_actions(root) if release is None else []
+    open_ones, unneeded = check_vulnerabilities(libraries + actions, answers)
     for answer in unneeded if release is None else []:
         print(f"Nothing needs the answer about {answer['id']} in {answer['library']} "
               f"{answer['version']} any more: remove it from tools/dependencies.toml.")
     if not open_ones:
-        of = f" of DreamEngine {release}" if release else ""
+        of = f" of DreamEngine {release}" if release else f" and {len(actions)} actions"
         print(f"No published vulnerability without an answer in {len(libraries)} libraries{of}.")
         return 0
     if options.public:
@@ -469,7 +540,7 @@ def run(options):
     if release:
         print(f"DreamEngine {release} has these libraries, and so can games made with it.")
     else:
-        print("Move each library to a fixed version, patch it, or answer it in "
+        print("Move each library or action to a fixed version, patch it, or answer it in "
               "tools/dependencies.toml.")
     return 1
 

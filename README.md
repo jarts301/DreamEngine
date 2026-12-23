@@ -869,9 +869,10 @@ check every file they download, and try again when a server doesn't answer; CI c
 and shell scripts themselves on every pull request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
 
 `python tools/check_dependencies.py vulnerabilities` asks [OSV](https://osv.dev) which published
-vulnerabilities the engine's libraries have, as a workflow does every day, and `licenses` checks that
-each library's license is one the engine allows, as CI does. See
-[ADR 0141](docs/adr/0141-checking-libraries.md).
+vulnerabilities the engine's libraries and its workflows' actions have, as a workflow does every day,
+and `licenses` checks that each library's license is one the engine allows, as CI does. See
+[ADR 0141](docs/adr/0141-checking-libraries.md). To report a vulnerability in the engine, see
+[SECURITY.md](SECURITY.md).
 
 Each release lists its libraries in `DreamEngine-<version>-libraries.cdx.json`, which is also in the
 SDK as `libraries.cdx.json`. To ask whether a release you made a game with has a library with a

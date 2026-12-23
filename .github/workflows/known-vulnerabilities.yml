@@ -1,11 +1,11 @@
 name: Known vulnerabilities
 
 # Asks OSV every day which published vulnerabilities the engine's libraries have, at the versions it
-# is built with (ADR 0141). It fails when one has no answer in tools/dependencies.toml, and GitHub
+# is built with, and the actions its workflows and games' use (ADR 0141). It fails when one has no answer in tools/dependencies.toml, and GitHub
 # then writes to whoever last changed this schedule. The log is public, so it says only how many;
 # `python tools/check_dependencies.py vulnerabilities` says which.
 #
-# It also runs on pull requests that change the libraries. It isn't a required check: a vulnerability
+# It also runs on pull requests that change the libraries or the workflows. It isn't a required check: a vulnerability
 # published today mustn't stop a pull request that has nothing to do with it.
 #
 # GitHub turns schedules off after 60 days without a commit; the Actions tab turns them on again.
@@ -22,7 +22,8 @@ on:
       - "tools/check_dependencies.py"
       - "tools/dependencies.toml"
       - "tools/library_list.py"
-      - ".github/workflows/known-vulnerabilities.yml"
+      - ".github/**"
+      - "templates/game/.github/**"
   workflow_dispatch:
 
 permissions:
@@ -43,7 +44,7 @@ jobs:
           persist-credentials: false
 
       # Status 2 means that OSV or GitHub didn't answer: it tries once more, later.
-      - name: Ask OSV about every library
+      - name: Ask OSV about every library and action
         run: |
           status=0
           python3 tools/check_dependencies.py vulnerabilities --public || status=$?
