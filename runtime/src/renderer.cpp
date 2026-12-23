@@ -797,6 +797,57 @@ std::optional<CameraRay> camera_ray(const World& world, platform::SurfaceSize si
     return CameraRay{.origin = camera->eye, .direction = direction};
 }
 
+std::optional<ModelHit> pick_model(const World& world, const CameraRay& ray,
+                                   const std::function<bool(Entity)>& pickable) {
+    std::optional<ModelHit> nearest;
+    for (const auto [entity, transform, mesh] :
+         world.registry().view<const WorldTransform, const MeshRenderer>().each()) {
+        if (!mesh.model || (pickable && !pickable(entity))) {
+            continue;
+        }
+        const std::optional<Mat4> to_model = core::inverse(transform.matrix);
+        if (!to_model.has_value()) {
+            continue; // Scaled to nothing.
+        }
+        // In the model's space, where its boxes are upright. The direction keeps the length that
+        // gives it there, so distances along it are still the world's.
+        const Vec3 origin = core::transform_point(*to_model, ray.origin);
+        const Vec3 direction = core::transform_direction(*to_model, ray.direction);
+        const std::array<float, 3> from{origin.x, origin.y, origin.z};
+        const std::array<float, 3> along{direction.x, direction.y, direction.z};
+        for (const ModelPart& part : mesh.model->parts) {
+            if (part.bounds.empty()) {
+                continue;
+            }
+            const std::array<float, 3> low{part.bounds.min.x, part.bounds.min.y, part.bounds.min.z};
+            const std::array<float, 3> high{part.bounds.max.x, part.bounds.max.y,
+                                            part.bounds.max.z};
+            // Where the ray is between each pair of the box's sides.
+            float enter = std::numeric_limits<float>::lowest();
+            float leave = std::numeric_limits<float>::max();
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                if (along[axis] == 0.0f) {
+                    if (from[axis] < low[axis] || from[axis] > high[axis]) {
+                        leave = std::numeric_limits<float>::lowest();
+                    }
+                    continue;
+                }
+                const float a = (low[axis] - from[axis]) / along[axis];
+                const float b = (high[axis] - from[axis]) / along[axis];
+                enter = std::max(enter, std::min(a, b));
+                leave = std::min(leave, std::max(a, b));
+            }
+            if (enter > leave || enter < 0.0f ||
+                (nearest.has_value() && enter >= nearest->distance)) {
+                continue;
+            }
+            nearest = ModelHit{
+                .entity = entity, .point = ray.origin + ray.direction * enter, .distance = enter};
+        }
+    }
+    return nearest;
+}
+
 core::Result<void> Renderer::initialize(App& app) {
     core::Result<std::unique_ptr<renderer::SceneRenderer>> backend =
         app.create_module<renderer::SceneRenderer>();

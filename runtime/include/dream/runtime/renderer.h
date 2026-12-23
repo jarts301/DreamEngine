@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -168,6 +169,21 @@ struct CameraRay {
 // Pass it to Physics3D::cast_ray to find what the player pointed at.
 [[nodiscard]] std::optional<CameraRay> camera_ray(const World& world, platform::SurfaceSize size,
                                                   core::Vec2 pixel);
+
+struct ModelHit {
+    Entity entity = k_no_entity;
+    core::Vec3 point;
+    float distance = 0.0f;
+};
+
+// The nearest model that a ray meets, such as the card under a finger, for models without a physics
+// body; with one, Physics3D::cast_ray also knows their exact shape. A model counts as the boxes
+// around its parts, moved, turned and scaled with it, and an animated one as it is at rest. A box
+// that the ray starts inside is passed over, so a room around the camera isn't in the way. Give
+// `pickable` to look only for some models, such as those that aren't scenery. Call it after
+// World::update_transforms.
+[[nodiscard]] std::optional<ModelHit> pick_model(const World& world, const CameraRay& ray,
+                                                 const std::function<bool(Entity)>& pickable = {});
 
 // The renderer module's shaders, loaded as one asset, so hot reloading reloads them all when one
 // of their files changes.

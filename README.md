@@ -1020,7 +1020,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `physics3d` | `jolt`, `impulse`, `null` | all | all | `impulse` is the engine's own library. |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output. |
-| `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library. |
+| `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library, without `box-shadow` ([ADR 0148](docs/adr/0148-box-shadows.md)). |
 | `debug_ui` | `imgui`, `null` | all | all | |
 | `editor_panel` | `hierarchy`, `inspector` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
 | `platform` | `sdl3`, `headless`, `null` | all | all | `headless` is for dedicated servers: no window, real files, HTTP requests through the system's client, and it runs until stopped; see [Dedicated servers](docs/guides/dedicated-servers.md). |

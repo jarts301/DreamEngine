@@ -61,6 +61,7 @@ body.cover {
     padding: 20dp;
     background-color: #1b2333ee;
     border-radius: 12dp;
+    box-shadow: #000000aa 0dp 6dp 24dp 2dp;
 }
 
 .subtitle {

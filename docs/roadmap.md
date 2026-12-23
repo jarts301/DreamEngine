@@ -156,7 +156,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Textures | PNG files, and the images inside Blender's `.glb` exports, cooked at build time by a cooker chosen per platform: KTX2 with UASTC, or the smaller ETC1S, sent to the GPU as BC7 on PC and ASTC on phones; or kept as they are, as for pixel art. |
 | Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts. 2D (Box2D or Chipmunk). |
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
-| Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi; Dear ImGui for debug tools. |
+| Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi, which also draws box shadows; Dear ImGui for debug tools. |
 | Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept. |
 | Players' settings | Text in several languages, also those written right to left; a settings menu with display modes, graphics quality, volumes and language; text size, subtitles and filters for color-blind players; on-screen keyboards for text fields; the player's consent, asked before analytics, crash reports or personalized ads are sent. |
 | Data | Scenes as TOML; levels from the Tiled map editor; saves with checksums, upgraded from old formats, and settings, in the user folder. |
@@ -380,6 +380,7 @@ the same games. Met.
 | Wind | One wind for a scene, with gusts that cross it, which every material shader can read | ADR [0147](adr/0147-wind.md), [Material shaders](guides/material-shaders.md#wind) | `material_shaders` |
 | Lights | Point and spot lights: 16 with `forward`, 256 with `forward_plus`; shadows from spot and point lights, kept while nothing they see changes, read with fewer samples on phones; lit shaders without lights' shadows for frames with none in view | ADR [0037](adr/0037-point-and-spot-lights.md), [0059](adr/0059-spot-light-shadows.md), [0060](adr/0060-point-light-shadows.md), [0061](adr/0061-keeping-light-shadows.md), [0062](adr/0062-fewer-light-shadow-samples.md), [0063](adr/0063-light-shadow-shader-variants.md), [Lighting](guides/lighting.md) | `lights` |
 | Environment | Lighting and reflections from HDR images, drawn as the sky; bloom | ADR [0040](adr/0040-environment-lighting-and-bloom.md), [Environment](guides/environment.md) | `environment` |
+| Picking models | `pick_model`, which finds the model under a finger or the mouse, without physics | ADR [0149](adr/0149-picking-models.md), [Input](guides/input.md#touching-things-in-3d) | `ui` |
 | Fog | A haze over what is far, or mist lying low, over models, the sky, particles and trails, with a glow toward the sun | ADR [0146](adr/0146-fog.md), [Fog](guides/fog.md) | `fog` |
 | Particles | On the CPU: fire, smoke, sparks, one-off bursts; color, opacity, size and speed following curves over their life; flipbook textures; effect files shared between scenes, reloaded while the game runs; trails behind particles and moving entities; soft particles that fade before surfaces | ADR [0038](adr/0038-particles.md), [0054](adr/0054-particle-curves.md), [0055](adr/0055-particle-flipbooks.md), [0056](adr/0056-particle-effect-files.md), [0057](adr/0057-trails.md), [0058](adr/0058-soft-particles.md), [Particles](guides/particles.md) | `particles` |
 | Particles on the GPU | A `gpu` module, listed first by default, moving tens of thousands and their trails with compute shaders, each burst from its own place, falling back to `cpu` where the device can't | ADR [0066](adr/0066-gpu-particles.md), [0067](adr/0067-gpu-trails.md), [0070](adr/0070-gpu-bursts-in-place.md), [Particles](guides/particles.md) | `gpu_particles`, `characters` |
@@ -688,7 +689,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 12 | [characters](../samples/characters) | Root motion, animation events and crowds | |
 | 12 | [input](../samples/input) | Gamepads, analog values and actions | |
 | 12 | [physics](../samples/physics) | 3D physics (7), as a feature sample | |
-| 12 | [ui](../samples/ui) | Menus and a HUD (8), stepped through with a gamepad, and rebinding | Translated documents (15) |
+| 12 | [ui](../samples/ui) | Menus and a HUD (8), stepped through with a gamepad, and rebinding; panels with shadows; crates that spin under a finger | Translated documents (15) |
 | 13 | [template](../samples/template) | The project `dream new` makes | |
 | 15 | [stores](../samples/stores) | Achievements, billing, leaderboards, cloud saves, presence and ads | |
 | 15 | [privacy](../samples/privacy) | The player's consent, analytics, and ads that follow it | |
