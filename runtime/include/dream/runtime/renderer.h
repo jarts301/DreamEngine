@@ -78,7 +78,7 @@ struct DirectionalLight {
     bool casts_shadows = true;
 };
 
-// Fog over the 3D scene (ADR 0145), such as a haze over what is far, or mist lying in a valley.
+// Fog over the 3D scene (ADR 0146), such as a haze over what is far, or mist lying in a valley.
 // Only the first one in a world is used, and a game may change it at any time.
 //
 //     [entities.mist.fog]
@@ -212,7 +212,7 @@ struct RendererShaders {};
 // "sprite_animator", "tile_map" and "parallax" (ADR 0049), and "tile_map_file", for maps from map
 // editors read by the game's tile_map_format module (ADR 0050, dream/runtime/tile_map_files.h). An
 // "environment" (dream/runtime/environment.h) lights the scene from an HDR image of its
-// surroundings (ADR 0040), and a "fog" hides what is far, or lies low (ADR 0145).
+// surroundings (ADR 0040), and a "fog" hides what is far, or lies low (ADR 0146).
 //
 // How many point and spot lights are drawn depends on the renderer module: `forward` takes the 16
 // nearest, and `forward_plus` 256 (ADR 0037).

@@ -170,6 +170,8 @@ a secret to keep for no gain.
   ([ADR 0142](adr/0142-sanitizers-and-fuzzing.md)).
 - Tags made with the workflow's own token don't start other workflows, so one workflow builds,
   tests, tags and publishes, in that order; a failed build leaves no tag.
+- Each release carries a list of its libraries, to ask at any time whether one has a published
+  vulnerability ([ADR 0145](adr/0145-libraries-of-each-release.md)).
 - Each release carries `SHA256SUMS`, and a build provenance attestation from
   [actions/attest-build-provenance](https://github.com/actions/attest-build-provenance), which lets
   anyone check that a file was built by this workflow from that commit.

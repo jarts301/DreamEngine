@@ -185,7 +185,7 @@ struct Environment {
     bool background = true;
 };
 
-// Fog over the 3D scene (ADR 0145): it hides what is far, and with a falloff lies low, as mist in a
+// Fog over the 3D scene (ADR 0146): it hides what is far, and with a falloff lies low, as mist in a
 // valley. Interface layers, sprites and debug lines have none.
 struct Fog {
     // Linear, in the sun's units, as it looks where it hides everything.
@@ -387,7 +387,7 @@ struct Frame {
     std::optional<core::Mat4> color_filter;
     // The time that the game's material shaders read, in seconds (ADR 0143).
     float material_time = 0.0f;
-    // Without one, the scene has no fog. A renderer may draw none (ADR 0145).
+    // Without one, the scene has no fog. A renderer may draw none (ADR 0146).
     std::optional<Fog> fog;
 };
 

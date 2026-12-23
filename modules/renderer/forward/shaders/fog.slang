@@ -1,4 +1,4 @@
-// The scene's fog (ADR 0145), for the _fog files' shaders, included after `frame` where DREAM_FOG is
+// The scene's fog (ADR 0146), for the _fog files' shaders, included after `frame` where DREAM_FOG is
 // defined: scenes without fog are drawn without this code, which slows every pixel on phones. It is
 // in the columns of the frame block's light_view_projection, which only the shadow passes need as a
 // matrix. The block keeps that one declaration, as OpenGL links no shaders that declare it differently.

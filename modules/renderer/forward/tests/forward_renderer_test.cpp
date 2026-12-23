@@ -1420,7 +1420,7 @@ TEST_CASE_FIXTURE(Fixture, "Lit parts read lights' shadows only in frames with o
 }
 
 TEST_CASE_FIXTURE(Fixture,
-                  "Lit parts are drawn with fog's shaders only in frames with fog (ADR 0145)") {
+                  "Lit parts are drawn with fog's shaders only in frames with fog (ADR 0146)") {
     state.render_target_formats = {rhi::TextureFormat::Depth32Float};
     start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024");
     const std::array meshes{mesh(0)};
@@ -1823,7 +1823,7 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer lights the scene from its envir
 }
 
 TEST_CASE_FIXTURE(Fixture,
-                  "The forward renderer sends the fog where only shadow passes read (ADR 0145)") {
+                  "The forward renderer sends the fog where only shadow passes read (ADR 0146)") {
     start();
     const std::array meshes{mesh(0)};
     // Color and most; density here, start, falloff; the sun's color; the sky's distance and share.
@@ -2098,7 +2098,7 @@ TEST_CASE_FIXTURE(Fixture, "Only parts a material shader moves or cuts out cast 
     CHECK(made.vertex_stride == sizeof(MeshVertex));
 }
 
-TEST_CASE_FIXTURE(Fixture, "Material shaders have pipelines of their own in fog (ADR 0145)") {
+TEST_CASE_FIXTURE(Fixture, "Material shaders have pipelines of their own in fog (ADR 0146)") {
     start("[renderer.shadows]\nmode = \"off\"");
     REQUIRE(renderer->load_material_shader("leaves", files.reader()).has_value());
     REQUIRE(renderer->prepare_material_shader(1, MaterialShaderUse{}).has_value());

@@ -66,7 +66,7 @@ struct VertexOutput {
     float4 color : COLOR;
     float additive : TEXCOORD1;
 #if defined(DREAM_FOG)
-    // The fog in front of it (ADR 0145), worked out for each corner, as particles are small.
+    // The fog in front of it (ADR 0146), worked out for each corner, as particles are small.
     float4 fog : TEXCOORD3;
 #endif
 };

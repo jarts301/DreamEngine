@@ -1,5 +1,5 @@
 # Fog: mist lying in a valley of trees, a haze over what is far, a glow toward a low sun, and none.
-# See docs/guides/fog.md and docs/adr/0145.
+# See docs/guides/fog.md and docs/adr/0146.
 dream_add_feature_sample(fog
     SOURCES src/fog.cpp
     ASSETS assets ../assets ../assets_3d ../forest/assets

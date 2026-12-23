@@ -112,8 +112,16 @@ jobs:
       - name: Test the checker
         run: python3 tools/test_check_dependencies.py
 
+      # What the workflows download with.
+      - name: Test trying downloads again
+        run: python3 tools/test_retry.py
+
       - name: Check the licenses
         run: python3 tools/check_dependencies.py licenses
+
+      # As a release does (ADR 0145), so that one doesn't fail for it after a long build.
+      - name: Write the list of libraries
+        run: python3 tools/check_dependencies.py write-list --version 0.0.0 --output "$RUNNER_TEMP/libraries.cdx.json"
 
   # The workflows and scripts themselves (ADR 0140): actionlint finds mistakes in workflows, with
   # ShellCheck for the scripts inside them, and zizmor ways to attack them, such as an action not
@@ -138,7 +146,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/checkers"
           cd "$RUNNER_TEMP/checkers"
           install() { # A file's address and its SHA-256.
-            curl -fsSL --retry 3 -o download.tar.gz "https://github.com/$1"
+            curl -fsSL --retry 5 --retry-all-errors -o download.tar.gz "https://github.com/$1"
             echo "$2  download.tar.gz" | sha256sum --check
             tar -xzf download.tar.gz
           }
@@ -192,7 +200,7 @@ jobs:
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP/ninja.zip"
-          curl.exe -fsSL --retry 3 -o $zip "https://github.com/ninja-build/ninja/releases/download/$env:NINJA_VERSION/ninja-win.zip"
+          curl.exe -fsSL --retry 5 --retry-all-errors -o $zip "https://github.com/ninja-build/ninja/releases/download/$env:NINJA_VERSION/ninja-win.zip"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
           if ($sha -ne $env:NINJA_SHA256) { throw "ninja-win.zip isn't the file expected: its SHA-256 is $sha" }
@@ -218,13 +226,19 @@ jobs:
           New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
           $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
           $root = "$env:RUNNER_TEMP/vcpkg"
-          git clone https://github.com/microsoft/vcpkg $root
+          python tools/retry.py -- git clone https://github.com/microsoft/vcpkg $root
           git -C $root checkout $baseline
-          & "$root/bootstrap-vcpkg.bat" -disableMetrics
+          python tools/retry.py -- "$root/bootstrap-vcpkg.bat" -disableMetrics
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
 
       - name: Configure, build and test
-        run: cmake --workflow --preset windows-debug
+        shell: pwsh
+        run: |
+          python tools/retry.py --if-download-fails -- cmake --preset windows-debug
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset windows-debug
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --preset windows-debug
 
       - name: Save vcpkg's built libraries
         if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
@@ -250,12 +264,12 @@ jobs:
       # vcpkg builds libsodium with autotools (ADR 0118).
       - name: Install Ninja and autotools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build autoconf autoconf-archive automake libtool
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y ninja-build autoconf autoconf-archive automake libtool
 
       - name: Install the Android NDK
         run: |
-          curl -fsSLo "$RUNNER_TEMP/ndk.zip" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/ndk.zip" \
             "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
           echo "$NDK_SHA256  $RUNNER_TEMP/ndk.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
@@ -274,13 +288,15 @@ jobs:
           mkdir -p vcpkg-cache
           baseline=$(jq -r '."builtin-baseline"' vcpkg.json)
           root="$RUNNER_TEMP/vcpkg"
-          git clone https://github.com/microsoft/vcpkg "$root"
+          python3 tools/retry.py -- git clone https://github.com/microsoft/vcpkg "$root"
           git -C "$root" checkout "$baseline"
-          "$root/bootstrap-vcpkg.sh" -disableMetrics
+          python3 tools/retry.py -- "$root/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
 
       - name: Configure and build
-        run: cmake --workflow --preset android-arm64-debug
+        run: |
+          python3 tools/retry.py --if-download-fails -- cmake --preset android-arm64-debug
+          cmake --build --preset android-arm64-debug
 
       - name: Save vcpkg's built libraries
         if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
@@ -293,7 +309,7 @@ jobs:
 
       # GitHub's Ubuntu images come with the Android SDK and a JDK.
       - name: Install the Android SDK packages
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+        run: yes | python3 tools/retry.py -- "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
 
       # Gradle's plugins and libraries come from Maven Central, which turns
       # away runners that ask too often (status 429). Keep them between runs.
@@ -311,7 +327,8 @@ jobs:
       # build in parallel from those downloads.
       - name: Package the samples as APKs
         run: |
-          cmake --build --preset android-arm64-debug --target dream_hello_game_apk
+          python3 tools/retry.py --if-download-fails -- \
+            cmake --build --preset android-arm64-debug --target dream_hello_game_apk
           cmake --build --preset android-arm64-debug --target dream_cube_apk dream_render_demo_apk \
             dream_physics_demo_apk dream_arcade_demo_apk dream_toppler_apk
 
@@ -341,8 +358,8 @@ jobs:
 
       - name: Install Clang, Ninja and autotools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang llvm libclang-rt-18-dev ninja-build autoconf autoconf-archive automake libtool
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y clang llvm libclang-rt-18-dev ninja-build autoconf autoconf-archive automake libtool
 
       - name: Restore vcpkg's built libraries
         id: vcpkg-cache
@@ -357,15 +374,15 @@ jobs:
           mkdir -p vcpkg-cache
           baseline=$(jq -r '."builtin-baseline"' tools/sanitize/vcpkg.json)
           root="$RUNNER_TEMP/vcpkg"
-          git clone https://github.com/microsoft/vcpkg "$root"
+          python3 tools/retry.py -- git clone https://github.com/microsoft/vcpkg "$root"
           git -C "$root" checkout "$baseline"
-          "$root/bootstrap-vcpkg.sh" -disableMetrics
+          python3 tools/retry.py -- "$root/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
 
       - name: Configure and build
         id: build
         run: |
-          cmake --preset linux-sanitize
+          python3 tools/retry.py --if-download-fails -- cmake --preset linux-sanitize
           cmake --build --preset linux-sanitize
 
       - name: Test
@@ -410,6 +427,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Docker doesn't ask again for an image it couldn't download. The Dockerfile tries its own
+      # downloads again.
+      - name: Download the images
+        env:
+          SERVER_IMAGE: arcade-duo-server:ci
+          RELAY_IMAGE: dream-relay:ci
+        run: |
+          python3 tools/retry.py -- docker pull -q "$(sed -n 's/^ARG UBUNTU=//p' tools/server/Dockerfile)"
+          python3 tools/retry.py -- docker compose -f tools/online/docker-compose.yml pull -q database nakama
 
       - name: Build the arcade's server image
         run: |

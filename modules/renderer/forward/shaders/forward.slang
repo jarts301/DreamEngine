@@ -9,7 +9,7 @@
 // GPUs from testing depth before shading, so opaque parts are drawn without it. The _skinned
 // files define DREAM_SKINNED, for parts that a skeleton moves (ADR 0036), and the _light_shadows
 // files DREAM_LIGHT_SHADOWS, to read spot and point lights' shadows (ADR 0063). The _fog files define
-// DREAM_FOG, for scenes with fog (ADR 0145), whose code slows every pixel even where there is none.
+// DREAM_FOG, for scenes with fog (ADR 0146), whose code slows every pixel even where there is none.
 //
 // The build also compiles these files once for each of the game's material shaders (ADR 0143), with
 // DREAM_MATERIAL defined: material_surface.slang then includes the game's file, and its functions

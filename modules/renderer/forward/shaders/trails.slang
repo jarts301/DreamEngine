@@ -75,7 +75,7 @@ struct VertexOutput {
     float2 uv : TEXCOORD0;
     float4 color : COLOR;
 #if defined(DREAM_FOG)
-    // The fog in front of it (ADR 0145), worked out for each edge.
+    // The fog in front of it (ADR 0146), worked out for each edge.
     float4 fog : TEXCOORD1;
 #endif
 };

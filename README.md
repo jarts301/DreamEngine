@@ -520,7 +520,7 @@ falloff = 0.3
 ```
 
 `samples/fog` changes between a mist, a haze, a low sun and none. [Fog](docs/guides/fog.md) explains
-its settings, and [ADR 0145](docs/adr/0145-fog.md) records the design.
+its settings, and [ADR 0146](docs/adr/0146-fog.md) records the design.
 
 ## Particles
 
@@ -865,13 +865,23 @@ owner's PC when a workflow file changed after the beta. See
 [ADR 0110](docs/adr/0110-sdk-releases-from-every-merge.md).
 
 The engine's workflows and each game's name the actions they use by their commits, and the engine's
-check every file they download; CI checks the workflows and shell scripts themselves on every pull
-request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
+check every file they download, and try again when a server doesn't answer; CI checks the workflows
+and shell scripts themselves on every pull request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
 
 `python tools/check_dependencies.py vulnerabilities` asks [OSV](https://osv.dev) which published
 vulnerabilities the engine's libraries have, as a workflow does every day, and `licenses` checks that
 each library's license is one the engine allows, as CI does. See
 [ADR 0141](docs/adr/0141-checking-libraries.md).
+
+Each release lists its libraries in `DreamEngine-<version>-libraries.cdx.json`, which is also in the
+SDK as `libraries.cdx.json`. To ask whether a release you made a game with has a library with a
+vulnerability published since:
+
+```bash
+python tools/check_dependencies.py vulnerabilities --release C:/DreamEngineSDK/libraries.cdx.json
+```
+
+See [ADR 0145](docs/adr/0145-libraries-of-each-release.md).
 
 The `linux-sanitize` and `windows-sanitize` presets run the tests with checks of every use of memory,
 and build the fuzzers in `fuzz/`, which give the engine broken files and messages to find what crashes

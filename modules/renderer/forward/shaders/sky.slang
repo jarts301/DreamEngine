@@ -61,7 +61,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float3 light =
         environment_light(direction, constants.environment.zw, 0.0) * constants.environment.x;
 #if defined(DREAM_FOG)
-    // The fog (ADR 0145), as before something as far as the camera sees, so what is furthest away
+    // The fog (ADR 0146), as before something as far as the camera sees, so what is furthest away
     // meets the sky at the horizon. Overhead it may cover less.
     const float3 toward = normalize(direction);
     const float below = 1.0 - saturate(toward.y);

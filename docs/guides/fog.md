@@ -1,7 +1,7 @@
 # Fog: haze, mist and depth
 
 This guide explains how to add fog to a 3D scene: a haze over what is far, mist that lies in a
-valley, or a glow around a low sun. The design is in [ADR 0145](../adr/0145-fog.md), and
+valley, or a glow around a low sun. The design is in [ADR 0146](../adr/0146-fog.md), and
 [samples/fog](../../samples/fog) shows every kind here.
 
 ## In short

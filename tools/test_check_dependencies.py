@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Tests for check_dependencies.py. Run with: python tools/test_check_dependencies.py"""
 
+import http.client
+import io
 import json
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import check_dependencies as check
+import library_list
 from check_dependencies import CheckError, Library
 
 ALLOWED = {"MIT", "Zlib", "Apache-2.0", "Apache-2.0 WITH LLVM-exception"}
@@ -29,8 +33,18 @@ class PlatformTest(unittest.TestCase):
 
 class WantedPortsTest(unittest.TestCase):
     def wanted(self, dependencies, ports, names=("windows",)):
+        return sorted(self.uses(dependencies, ports, names))
+
+    def uses(self, dependencies, ports, names=("windows",)):
         return check.wanted_ports({"dependencies": dependencies}, [(set(names), [{"linux"}])],
                                   lambda name: {"name": name} | ports.get(name, {}))
+
+    def test_what_each_is_for(self):
+        dependencies = ["both", {"name": "both", "host": True}, {"name": "tool", "host": True}]
+        ports = {"tool": {"dependencies": ["its-own"]}}
+        self.assertEqual(self.uses(dependencies, ports, ["osx", "arm64"]), {
+            "both": ({"macos"}, {"linux"}), "tool": (set(), {"linux"}),
+            "its-own": (set(), {"linux"})})
 
     def test_follows_dependencies_and_default_features(self):
         ports = {"a": {"dependencies": ["b"], "default-features": ["zip"],
@@ -159,6 +173,75 @@ class VulnerabilitiesTest(unittest.TestCase):
     def test_an_osv_that_knows_nothing(self):
         with self.assertRaisesRegex(CheckError, "can't be trusted"):
             self.check(known=False)
+
+
+class ReleaseListTest(unittest.TestCase):
+    ANSWERS = [{"id": "CVE-1", "library": "zip", "version": "1.0", "reason": "Patched."},
+               {"id": "CVE-2", "library": "zip", "version": "0.9", "reason": "An older one."}]
+    LIBRARIES = [
+        Library("zip", "1.0", "MIT", [check.osv_query("https://github.com/A/Zip", "v1.0")],
+                sources=[("https://github.com/A/Zip", "v1.0")], port_version=2,
+                patches=["cmake/ports/zip/fix.patch"], built_for={"windows", "ios"}),
+        Library("Caddy", "2.11", None, [{"package": {
+            "ecosystem": "Go", "name": "github.com/caddyserver/caddy/v2"}, "version": "2.11"}])]
+
+    def text(self):
+        return library_list.write(self.LIBRARIES, self.ANSWERS, "0.6.0", "c0", "2026-01-02T03:04:05Z")
+
+    def test_what_it_says_of_a_library(self):
+        zip_, caddy = json.loads(self.text())["components"]
+        self.assertEqual((zip_["name"], zip_["version"], zip_["scope"], zip_["purl"]),
+                         ("zip", "1.0", "required", "pkg:github/a/zip@v1.0"))
+        self.assertEqual(zip_["licenses"], [{"expression": "MIT"}])
+        self.assertTrue(zip_["pedigree"]["patches"][0]["diff"]["url"].endswith(
+            "/blob/c0/cmake/ports/zip/fix.patch"))
+        self.assertIn({"name": "dream:built-for", "value": "ios, windows"}, zip_["properties"])
+        self.assertEqual((caddy["scope"], caddy["purl"]),
+                         ("excluded", "pkg:golang/github.com/caddyserver/caddy/v2@v2.11"))
+        self.assertNotIn("licenses", caddy)
+
+    def test_the_same_release_gives_the_same_text(self):
+        self.assertEqual(self.text(), self.text())
+
+    def test_reads_back_what_to_ask_and_the_answers_of_its_versions(self):
+        version, libraries, answers = library_list.read(self.text())
+        self.assertEqual(version, "0.6.0")
+        self.assertEqual(libraries, [(l.name, l.version, l.queries) for l in self.LIBRARIES])
+        self.assertEqual(answers, self.ANSWERS[:1])
+
+    def test_a_file_that_is_not_one(self):
+        other = json.loads(self.text())
+        other["metadata"]["component"]["name"] = "Another"
+        nothing_to_ask = json.loads(self.text())
+        nothing_to_ask["components"][0]["properties"] = []
+        for text in ("", "[]", "{}", json.dumps(other), json.dumps(nothing_to_ask)):
+            with self.assertRaises(library_list.ListError, msg=text[:20]):
+                library_list.read(text)
+
+    def test_the_command_on_a_release_uses_its_own_answers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "DreamEngine-0.6.0-libraries.cdx.json"
+            file.write_text(self.text(), encoding="utf-8")
+            version, libraries, answers = check.read_release(file)
+        found = {"id": "CVE-1"}
+        open_ones, _ = check.check_vulnerabilities(libraries, answers, lambda query: [found])
+        self.assertEqual((version, [l.name for l, _ in open_ones]), ("0.6.0", ["Caddy"]))
+
+
+class AskOsvTest(unittest.TestCase):
+    def ask(self, *answers):
+        with mock.patch("urllib.request.urlopen", side_effect=answers), mock.patch("time.sleep"):
+            return check.ask_osv({"commit": "zip"})
+
+    def test_tries_again_after_a_network_error(self):
+        errors = [http.client.RemoteDisconnected("closed"), http.client.IncompleteRead(b""),
+                  TimeoutError()]
+        answer = io.BytesIO(b'{"vulns": [{"id": "CVE-1"}, {"id": "CVE-2", "withdrawn": "2026"}]}')
+        self.assertEqual(self.ask(*errors, answer), [{"id": "CVE-1"}])
+
+    def test_gives_up_as_a_check_that_could_not_be_made(self):
+        with self.assertRaisesRegex(CheckError, "didn't answer"):
+            self.ask(*[http.client.RemoteDisconnected("closed")] * 4)
 
 
 class DataTest(unittest.TestCase):

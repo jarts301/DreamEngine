@@ -21,6 +21,7 @@ on:
       - "tools/online/**.yml"
       - "tools/check_dependencies.py"
       - "tools/dependencies.toml"
+      - "tools/library_list.py"
       - ".github/workflows/known-vulnerabilities.yml"
   workflow_dispatch:
 

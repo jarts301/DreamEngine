@@ -58,7 +58,7 @@ struct FrameUniforms {
     Vec4 camera_position;
     Vec4 direction_to_light;
     Vec4 light_color_and_ambient;
-    // In the shadow passes, the columns of the view they draw. In the others, the fog (ADR 0145):
+    // In the shadow passes, the columns of the view they draw. In the others, the fog (ADR 0146):
     // its color and the most it covers; its density at the camera's height, where it starts and how
     // fast it thins with height; what it adds toward the sun; and how far away the sky counts as
     // and how much of it is covered overhead.
@@ -989,7 +989,7 @@ void set_component(Vec4& vector, std::uint32_t index, float value) {
     }
 }
 
-// The frame's fog as the shaders read it (ADR 0145): see FrameUniforms::view_or_fog.
+// The frame's fog as the shaders read it (ADR 0146): see FrameUniforms::view_or_fog.
 std::array<Vec4, 4> fog_uniforms(const Fog& fog, const View& camera, bool sun) {
     const float falloff = std::max(fog.falloff, 0.0f);
     // How dense it is at the camera's height, which the shader follows from there. Kept in range
@@ -1168,7 +1168,7 @@ struct WindowPipeline {
     OwnedPipeline filtered;
 };
 
-// The shaders that draw the scene in fog (ADR 0145), whose code slows every pixel on phones, so
+// The shaders that draw the scene in fog (ADR 0146), whose code slows every pixel on phones, so
 // scenes without any draw without it. Skinned parts share theirs with static ones.
 enum class FogShader : std::uint8_t {
     Lit,
@@ -1302,7 +1302,7 @@ struct MaterialVariant {
     bool double_sided = false;
     // Reading spot and point lights' shadows (ADR 0063).
     bool light_shadows = false;
-    // In the scene's fog (ADR 0145).
+    // In the scene's fog (ADR 0146).
     bool fog = false;
 
     static constexpr std::size_t k_count = 96;
@@ -1648,7 +1648,7 @@ private:
     // Makes a pipeline, remembering in `made` how to make its twin if it draws into the window.
     core::Result<OwnedPipeline> make_pipeline(const rhi::PipelineDesc& desc, Pipelines& made);
     core::Result<Pipelines> make_pipelines(const FileReader& read_file);
-    // Whether the frame has fog, with the twins of the pipelines it draws with made (ADR 0145).
+    // Whether the frame has fog, with the twins of the pipelines it draws with made (ADR 0146).
     bool prepare_fog(const Frame& frame);
     void make_fog_twin(rhi::PipelineHandle plain);
     core::Result<rhi::ShaderHandle> fog_shader(FogShader which);
@@ -1797,7 +1797,7 @@ private:
     // Whether the frame draws lit parts with the shaders that read lights' shadows: only when one
     // is in view (ADR 0063).
     bool m_light_shadows_in_frame = false;
-    // Whether this frame has fog, and whether any had (ADR 0145).
+    // Whether this frame has fog, and whether any had (ADR 0146).
     bool m_fog_in_frame = false;
     bool m_fog_used = false;
     // One texel pointing straight out of the surface, for parts without a normal map.
@@ -3189,7 +3189,7 @@ core::Result<void> ForwardRenderer::prepare_material_shader(MaterialShaderId id,
         .alpha_mode = use.alpha_mode, .skinned = use.skinned, .double_sided = use.double_sided};
     const bool lights_cast = m_project.spot_shadows > 0 || m_project.point_shadows > 0;
     for (const bool light_shadows : {false, true}) {
-        // With fog too, once a frame had any (ADR 0145).
+        // With fog too, once a frame had any (ADR 0146).
         for (const bool fog : {false, true}) {
             if ((light_shadows && !lights_cast) || (fog && !m_fog_used)) {
                 continue;
