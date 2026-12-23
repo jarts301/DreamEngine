@@ -7,6 +7,7 @@
 #include <ktx.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -307,4 +308,18 @@ TEST_CASE("The KTX decoder refuses ETC1S textures whose tables are broken") {
     std::fill_n(file.begin() + static_cast<std::ptrdiff_t>(shared + shared_size - tables_size),
                 tables_size, std::byte{0});
     CHECK_FALSE(load_ktx2(file, device).has_value());
+}
+
+// Found by fuzz/ktx2_fuzzer.cpp (ADR 0142).
+TEST_CASE("The KTX decoder refuses small files that would take gigabytes") {
+    FakeDeviceState state;
+    const FakeDevice device(state);
+    std::vector<std::byte> file = make_ktx2(8, 8, false, false, true);
+    REQUIRE(load_ktx2(file, device).has_value());
+    // The width, then the height. This device takes no compressed format, so it would be 1 GB.
+    const std::array<std::uint32_t, 2> size{16384, 16384};
+    std::memcpy(file.data() + 20, size.data(), sizeof(size));
+    const core::Result<Decoded> read = load_ktx2(file, device);
+    REQUIRE_FALSE(read.has_value());
+    CHECK(read.error().message.find("512 MB") != std::string::npos);
 }

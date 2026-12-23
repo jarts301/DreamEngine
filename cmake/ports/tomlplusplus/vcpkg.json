@@ -1,7 +1,7 @@
 {
   "name": "tomlplusplus",
   "version": "3.4.0",
-  "port-version": 2,
+  "port-version": 3,
   "description": "Header-only TOML config file parser and serializer for modern C++.",
   "homepage": "https://marzer.github.io/tomlplusplus/",
   "license": "MIT",

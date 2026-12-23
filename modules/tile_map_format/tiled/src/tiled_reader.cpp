@@ -316,8 +316,16 @@ core::Result<void> read_layers(yyjson_val* list, const Inherited& outer, Map& ma
             layer.columns = whole(object, "width");
             layer.rows = whole(object, "height");
             const std::size_t cells = std::size_t{layer.columns} * layer.rows;
+            const auto wrong_size = [&](std::size_t held) {
+                return parse_error(path, std::format("layer '{}' has {} cells, not its {} by {}",
+                                                     layer.name, held, layer.columns, layer.rows));
+            };
             yyjson_val* const data = yyjson_obj_get(object, "data");
             if (yyjson_is_arr(data)) {
+                // Before making room for them: a file can claim any size.
+                if (yyjson_arr_size(data) != cells) {
+                    return wrong_size(yyjson_arr_size(data));
+                }
                 layer.tiles.reserve(cells);
                 std::size_t cell = 0;
                 std::size_t cell_count = 0;
@@ -342,7 +350,7 @@ core::Result<void> read_layers(yyjson_val* list, const Inherited& outer, Map& ma
                 std::vector<std::uint8_t> bytes;
                 if (!decode_base64(std::string_view(yyjson_get_str(data), yyjson_get_len(data)),
                                    bytes) ||
-                    bytes.size() != cells * 4) {
+                    bytes.size() % 4 != 0 || bytes.size() / 4 != cells) {
                     return parse_error(path, std::format("layer '{}' has broken Base64 data",
                                                          layer.name));
                 }
@@ -355,9 +363,7 @@ core::Result<void> read_layers(yyjson_val* list, const Inherited& outer, Map& ma
                 }
             }
             if (layer.tiles.size() != cells) {
-                return parse_error(path, std::format("layer '{}' has {} cells, not its {} by {}",
-                                                     layer.name, layer.tiles.size(),
-                                                     layer.columns, layer.rows));
+                return wrong_size(layer.tiles.size());
             }
         } else if (type == "objectgroup") {
             layer.kind = LayerKind::Objects;

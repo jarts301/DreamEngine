@@ -59,9 +59,12 @@ would have the same mistake. The fuzzers find it again on a PC.
 
 - **Textures.** The KTX decoder believed what a file says in the blocks before its pixels, and
   libktx went on when it couldn't read the tables of an ETC1S texture. The decoder now checks those
-  blocks, and a patch in the `ktx` overlay port makes libktx refuse the texture.
+  blocks, and a patch in the `ktx` overlay port makes libktx refuse the texture. Since the
+  first long run, a texture that takes more than 512 MB once decoded is refused too.
 - **Settings and scenes.** toml++ assumes some things about the text before it checks them. A patch
-  in its overlay port takes those assumptions out, so that the checks after them refuse the text.
+  in its overlay port takes those assumptions out, so that the checks after them refuse the text. Since the
+  first long run, names can't be empty and tables can be 32 deep, with a second patch for the names.
+- **Tile maps.** Since the first long run, a layer's size is checked against its cells first.
 - **Skies.** An `.hdr` image could ask for far more memory than its file could fill. This one was
   found by reading, while writing its fuzzer.
 - **Models.** cgltf read numbers where they lie in the file, which C++ allows only at some
@@ -78,8 +81,8 @@ would have the same mistake. The fuzzers find it again on a PC.
 - **Writing.** The archive writer gave `fwrite` no address for an empty asset, and libktx's encoder
   took memory one way and gave it back another. Neither did harm on the systems the engine runs on.
 
-The readers of messages, saves, sounds, tile maps and translations had nothing to correct, and neither
-had what only the Windows build checks: Vulkan, OpenGL and DirectX, windows, sound and the samples.
+The readers of messages, saves, sounds and translations had nothing to correct, and neither had
+what only the Windows build checks: Vulkan, OpenGL and DirectX, windows, sound and the samples.
 
 Rejected: OSS-Fuzz, which takes projects many others depend on; MemorySanitizer, which needs the
 standard library rebuilt too; and fuzzing fonts, which come with the game and are read by

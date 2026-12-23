@@ -46,6 +46,9 @@ constexpr std::uint32_t k_format_bytes = 44;
 constexpr std::uint32_t k_basis_lz = 1;
 // The widest and highest texture any graphics API here takes.
 constexpr std::uint32_t k_most_pixels = 16384;
+// The most memory a texture may take once decoded, all its levels together. A file of a few hundred
+// bytes can claim any size. This is enough for the largest texture compressed, or 8192x8192 RGBA8.
+constexpr std::uint64_t k_most_bytes = std::uint64_t{512} * 1024 * 1024;
 
 // Vulkan's numbers for the two formats a texture may already be stored in.
 constexpr ktx_uint32_t k_vk_format_r8g8b8a8_unorm = 37;
@@ -56,6 +59,8 @@ template <typename Number> Number number_at(std::span<const std::byte> file, std
     std::memcpy(&value, file.data() + offset, sizeof(value));
     return value;
 }
+
+constexpr std::string_view k_too_large = "it takes more than 512 MB of memory";
 
 // What is wrong with the sizes a file claims, if anything. libktx believes them, and would read past
 // its buffer, or make one too small, for a file made to lie (ADR 0139).
@@ -124,6 +129,7 @@ std::optional<std::string_view> size_problem(std::span<const std::byte> file) {
         return "a level is outside the file";
     }
     const std::uint64_t end = last + last_length;
+    std::uint64_t total = 0;
     for (std::uint32_t level = 0; level < levels; ++level) {
         const std::size_t entry = k_header_bytes + level * k_level_bytes;
         const auto offset = number_at<std::uint64_t>(file, entry);
@@ -135,9 +141,14 @@ std::optional<std::string_view> size_problem(std::span<const std::byte> file) {
         const std::size_t most =
             std::size_t{(rhi::mip_size(width, level) + 3) / 4} *
             ((rhi::mip_size(height, level) + 3) / 4) * 64;
-        if (number_at<std::uint64_t>(file, entry + 16) > most) {
+        const auto decompressed = number_at<std::uint64_t>(file, entry + 16);
+        if (decompressed > most) {
             return "a level has an unexpected size";
         }
+        total += decompressed;
+    }
+    if (total > k_most_bytes) {
+        return k_too_large;
     }
     return std::nullopt;
 }
@@ -204,9 +215,23 @@ core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::De
     const std::uint32_t height = texture->baseHeight;
     const bool srgb = ktxTexture2_GetOETF_e(texture.get()) == KHR_DF_TRANSFER_SRGB;
 
+    const auto describe = [&](rhi::TextureFormat format) {
+        return rhi::TextureDesc{.width = width,
+                                .height = height,
+                                .format = format,
+                                .mip_levels = texture->numLevels,
+                                .generate_mipmaps = texture->numLevels == 1};
+    };
+    const auto too_large = [&](rhi::TextureFormat format) {
+        return rhi::texture_bytes(describe(format)) > k_most_bytes;
+    };
+
     rhi::TextureFormat format{};
     if (ktxTexture2_NeedsTranscoding(texture.get())) {
         const Target target = choose_target(device, width, height, srgb);
+        if (too_large(target.format)) {
+            return texture_error(std::format("Could not read a KTX2 texture: {}", k_too_large));
+        }
         const KTX_error_code transcoded =
             ktxTexture2_TranscodeBasis(texture.get(), target.transcode, 0);
         if (transcoded != KTX_SUCCESS) {
@@ -223,13 +248,13 @@ core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::De
                              "'ktx create --encode uastc'");
     }
 
+    if (too_large(format)) {
+        return texture_error(std::format("Could not read a KTX2 texture: {}", k_too_large));
+    }
+
     // KTX2 stores the smallest level first, so the levels are copied out in the other order.
     Decoded data;
-    data.desc = rhi::TextureDesc{.width = width,
-                                 .height = height,
-                                 .format = format,
-                                 .mip_levels = texture->numLevels,
-                                 .generate_mipmaps = texture->numLevels == 1};
+    data.desc = describe(format);
     data.pixels.resize(rhi::texture_bytes(data.desc));
     const ktx_uint8_t* const source = ktxTexture_GetData(ktxTexture(texture.get()));
     const std::size_t source_bytes = ktxTexture_GetDataSize(ktxTexture(texture.get()));

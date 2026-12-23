@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
+#include <format>
 #include <ostream> // Needed for doctest to print std::string_view.
 #include <string>
 
@@ -259,4 +261,38 @@ TEST_CASE("Config refuses tables whose name isn't one") {
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().code == ErrorCode::ParseError);
     }
+}
+
+// Found by fuzz/settings_fuzzer.cpp (ADR 0142).
+TEST_CASE("Config refuses empty names and tables without end") {
+    const auto refused = [](const std::string& text) {
+        const Result<Config> result = Config::parse(text);
+        return !result.has_value() && result.error().code == ErrorCode::ParseError;
+    };
+    for (const std::string text : {"[\"\"]", "['']", "\"\" = 1", "[a.\"\"]", "a.\"\".b = 1",
+                                   "a = {\"\" = 1}"}) {
+        CAPTURE(text);
+        CHECK(refused(text));
+    }
+
+    // `count` names, each inside the one before.
+    const auto names = [](std::size_t count) {
+        std::string text = "a";
+        for (std::size_t index = 1; index < count; ++index) {
+            text += ".a";
+        }
+        return text;
+    };
+    CHECK(Config::parse(std::format("[{}]\nx = 1", names(16))).has_value());
+    for (const std::size_t count : {std::size_t{40}, std::size_t{100000}}) {
+        CAPTURE(count);
+        CHECK(refused(std::format("[{}]\nx = 1", names(count))));
+        CHECK(refused(names(count) + " = 1"));
+    }
+    // Both ways to nest them at once.
+    std::string both = "1";
+    for (int index = 0; index < 30; ++index) {
+        both = std::format("{{{} = {}}}", names(30), both);
+    }
+    CHECK(refused("a = " + both));
 }
