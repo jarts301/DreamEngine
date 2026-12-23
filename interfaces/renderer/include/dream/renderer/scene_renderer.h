@@ -185,6 +185,28 @@ struct Environment {
     bool background = true;
 };
 
+// Fog over the 3D scene (ADR 0145): it hides what is far, and with a falloff lies low, as mist in a
+// valley. Interface layers, sprites and debug lines have none.
+struct Fog {
+    // Linear, in the sun's units, as it looks where it hides everything.
+    core::Vec3 color{0.75f, 0.82f, 0.9f};
+    // How much it thickens with each meter, at `height`: 1 / density meters hide 63%.
+    float density = 0.03f;
+    // How far from the camera it starts, in meters.
+    float start = 0.0f;
+    // How fast it thins going up, and thickens going down: by 1 / falloff meters above `height`, it
+    // is 37% as dense. 0 makes it the same at every height.
+    float height = 0.0f;
+    float falloff = 0.0f;
+    // The most it hides, from 0 to 1.
+    float most = 1.0f;
+    // How much of that covers the environment drawn behind the scene, straight up. At the horizon
+    // it covers as much as it does what is furthest away.
+    float sky = 0.5f;
+    // Added to its color toward the sun.
+    core::Vec3 sun_color{0.0f, 0.0f, 0.0f};
+};
+
 // A light other than the sun (ADR 0037): a point that shines every way, or a spot that shines in a
 // cone. Neither casts shadows.
 enum class LightType : std::uint8_t { Point, Spot };
@@ -365,6 +387,8 @@ struct Frame {
     std::optional<core::Mat4> color_filter;
     // The time that the game's material shaders read, in seconds (ADR 0143).
     float material_time = 0.0f;
+    // Without one, the scene has no fog. A renderer may draw none (ADR 0145).
+    std::optional<Fog> fog;
 };
 
 // What one frame drew, for profiling and tests.

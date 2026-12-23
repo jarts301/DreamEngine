@@ -2,7 +2,25 @@
 // covering the window, at the far end of depth: drawn after opaque surfaces, it is only shaded
 // where none is, which matters on phones. Output is linear, into the HDR target or the window.
 
+#if defined(DREAM_FOG)
+// The start of the renderer's frame block; see forward.slang.
+struct FrameUniforms {
+    float4x4 view_projection;
+    float4 camera_position;
+    float4 direction_to_light;
+    float4 light_color_and_ambient;
+    // The scene's fog, in the scene's passes: see fog.slang.
+    float4x4 light_view_projection;
+};
+
+[[vk::binding(0, 0)]]
+ConstantBuffer<FrameUniforms> frame : register(b0);
+#endif
+
 #include "environment.slang"
+#if defined(DREAM_FOG)
+#include "fog.slang"
+#endif
 
 struct SkyConstants {
     // From clip space to world space: the inverse of the camera's view-projection, as columns.
@@ -42,5 +60,15 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float3 direction = world.xyz / world.w - constants.eye.xyz;
     const float3 light =
         environment_light(direction, constants.environment.zw, 0.0) * constants.environment.x;
+#if defined(DREAM_FOG)
+    // The fog (ADR 0145), as before something as far as the camera sees, so what is furthest away
+    // meets the sky at the horizon. Overhead it may cover less.
+    const float3 toward = normalize(direction);
+    const float below = 1.0 - saturate(toward.y);
+    const float cover = lerp(fog_sky().y, 1.0, below * below * below * below);
+    const float4 fog = float4(fog_light(toward), fog_amount(toward * fog_sky().x) * cover);
+    return float4(fogged(half3(light), 1.0, fog), 1.0);
+#else
     return float4(light, 1.0);
+#endif
 }

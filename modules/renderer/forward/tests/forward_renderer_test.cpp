@@ -1419,6 +1419,58 @@ TEST_CASE_FIXTURE(Fixture, "Lit parts read lights' shadows only in frames with o
     CHECK(none.state.pipelines.size() + 12 == made);
 }
 
+TEST_CASE_FIXTURE(Fixture,
+                  "Lit parts are drawn with fog's shaders only in frames with fog (ADR 0145)") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024");
+    const std::array meshes{mesh(0)};
+    const std::array shadowed{shadowed_spot(Vec3{0.0f, 3.0f, 0.0f})};
+    Frame frame{.size = k_size, .view = view_from({0, 3, 8}), .sun = Sunlight{}, .meshes = meshes};
+
+    // A game without fog makes none of its pipelines, and neither does a fog that hides nothing.
+    const std::size_t made = state.pipelines.size();
+    const std::string without = last_pipeline(draw(frame));
+    frame.fog = Fog{.density = 0.0f};
+    CHECK(last_pipeline(draw(frame)) == without);
+    frame.fog = Fog{.most = 0.0f};
+    CHECK(last_pipeline(draw(frame)) == without);
+    CHECK(state.pipelines.size() == made);
+
+    // The first frame with one makes those its parts need, out of view too, and no others.
+    std::array more{mesh(0), mesh(3)};
+    more[1].material.double_sided = true;
+    more[1].bounds = {.min = {500, 0, 0}, .max = {501, 1, 1}};
+    frame.meshes = more;
+    frame.fog = Fog{};
+    const std::string with = last_pipeline(draw(frame));
+    CHECK(with != without);
+    const std::size_t with_fog = state.pipelines.size();
+    CHECK(with_fog == made + 2);
+    // Those that read lights' shadows come with a light that casts them.
+    frame.lights = shadowed;
+    const std::string with_shadows = last_pipeline(draw(frame));
+    CHECK(with_shadows != with);
+    frame.fog.reset();
+    CHECK(last_pipeline(draw(frame)) != with_shadows);
+    frame.lights = {};
+    CHECK(last_pipeline(draw(frame)) == without);
+    CHECK(state.pipelines.size() == with_fog + 2);
+
+    // Fog over the sky, particles and trails has pipelines of its own too.
+    const std::array dots{ParticleQuad{.position = {0, 0, 0}, .size = 1.0f}};
+    const std::array particles{ParticleBatch{.particles = dots}};
+    frame.particles = particles;
+    frame.environment = Environment{.radiance = {.index = 9, .generation = 1}, .levels = 6};
+    draw(frame);
+    CHECK(state.pipelines.size() == with_fog + 2);
+    frame.fog = Fog{};
+    draw(frame);
+    CHECK(state.pipelines.size() == with_fog + 4);
+
+    files.missing = {"assets:/shaders/forward_fog.frag.fake"};
+    CHECK_FALSE(renderer->load_shaders(files.reader()).has_value());
+}
+
 TEST_CASE_FIXTURE(Fixture, "Shadows of lights can be drawn every frame instead") {
     state.render_target_formats = {rhi::TextureFormat::Depth32Float};
     start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024\n"
@@ -1770,6 +1822,71 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer lights the scene from its envir
     }
 }
 
+TEST_CASE_FIXTURE(Fixture,
+                  "The forward renderer sends the fog where only shadow passes read (ADR 0145)") {
+    start();
+    const std::array meshes{mesh(0)};
+    // Color and most; density here, start, falloff; the sun's color; the sky's distance and share.
+    const auto fog_sent = [&] {
+        std::array<float, 16> fog{};
+        REQUIRE(state.last_uniforms.size() == 512);
+        std::memcpy(fog.data(), state.last_uniforms.data() + 112, sizeof(fog));
+        return fog;
+    };
+    Frame frame{.size = k_size,
+                .clear_color = rhi::ClearColor{1.0f, 1.0f, 1.0f, 1.0f},
+                .view = view_from({0.0f, 5.0f, 5.0f}),
+                .sun = Sunlight{},
+                .meshes = meshes};
+    SUBCASE("none in a frame without one") {
+        draw(frame);
+        for (const float value : fog_sent()) {
+            CHECK(value == 0.0f);
+        }
+        REQUIRE_FALSE(state.color_clears.empty());
+        CHECK(state.color_clears.front().r == Approx(1.0f));
+    }
+    SUBCASE("with its density at the camera's height") {
+        frame.fog = Fog{.color = {0.1f, 0.2f, 0.3f},
+                        .density = 0.5f,
+                        .start = 8.0f,
+                        .height = 1.0f,
+                        .falloff = 0.25f,
+                        .most = 0.75f,
+                        .sky = 0.4f,
+                        .sun_color = {0.6f, 0.5f, 0.4f}};
+        draw(frame);
+        const auto fog = fog_sent();
+        CHECK(fog[0] == Approx(0.1f));
+        CHECK(fog[3] == Approx(0.75f));
+        // The camera is 4 m above its height.
+        CHECK(fog[4] == Approx(0.5f * std::exp(-1.0f)));
+        CHECK(fog[5] == Approx(8.0f));
+        CHECK(fog[6] == Approx(0.25f));
+        CHECK(fog[8] == Approx(0.6f));
+        CHECK(fog[12] == Approx(100.0f));
+        CHECK(fog[13] == Approx(0.4f));
+        // Without a sky, the color behind the scene is what the fog leaves at the far distance.
+        const float amount = 0.75f * (1.0f - std::exp(-92.0f * 0.5f * std::exp(-1.0f)));
+        REQUIRE_FALSE(state.color_clears.empty());
+        CHECK(state.color_clears.front().r == Approx(1.0f + (0.1f - 1.0f) * amount));
+        CHECK(state.color_clears.front().b == Approx(1.0f + (0.3f - 1.0f) * amount));
+    }
+    SUBCASE("without the sun's color when there is no sun") {
+        frame.sun.reset();
+        frame.fog = Fog{.sun_color = {0.6f, 0.5f, 0.4f}};
+        draw(frame);
+        CHECK(fog_sent()[8] == 0.0f);
+    }
+    SUBCASE("finite, however far below the fog's height the camera is") {
+        frame.fog = Fog{.height = 1.0e6f, .falloff = 5.0f};
+        draw(frame);
+        for (const float value : fog_sent()) {
+            CHECK(std::isfinite(value));
+        }
+    }
+}
+
 TEST_CASE_FIXTURE(Fixture, "The forward renderer blends shadow cascades over the end of each") {
     state.render_target_formats = {rhi::TextureFormat::Depth32Float};
     const std::array meshes{mesh(0)};
@@ -1979,6 +2096,36 @@ TEST_CASE_FIXTURE(Fixture, "Only parts a material shader moves or cuts out cast 
     });
     CHECK(any_shadow);
     CHECK(made.vertex_stride == sizeof(MeshVertex));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Material shaders have pipelines of their own in fog (ADR 0145)") {
+    start("[renderer.shadows]\nmode = \"off\"");
+    REQUIRE(renderer->load_material_shader("leaves", files.reader()).has_value());
+    REQUIRE(renderer->prepare_material_shader(1, MaterialShaderUse{}).has_value());
+    const auto parameters = parameters_of(0.5f);
+    std::array meshes{mesh(0)};
+    meshes[0].shader = 1;
+    meshes[0].shader_parameters = parameters;
+    Frame frame{.size = k_size, .view = view_from({0, 3, 8}), .meshes = meshes};
+    const std::string without = last_pipeline(draw(frame));
+
+    // The first frame with fog readies those that were ready without.
+    frame.fog = Fog{};
+    const std::string with = last_pipeline(draw(frame));
+    CHECK(with != without);
+    const std::size_t made = state.pipelines.size();
+
+    // From then on, a new use is ready both ways before it is drawn.
+    REQUIRE(
+        renderer->prepare_material_shader(1, MaterialShaderUse{.double_sided = true}).has_value());
+    CHECK(state.pipelines.size() == made + 2);
+    meshes[0].material.double_sided = true;
+    draw(frame);
+    frame.fog.reset();
+    draw(frame);
+    CHECK(state.pipelines.size() == made + 2);
+    meshes[0].material.double_sided = false;
+    CHECK(last_pipeline(draw(frame)) == without);
 }
 
 TEST_CASE_FIXTURE(Fixture, "A light's shadow isn't kept over a part that a material shader moves") {

@@ -78,6 +78,29 @@ struct DirectionalLight {
     bool casts_shadows = true;
 };
 
+// Fog over the 3D scene (ADR 0145), such as a haze over what is far, or mist lying in a valley.
+// Only the first one in a world is used, and a game may change it at any time.
+//
+//     [entities.mist.fog]
+//     color = [0.75, 0.82, 0.9]     # Every setting is optional.
+//     density = 0.03                # How much it thickens with each meter.
+//     start = 8.0                   # Meters from the camera that stay clear.
+//     height = 0.0                  # Where the density is as given,
+//     falloff = 0.4                 # and how fast it thins above. 0 is the same at every height.
+//     most = 0.9                    # Never hides more than this.
+//     sky = 0.5                     # How much of it covers the sky overhead.
+//     sun_color = [0.3, 0.2, 0.1]   # Added toward the sun.
+struct Fog {
+    core::Vec3 color{0.75f, 0.82f, 0.9f};
+    float density = 0.03f;
+    float start = 0.0f;
+    float height = 0.0f;
+    float falloff = 0.0f;
+    float most = 1.0f;
+    float sky = 0.5f;
+    core::Vec3 sun_color{0.0f, 0.0f, 0.0f};
+};
+
 // A light that shines every way from its entity's position, up to `range` meters (ADR 0037).
 struct PointLight {
     core::Vec3 color{1.0f, 1.0f, 1.0f};
@@ -189,7 +212,7 @@ struct RendererShaders {};
 // "sprite_animator", "tile_map" and "parallax" (ADR 0049), and "tile_map_file", for maps from map
 // editors read by the game's tile_map_format module (ADR 0050, dream/runtime/tile_map_files.h). An
 // "environment" (dream/runtime/environment.h) lights the scene from an HDR image of its
-// surroundings (ADR 0040).
+// surroundings (ADR 0040), and a "fog" hides what is far, or lies low (ADR 0145).
 //
 // How many point and spot lights are drawn depends on the renderer module: `forward` takes the 16
 // nearest, and `forward_plus` 256 (ADR 0037).

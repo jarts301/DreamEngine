@@ -6,10 +6,21 @@
 // The start of the renderer's frame block; see forward.slang.
 struct FrameUniforms {
     float4x4 view_projection;
+#if defined(DREAM_FOG)
+    float4 camera_position;
+    float4 direction_to_light;
+    float4 light_color_and_ambient;
+    // The scene's fog, in the scene's passes: see fog.slang.
+    float4x4 light_view_projection;
+#endif
 };
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<FrameUniforms> frame : register(b0);
+
+#if defined(DREAM_FOG)
+#include "fog.slang"
+#endif
 
 [[vk::binding(1, 0)]]
 Sampler2D trail_texture;
@@ -63,6 +74,10 @@ struct VertexOutput {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
     float4 color : COLOR;
+#if defined(DREAM_FOG)
+    // The fog in front of it (ADR 0145), worked out for each edge.
+    float4 fog : TEXCOORD1;
+#endif
 };
 
 #if DREAM_GPU_TRAILS
@@ -90,6 +105,9 @@ VertexOutput vertex_main(VertexInput input) {
         output.position = float4(0.0, 0.0, 2.0, 1.0);
         output.uv = float2(0.0, 0.0);
         output.color = float4(0.0, 0.0, 0.0, 0.0);
+#if defined(DREAM_FOG)
+        output.fog = float4(0.0, 0.0, 0.0, 0.0);
+#endif
         return output;
     }
     const float4x4 transform =
@@ -115,6 +133,9 @@ VertexOutput vertex_main(VertexInput input) {
     output.uv = float2(float(index) / float(count), input.corner.y);
     const float4 color = gpu_trails[first + 1];
     output.color = float4(color.rgb, color.a * along);
+#if defined(DREAM_FOG)
+    output.fog = fog_before(edge);
+#endif
     return output;
 }
 #else
@@ -124,6 +145,9 @@ VertexOutput vertex_main(VertexInput input) {
     output.position = mul(frame.view_projection, float4(input.position, 1.0));
     output.uv = input.uv;
     output.color = input.color;
+#if defined(DREAM_FOG)
+    output.fog = fog_before(input.position);
+#endif
     return output;
 }
 #endif
@@ -140,5 +164,11 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     }
     const float4 color = input.color * shade;
     const float alpha = saturate(color.a);
+#if defined(DREAM_FOG)
+    // An additive one covers nothing, so the fog only dims it.
+    const float coverage = constants.settings.y > 0.5 ? 0.0 : alpha;
+    return float4(fogged(half3(color.rgb * alpha), coverage, input.fog), coverage);
+#else
     return float4(color.rgb * alpha, constants.settings.y > 0.5 ? 0.0 : alpha);
+#endif
 }

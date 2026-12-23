@@ -7,10 +7,21 @@
 // The start of the renderer's frame block; see forward.slang.
 struct FrameUniforms {
     float4x4 view_projection;
+#if defined(DREAM_FOG)
+    float4 camera_position;
+    float4 direction_to_light;
+    float4 light_color_and_ambient;
+    // The scene's fog, in the scene's passes: see fog.slang.
+    float4x4 light_view_projection;
+#endif
 };
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<FrameUniforms> frame : register(b0);
+
+#if defined(DREAM_FOG)
+#include "fog.slang"
+#endif
 
 [[vk::binding(1, 0)]]
 Sampler2D particle_texture;
@@ -54,6 +65,10 @@ struct VertexOutput {
     float2 texture_uv : TEXCOORD2;
     float4 color : COLOR;
     float additive : TEXCOORD1;
+#if defined(DREAM_FOG)
+    // The fog in front of it (ADR 0145), worked out for each corner, as particles are small.
+    float4 fog : TEXCOORD3;
+#endif
 };
 
 [shader("vertex")]
@@ -73,6 +88,9 @@ VertexOutput vertex_main(VertexInput input) {
     output.texture_uv = lerp(uv_rect.xy, uv_rect.zw, output.uv);
     output.color = color;
     output.additive = constants.batch.x;
+#if defined(DREAM_FOG)
+    output.fog = fog_before(world);
+#endif
     return output;
 }
 
@@ -102,5 +120,11 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         color.a *= saturate((scene_distance - own_distance) / constants.settings.y);
     }
     const float alpha = saturate(color.a);
+#if defined(DREAM_FOG)
+    // An additive one covers nothing, so the fog only dims it.
+    const float coverage = input.additive > 0.5 ? 0.0 : alpha;
+    return float4(fogged(half3(color.rgb * alpha), coverage, input.fog), coverage);
+#else
     return float4(color.rgb * alpha, input.additive > 0.5 ? 0.0 : alpha);
+#endif
 }

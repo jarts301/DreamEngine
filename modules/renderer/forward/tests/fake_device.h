@@ -46,6 +46,8 @@ struct FakeDeviceState {
     bool refuse_pipelines = false;
     // What each pass into textures cleared its depth target to, or nothing for keeping it.
     std::vector<std::optional<float>> depth_clears;
+    // What each pass that clears its color, into textures or the window, cleared it to.
+    std::vector<rhi::ClearColor> color_clears;
 };
 
 class FakeDevice final : public rhi::Device, private rhi::CommandList {
@@ -167,10 +169,15 @@ public:
     }
 
 private:
-    void begin_render_pass(const rhi::ClearColor&) override {}
+    void begin_render_pass(const rhi::ClearColor& color) override {
+        m_state.color_clears.push_back(color);
+    }
     void begin_render_pass(const rhi::RenderTargets& targets) override {
         m_state.calls.emplace_back("render_targets");
         m_state.depth_clears.push_back(targets.clear_depth);
+        if (targets.color.is_valid() && targets.clear_color.has_value()) {
+            m_state.color_clears.push_back(*targets.clear_color);
+        }
     }
     void end_render_pass() override {}
     void bind_pipeline(rhi::PipelineHandle pipeline) override {
