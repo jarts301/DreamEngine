@@ -165,7 +165,8 @@ a secret to keep for no gain.
 - The libraries' licenses are checked beside them, and a workflow asks every day whether any library
   has a published vulnerability ([ADR 0141](adr/0141-checking-libraries.md)).
 - A Linux job runs the tests that need no window with checks of every use of memory, and the fuzzers
-  over the same inputs each time. Another workflow runs the fuzzers for longer twice a week
+  over the same inputs each time. Another workflow runs the fuzzers for longer twice a week,
+  and one runs all of the Windows build's tests with those checks every week
   ([ADR 0142](adr/0142-sanitizers-and-fuzzing.md)).
 - Tags made with the workflow's own token don't start other workflows, so one workflow builds,
   tests, tags and publishes, in that order; a failed build leaves no tag.

@@ -155,6 +155,10 @@ if(DREAM_BUILD_SAMPLES)
     add_subdirectory(samples)
 endif()
 
+if(DREAM_SANITIZE)
+    dream_fail_tests_on_reports("${PROJECT_SOURCE_DIR}")
+endif()
+
 # The SDK (ADR 0045): `cmake --install <build> --prefix <folder>` copies the engine's sources there,
 # which a game in its own repository builds through find_package(DreamEngine), and the `dream` tool
 # into its bin folder. The engine's own tests come along but stay off in a game's build; the samples

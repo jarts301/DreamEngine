@@ -1,5 +1,6 @@
 # Builds that look for mistakes with memory while the tests run, and the fuzzers (ADR 0142). The
-# linux-sanitize and windows-sanitize presets turn all of it on.
+# linux-sanitize and windows-sanitize presets turn all of it on; windows-full-sanitize checks the rest
+# of the engine, the samples and the editor too, with no fuzzers.
 
 option(DREAM_SANITIZE "Check memory use, and on Clang undefined behavior, while programs run" OFF)
 option(DREAM_BUILD_FUZZERS "Build fuzz/, which feeds broken files and messages to the engine" OFF)
@@ -15,8 +16,10 @@ if(DREAM_SANITIZE)
         string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
         add_compile_options(/fsanitize=address)
         add_link_options(/INCREMENTAL:NO)
-        # vcpkg's libraries aren't built with these checks, and the two would otherwise not link.
-        add_compile_definitions(_DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION)
+        # vcpkg's libraries aren't built with these checks, and the two would otherwise not link. The
+        # last is newer compilers', which mark std::optional too.
+        add_compile_definitions(_DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION
+            _DISABLE_OPTIONAL_ANNOTATION)
     else()
         # vptr needs RTTI, which the engine is built without (ADR 0002). The first problem ends the
         # program, so a test can't pass with one.
@@ -47,6 +50,23 @@ if(DREAM_BUILD_FUZZERS)
         message(FATAL_ERROR "DREAM_BUILD_FUZZERS needs Clang or MSVC: GCC has no libFuzzer.")
     endif()
 endif()
+
+# A test that passes by a line in its log passes whatever its program does after that line, and
+# whatever it returns. This makes a sanitizer's report fail every test of `folder` and those in it.
+function(dream_fail_tests_on_reports folder)
+    if(CMAKE_VERSION VERSION_LESS 3.28)
+        message(FATAL_ERROR "The sanitizer presets need CMake 3.28 or later.")
+    endif()
+    get_property(tests DIRECTORY "${folder}" PROPERTY TESTS)
+    foreach(test IN LISTS tests)
+        set_property(TEST "${test}" DIRECTORY "${folder}" APPEND PROPERTY
+            FAIL_REGULAR_EXPRESSION "ERROR: AddressSanitizer|runtime error: ")
+    endforeach()
+    get_property(folders DIRECTORY "${folder}" PROPERTY SUBDIRECTORIES)
+    foreach(inner IN LISTS folders)
+        dream_fail_tests_on_reports("${inner}")
+    endforeach()
+endfunction()
 
 # What DREAM_BUILD_ALL_MODULES leaves out: modules that need a system's graphics, windows or sound,
 # whose libraries tools/sanitize/vcpkg.json doesn't list. A new module is built unless it is here.

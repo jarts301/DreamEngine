@@ -32,6 +32,9 @@ Nothing checked the workflows or the shell scripts, and the repository's caches 
 - **`trim-caches.yml` removes a pull request's caches when it closes**, which nothing else can read,
   and all but the newest cache of each kind on each branch. Pull requests still save theirs, so a
   second push to one that changes a library doesn't build it again.
+- **A run that couldn't build every library saves what it has under a name of its own.** GitHub never
+  writes a cache again, so under the libraries' own name a part of them would be all that later runs
+  got, and each would ask again for the download that failed.
 
 Rejected: publishing a game's release with `gh` instead of an action, which would ask for one more
 program on the makers' machine (ADR [0048](0048-release-pipeline.md)).

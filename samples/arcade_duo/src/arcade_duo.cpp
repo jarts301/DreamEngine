@@ -2676,7 +2676,9 @@ private:
         m_speed_hack = now >= 0.3 && now < 1.3;
         if (m_speed_hack) {
             const std::vector<std::byte> junk(40, std::byte{0xee});
-            for (int i = 0; i < 20; ++i) {
+            // By the time gone by and not by the frame, so a slow computer's is a flood too.
+            const int due = static_cast<int>((now - 0.3) * 2400.0);
+            for (; m_flooded < due; ++m_flooded) {
                 (void)cheater.network.send(cheater.host, k_game_channel,
                                            net_transport::Delivery::Unreliable, junk);
             }
@@ -2840,6 +2842,7 @@ private:
     bool m_ban_refused = false;
     bool m_speed_hack = false;
     int m_fast_throws = 0;
+    int m_flooded = 0;
     // The relay (ADR 0123): what waits for each player's ticket, and the room this program hosts.
     bool m_relay_check = false;
     std::string m_relay_region;

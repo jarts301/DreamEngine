@@ -1,7 +1,7 @@
 diff --git a/cgltf.h b/cgltf.h
 --- a/cgltf.h
 +++ b/cgltf.h
-@@ -1545,6 +1545,35 @@ cgltf_result cgltf_load_buffers(const cgltf_options* options, cgltf_data* data,
+@@ -1545,6 +1545,35 @@
  	return cgltf_result_success;
  }
  
@@ -37,7 +37,7 @@ diff --git a/cgltf.h b/cgltf.h
  static cgltf_size cgltf_calc_index_bound(cgltf_buffer_view* buffer_view, cgltf_size offset, cgltf_component_type component_type, cgltf_size count)
  {
  	char* data = (char*)buffer_view->buffer->data + offset + buffer_view->offset;
-@@ -1563,7 +1592,7 @@ static cgltf_size cgltf_calc_index_bound(cgltf_buffer_view* buffer_view, cgltf_s
+@@ -1563,7 +1592,7 @@
  	case cgltf_component_type_r_16u:
  		for (size_t i = 0; i < count; ++i)
  		{
@@ -46,7 +46,7 @@ diff --git a/cgltf.h b/cgltf.h
  			bound = bound > v ? bound : v;
  		}
  		break;
-@@ -1571,7 +1600,7 @@ static cgltf_size cgltf_calc_index_bound(cgltf_buffer_view* buffer_view, cgltf_s
+@@ -1571,7 +1600,7 @@
  	case cgltf_component_type_r_32u:
  		for (size_t i = 0; i < count; ++i)
  		{
@@ -55,7 +55,7 @@ diff --git a/cgltf.h b/cgltf.h
  			bound = bound > v ? bound : v;
  		}
  		break;
-@@ -2225,11 +2254,11 @@ static cgltf_ssize cgltf_component_read_integer(const void* in, cgltf_component_
+@@ -2225,11 +2254,11 @@
  	switch (component_type)
  	{
  		case cgltf_component_type_r_16:
@@ -70,7 +70,7 @@ diff --git a/cgltf.h b/cgltf.h
  		case cgltf_component_type_r_8:
  			return *((const int8_t*) in);
  		case cgltf_component_type_r_8u:
-@@ -2244,9 +2273,9 @@ static cgltf_size cgltf_component_read_index(const void* in, cgltf_component_typ
+@@ -2244,9 +2273,9 @@
  	switch (component_type)
  	{
  		case cgltf_component_type_r_16u:
@@ -82,7 +82,7 @@ diff --git a/cgltf.h b/cgltf.h
  		case cgltf_component_type_r_8u:
  			return *((const uint8_t*) in);
  		default:
-@@ -2258,7 +2287,7 @@ static cgltf_float cgltf_component_read_float(const void* in, cgltf_component_ty
+@@ -2258,7 +2287,7 @@
  {
  	if (component_type == cgltf_component_type_r_32f)
  	{
@@ -91,7 +91,7 @@ diff --git a/cgltf.h b/cgltf.h
  	}
  
  	if (normalized)
-@@ -2267,9 +2296,9 @@ static cgltf_float cgltf_component_read_float(const void* in, cgltf_component_ty
+@@ -2267,9 +2296,9 @@
  		{
  			// note: glTF spec doesn't currently define normalized conversions for 32-bit integers
  			case cgltf_component_type_r_16:
@@ -103,7 +103,7 @@ diff --git a/cgltf.h b/cgltf.h
  			case cgltf_component_type_r_8:
  				return *((const int8_t*) in) / (cgltf_float)127;
  			case cgltf_component_type_r_8u:
-@@ -2471,13 +2500,13 @@ static cgltf_uint cgltf_component_read_uint(const void* in, cgltf_component_type
+@@ -2471,13 +2500,13 @@
  			return *((const uint8_t*) in);
  
  		case cgltf_component_type_r_16:

@@ -26,6 +26,10 @@ doesn't allow, and runs the tests. The libraries are built with AddressSanitizer
 triplet of its own. `windows-sanitize` is the same with MSVC's AddressSanitizer, to use on a PC;
 there the libraries that vcpkg builds aren't checked inside.
 
+`windows-full-sanitize` checks all that `windows-debug` builds, with graphics, windows, sound, the
+samples and the editor, in the same way. In all three, a sanitizer's report fails a test even when the
+test passes by a line in its log.
+
 These builds have no game, and modules are built only for a game that lists them
 ([ADR 0006](0006-module-system.md)). `DREAM_BUILD_ALL_MODULES` builds and tests every module but those
 for a system's graphics, windows or sound, listed in `cmake/DreamSanitizers.cmake`. A new module is
@@ -45,6 +49,8 @@ them all; the [guide](../guides/fuzzing.md) says how, and how to add one.
   same inputs every time, so a pull request fails for what it changes and not by luck. "CI passed"
   needs it.
 - **Twice a week**, `fuzzing.yml` runs each fuzzer for half an hour, from what it learned before.
+- **Once a week**, `windows-sanitizers.yml` builds `windows-full-sanitize` and runs its tests. It takes
+  too long for every pull request, and most of what it checks, the Linux job has checked already.
 
 Their logs are public, so they say which fuzzer found something and not what: games that are out
 would have the same mistake. The fuzzers find it again on a PC.
@@ -59,7 +65,10 @@ would have the same mistake. The fuzzers find it again on a PC.
 - **Skies.** An `.hdr` image could ask for far more memory than its file could fill. This one was
   found by reading, while writing its fuzzer.
 - **Models.** cgltf read numbers where they lie in the file, which C++ allows only at some
-  addresses. A patch in its overlay port copies them out first, everywhere it reads them.
+  addresses. A patch in its overlay port copies them out first. A later run on `main` found one that
+  the patch had missed, where it checks a mesh's indices, and reading the rest found two more.
+- **Images.** stb_image copied no bytes to a null address when a PNG's first data chunk is empty. It
+  did no harm; a patch in a new overlay port for stb leaves the copy out.
 - **2D physics.** Chipmunk's release builds let the compiler assume that no number is infinite, while
   Chipmunk gives an infinite mass to what can't move. With Clang, things fell through the ground.
   Its overlay port builds it without that option. The tests on other systems use debug builds of the
@@ -69,7 +78,8 @@ would have the same mistake. The fuzzers find it again on a PC.
 - **Writing.** The archive writer gave `fwrite` no address for an empty asset, and libktx's encoder
   took memory one way and gave it back another. Neither did harm on the systems the engine runs on.
 
-The readers of messages, saves, sounds, tile maps and translations had nothing to correct.
+The readers of messages, saves, sounds, tile maps and translations had nothing to correct, and neither
+had what only the Windows build checks: Vulkan, OpenGL and DirectX, windows, sound and the samples.
 
 Rejected: OSS-Fuzz, which takes projects many others depend on; MemorySanitizer, which needs the
 standard library rebuilt too; and fuzzing fonts, which come with the game and are read by
@@ -81,6 +91,7 @@ stb_truetype, whose author says not to give it untrusted ones.
   games are supported on: that is the roadmap's Phase 15.
 - A mistake that a fuzzer finds gets a test with the input that showed it, in the tests that run
   everywhere.
-- Vulkan, DirectX, SDL, PortAudio and the editor aren't checked this way, nor is anything that only
-  Windows runs.
+- A mistake with memory in Vulkan, DirectX, SDL, PortAudio or the editor can be in `main` for up to a
+  week before it is found, and only where a test goes. Metal isn't checked this way, nor is anything
+  that only Android or Apple's systems run.
 - A fuzzer that finds nothing doesn't prove there is nothing.

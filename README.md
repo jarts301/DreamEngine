@@ -587,8 +587,9 @@ clip = "walk"
 ```
 
 ozz-animation (MIT) comes from an overlay port in `cmake/ports`, which the presets list, as do
-Jolt 5.7.0, newer than vcpkg's baseline has (ADR 0048), and the versions of cgltf, miniaudio,
-dr_libs and brotli that fix published vulnerabilities (ADR 0139). The render
+Jolt 5.7.0, newer than vcpkg's baseline has (ADR 0048), the versions of cgltf, miniaudio,
+dr_libs and brotli that fix published vulnerabilities (ADR 0139), and stb with a mistake in reading
+PNG files corrected (ADR 0142). The render
 demo's tentacle has two clips; N or a gamepad's north button fades between them, and
 `samples/animation` plays them at other speeds, backward and once. A clip that walks over the
 ground carries its entity on with it, feet planted: root motion, which `samples/characters` shows
@@ -857,7 +858,8 @@ each library's license is one the engine allows, as CI does. See
 
 The `linux-sanitize` and `windows-sanitize` presets run the tests with checks of every use of memory,
 and build the fuzzers in `fuzz/`, which give the engine broken files and messages to find what crashes
-it. CI runs both on Linux for every pull request, and the fuzzers for longer twice a week.
+it. CI runs both on Linux for every pull request, and the fuzzers for longer twice a week. Once a week
+it also runs all of the Windows build's tests with those checks, from `windows-full-sanitize`.
 [Fuzzing](docs/guides/fuzzing.md) says how to run them; see
 [ADR 0142](docs/adr/0142-sanitizers-and-fuzzing.md).
 

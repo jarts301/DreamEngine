@@ -168,7 +168,9 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vcpkg-cache
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+          # The libraries' own name only when all of them were built, which the build's files show:
+          # a cache is never written again, so a part of them would stay a part.
+          key: ${{ hashFiles('build/windows-release/build.ninja') != '' && steps.vcpkg-cache.outputs.cache-primary-key || format('vcpkg-windows-release-run-{0}', github.run_id) }}
 
       - name: Make the SDK and its symbols
         shell: pwsh
