@@ -1,9 +1,13 @@
-# toml++ 3.4.0 as vcpkg's own port at the engine's baseline, plus no-assumptions.patch.
+# toml++ 3.4.0 as vcpkg's own port at the engine's baseline, plus no-assumptions.patch and
+# name-parts.patch.
 # toml++ states what it expects of the text, such as that a key starts with a letter, before it checks
 # it. Debug builds end the program there, and release builds tell the compiler that it holds, so
 # broken text, or a letter with an accent in the wrong place, has undefined results. The patch takes
 # those statements out, and its own checks refuse the text (docs/adr/0142-sanitizers-and-fuzzing.md).
-# Remove this overlay once the baseline has a toml++ release without them.
+# toml++ limits how deep values are nested, but not how many parts a name has, as in a.b.c, and each
+# is a table inside the one before. The second patch refuses names of more than 32 parts, since
+# reading thousands of tables inside each other takes more stack than there is.
+# Remove this overlay once the baseline has a toml++ release with neither problem.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO marzer/tomlplusplus
@@ -13,6 +17,7 @@ vcpkg_from_github(
     PATCHES
         fix-android-fileapi.patch
         no-assumptions.patch
+        name-parts.patch
 )
 
 vcpkg_configure_meson(

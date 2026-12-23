@@ -207,5 +207,14 @@ TEST_CASE("Tiled files that can't be read say why") {
     fails_with("{" + base + R"(, "orientation": "orthogonal", "layers": [
         {"type": "tilelayer", "name": "a", "width": 2, "height": 1, "data": [1]}]})",
                "has 1 cells");
+    // Found by fuzz/tile_map_fuzzer.cpp (ADR 0142): sizes no file could hold.
+    fails_with("{" + base + R"(, "orientation": "orthogonal", "layers": [
+        {"type": "tilelayer", "name": "a", "width": 4000000000, "height": 4000000000,
+         "data": [1]}]})",
+               "has 1 cells");
+    fails_with("{" + base + R"(, "orientation": "orthogonal", "layers": [
+        {"type": "tilelayer", "name": "a", "width": 2147483648, "height": 2147483648,
+         "encoding": "base64", "data": ""}]})",
+               "broken Base64");
     CHECK_FALSE(reader->read_tileset(bytes(R"({"type": "map"})"), "x.tsj").has_value());
 }

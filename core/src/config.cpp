@@ -10,6 +10,9 @@
 #define TOML_EXCEPTIONS 0
 #define TOML_ENABLE_FORMATTERS 0
 #define TOML_ENABLE_WINDOWS_COMPAT 0
+// Reading a table inside a table takes stack for each, and so does letting go of them, so text can't
+// nest them without end. A name's parts have a limit of their own, in toml++'s overlay port.
+#define TOML_MAX_NESTED_VALUES 32
 #include <toml++/toml.hpp>
 
 namespace dream::core {
@@ -18,19 +21,33 @@ namespace {
 using ValueMap = std::map<std::string, ConfigValue, std::less<>>;
 using TableSet = std::set<std::string, std::less<>>;
 
+// How deep tables can be inside each other.
+constexpr std::size_t k_most_depth = 32;
+
 Error unsupported_value(std::string_view key, std::string_view reason) {
     return Error{ErrorCode::ParseError, std::format("Key '{}': {}", key, reason)};
 }
 
 Result<void> flatten(const toml::table& table, std::string_view prefix, ValueMap& out,
-                     TableSet& tables) {
+                     TableSet& tables, std::size_t depth) {
+    if (depth > k_most_depth) {
+        return Error{ErrorCode::ParseError,
+                     std::format("Tables can't be more than {} deep", k_most_depth)};
+    }
     for (auto&& [name, node] : table) {
+        // An empty name would give a table the same path as the one it is in, and whoever reads the
+        // tables inside each table would never finish.
+        if (name.str().empty()) {
+            return Error{ErrorCode::ParseError,
+                         prefix.empty() ? std::string("A name can't be empty")
+                                        : std::format("A name in '{}' can't be empty", prefix)};
+        }
         std::string key = prefix.empty() ? std::string(name.str())
                                          : std::format("{}.{}", prefix, name.str());
 
         if (const toml::table* const child = node.as_table()) {
             tables.insert(key);
-            Result<void> nested = flatten(*child, key, out, tables);
+            Result<void> nested = flatten(*child, key, out, tables, depth + 1);
             if (!nested.has_value()) {
                 return nested;
             }
@@ -88,7 +105,7 @@ Result<Config> Config::parse(std::string_view text) {
     }
 
     Config config;
-    Result<void> flattened = flatten(parsed.table(), {}, config.m_values, config.m_tables);
+    Result<void> flattened = flatten(parsed.table(), {}, config.m_values, config.m_tables, 0);
     if (!flattened.has_value()) {
         return flattened.error();
     }

@@ -26,7 +26,8 @@ A review of the engine's security found four things to make stronger:
 - **The `ktx` module checks a file's header before libktx reads it**: at most 16384 pixels a side,
   one layer and face, no more levels than the size allows, each level inside the file, and none
   larger than RGBA8 would be. It then checks each level against the pixels libktx holds before
-  copying it.
+  copying it. Since 0.5.3, it also refuses a texture that takes more than 512 MB once decoded
+  ([ADR 0142](0142-sanitizers-and-fuzzing.md)).
 - **The model loader** refuses more than 2^32 of anything and a skin with too few matrices, after
   cgltf's own validation.
 - **Four overlay ports** in `cmake/ports`, each of which says when to remove it:

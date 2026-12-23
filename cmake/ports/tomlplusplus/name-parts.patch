@@ -1,0 +1,27 @@
+diff --git a/include/toml++/impl/parser.inl b/include/toml++/impl/parser.inl
+--- a/include/toml++/impl/parser.inl
++++ b/include/toml++/impl/parser.inl
+@@ -3095,6 +3095,10 @@
+ 				if (is_eof() || *cp != U'.')
+ 					break;
+ 
++				// each part is a table inside the one before, and tables are read and destroyed recursively
++				if (key_buffer.size() >= TOML_MAX_DOTTED_KEY_PARTS)
++					set_error_and_return_default("exceeded maximum number of parts in a dotted key"sv);
++
+ 				// was a dotted key - go around again
+ 				advance_and_return_if_error_or_eof({});
+ 				consume_leading_whitespace();
+diff --git a/include/toml++/impl/preprocessor.hpp b/include/toml++/impl/preprocessor.hpp
+--- a/include/toml++/impl/preprocessor.hpp
++++ b/include/toml++/impl/preprocessor.hpp
+@@ -1150,6 +1150,9 @@
+ #define TOML_UNDEF_MACROS 1
+ #endif
+ 
++#ifndef TOML_MAX_DOTTED_KEY_PARTS
++#define TOML_MAX_DOTTED_KEY_PARTS 32
++#endif
+ #ifndef TOML_MAX_NESTED_VALUES
+ #define TOML_MAX_NESTED_VALUES 256
+ // this refers to the depth of nested values, e.g. inline tables and arrays.
