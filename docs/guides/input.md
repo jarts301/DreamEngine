@@ -87,6 +87,30 @@ Asking about an action that isn't in the configuration is a programming error, c
 assertion in debug builds. Every configuration a game runs with, including its test
 configurations, needs every action the game asks about.
 
+### Touching things in 3D
+
+To find what is under the finger or the mouse, turn the pointer into a ray from the camera, and ask
+which model it meets:
+
+```cpp
+if (app.input().was_pressed("touch") && !m_interface.wants_pointer()) {
+    const auto pointer = app.input().pointer_position();
+    if (const auto ray = runtime::camera_ray(*m_world, app.surface_size(), {pointer.x, pointer.y})) {
+        const auto hit = runtime::pick_model(*m_world, *ray, [&](runtime::Entity entity) {
+            return m_world->registry().all_of<Card>(entity); // Leave out the scenery.
+        });
+        if (hit.has_value()) {
+            choose(hit->entity);
+        }
+    }
+}
+```
+
+`pick_model` needs no physics. It tests the boxes around each model's parts, turned and scaled with
+the model, so it suits cards, crates and pieces. For the exact shape of something with a physics
+body, pass the same ray to `Physics3D::cast_ray`. An animated model counts as it is at rest
+([ADR 0149](../adr/0149-picking-models.md)).
+
 ## Bindings
 
 | Binding | Input |

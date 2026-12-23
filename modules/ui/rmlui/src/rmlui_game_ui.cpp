@@ -3,6 +3,7 @@
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
 #include "dream/ui/game_ui.h"
+#include "shapes.h"
 #include "text_order.h"
 
 #include <RmlUi/Core.h>
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -218,34 +220,99 @@ public:
     void RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation,
                         Rml::TextureHandle texture) override {
         const auto* const geometry = reinterpret_cast<const Geometry*>(handle);
-        const auto base = static_cast<std::uint32_t>(m_list.vertices.size());
+        if (const auto picture = m_pictures.find(texture); picture != m_pictures.end()) {
+            draw_picture(picture->second, *geometry, translation);
+            return;
+        }
+        Piece piece{.texture = static_cast<TextureId>(texture),
+                    .clip = clip(),
+                    .outside = m_mask_enabled ? m_outside : std::vector<core::Vec2>{}};
+        // Transformed here, translation first, as the draw list has no matrices. What isn't keeps
+        // its vertices, and the command moves them.
+        const bool moved = m_transform.has_value() || !m_layers.empty();
+        piece.shape.vertices.reserve(geometry->vertices.size());
         for (const Rml::Vertex& vertex : geometry->vertices) {
-            const Rml::ColourbPremultiplied& c = vertex.colour;
-            core::Vec2 position{vertex.position.x, vertex.position.y};
-            if (m_transform.has_value()) {
-                // Transformed here, translation first, as the draw list has no matrices.
-                position = transformed(position, translation);
-            }
-            m_list.vertices.push_back(Vertex{
-                .position = position,
+            const core::Vec2 position{vertex.position.x, vertex.position.y};
+            piece.shape.vertices.push_back(Vertex{
+                .position = moved ? transformed(position, translation) : position,
                 .uv = core::Vec2{vertex.tex_coord.x, vertex.tex_coord.y},
-                .color = std::uint32_t{c.red} | (std::uint32_t{c.green} << 8) |
-                         (std::uint32_t{c.blue} << 16) | (std::uint32_t{c.alpha} << 24),
+                .color = packed(vertex.colour),
             });
         }
-        const auto first = static_cast<std::uint32_t>(m_list.indices.size());
-        for (const int index : geometry->indices) {
-            m_list.indices.push_back(base + static_cast<std::uint32_t>(index));
+        piece.shape.indices.assign(geometry->indices.begin(), geometry->indices.end());
+        if (!moved) {
+            piece.translation = core::Vec2{translation.x, translation.y};
         }
-        m_list.commands.push_back(DrawCommand{
-            .first_index = first,
-            .index_count = static_cast<std::uint32_t>(geometry->indices.size()),
-            .texture = static_cast<TextureId>(texture),
-            .clip = clip(),
-            .translation =
-                m_transform.has_value() ? core::Vec2{} : core::Vec2{translation.x, translation.y},
-        });
+        add(std::move(piece));
     }
+
+    // --- Layers, which RmlUi draws an element's shadow in (ADR 0148) ---
+    //
+    // The renderer draws triangles into the window alone, so a layer keeps what is drawn into it,
+    // and drawing the layer draws all that again, where it belongs.
+
+    Rml::LayerHandle PushLayer() override {
+        m_layers.emplace_back();
+        return static_cast<Rml::LayerHandle>(m_layers.size());
+    }
+
+    void PopLayer() override {
+        m_layers.pop_back();
+    }
+
+    // Of the filters, only the blur of a shadow does anything; others leave the layer as it is.
+    void CompositeLayers(Rml::LayerHandle source, Rml::LayerHandle destination,
+                         Rml::BlendMode /*blend_mode*/,
+                         Rml::Span<const Rml::CompiledFilterHandle> filters) override {
+        // The window can't be read back, as for blurring what is behind an element.
+        if (source == 0 || source > m_layers.size() || source == destination) {
+            return;
+        }
+        std::vector<Piece> pieces = std::move(m_layers[source - 1]);
+        m_layers[source - 1].clear();
+        for (Piece& piece : pieces) {
+            // An outer shadow is a box, drawn only outside the element's. An inner one is what
+            // is left of the element's around a smaller box, and keeps its hard edge.
+            const bool outer =
+                destination != 0 && m_mask_enabled && !m_outside.empty() && piece.texture == 0;
+            if (outer && !filters.empty()) {
+                // The filter's handle is its sigma, half of the shadow's blur radius.
+                piece.shape = softened_box(
+                    piece.shape,
+                    2.0f * std::bit_cast<float>(static_cast<std::uint32_t>(filters[0])));
+            }
+            add(std::move(piece), destination);
+        }
+    }
+
+    // What the layer holds, kept to be drawn wherever RmlUi draws the texture.
+    Rml::TextureHandle SaveLayerAsTexture() override {
+        if (m_layers.empty()) {
+            return 0;
+        }
+        Picture picture{.pieces = m_layers.back(),
+                        .size = core::Vec2{static_cast<float>(m_scissor.width),
+                                           static_cast<float>(m_scissor.height)}};
+        // Cut once here rather than each time it is drawn.
+        for (Piece& piece : picture.pieces) {
+            if (!piece.outside.empty()) {
+                piece.shape = outside_of(piece.shape, piece.outside);
+                piece.outside.clear();
+            }
+        }
+        // Far from the host's own textures, which count from 1.
+        const Rml::TextureHandle handle = k_first_picture + m_next_picture++;
+        m_pictures.emplace(handle, std::move(picture));
+        return handle;
+    }
+
+    Rml::CompiledFilterHandle CompileFilter(const Rml::String& name,
+                                            const Rml::Dictionary& parameters) override {
+        const float sigma = name == "blur" ? Rml::Get(parameters, "sigma", 0.0f) : 0.0f;
+        return sigma > 0.0f ? std::bit_cast<std::uint32_t>(sigma) : 0;
+    }
+
+    void ReleaseFilter(Rml::CompiledFilterHandle /*filter*/) override {}
 
     // Elements' transforms, such as a menu moved back by half its size to center it. Nothing
     // means none.
@@ -279,6 +346,9 @@ public:
     }
 
     void ReleaseTexture(Rml::TextureHandle texture) override {
+        if (m_pictures.erase(texture) > 0) {
+            return;
+        }
         m_host.release_texture(static_cast<TextureId>(texture));
     }
 
@@ -299,8 +369,20 @@ public:
     void RenderToClipMask(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle handle,
                           Rml::Vector2f translation) override {
         const auto* const geometry = reinterpret_cast<const Geometry*>(handle);
-        // What is outside a shape isn't a rectangle; only box shadows ask for it.
+        if (operation != Rml::ClipMaskOperation::Intersect) {
+            m_outside.clear();
+        }
+        // What is outside a shape isn't a rectangle; only box shadows ask for it, and what they
+        // draw is cut to it.
         if (operation == Rml::ClipMaskOperation::SetInverse || geometry->vertices.empty()) {
+            std::vector<Vertex> corners;
+            for (const Rml::Vertex& vertex : geometry->vertices) {
+                corners.push_back(
+                    Vertex{.position = transformed(core::Vec2{vertex.position.x, vertex.position.y},
+                                                   translation),
+                           .uv = {}});
+            }
+            m_outside = outline_of(corners);
             m_mask.reset();
             return;
         }
@@ -326,6 +408,107 @@ public:
     }
 
 private:
+    // One draw, with its vertices where they go, but for the translation.
+    struct Piece {
+        Shape shape{};
+        TextureId texture = 0;
+        std::optional<ClipRect> clip{};
+        core::Vec2 translation{};
+        // Drawn only outside this outline, if there is one.
+        std::vector<core::Vec2> outside{};
+    };
+
+    // A layer kept as a texture: what was drawn into it, in pixels from its top left.
+    struct Picture {
+        std::vector<Piece> pieces;
+        core::Vec2 size;
+    };
+
+    static constexpr Rml::TextureHandle k_first_picture = Rml::TextureHandle{1} << 30;
+
+    [[nodiscard]] static std::uint32_t packed(const Rml::ColourbPremultiplied& c) {
+        return std::uint32_t{c.red} | (std::uint32_t{c.green} << 8) |
+               (std::uint32_t{c.blue} << 16) | (std::uint32_t{c.alpha} << 24);
+    }
+
+    void add(Piece piece) {
+        add(std::move(piece), m_layers.size());
+    }
+
+    // Into a layer, or the draw list for 0.
+    void add(Piece piece, std::size_t layer) {
+        if (layer > 0) {
+            m_layers[layer - 1].push_back(std::move(piece));
+            return;
+        }
+        if (!piece.outside.empty()) {
+            piece.shape = outside_of(piece.shape, piece.outside);
+        }
+        const auto base = static_cast<std::uint32_t>(m_list.vertices.size());
+        const auto first = static_cast<std::uint32_t>(m_list.indices.size());
+        m_list.vertices.insert(m_list.vertices.end(), piece.shape.vertices.begin(),
+                               piece.shape.vertices.end());
+        for (const std::uint32_t index : piece.shape.indices) {
+            m_list.indices.push_back(base + index);
+        }
+        m_list.commands.push_back(DrawCommand{
+            .first_index = first,
+            .index_count = static_cast<std::uint32_t>(piece.shape.indices.size()),
+            .texture = piece.texture,
+            .clip = piece.clip,
+            .translation = piece.translation,
+        });
+    }
+
+    // Draws a picture where a rectangle with it as its texture goes.
+    void draw_picture(const Picture& picture, const Geometry& rectangle,
+                      Rml::Vector2f translation) {
+        if (rectangle.vertices.empty()) {
+            return;
+        }
+        const Rml::Vertex* low = &rectangle.vertices.front();
+        const Rml::Vertex* high = low;
+        for (const Rml::Vertex& vertex : rectangle.vertices) {
+            if (vertex.tex_coord.x + vertex.tex_coord.y < low->tex_coord.x + low->tex_coord.y) {
+                low = &vertex;
+            }
+            if (vertex.tex_coord.x + vertex.tex_coord.y > high->tex_coord.x + high->tex_coord.y) {
+                high = &vertex;
+            }
+        }
+        // From the picture's pixels to the rectangle's.
+        const auto along = [](float from, float to, float from_uv, float to_uv, float at) {
+            return to_uv > from_uv ? from + (to - from) * (at - from_uv) / (to_uv - from_uv) : from;
+        };
+        const std::uint32_t tint = packed(low->colour);
+        for (const Piece& kept : picture.pieces) {
+            Piece piece = kept;
+            for (Vertex& vertex : piece.shape.vertices) {
+                const core::Vec2 at{(vertex.position.x + piece.translation.x) / picture.size.x,
+                                    (vertex.position.y + piece.translation.y) / picture.size.y};
+                vertex.position =
+                    transformed(core::Vec2{along(low->position.x, high->position.x,
+                                                 low->tex_coord.x, high->tex_coord.x, at.x),
+                                           along(low->position.y, high->position.y,
+                                                 low->tex_coord.y, high->tex_coord.y, at.y)},
+                                translation);
+                vertex.color = multiplied(vertex.color, tint);
+            }
+            piece.translation = {};
+            piece.clip = clip();
+            piece.outside = m_mask_enabled ? m_outside : std::vector<core::Vec2>{};
+            add(std::move(piece));
+        }
+    }
+
+    [[nodiscard]] static std::uint32_t multiplied(std::uint32_t a, std::uint32_t b) {
+        std::uint32_t result = 0;
+        for (std::uint32_t shift = 0; shift < 32; shift += 8) {
+            result |= (((a >> shift) & 0xffu) * ((b >> shift) & 0xffu) + 127u) / 255u << shift;
+        }
+        return result;
+    }
+
     [[nodiscard]] core::Vec2 transformed(core::Vec2 position, Rml::Vector2f translation) const {
         position = core::Vec2{position.x + translation.x, position.y + translation.y};
         if (!m_transform.has_value()) {
@@ -358,8 +541,13 @@ private:
     ClipRect m_scissor;
     bool m_scissor_enabled = false;
     std::optional<ClipRect> m_mask;
+    // Set instead of the mask, for what is drawn outside a shape.
+    std::vector<core::Vec2> m_outside;
     bool m_mask_enabled = false;
     std::optional<Rml::Matrix4f> m_transform;
+    std::vector<std::vector<Piece>> m_layers;
+    std::unordered_map<Rml::TextureHandle, Picture> m_pictures;
+    Rml::TextureHandle m_next_picture = 0;
 };
 
 struct Document {

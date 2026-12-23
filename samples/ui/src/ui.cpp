@@ -6,7 +6,8 @@
 // Escape, Android's back gesture or a gamepad's start button pauses the game. A gamepad steps
 // through the menus with its d-pad or left stick, and its south button clicks; its east button goes
 // back a screen (ADR 0073). The Controls screen rebinds actions, kept for the next run (ADR 0074);
-// holding Spin, space or a gamepad's west button, spins the crates faster.
+// holding Spin, space or a gamepad's west button, spins the crates faster, and holding a finger or
+// the mouse on one of them spins that one.
 //
 // Its text is in English and Spanish (ADR 0100): the documents mark theirs with data-text keys,
 // which the interface translates, and the game sets the rest through Localization. It starts in
@@ -175,13 +176,26 @@ public:
             update_hud();
         }
         if (!m_hold) {
+            // The crate under the finger or mouse spins by itself, found by its model as it has no
+            // physics body (ADR 0149).
+            runtime::Entity held = runtime::k_no_entity;
+            if (m_screen == "game" && app.input().is_down("touch") &&
+                !m_interface.wants_pointer()) {
+                const auto pointer = app.input().pointer_position();
+                if (const auto ray = runtime::camera_ray(*m_world, app.surface_size(),
+                                                         core::Vec2{pointer.x, pointer.y})) {
+                    const auto hit = runtime::pick_model(*m_world, *ray);
+                    held = hit.has_value() ? hit->entity : runtime::k_no_entity;
+                }
+            }
             const float speed =
                 !m_capture.has_value() && app.input().is_down("spin") ? 4.0f : 0.4f;
             for (runtime::Entity crate : m_crates) {
                 if (crate != runtime::k_no_entity) {
                     auto& rotation = m_world->registry().get<runtime::Transform>(crate).rotation;
                     rotation = core::normalized(
-                        core::quat_from_axis_angle(core::Vec3{0.0f, 1.0f, 0.0f}, speed * seconds) *
+                        core::quat_from_axis_angle(core::Vec3{0.0f, 1.0f, 0.0f},
+                                                   (crate == held ? 4.0f : speed) * seconds) *
                         rotation);
                 }
             }

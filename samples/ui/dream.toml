@@ -8,6 +8,7 @@ height = 720
 [input.actions]
 pause = ["key:escape", "key:back", "gamepad:start"]
 spin = ["key:space", "gamepad:west"]
+touch = ["mouse:left", "touch"]
 
 # The interface's text (ADR 0100), in English and Spanish, starting in the system's language.
 [localization]

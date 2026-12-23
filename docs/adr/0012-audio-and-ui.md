@@ -59,8 +59,8 @@ be destroyed before the renderer that provides their textures.
 
 ## Consequences
 
-- RmlUi's transforms, clip masks, filters and shaders are not supported yet; elements using them
-  draw untransformed or unfiltered.
+- RmlUi's filters and shaders are not supported; elements using them draw without. Transforms and
+  box shadows work, with the limits in [ADR 0148](0148-box-shadows.md).
 - ImGui's texture updates replace the whole texture rather than the changed parts.
 - Debug UI offers only the widgets above.
 - The sample fonts are Lato, under the SIL Open Font License, which travels with them. Sample

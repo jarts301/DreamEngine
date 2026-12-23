@@ -18,6 +18,7 @@ steps = ["down", "right"]
 [input.actions]
 pause = ["key:escape"]
 spin = ["key:space"]
+touch = ["mouse:left", "touch"]
 
 @RHI_TABLE@
 

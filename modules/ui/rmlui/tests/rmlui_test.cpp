@@ -377,6 +377,66 @@ scrollbarvertical { width: 10px; }
     CHECK(reached == "three");
 }
 
+TEST_CASE_FIXTURE(Fixture, "RmlUi draws a box with a shadow around it, wherever the box goes") {
+    host.files["assets:/ui/shadow.rml"] = R"(<rml><head><style>
+body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; }
+div { display: block; position: absolute; left: 100px; top: 100px; width: 200px; height: 100px;
+      background-color: #336699; }
+#hard { box-shadow: #000000 10px 20px 0px 0px; }
+#soft { top: 300px; box-shadow: #000000 0px 0px 10px 0px; }
+#turned { left: 500px; transform: rotate(90deg); box-shadow: #000000 0px 50px 0px 0px; }
+</style></head><body><div id="hard"></div><div id="soft"></div><div id="turned"></div></body></rml>)";
+    const core::Result<DocumentHandle> shown = ui->load_document("assets:/ui/shadow.rml");
+    REQUIRE(shown.has_value());
+    ui->show(shown.value());
+    frame();
+    // The first drawing makes the shadows, and the next ones keep them.
+    for (int times = 0; times < 2; ++times) {
+        const DrawList& list = ui->render();
+        // How much covers a pixel, from the last triangle over it, and that triangle's color.
+        const auto color_at = [&](float x, float y) {
+            std::uint32_t color = 0;
+            for (const DrawCommand& command : list.commands) {
+                CHECK(command.texture == 0);
+                for (std::uint32_t i = 0; i + 2 < command.index_count; i += 3) {
+                    const auto corner = [&](std::uint32_t which) -> const Vertex& {
+                        return list.vertices[list.indices[command.first_index + i + which]];
+                    };
+                    const auto side = [&](const Vertex& a, const Vertex& b) {
+                        const core::Vec2 from = a.position + command.translation;
+                        const core::Vec2 to = b.position + command.translation;
+                        return (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x);
+                    };
+                    const float one = side(corner(0), corner(1));
+                    const float two = side(corner(1), corner(2));
+                    const float three = side(corner(2), corner(0));
+                    if ((one > 0 && two > 0 && three > 0) || (one < 0 && two < 0 && three < 0)) {
+                        color = corner(0).color;
+                    }
+                }
+            }
+            return color;
+        };
+        constexpr std::uint32_t k_box = 0xff996633u;
+        constexpr std::uint32_t k_shadow = 0xff000000u;
+        CHECK(color_at(150.3f, 150.6f) == k_box);
+        CHECK(color_at(299.3f, 199.6f) == k_box);
+        CHECK(color_at(305.3f, 150.6f) == k_shadow);
+        CHECK(color_at(150.3f, 215.6f) == k_shadow);
+        CHECK(color_at(105.3f, 215.6f) == 0);
+        // Nothing where RmlUi drew it first, at the screen's corner.
+        CHECK(color_at(20.3f, 20.6f) == 0);
+        // Fading out from the box, and gone past its radius.
+        CHECK(color_at(150.3f, 350.6f) == k_box);
+        CHECK((color_at(150.3f, 401.6f) >> 24) > 64);
+        CHECK(color_at(150.3f, 411.6f) == 0);
+        // Turned a quarter, the shadow below the box is to its left.
+        CHECK(color_at(600.3f, 60.6f) == k_box);
+        CHECK(color_at(530.3f, 150.6f) == k_shadow);
+        CHECK(color_at(670.3f, 150.6f) == 0);
+    }
+}
+
 TEST_CASE_FIXTURE(Fixture, "RmlUi grows text sized in em, not in pixels") {
     host.files["assets:/ui/sizes.rml"] = R"(<rml><head><style>
 body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; }

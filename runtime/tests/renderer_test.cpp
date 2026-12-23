@@ -165,6 +165,74 @@ TEST_CASE("camera_ray goes from the eye through the pixel, as the camera draws i
     CHECK(ahead->direction.z == Approx(-1.0f));
 }
 
+TEST_CASE("pick_model finds the nearest model's box that a ray meets") {
+    FakeDeviceState device_state;
+    FakeDevice device(device_state);
+    // A card lying flat: 1 wide, 1.5 long and without thickness.
+    ModelData data;
+    data.vertices.resize(3);
+    data.vertices[0].position = Vec3{-0.5f, 0.0f, -0.75f};
+    data.vertices[1].position = Vec3{0.5f, 0.0f, -0.75f};
+    data.vertices[2].position = Vec3{0.5f, 0.0f, 0.75f};
+    data.indices = {0, 1, 2};
+    data.materials.emplace_back();
+    data.parts.push_back(
+        ModelPart{.first_index = 0, .index_count = 3, .material = 0, .bounds = {}});
+    const auto card = std::make_shared<const ModelAsset>(create_model_asset(device, data).value());
+
+    World world;
+    const auto add = [&](Vec3 position) {
+        const Entity entity = world.create_entity();
+        world.registry().emplace<MeshRenderer>(entity, card);
+        world.registry().get<Transform>(entity).position = position;
+        return entity;
+    };
+    const auto down_at = [&](float x, float z, const std::function<bool(Entity)>& pickable = {}) {
+        world.update_transforms();
+        return pick_model(world, CameraRay{{x, 10.0f, z}, {0.0f, -1.0f, 0.0f}}, pickable);
+    };
+    CHECK_FALSE(down_at(0.0f, 0.0f).has_value());
+
+    const Entity low = add(Vec3{0.0f, 0.0f, 0.0f});
+    const Entity high = add(Vec3{0.0f, 2.0f, 0.0f});
+    std::optional<ModelHit> hit = down_at(0.4f, 0.7f);
+    REQUIRE(hit.has_value());
+    CHECK(hit->entity == high);
+    CHECK(hit->distance == Approx(8.0f));
+    CHECK(hit->point.y == Approx(2.0f));
+    CHECK_FALSE(down_at(0.6f, 0.0f).has_value());
+    CHECK_FALSE(down_at(0.0f, 0.8f).has_value());
+
+    // Only those the game asks for.
+    hit = down_at(0.4f, 0.7f, [&](Entity entity) { return entity == low; });
+    REQUIRE(hit.has_value());
+    CHECK(hit->entity == low);
+
+    // A quarter turn swaps its sides, where a box around the turned card would be no different, and
+    // an eighth of one leaves the box's corners empty.
+    Transform& turned = world.registry().get<Transform>(high);
+    turned.rotation = core::quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, core::radians(90.0f));
+    CHECK(down_at(0.7f, 0.0f)->entity == high);
+    turned.rotation = core::quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, core::radians(45.0f));
+    turned.position.x = 5.0f;
+    CHECK(down_at(5.0f, 0.0f)->entity == high);
+    CHECK_FALSE(down_at(5.8f, 0.8f).has_value());
+    CHECK_FALSE(down_at(4.2f, 0.8f).has_value());
+
+    // Scaled, with distances still the world's.
+    turned.rotation = core::Quat{};
+    turned.scale = Vec3{4.0f, 4.0f, 4.0f};
+    hit = down_at(6.9f, 2.9f);
+    REQUIRE(hit.has_value());
+    CHECK(hit->distance == Approx(8.0f));
+    turned.scale = Vec3{0.0f, 0.0f, 0.0f};
+    CHECK_FALSE(down_at(5.0f, 0.0f).has_value());
+
+    // Behind the ray's start, nothing is met.
+    world.update_transforms();
+    CHECK_FALSE(pick_model(world, CameraRay{{0.0f, 10.0f, 0.0f}, {0.0f, 1.0f, 0.0f}}).has_value());
+}
+
 TEST_CASE("The camera with the highest priority draws the world") {
     World world;
     CHECK(active_camera(world) == k_no_entity);
