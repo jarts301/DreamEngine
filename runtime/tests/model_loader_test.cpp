@@ -53,6 +53,19 @@ TEST_CASE("decode_image reads a PNG from the top row down") {
     CHECK(image.value().pixels[6] == std::byte{255});
 }
 
+TEST_CASE("decode_image reads a PNG whose first data chunk is empty") {
+    constexpr std::ptrdiff_t k_first_data_chunk = 33;
+    constexpr unsigned char k_empty_chunk[] = {0x00, 0x00, 0x00, 0x00, 0x49, 0x44,
+                                               0x41, 0x54, 0x35, 0xaf, 0x06, 0x1e};
+    const auto empty = std::as_bytes(std::span(k_empty_chunk));
+    std::vector<std::byte> file(png_file().begin(), png_file().end());
+    file.insert(file.begin() + k_first_data_chunk, empty.begin(), empty.end());
+
+    const core::Result<ImageData> image = decode_image(file);
+    REQUIRE(image.has_value());
+    CHECK(image.value().pixels == decode_image(png_file()).value().pixels);
+}
+
 TEST_CASE("decode_image rejects files that aren't images") {
     const std::array<std::byte, 4> junk{};
     CHECK_FALSE(decode_image(junk).has_value());

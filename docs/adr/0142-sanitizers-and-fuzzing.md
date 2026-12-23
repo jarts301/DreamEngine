@@ -61,6 +61,8 @@ would have the same mistake. The fuzzers find it again on a PC.
 - **Models.** cgltf read numbers where they lie in the file, which C++ allows only at some
   addresses. A patch in its overlay port copies them out first. A later run on `main` found one that
   the patch had missed, where it checks a mesh's indices, and reading the rest found two more.
+- **Images.** stb_image copied no bytes to a null address when a PNG's first data chunk is empty. It
+  did no harm; a patch in a new overlay port for stb leaves the copy out.
 - **2D physics.** Chipmunk's release builds let the compiler assume that no number is infinite, while
   Chipmunk gives an infinite mass to what can't move. With Clang, things fell through the ground.
   Its overlay port builds it without that option. The tests on other systems use debug builds of the
