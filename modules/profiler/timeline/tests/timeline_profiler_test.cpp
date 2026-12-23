@@ -24,9 +24,12 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// An empty folder of this test program's own, so parallel test programs don't collide.
+// An empty folder of this test program's own, so parallel test programs don't collide. CTest runs each
+// build's copy in that build's folder, so two builds' tests can run at once too.
 fs::path fresh_folder(std::string_view name) {
-    const fs::path folder = fs::temp_directory_path() / "dream_profiler_timeline_tests" / name;
+    const std::size_t build = fs::hash_value(fs::current_path());
+    const fs::path folder =
+        fs::temp_directory_path() / std::format("dream_profiler_timeline_tests_{:x}", build) / name;
     std::error_code error;
     fs::remove_all(folder, error);
     fs::create_directories(folder);

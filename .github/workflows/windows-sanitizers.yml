@@ -1,0 +1,83 @@
+name: Windows sanitizers
+
+# Builds all that ci.yml's Windows job does with checks of every use of memory, and runs its tests,
+# once a week (ADR 0142): graphics, windows and sound too, which ci.yml's Linux job can't check. It
+# is too slow for every pull request. GitHub writes to whoever last changed this schedule when it
+# fails; docs/guides/fuzzing.md says how to run the same on a PC.
+#
+# GitHub turns schedules off after 60 days without a commit; the Actions tab turns them on again.
+on:
+  schedule:
+    - cron: "41 3 * * 6"
+  workflow_dispatch:
+  # A change to this workflow tries itself.
+  pull_request:
+    paths: [.github/workflows/windows-sanitizers.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Windows (windows-full-sanitize)
+    runs-on: windows-2025
+    timeout-minutes: 240
+    env:
+      CTEST_PARALLEL_LEVEL: 4
+      NINJA_VERSION: v1.13.2
+      NINJA_SHA256: 07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The game template's own action, so both are the same.
+      - name: Set up the compiler
+        uses: ./templates/game/.github/actions/msvc-environment
+
+      - name: Install Ninja
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/ninja.zip"
+          curl.exe -fsSL --retry 3 -o $zip "https://github.com/ninja-build/ninja/releases/download/$env:NINJA_VERSION/ninja-win.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($sha -ne $env:NINJA_SHA256) { throw "ninja-win.zip isn't the file expected: its SHA-256 is $sha" }
+          Expand-Archive $zip "$env:RUNNER_TEMP/ninja"
+          "$env:RUNNER_TEMP/ninja" >> $env:GITHUB_PATH
+
+      # Built by ci.yml's runs on main: these are the same libraries, so nothing is saved here.
+      - name: Restore vcpkg's built libraries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vcpkg-cache
+          key: vcpkg-windows-debug-${{ hashFiles('vcpkg.json', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: |
+            vcpkg-windows-debug-
+            vcpkg-windows-release-
+
+      - name: Set up vcpkg at the pinned baseline
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          $root = "$env:RUNNER_TEMP/vcpkg"
+          git clone https://github.com/microsoft/vcpkg $root
+          git -C $root checkout $baseline
+          & "$root/bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          cmake --preset windows-full-sanitize
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset windows-full-sanitize
+
+      - name: Test
+        run: ctest --preset windows-full-sanitize
