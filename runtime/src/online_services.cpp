@@ -297,6 +297,44 @@ void OnlineServices::request_leaderboard(std::string_view mode, LeaderboardRange
     }
 }
 
+OnlineService* OnlineServices::data_service(std::uint32_t ticket) {
+    if (m_service != nullptr && m_service->player_data()) {
+        return m_service.get();
+    }
+    m_unanswered.push_back(Event{.kind = EventKind::Failed,
+                                 .message = m_service == nullptr
+                                                ? "This game has no online services"
+                                                : "This game's online services keep no data for "
+                                                  "players",
+                                 .ticket = ticket});
+    return nullptr;
+}
+
+void OnlineServices::load_data(std::uint32_t ticket, std::span<const std::string> keys) {
+    if (OnlineService* service = data_service(ticket); service != nullptr) {
+        service->load_data(ticket, keys);
+    }
+}
+
+void OnlineServices::save_data(std::uint32_t ticket, std::span<const DataEntry> entries) {
+    if (OnlineService* service = data_service(ticket); service != nullptr) {
+        service->save_data(ticket, entries);
+    }
+}
+
+void OnlineServices::load_player_data(std::uint32_t ticket, std::string_view player_id,
+                                      std::span<const std::string> keys) {
+    if (OnlineService* service = data_service(ticket); service != nullptr) {
+        service->load_player_data(ticket, player_id, keys);
+    }
+}
+
+void OnlineServices::save_player_data(std::uint32_t ticket, std::span<const DataEntry> entries) {
+    if (OnlineService* service = data_service(ticket); service != nullptr) {
+        service->save_player_data(ticket, entries);
+    }
+}
+
 void OnlineServices::sign_in() {
     if (m_service != nullptr) {
         m_service->sign_in();

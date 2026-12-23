@@ -63,6 +63,8 @@ struct FakeNakama {
     bool relay_lobby = false;
     // Whether the module hands out relays (ADR 0130).
     bool relays = false;
+    // Whether loading data answers something else (ADR 0150).
+    bool broken_data = false;
 
     static std::string body_of(const platform::HttpRequest& request) {
         return {reinterpret_cast<const char*>(request.body.data()), request.body.size()};
@@ -119,6 +121,17 @@ struct FakeNakama {
                 R"("before":{"value":1500,"deviation":350,"volatility":0.06,"matches":0},)"
                 R"("after":{"value":1337.69,"deviation":290.32,"volatility":0.06,"matches":1}}]})"};
         }
+        // Data kept for players (ADR 0150), as a server.
+        if (url.find("/v2/rpc/dream_player_data_load?unwrap=true&http_key=secret%20key") !=
+            std::string::npos) {
+            // Lua writes an empty list as an object.
+            return {200, R"({"entries":{}})"};
+        }
+        if (url.find("/v2/rpc/dream_player_data_save?unwrap=true&http_key=secret%20key") !=
+            std::string::npos) {
+            return {200, R"({"conflict":true,"entries":[{"player":"player-9","kind":"server",)"
+                         R"("key":"coins","value":"12","version":"v7"}]})"};
+        }
         if (url.find("/v2/rpc/dream_rematch?unwrap=true&http_key=secret%20key") !=
             std::string::npos) {
             return {200, R"({"mode":"duo"})"};
@@ -130,6 +143,7 @@ struct FakeNakama {
         if (url.find("/v2/rpc/dream_server_heartbeat") != std::string::npos ||
             url.find("/v2/rpc/dream_ban") != std::string::npos ||
             url.find("/v2/rpc/dream_report_result") != std::string::npos ||
+            url.find("/v2/rpc/dream_player_data") != std::string::npos ||
             url.find("/v2/rpc/dream_rematch") != std::string::npos) {
             return {401, R"({"message":"HTTP key invalid"})"};
         }
@@ -184,6 +198,17 @@ struct FakeNakama {
                              R"(,"messages":[{"seq":1,"from":"player-10","name":"Cy","text":"hi"}],)"
                              R"("match":{"status":"found","address":"203.0.113.5","port":27015,)"
                              R"("key":"ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"}})"};
+        }
+        if (url.find("/v2/rpc/dream_data_load?unwrap=true") != std::string::npos) {
+            return {200, broken_data
+                             ? R"({"entries":"none"})"
+                             : R"({"entries":[{"player":"player-7","kind":"player","key":"deck",)"
+                               R"("value":"[1,\"two\"]","version":"v1"},{"player":"player-7",)"
+                               R"("kind":"server","key":"coins","value":"5","version":"v2"}]})"};
+        }
+        if (url.find("/v2/rpc/dream_data_save?unwrap=true") != std::string::npos) {
+            return {200, R"({"entries":[{"player":"player-7","kind":"player","key":"deck",)"
+                         R"("value":"[2]","version":"v3"}]})"};
         }
         if (url.find("/v2/rpc/dream_relay_ticket?unwrap=true") != std::string::npos) {
             if (relays) {
@@ -796,6 +821,77 @@ TEST_CASE("A server reports a ranked result and asks for a rematch, with the HTT
     REQUIRE_FALSE(events.empty());
     CHECK(events.back().message.find("No ranked match on this server") != std::string::npos);
     CHECK(events.back().message.find(".lua") == std::string::npos);
+}
+
+TEST_CASE("A player's data is loaded and saved through the module") {
+    FakeNakama nakama;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    CHECK(service->player_data());
+    service->load_data(4, std::vector<std::string>{"deck", "coins"});
+    std::vector<Event> events = wait_for(*service, EventKind::DataLoaded);
+    REQUIRE_FALSE(events.empty());
+    REQUIRE(events.back().kind == EventKind::DataLoaded);
+    CHECK(events.back().ticket == 4);
+    CHECK(events.back().from.id == "player-7");
+    REQUIRE(events.back().data.size() == 2);
+    DataEntry deck = events.back().data[0];
+    CHECK(deck.kind == DataKind::Player);
+    CHECK(deck.value == "[1,\"two\"]");
+    CHECK(deck.version == "v1");
+    CHECK(events.back().data[1].kind == DataKind::Server);
+
+    deck.value = "[2]";
+    service->save_data(5, std::vector{deck});
+    events = wait_for(*service, EventKind::DataSaved);
+    REQUIRE_FALSE(events.empty());
+    REQUIRE(events.back().kind == EventKind::DataSaved);
+    CHECK(events.back().data.at(0).version == "v3");
+    {
+        const std::scoped_lock lock(nakama.mutex);
+        CHECK(FakeNakama::body_of(nakama.requests.back()) ==
+              R"({"entries":[{"player":"player-7","key":"deck","value":"[2]","version":"v1"}]})");
+        nakama.broken_data = true;
+    }
+
+    // What a player can't save isn't sent, and an answer without entries isn't one.
+    deck.kind = DataKind::Server;
+    service->save_data(6, std::vector{deck});
+    events = wait_for(*service, EventKind::Failed);
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().ticket == 6);
+    service->load_data(7, {});
+    events = wait_for(*service, EventKind::Failed);
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().ticket == 7);
+}
+
+TEST_CASE("A server gives players data with the HTTP key, and hears of conflicts") {
+    FakeNakama nakama;
+    const auto service = make("http_key = \"secret key\"\n");
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    service->load_player_data(1, "player-9", {});
+    std::vector<Event> events = wait_for(*service, EventKind::DataLoaded);
+    REQUIRE_FALSE(events.empty());
+    REQUIRE(events.back().kind == EventKind::DataLoaded);
+    CHECK(events.back().from.id == "player-9");
+    CHECK(events.back().data.empty());
+    const std::vector<DataEntry> coins{
+        {.player = "player-9", .kind = DataKind::Server, .key = "coins", .value = "5"}};
+    service->save_player_data(2, coins);
+    events = wait_for(*service, EventKind::DataConflict);
+    REQUIRE_FALSE(events.empty());
+    REQUIRE(events.back().kind == EventKind::DataConflict);
+    CHECK(events.back().ticket == 2);
+    CHECK(events.back().data.at(0).value == "12");
+
+    const auto keyless = make();
+    REQUIRE(keyless->start({.send = nakama.sender()}).has_value());
+    keyless->save_player_data(3, coins);
+    events = wait_for(*keyless, EventKind::Failed);
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().ticket == 3);
+    CHECK(events.back().message.find("http_key") != std::string::npos);
 }
 
 TEST_CASE("Reporting a result needs the HTTP key") {

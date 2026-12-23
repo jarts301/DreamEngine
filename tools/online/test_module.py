@@ -593,6 +593,137 @@ def test_ranked(nakama, modes):
     check("no one is around a player before their first ranked match", len(nobody) == 0)
 
 
+def test_data(nakama):
+    """What a game keeps for each player (ADR 0150), and the ways a cheater could change it."""
+    ana, ben = nakama.player(), nakama.player()
+    check("a new player has no data", not ana.rpc("dream_data_load")["entries"])
+
+    def own(key, value, version=""):
+        return {"key": key, "value": value, "version": version}
+
+    text = '{"cards":[1,2],"name":"caf\u00e9 \U0001f0a1"}'
+    deck = ana.rpc("dream_data_save", {"entries": [own("deck", text), own("options", "{}")]})
+    check("a player saves their own", "conflict" not in deck and len(deck["entries"]) == 2)
+    version = deck["entries"][0]["version"]
+    loaded = {entry["key"]: entry for entry in ana.rpc("dream_data_load")["entries"]}
+    check("and loads it as it was", loaded["deck"]["value"] == text and
+          loaded["deck"]["version"] == version and loaded["deck"]["kind"] == "player")
+    check("only the entries asked for", [entry["key"] for entry in ana.rpc(
+        "dream_data_load", {"keys": ["options", "none"]})["entries"]] == ["options"])
+    check("nobody else sees them", not ben.rpc("dream_data_load")["entries"])
+
+    # Another device that hasn't seen the deck: refused, and the options with it.
+    blind = ana.rpc("dream_data_save", {"entries": [
+        own("options", "changed", loaded["options"]["version"]), own("deck", "lost")]})
+    check("an unseen copy is never saved over", blind.get("conflict") is True and
+          [entry["value"] for entry in blind["entries"]] == [text])
+    check("and nothing else is saved with it", {entry["key"]: entry["value"] for entry in ana.rpc(
+        "dream_data_load")["entries"]} == {"deck": text, "options": "{}"})
+    # Changed and changed back, it is still another copy.
+    other = ana.rpc("dream_data_save", {"entries": [own("deck", "x", version)]})["entries"][0]
+    ana.rpc("dream_data_save", {"entries": [own("deck", text, other["version"])]})
+    check("a copy that changed back is another", ana.rpc("dream_data_save", {
+        "entries": [own("deck", "y", version)]}).get("conflict") is True)
+    last = ana.rpc("dream_data_load", {"keys": ["deck"]})["entries"][0]["version"]
+    gone = ana.rpc("dream_data_save", {"entries": [own("deck", "", last), own("new", "1")]})
+    check("an empty value removes", "conflict" not in gone and sorted(
+        entry["key"] for entry in ana.rpc("dream_data_load")["entries"]) == ["new", "options"])
+
+    def coins(player, value, version=""):
+        return {"player": player.id, "key": "coins", "value": value, "version": version}
+
+    given = nakama.server("dream_player_data_save", {"entries": [coins(ana, "5"), coins(ben, "7")]})
+    check("a server gives several players at once", len(given["entries"]) == 2)
+    seen = ben.rpc("dream_data_load", {"keys": ["coins"]})["entries"]
+    check("and they see it", [(entry["kind"], entry["value"]) for entry in seen] ==
+          [("server", "7")])
+    half = nakama.server("dream_player_data_save", {"entries": [
+        coins(ana, "6", given["entries"][0]["version"]), coins(ben, "8", "old")]})
+    check("all of them or none", half.get("conflict") is True and nakama.server(
+        "dream_player_data_load", {"player": ana.id, "keys": ["coins"]})["entries"][0]["value"]
+        == "5")
+
+    # Cheating: through the module, and past it with Nakama's own storage calls.
+    refused("a player can't call the server's save", lambda: ana.rpc(
+        "dream_player_data_save", {"entries": [coins(ana, "999")]}), "Only servers")
+    refused("nor read another's", lambda: ana.rpc("dream_player_data_load", {"player": ben.id}),
+            "Only servers")
+    ana.rpc("dream_data_save", {"entries": [dict(own("coins", "999"), kind="server",
+                                                 player=ben.id)]})
+    check("a player's entry of the same name isn't the server's", sorted(
+        (entry["kind"], entry["value"]) for entry in ana.rpc(
+            "dream_data_load", {"keys": ["coins"]})["entries"]) ==
+        [("player", "999"), ("server", "5")])
+
+    def direct(method, path, body):
+        request = urllib.request.Request(nakama.url + path, data=json.dumps(body).encode(),
+                                         method=method)
+        request.add_header("Content-Type", "application/json")
+        request.add_header("Authorization", "Bearer " + ana.token)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    def forged(collection, key):
+        return {"objects": [{"collection": collection, "key": key, "permission_read": 1,
+                             "permission_write": 1,
+                             "value": json.dumps({"text": "999", "version": "mine"})}]}
+
+    for collection in ("dream_server_data", "dream_player_data", "dream_history"):
+        check(f"Nakama's own calls can't write to {collection}",
+              direct("PUT", "/v2/storage", forged(collection, "forged")) >= 400)
+    check("nor remove from it", direct("PUT", "/v2/storage/delete", {"object_ids": [
+        {"collection": "dream_server_data", "key": "coins"}]}) >= 400)
+    check("nothing was forged or removed", sorted((entry["kind"], entry["key"]) for entry in
+          ana.rpc("dream_data_load")["entries"]) ==
+          [("player", "coins"), ("player", "new"), ("player", "options"), ("server", "coins")])
+    check("a game's own collections still work",
+          direct("PUT", "/v2/storage", forged("my_game", "mine")) == 200 and
+          direct("PUT", "/v2/storage/delete", {"object_ids": [
+              {"collection": "my_game", "key": "mine"}]}) == 200)
+
+    refused("a bad key is refused", lambda: ana.rpc(
+        "dream_data_save", {"entries": [own("a b", "x")]}), "key")
+    refused("so is one too long", lambda: ana.rpc(
+        "dream_data_save", {"entries": [own("big", "x" * (16 * 1024 + 1))]}), "16 KB")
+    refused("and the same one twice", lambda: ana.rpc(
+        "dream_data_save", {"entries": [own("a", "x"), own("a", "y")]}), "once")
+    for first in range(0, 32, 8):
+        ben.rpc("dream_data_save", {"entries": [own(f"k{i}", "x" * 8192)
+                                                for i in range(first, first + 8)]})
+    check("a player fills their entries", len(ben.rpc("dream_data_load")["entries"]) == 33)
+    refused("and has no more", lambda: ben.rpc("dream_data_save", {"entries": [own("k32", "x")]}),
+            "32 entries")
+
+    # Eight servers each add one, ten times, at once: every coin is there after.
+    problems = []
+
+    def add():
+        try:
+            for _ in range(10):
+                mine = coins(ana, "0")
+                while True:
+                    answer = nakama.server("dream_player_data_save", {"entries": [
+                        dict(mine, value=str(int(mine["value"] or 0) + 1))]})
+                    if not answer.get("conflict"):
+                        break
+                    mine = answer["entries"][0]
+        except (Refused, OSError, KeyError, ValueError) as error:
+            problems.append(str(error))
+
+    threads = [threading.Thread(target=add) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    total = nakama.server("dream_player_data_load", {"player": ana.id, "keys": ["coins"]})
+    held = [entry["value"] for entry in total["entries"] if entry["kind"] == "server"]
+    check(f"no change is lost when servers save at once ({held}, {problems[:1]})",
+          held == ["85"] and not problems)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://127.0.0.1:7350")
@@ -613,6 +744,7 @@ def main():
     test_versions(nakama, arguments.oldest_version)
     test_relays(nakama, arguments.relays)
     test_ranked(nakama, arguments.ranked_modes)
+    test_data(nakama)
     if failures:
         print(f"{len(failures)} failed")
         return 1

@@ -59,7 +59,7 @@ if(DREAM_BUILD_TESTS)
     # Ranked play (ADR 0132): two ranked matches on a server the online services rank, each rated,
     # with a rematch between them, and the first guest's history and the leaderboard after.
     _duo_check(ranked
-        "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 online_matches=2 .* verified=2 .* ranked_results=4 rematches=1 history=2 leaderboard=2 around_me=yes ")
+        "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 online_matches=2 .* verified=2 .* ranked_results=4 rematches=1 history=2 leaderboard=2 around_me=yes .* coins=[1-9][0-9]* data_kept=yes")
 
     # Friends and a lobby (ADR 0122): two guests choose names, become friends, and meet in a lobby
     # that starts them together on the server, which checks who each is.

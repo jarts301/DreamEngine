@@ -93,6 +93,12 @@ constexpr std::string_view k_ranked_mode = "duo_ranked";
 constexpr double k_match_seconds = 90.0;
 // How many of a player's matches, and of the leaderboard, the standings show.
 constexpr std::uint32_t k_standings_shown = 10;
+// What the online services keep for each player (ADR 0150): the coins the server gives for ranked
+// matches, and the leaderboard the player last looked at, which their own game saves.
+constexpr std::string_view k_coins = "coins";
+constexpr std::string_view k_board = "board";
+// Tells these requests' answers from the others'; no peer has this id.
+constexpr std::uint32_t k_data_ticket = 0xFFFFFFFF;
 // The game's own messages; replication has its channel.
 constexpr std::uint8_t k_game_channel = 0;
 static_assert(k_game_channel != runtime::Replication::k_channel);
@@ -654,7 +660,7 @@ public:
             "states_after_return={} relay_room={} direct={} ranked_results={} rematches={} "
             "history={} "
             "leaderboard={} around_me={} realtime={} lobby_seconds={:.1f} update_required={} "
-            "version_problem={} secrets_mine={} secrets_theirs={} hidden={}",
+            "version_problem={} secrets_mine={} secrets_theirs={} hidden={} coins={} data_kept={}",
             peers, first.replication.stats().backend.states_received, m_crates_match ? "yes" : "no",
             m_scores[0], m_scores[1], balls, guests.adopted, guests.refused, guests.corrections,
             guests.largest_correction,
@@ -677,7 +683,7 @@ public:
             m_board_count, m_around_me ? "yes" : "no", m_lobby_realtime ? "yes" : "no",
             m_lobby_seconds, m_update_required.empty() ? "no" : m_update_required,
             m_version_problem.empty() ? "no" : m_version_problem, secrets_mine() ? "yes" : "no",
-            secrets_theirs(), host.hidden);
+            secrets_theirs(), host.hidden, m_coins_shown, m_data_kept ? "yes" : "no");
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -1381,6 +1387,10 @@ private:
             // though a ban couldn't reach their account. Or a ranked match's report or rematch
             // refused: the players see why, or play the rematch unrated.
             DREAM_LOG_WARNING("{}", event.message);
+            if (event.ticket == k_data_ticket) {
+                m_coins_sent.clear(); // Still owed: given with the next match's.
+                break;
+            }
             switch (std::exchange(m_services_asked, ServicesAsked::None)) {
             case ServicesAsked::Report:
                 send_results({}, "Not rated: " + event.message);
@@ -1401,7 +1411,36 @@ private:
                                result.score, result.after.value, result.before.value);
             }
             send_results(event.results, {});
+            for (const online_services::PlayerResult& result : event.results) {
+                // One for playing, and one for each point.
+                m_coins_owed[result.player.id] += 1 + std::max(result.score, 0);
+            }
+            m_coin_tries = 0;
+            give_coins();
             maybe_rematch();
+            break;
+        case EventKind::DataSaved:
+            for (const online_services::DataEntry& entry : event.data) {
+                DREAM_LOG_INFO("{} now has {} coins", entry.player, entry.value);
+                m_coins[entry.player] = entry;
+                if ((m_coins_owed[entry.player] -= m_coins_sent[entry.player]) == 0) {
+                    m_coins_owed.erase(entry.player);
+                }
+            }
+            m_coins_sent.clear();
+            m_coin_tries = 0;
+            give_coins();
+            break;
+        case EventKind::DataConflict:
+            // Not the copies this server knew, such as the first time it meets a player: again,
+            // over the ones there are.
+            for (const online_services::DataEntry& entry : event.data) {
+                m_coins[entry.player] = entry;
+            }
+            m_coins_sent.clear();
+            if (++m_coin_tries < 5) {
+                give_coins();
+            }
             break;
         case EventKind::RematchReady:
             m_services_asked = ServicesAsked::None;
@@ -1591,6 +1630,29 @@ private:
         return any;
     }
 
+    // Gives the players the coins they are owed, both or neither (ADR 0150). Each save is worked
+    // out from the copy the server last saw; if that isn't the one there now, DataConflict brings
+    // it.
+    void give_coins() {
+        if (!m_coins_sent.empty() || m_coins_owed.empty() || !m_server_online.player_data()) {
+            return;
+        }
+        std::vector<online_services::DataEntry> entries;
+        for (const auto& [player, owed] : m_coins_owed) {
+            if (entries.size() == online_services::k_most_data_saved) {
+                break;
+            }
+            online_services::DataEntry entry = m_coins[player];
+            entry.player = player;
+            entry.kind = online_services::DataKind::Server;
+            entry.key = k_coins;
+            entry.value = std::to_string(std::strtoll(entry.value.c_str(), nullptr, 10) + owed);
+            entries.push_back(std::move(entry));
+            m_coins_sent[player] = owed;
+        }
+        m_server_online.save_player_data(k_data_ticket, entries);
+    }
+
     // Ends the ranked match: the players see the scores, and the server reports them, each
     // player's by their account. One who left, `leaver`, loses: their score counts as -1.
     void end_match(net_transport::PeerId leaver) {
@@ -1724,8 +1786,55 @@ private:
             m_online[0].sign_in();
             standings_status("Signing in");
         } else {
-            m_online[0].request_match_history(k_standings_shown);
-            request_board(m_board_range);
+            ask_for_standings();
+        }
+    }
+
+    void ask_for_standings() {
+        m_online[0].request_match_history(k_standings_shown);
+        request_board(m_board_range);
+        if (m_online[0].player_data()) {
+            m_online[0].load_data(k_data_ticket);
+        }
+    }
+
+    // Keeps which leaderboard the player looks at, for the next time, on any of their devices.
+    void save_board_range() {
+        if (!m_online[0].player_data()) {
+            return;
+        }
+        m_board_saved.key = k_board;
+        m_board_saved.value =
+            m_board_range == online_services::LeaderboardRange::AroundMe ? "around" : "top";
+        m_online[0].save_data(k_data_ticket, std::span(&m_board_saved, 1));
+    }
+
+    // What the services keep for this player: the coins, and the leaderboard to show.
+    void show_data(std::span<const online_services::DataEntry> entries) {
+        long long coins = 0;
+        for (const online_services::DataEntry& entry : entries) {
+            if (entry.kind == online_services::DataKind::Server && entry.key == k_coins) {
+                coins = std::strtoll(entry.value.c_str(), nullptr, 10);
+            } else if (entry.kind == online_services::DataKind::Player && entry.key == k_board) {
+                m_board_saved = entry;
+                const auto range = entry.value == "around"
+                                       ? online_services::LeaderboardRange::AroundMe
+                                       : online_services::LeaderboardRange::Top;
+                if (range != m_board_range && !m_scripted) {
+                    request_board(range);
+                }
+            }
+        }
+        m_coins_shown = coins;
+        (void)m_interface.ui().set_text(m_standings, "coins",
+                                        std::format("[PLACEHOLDER] Coins: {}", coins));
+    }
+
+    // The ranked check ends once it has the history, both leaderboards and the kept data.
+    void finish_ranked_script() {
+        if (m_scripted && m_standings_asked && m_board_done && m_history_count >= 0 &&
+            (m_data_kept || !m_online[0].player_data())) {
+            m_script_done = true;
         }
     }
 
@@ -1749,8 +1858,10 @@ private:
             show_lobby(true);
         } else if (id == "board_top") {
             request_board(online_services::LeaderboardRange::Top);
+            save_board_range();
         } else if (id == "board_around") {
             request_board(online_services::LeaderboardRange::AroundMe);
+            save_board_range();
         } else if (id == "rematch") {
             ask_for_rematch(m_guests[0]);
         } else if (id == "leave_match") {
@@ -1772,8 +1883,7 @@ private:
         case EventKind::SignedIn:
             if (std::exchange(m_standings_after_sign_in, false)) {
                 standings_status("");
-                m_online[0].request_match_history(k_standings_shown);
-                request_board(m_board_range);
+                ask_for_standings();
             }
             break;
         case EventKind::MatchHistory: {
@@ -1797,7 +1907,7 @@ private:
             (void)m_interface.ui().set_text(m_standings, "history",
                                             lines.empty() ? std::string("No ranked matches yet")
                                                           : lines);
-            m_script_done = m_script_done || (m_scripted && m_board_done);
+            finish_ranked_script();
             break;
         }
         case EventKind::LeaderboardFound: {
@@ -1820,11 +1930,27 @@ private:
                     request_board(online_services::LeaderboardRange::AroundMe);
                 } else {
                     m_board_done = true;
-                    m_script_done = m_history_count >= 0;
+                    finish_ranked_script();
                 }
             }
             break;
         }
+        case EventKind::DataLoaded:
+            show_data(event.data);
+            m_data_kept = m_scripted && m_board_saved.value == "around";
+            finish_ranked_script();
+            break;
+        case EventKind::DataSaved:
+            m_board_saved = event.data.front();
+            if (m_scripted) {
+                m_online[0].load_data(k_data_ticket);
+            }
+            break;
+        case EventKind::DataConflict:
+            // Changed on another device since: the player's last choice, here, wins.
+            m_board_saved.version = event.data.front().version;
+            save_board_range();
+            break;
         case EventKind::Failed:
             if (m_standings_shown) {
                 standings_status(event.message);
@@ -2661,6 +2787,11 @@ private:
             m_standings_asked = true;
             m_online[0].request_match_history(k_standings_shown);
             request_board(online_services::LeaderboardRange::Top);
+            if (m_online[0].player_data()) {
+                m_board_saved.key = k_board;
+                m_board_saved.value = "around";
+                m_online[0].save_data(k_data_ticket, std::span(&m_board_saved, 1));
+            }
         }
     }
 
@@ -2876,6 +3007,11 @@ private:
     std::map<net_transport::PeerId, online_services::Player> m_accounts;
     std::set<net_transport::PeerId> m_rematch_asked;
     ServicesAsked m_services_asked = ServicesAsked::None;
+    // Each player's coins as last seen, those still to give, and those in the save under way.
+    std::map<std::string, online_services::DataEntry> m_coins;
+    std::map<std::string, std::int64_t> m_coins_owed;
+    std::map<std::string, std::int64_t> m_coins_sent;
+    int m_coin_tries = 0;
     // A player's: the results and the standings, and the clock shown.
     ui::DocumentHandle m_results{};
     ui::DocumentHandle m_standings{};
@@ -2883,6 +3019,8 @@ private:
     bool m_standings_shown = false;
     bool m_standings_after_sign_in = false;
     online_services::LeaderboardRange m_board_range = online_services::LeaderboardRange::Top;
+    online_services::DataEntry m_board_saved;
+    long long m_coins_shown = 0;
     int m_clock_shown = -1;
     // For the ranked check: what its guests saw.
     bool m_ranked_play = false;
@@ -2891,6 +3029,7 @@ private:
     bool m_crates_compared = false;
     bool m_standings_asked = false;
     bool m_board_done = false;
+    bool m_data_kept = false;
     int m_ranked_results = 0;
     int m_history_count = -1;
     int m_board_count = 0;

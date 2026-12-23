@@ -707,7 +707,9 @@ Games play over a network through six modules, each listed only by the games tha
   `arcade_duo` has a ranked mode, with matches that end, a results screen with each rating's
   change, rematches, and its standings
   ([Online services](docs/guides/online-services.md#ranked-play),
-  [ADR 0131](docs/adr/0131-ranked-play.md), [ADR 0132](docs/adr/0132-arcade-duo-ranked.md)).
+  [ADR 0131](docs/adr/0131-ranked-play.md), [ADR 0132](docs/adr/0132-arcade-duo-ranked.md)). A game
+  keeps data for each player there too: what their game saves, such as a deck, and what only a
+  dedicated server gives, such as coins ([ADR 0150](docs/adr/0150-player-data.md)).
 - **A relay**: players who can't reach each other, such as two at home, play through `dream_relay`:
   the host opens a room and gets a short code, and the others join by it. Messages stay encrypted
   from player to player, and online services give signed-in players who aren't banned a ticket

@@ -18,6 +18,7 @@
             </div>
         </div>
         <div class="pair"><button id="ranked_play">Play ranked</button><button id="standings_back">Back</button></div>
+        <p id="coins"></p>
         <p id="standings_status"></p>
     </div>
 </body>

@@ -2,6 +2,7 @@
 
 #include "dream/core/result.h"
 #include "dream/core/user_files.h"
+#include "dream/online_services/player_data.h"
 #include "dream/online_services/ratings.h"
 #include "dream/platform/platform.h"
 
@@ -19,8 +20,9 @@ namespace dream::online_services {
 // on (ADR 0119); names, friends and what they are doing, lobbies that start a match together, and
 // a dedicated server's checks of who its players are, and bans (ADR 0122); and ranked play: results
 // that dedicated servers report, skill ratings that matchmaking pairs by, match history and
-// leaderboards (ADR 0131). As with the store's services (ADR 0094), nothing waits: a game starts
-// requests, and the results arrive as events, gathered once a frame by poll.
+// leaderboards (ADR 0131); and what a game keeps for each player (ADR 0150). As with the store's
+// services (ADR 0094), nothing waits: a game starts requests, and the results arrive as events,
+// gathered once a frame by poll.
 //
 // A dedicated server takes part too: it offers itself to matchmaking, and says how many play on
 // it, so a busy server isn't handed out. The engine's backends are `nakama`, for Nakama servers,
@@ -283,6 +285,17 @@ enum class EventKind {
     MatchHistory,
     // request_leaderboard's answer, for the mode in `text`: `leaderboard`, the best first.
     LeaderboardFound,
+    // Data kept for a player (ADR 0150), each with the request's `ticket` and, in `from.id`, the
+    // player it was for. A failed request is Failed with the same ticket.
+    //
+    // load_data's or load_player_data's answer: the entries there are, in `data`.
+    DataLoaded,
+    // save_data or save_player_data saved every entry: `data` has them, with their new versions.
+    DataSaved,
+    // Nothing was saved, as something else changed an entry first: `data` has the current copy of
+    // each entry that changed, with an empty version if it was removed. Work out the change again
+    // from those, and save again.
+    DataConflict,
 };
 
 struct Event {
@@ -302,6 +315,7 @@ struct Event {
     std::vector<PlayerResult> results;
     std::vector<PastMatch> history;
     std::vector<LeaderboardEntry> leaderboard;
+    std::vector<DataEntry> data;
 };
 
 class OnlineService {
@@ -411,6 +425,24 @@ public:
     // Failed.
     virtual void request_leaderboard(std::string_view /*mode*/, LeaderboardRange /*range*/,
                                      std::uint32_t /*count*/) {}
+
+    // Data kept for each player (ADR 0150). Whether the calls below are there; each has a default
+    // that does nothing, which the runtime answers with Failed. `ticket` is the game's choice, and
+    // comes back with the answer.
+    [[nodiscard]] virtual bool player_data() const {
+        return false;
+    }
+    // This player's entries of both kinds with these keys, or all of them for none. DataLoaded or
+    // Failed.
+    virtual void load_data(std::uint32_t /*ticket*/, std::span<const std::string> /*keys*/) {}
+    // Saves this player's own entries, all or none. DataSaved, DataConflict or Failed.
+    virtual void save_data(std::uint32_t /*ticket*/, std::span<const DataEntry> /*entries*/) {}
+    // The same for a dedicated server: any player's entries of both kinds, and saving what the
+    // game gives them, for several players at once if need be.
+    virtual void load_player_data(std::uint32_t /*ticket*/, std::string_view /*player_id*/,
+                                  std::span<const std::string> /*keys*/) {}
+    virtual void save_player_data(std::uint32_t /*ticket*/,
+                                  std::span<const DataEntry> /*entries*/) {}
 };
 
 } // namespace dream::online_services
