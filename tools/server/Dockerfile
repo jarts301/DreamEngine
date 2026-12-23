@@ -25,20 +25,23 @@ ARG UBUNTU=ubuntu:24.04
 # vcpkg builds libsodium with autoconf, autoconf-archive, automake and libtool.
 FROM ${UBUNTU} AS toolchain
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         autoconf autoconf-archive automake build-essential ca-certificates cmake curl git libtool \
         ninja-build pkg-config python3 tar unzip zip \
     && rm -rf /var/lib/apt/lists/*
+
+# Tries downloads again when a server doesn't answer.
+COPY --from=engine tools/retry.py /opt/retry.py
 
 # vcpkg at the commit the servers' vcpkg.json names as its baseline, fetched alone.
 COPY --from=engine tools/server/vcpkg.json /engine-manifest/vcpkg.json
 RUN baseline="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["builtin-baseline"])' /engine-manifest/vcpkg.json)" \
     && git init -q /opt/vcpkg \
     && git -C /opt/vcpkg remote add origin https://github.com/microsoft/vcpkg \
-    && git -C /opt/vcpkg fetch -q --depth 1 origin "$baseline" \
+    && python3 /opt/retry.py -- git -C /opt/vcpkg fetch -q --depth 1 origin "$baseline" \
     && git -C /opt/vcpkg checkout -q FETCH_HEAD \
-    && /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+    && python3 /opt/retry.py -- /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
 FROM toolchain AS build
 
@@ -58,7 +61,7 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg \
         arm64|aarch64) triplet=arm64-linux ;; \
         *) echo "No vcpkg triplet for ${TARGETARCH:-$(uname -m)}: build for amd64 or arm64"; exit 1 ;; \
        esac \
-    && cmake -S /project -B /build -G Ninja \
+    && python3 /opt/retry.py --if-download-fails -- cmake -S /project -B /build -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE=/opt/vcpkg/scripts/buildsystems/vcpkg.cmake \
         -DVCPKG_TARGET_TRIPLET="$triplet" \
         -DVCPKG_MANIFEST_DIR=/engine/tools/server \
@@ -81,8 +84,8 @@ FROM ${UBUNTU}
 
 # libcurl, which the server loads to reach online services over HTTPS (ADR 0119), and the
 # certificates that check them.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libcurl4t64 \
+RUN apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates libcurl4t64 \
     && rm -rf /var/lib/apt/lists/*
 
 # A user of its own, which can write only to the server's data folder.

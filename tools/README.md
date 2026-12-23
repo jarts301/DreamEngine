@@ -20,6 +20,8 @@ are not part of a shipped game.
 | `check_dependencies.py` | Checks the libraries' licenses, asks OSV for their published vulnerabilities, and those of a release's list with `--release`, and writes that list (ADR 0141, 0145). What vcpkg doesn't say is in `dependencies.toml`. Needs Python 3.11 or later, and runs in CI. |
 | `library_list.py` | The form of a release's list of libraries, for `check_dependencies.py`. |
 | `test_check_dependencies.py` | Tests for both. |
+| `retry.py` | Runs a command that downloads again when a server doesn't answer, for CI and the servers' container build (ADR 0140). |
+| `test_retry.py` | Tests for `retry.py`. Run in CI. |
 | `release_version.py` | Works out the version a merge releases, such as `0.3.0-beta.2`, from the `engine-v*` tags, the release label and the line in `CMakeLists.txt`; the release workflow passes it to CMake as `DREAM_RELEASE_VERSION` (docs/release-plan.md). |
 | `test_release_version.py` | Tests for `release_version.py`. Run in CI. |
 | `iphone_checks.py` | Runs the samples' Metal and MoltenVK checks on an iPhone over USB, compares each sample's two pictures, and reads its start times (ADR 0092); and `arcade_duo`'s online checks, each passing when its log has what its test on a computer requires (ADR 0126). iOS ends one that runs past 20 seconds, since it shows no screen. Needs Xcode and Pillow. |

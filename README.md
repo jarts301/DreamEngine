@@ -848,8 +848,8 @@ owner's PC when a workflow file changed after the beta. See
 [ADR 0110](docs/adr/0110-sdk-releases-from-every-merge.md).
 
 The engine's workflows and each game's name the actions they use by their commits, and the engine's
-check every file they download; CI checks the workflows and shell scripts themselves on every pull
-request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
+check every file they download, and try again when a server doesn't answer; CI checks the workflows
+and shell scripts themselves on every pull request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
 
 `python tools/check_dependencies.py vulnerabilities` asks [OSV](https://osv.dev) which published
 vulnerabilities the engine's libraries have, as a workflow does every day, and `licenses` checks that
