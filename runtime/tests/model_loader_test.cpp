@@ -53,6 +53,19 @@ TEST_CASE("decode_image reads a PNG from the top row down") {
     CHECK(image.value().pixels[6] == std::byte{255});
 }
 
+TEST_CASE("decode_image reads a PNG whose first data chunk is empty") {
+    constexpr std::ptrdiff_t k_first_data_chunk = 33;
+    constexpr unsigned char k_empty_chunk[] = {0x00, 0x00, 0x00, 0x00, 0x49, 0x44,
+                                               0x41, 0x54, 0x35, 0xaf, 0x06, 0x1e};
+    const auto empty = std::as_bytes(std::span(k_empty_chunk));
+    std::vector<std::byte> file(png_file().begin(), png_file().end());
+    file.insert(file.begin() + k_first_data_chunk, empty.begin(), empty.end());
+
+    const core::Result<ImageData> image = decode_image(file);
+    REQUIRE(image.has_value());
+    CHECK(image.value().pixels == decode_image(png_file()).value().pixels);
+}
+
 TEST_CASE("decode_image rejects files that aren't images") {
     const std::array<std::byte, 4> junk{};
     CHECK_FALSE(decode_image(junk).has_value());
@@ -77,6 +90,38 @@ TEST_CASE("parse_glb reads geometry and material") {
     REQUIRE(model.value().materials.size() == 1);
     CHECK(model.value().materials[0].base_color.y == Approx(0.25f));
     CHECK(model.value().materials[0].image == -1);
+}
+
+TEST_CASE("parse_glb reads numbers that start anywhere in the file") {
+    // C++ allows reading a number in place only at some addresses, which the sanitizers check.
+    for (const bool wide : {false, true}) {
+        std::vector<std::byte> binary{std::byte{0}};
+        append<float>(binary, k_positions);
+        append<float>(binary, k_normals);
+        append<float>(binary, k_uvs);
+        if (wide) {
+            constexpr std::uint32_t k_wide_indices[] = {0, 1, 2};
+            append<std::uint32_t>(binary, k_wide_indices);
+        } else {
+            append<std::uint16_t>(binary, k_indices);
+        }
+        const std::string json = std::format(
+            R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{},"indices":3}}]}}],"buffers":[{{"byteLength":{}}}],
+"bufferViews":[{{"buffer":0,"byteOffset":1,"byteLength":36}},
+{{"buffer":0,"byteOffset":37,"byteLength":36}},{{"buffer":0,"byteOffset":73,"byteLength":24}},
+{{"buffer":0,"byteOffset":97,"byteLength":{}}}],"accessors":[
+{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},
+{{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}},
+{{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}},
+{{"bufferView":3,"componentType":{},"count":3,"type":"SCALAR"}}]}})",
+            k_attributes, binary.size(), wide ? 12 : 6, wide ? 5125 : 5123);
+        const auto model = parse_glb(make_glb(json, binary));
+        REQUIRE(model.has_value());
+        REQUIRE(model.value().vertices.size() == 3);
+        CHECK(model.value().vertices[1].position.x == doctest::Approx(1.0f));
+        CHECK(model.value().indices == std::vector<std::uint32_t>{0, 1, 2});
+    }
 }
 
 TEST_CASE("parse_glb bakes a node's transform into the vertices") {

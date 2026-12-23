@@ -1,8 +1,8 @@
 diff --git a/cgltf.h b/cgltf.h
 --- a/cgltf.h
 +++ b/cgltf.h
-@@ -2220,16 +2220,45 @@
- 	}
+@@ -1545,6 +1545,35 @@
+ 	return cgltf_result_success;
  }
  
 +// Numbers in a file may be anywhere, not only where the processor would have them.
@@ -34,8 +34,28 @@ diff --git a/cgltf.h b/cgltf.h
 +	return value;
 +}
 +
- static cgltf_ssize cgltf_component_read_integer(const void* in, cgltf_component_type component_type)
+ static cgltf_size cgltf_calc_index_bound(cgltf_buffer_view* buffer_view, cgltf_size offset, cgltf_component_type component_type, cgltf_size count)
  {
+ 	char* data = (char*)buffer_view->buffer->data + offset + buffer_view->offset;
+@@ -1563,7 +1592,7 @@
+ 	case cgltf_component_type_r_16u:
+ 		for (size_t i = 0; i < count; ++i)
+ 		{
+-			cgltf_size v = ((unsigned short*)data)[i];
++			cgltf_size v = cgltf_load_u16(data + i * sizeof(uint16_t));
+ 			bound = bound > v ? bound : v;
+ 		}
+ 		break;
+@@ -1571,7 +1600,7 @@
+ 	case cgltf_component_type_r_32u:
+ 		for (size_t i = 0; i < count; ++i)
+ 		{
+-			cgltf_size v = ((unsigned int*)data)[i];
++			cgltf_size v = cgltf_load_u32(data + i * sizeof(uint32_t));
+ 			bound = bound > v ? bound : v;
+ 		}
+ 		break;
+@@ -2225,11 +2254,11 @@
  	switch (component_type)
  	{
  		case cgltf_component_type_r_16:
@@ -83,3 +103,20 @@ diff --git a/cgltf.h b/cgltf.h
  			case cgltf_component_type_r_8:
  				return *((const int8_t*) in) / (cgltf_float)127;
  			case cgltf_component_type_r_8u:
+@@ -2471,13 +2500,13 @@
+ 			return *((const uint8_t*) in);
+ 
+ 		case cgltf_component_type_r_16:
+-			return *((const int16_t*) in);
++			return cgltf_load_i16(in);
+ 
+ 		case cgltf_component_type_r_16u:
+-			return *((const uint16_t*) in);
++			return cgltf_load_u16(in);
+ 
+ 		case cgltf_component_type_r_32u:
+-			return *((const uint32_t*) in);
++			return cgltf_load_u32(in);
+ 
+ 		default:
+ 			return 0;

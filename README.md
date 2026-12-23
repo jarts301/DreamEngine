@@ -587,8 +587,9 @@ clip = "walk"
 ```
 
 ozz-animation (MIT) comes from an overlay port in `cmake/ports`, which the presets list, as do
-Jolt 5.7.0, newer than vcpkg's baseline has (ADR 0048), and the versions of cgltf, miniaudio,
-dr_libs and brotli that fix published vulnerabilities (ADR 0139). The render
+Jolt 5.7.0, newer than vcpkg's baseline has (ADR 0048), the versions of cgltf, miniaudio,
+dr_libs and brotli that fix published vulnerabilities (ADR 0139), and stb with a mistake in reading
+PNG files corrected (ADR 0142). The render
 demo's tentacle has two clips; N or a gamepad's north button fades between them, and
 `samples/animation` plays them at other speeds, backward and once. A clip that walks over the
 ground carries its entity on with it, feet planted: root motion, which `samples/characters` shows
