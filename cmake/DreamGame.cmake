@@ -249,8 +249,11 @@ function(dream_add_game name)
         _dream_cook_textures(${name} "${generated_assets}" "${ARG_CONFIG}" textures_cooked
             ${asset_dirs})
     endif()
+    _dream_cook_model_images(${name} "${generated_assets}" "${ARG_CONFIG}" models_cooked
+        ${asset_dirs})
     if(DREAM_COOK_MODELS)
-        _dream_cook_models(${name} "${generated_assets}" "${ARG_CONFIG}" ${asset_dirs})
+        _dream_cook_models(${name} "${generated_assets}" "${ARG_CONFIG}" ${models_cooked}
+            ${asset_dirs})
     endif()
     _dream_cook_atlases(${name} "${generated_assets}" "${ARG_CONFIG}" packed_folders ${asset_dirs})
     list(APPEND asset_dirs ${shader_dirs} "${generated_assets}")
@@ -297,14 +300,15 @@ function(dream_add_game name)
     list(JOIN bundles "|" bundles)
     add_custom_target(${name}_assets
         COMMAND ${CMAKE_COMMAND} "-DSOURCES=${joined_dirs}" "-DDESTINATION=${staged_dir}"
-            "-DCOOKED=${textures_cooked}" "-DLEAVE_OUT=${packed_folders}"
+            "-DCOOKED=${textures_cooked}" "-DCOOKED_MODELS=${models_cooked}"
+            "-DLEAVE_OUT=${packed_folders}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamStageAssets.cmake"
         COMMAND ${CMAKE_COMMAND} "-DASSETS=${staged_dir}" "-DPLATFORM=${DREAM_PLATFORM}"
             "-DTEXTURE_COOKER=${texture_cooker}" "-DBUNDLES=${bundles}"
             "-DMATERIAL_SHADERS=${material_names}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamAssetDatabase.cmake"
         VERBATIM)
-    foreach(made IN ITEMS shaders material_shaders textures models atlases)
+    foreach(made IN ITEMS shaders material_shaders textures model_images models atlases)
         if(TARGET ${name}_${made})
             add_dependencies(${name}_assets ${name}_${made})
         endif()
@@ -713,6 +717,46 @@ function(_dream_icon_resource name icon)
     target_sources(${name} PRIVATE "${dir}/icon.rc")
 endfunction()
 
+# The project's texture cooker for this platform (ADR 0043): a file in one of
+# DREAM_TEXTURE_COOKER_DIRS, the engine's own first, that defines how each image is cooked. Sets
+# cooker, cooker_file and what the file sets, and, unless it is a cooker of none, DREAM_KTX.
+macro(_dream_load_texture_cooker config_file)
+    dream_read_cook_config("${config_file}" "${DREAM_PLATFORM}" cooker)
+    set(cooker_file "")
+    foreach(dir IN LISTS DREAM_TEXTURE_COOKER_DIRS)
+        if(EXISTS "${dir}/${cooker}.cmake")
+            set(cooker_file "${dir}/${cooker}.cmake")
+            break()
+        endif()
+    endforeach()
+    if(NOT cooker_file)
+        message(FATAL_ERROR "${config_file} names the texture cooker \"${cooker}\", which none of "
+                            "these folders has: ${DREAM_TEXTURE_COOKER_DIRS}")
+    endif()
+    unset(DREAM_TEXTURE_COOKER_NONE)
+    unset(DREAM_TEXTURE_COOKER_DECODER)
+    include("${cooker_file}")
+    if(NOT DREAM_TEXTURE_COOKER_NONE)
+        if(NOT COMMAND dream_texture_cooker_${cooker})
+            message(FATAL_ERROR "${cooker_file} doesn't define dream_texture_cooker_${cooker}()")
+        endif()
+        file(GLOB ktx_dirs "${VCPKG_INSTALLED_DIR}/*/tools/ktx")
+        find_program(DREAM_KTX ktx HINTS ${ktx_dirs} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH
+            REQUIRED)
+    endif()
+endmacro()
+
+# The texture decoder the project lists first for this platform, or empty.
+function(_dream_first_texture_decoder config out)
+    cmake_path(ABSOLUTE_PATH config NORMALIZE)
+    dream_read_module_config("${config}" "${DREAM_PLATFORM}" modules)
+    set(first "")
+    if(modules_BACKENDS_texture_decoder)
+        list(GET modules_BACKENDS_texture_decoder 0 first)
+    endif()
+    set(${out} "${first}" PARENT_SCOPE)
+endfunction()
+
 # Cooks every PNG in a folder named "textures" among the asset folders into a KTX2 file of the same
 # name in `output_dir`, with UASTC data and every mip level, compressed with zstd. The game loads it
 # in place of the PNG and transcodes it for its GPU. Cooking runs on the build machine, with the
@@ -727,23 +771,7 @@ function(_dream_cook_textures target output_dir config out_cooked)
     set(_DREAM_NORMAL_TEXTURE_SUFFIXES "_normal" "_normals" "_nrm")
     set(_DREAM_LINEAR_TEXTURE_SUFFIXES "_orm" "_metallic_roughness" "_mr" "_roughness" "_metallic"
         "_occlusion" "_ao" "_linear")
-    # The project's texture cooker for this platform (ADR 0043): a file in one of
-    # DREAM_TEXTURE_COOKER_DIRS, the engine's own first, that defines how each image is cooked.
-    dream_read_cook_config("${config}" "${DREAM_PLATFORM}" cooker)
-    set(cooker_file "")
-    foreach(dir IN LISTS DREAM_TEXTURE_COOKER_DIRS)
-        if(EXISTS "${dir}/${cooker}.cmake")
-            set(cooker_file "${dir}/${cooker}.cmake")
-            break()
-        endif()
-    endforeach()
-    if(NOT cooker_file)
-        message(FATAL_ERROR "${config} names the texture cooker \"${cooker}\", which none of "
-                            "these folders has: ${DREAM_TEXTURE_COOKER_DIRS}")
-    endif()
-    unset(DREAM_TEXTURE_COOKER_NONE)
-    unset(DREAM_TEXTURE_COOKER_DECODER)
-    include("${cooker_file}")
+    _dream_load_texture_cooker("${config}")
     if(DREAM_TEXTURE_COOKER_NONE)
         # Textures a cooker made before are removed, or they would be staged and used.
         file(GLOB_RECURSE stale "${output_dir}/*.ktx2")
@@ -753,11 +781,6 @@ function(_dream_cook_textures target output_dir config out_cooked)
         set(${out_cooked} OFF PARENT_SCOPE)
         return()
     endif()
-    if(NOT COMMAND dream_texture_cooker_${cooker})
-        message(FATAL_ERROR "${cooker_file} doesn't define dream_texture_cooker_${cooker}()")
-    endif()
-    file(GLOB ktx_dirs "${VCPKG_INSTALLED_DIR}/*/tools/ktx")
-    find_program(DREAM_KTX ktx HINTS ${ktx_dirs} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 
     set(outputs "")
     foreach(asset_dir IN LISTS ARGN)
@@ -799,11 +822,7 @@ function(_dream_cook_textures target output_dir config out_cooked)
     # The game must be able to read what the cooker made.
     if(outputs AND DREAM_TEXTURE_COOKER_DECODER)
         cmake_path(ABSOLUTE_PATH config NORMALIZE OUTPUT_VARIABLE config_path)
-        dream_read_module_config("${config_path}" "${DREAM_PLATFORM}" modules)
-        set(first_decoder "")
-        if(modules_BACKENDS_texture_decoder)
-            list(GET modules_BACKENDS_texture_decoder 0 first_decoder)
-        endif()
+        _dream_first_texture_decoder("${config}" first_decoder)
         if(NOT first_decoder STREQUAL DREAM_TEXTURE_COOKER_DECODER)
             message(FATAL_ERROR "${config_path} cooks textures with \"${cooker}\", which the "
                 "\"${DREAM_TEXTURE_COOKER_DECODER}\" texture decoder reads, so "
@@ -818,13 +837,11 @@ function(_dream_cook_textures target output_dir config out_cooked)
     set(${out_cooked} ON PARENT_SCOPE)
 endfunction()
 
-# Makes every .glb model's levels of detail and builds its clips with the model cook tool, into a
-# .lods and a .clips file of the same name, which the runtime reads in place of making them as the
-# model loads (ADR 0042, 0072). PC builds build the
-# tool themselves; cross-compiled builds, such as Android's, take it from the dream-model-cook port,
-# which vcpkg builds for the build machine. Without the tool, nothing is cooked, and the runtime
-# makes the versions as models load. See docs/adr/0042-cooked-levels-of-detail.md.
-function(_dream_cook_models target output_dir config)
+# The model cook tool: sets `cook` to run it, and `cook_depends` to what a command running it depends
+# on, or both to nothing where there is none. PC builds build the tool themselves; cross-compiled
+# builds, such as Android's, take it from the dream-model-cook port, which vcpkg builds for the
+# build machine.
+macro(_dream_find_model_cook)
     if(TARGET dream_model_cook)
         set(cook "$<TARGET_FILE:dream_model_cook>")
         set(cook_depends dream_model_cook)
@@ -832,13 +849,96 @@ function(_dream_cook_models target output_dir config)
         file(GLOB cook_dirs "${VCPKG_INSTALLED_DIR}/*/tools/dream-model-cook")
         find_program(DREAM_MODEL_COOK dream_model_cook HINTS ${cook_dirs} NO_DEFAULT_PATH
             NO_CMAKE_FIND_ROOT_PATH)
-        if(NOT DREAM_MODEL_COOK)
-            message(STATUS "${target}: no model cook tool, so levels of detail are made as models "
-                           "load")
-            return()
+        set(cook "")
+        set(cook_depends "")
+        if(DREAM_MODEL_COOK)
+            set(cook "${DREAM_MODEL_COOK}")
+            set(cook_depends "${DREAM_MODEL_COOK}")
         endif()
-        set(cook "${DREAM_MODEL_COOK}")
-        set(cook_depends "${DREAM_MODEL_COOK}")
+    endif()
+endmacro()
+
+# Cooks the images inside every .glb model, as Blender exports them, with the project's texture
+# cooker: writes each model to `output_dir` with them cooked, which the game ships in place of its
+# source. What each material uses an image for says how it is cooked. Sets <out_cooked> to whether
+# it does; a project whose first texture decoder can't read them, or that cooks no textures, keeps
+# its models as they are. See docs/adr/0144-textures-inside-models.md.
+function(_dream_cook_model_images target output_dir config out_cooked)
+    set(${out_cooked} OFF PARENT_SCOPE)
+    set(cooks OFF)
+    if(DREAM_COOK_TEXTURES AND DREAM_COOK_MODELS)
+        set(models "")
+        foreach(asset_dir IN LISTS ARGN)
+            file(GLOB_RECURSE found CONFIGURE_DEPENDS "${asset_dir}/*.glb")
+            list(APPEND models ${found})
+        endforeach()
+        _dream_load_texture_cooker("${config}")
+        _dream_find_model_cook()
+        _dream_first_texture_decoder("${config}" first_decoder)
+        if(NOT cook OR DREAM_TEXTURE_COOKER_NONE)
+            set(cooks OFF)
+        elseif(NOT DREAM_TEXTURE_COOKER_DECODER OR
+                first_decoder STREQUAL DREAM_TEXTURE_COOKER_DECODER)
+            set(cooks ON)
+        elseif(models)
+            # Not an error, as it is for texture files: what is inside models isn't known until they
+            # are built, and a game whose models have no images needs no decoder.
+            message(STATUS "${target}: images inside models aren't cooked, as \"${cooker}\" needs "
+                "texture_decoder = [\"${DREAM_TEXTURE_COOKER_DECODER}\"] first")
+        endif()
+    endif()
+    if(NOT cooks)
+        # Models cooked before are removed, or they would be staged and used.
+        file(GLOB_RECURSE stale "${output_dir}/*.glb")
+        if(stale)
+            file(REMOVE ${stale})
+        endif()
+        return()
+    endif()
+
+    foreach(use IN ITEMS color normal linear)
+        cmake_language(CALL dream_texture_cooker_${cooker} ${use} arguments)
+        # Joined with |, as a ; in a command's argument would split it.
+        list(JOIN arguments "|" ${use}_arguments)
+    endforeach()
+    set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamCookModelImages.cmake")
+    set(outputs "")
+    foreach(asset_dir IN LISTS ARGN)
+        file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${asset_dir}/*.glb")
+        foreach(source IN LISTS sources)
+            file(RELATIVE_PATH relative "${asset_dir}" "${source}")
+            set(output "${output_dir}/${relative}")
+            add_custom_command(
+                OUTPUT "${output}"
+                COMMAND ${CMAKE_COMMAND} "-DMODEL=${source}" "-DOUTPUT=${output}"
+                    "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/${target}_model_images/${relative}"
+                    "-DMODEL_COOK=${cook}" "-DKTX=${DREAM_KTX}" "-DCOLOR=${color_arguments}"
+                    "-DNORMAL=${normal_arguments}" "-DLINEAR=${linear_arguments}"
+                    "-DTIMEOUT=${DREAM_TEXTURE_COOK_TIMEOUT}" -P "${script}"
+                DEPENDS "${source}" "${cooker_file}" "${script}" "${DREAM_COOK_TEXTURE_SCRIPT}"
+                    ${cook_depends}
+                COMMENT "Cooking the images in ${relative} (${cooker})"
+                VERBATIM)
+            list(APPEND outputs "${output}")
+        endforeach()
+    endforeach()
+    if(outputs)
+        add_custom_target(${target}_model_images DEPENDS ${outputs})
+        set(${out_cooked} ON PARENT_SCOPE)
+    endif()
+endfunction()
+
+# Makes every .glb model's levels of detail and builds its clips with the model cook tool, into a
+# .lods and a .clips file of the same name, which the runtime reads in place of making them as the
+# model loads (ADR 0042, 0072). With `images_cooked`, they are made from the models that
+# _dream_cook_model_images wrote to `output_dir`, which the game ships. Without the tool, nothing is
+# cooked, and the runtime makes the versions as models load. See
+# docs/adr/0042-cooked-levels-of-detail.md.
+function(_dream_cook_models target output_dir config images_cooked)
+    _dream_find_model_cook()
+    if(NOT cook)
+        message(STATUS "${target}: no model cook tool, so levels of detail are made as models load")
+        return()
     endif()
     if(ANDROID)
         set(platform android)
@@ -857,10 +957,17 @@ function(_dream_cook_models target output_dir config)
             string(REGEX REPLACE "\.glb$" "" stem "${relative}")
             set(output "${output_dir}/${stem}.lods")
             set(clips "${output_dir}/${stem}.clips")
+            # Files the model names, such as textures, are beside its source.
+            cmake_path(GET source PARENT_PATH folder)
+            set(model "${source}")
+            if(images_cooked)
+                set(model "${output_dir}/${relative}")
+            endif()
             add_custom_command(
                 OUTPUT "${output}" "${clips}"
-                COMMAND "${cook}" "${source}" "${output}" "${config}" ${platform} "${clips}"
-                DEPENDS "${source}" "${config}" ${cook_depends}
+                COMMAND "${cook}" "${model}" "${output}" "${config}" ${platform} "${clips}"
+                    "${folder}"
+                DEPENDS "${model}" "${config}" ${cook_depends}
                 COMMENT "Cooking ${relative}"
                 VERBATIM)
             list(APPEND outputs "${output}" "${clips}")

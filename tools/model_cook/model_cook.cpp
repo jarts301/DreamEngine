@@ -5,7 +5,20 @@
 // lists, leaving out keys that change little, into a .clips file. The runtime reads both in place
 // of making them as the model loads.
 //
-//     dream_model_cook <model.glb> <model.lods> <dream.toml> <windows|android|linux> [<model.clips>]
+//     dream_model_cook <model.glb> <model.lods> <dream.toml> <windows|android|linux>
+//                      [<model.clips> [<folder>]]
+//
+// <folder> is where the model's files, such as its textures, are, when not beside it.
+//
+// It also cooks the images inside a model, as Blender exports them (ADR 0144), in two steps, with
+// the texture cooker run between them on each image, by cmake/DreamCookModelImages.cmake:
+//
+//     dream_model_cook images <model.glb> <folder>
+//     dream_model_cook pack <model.glb> <folder> <cooked.glb>
+//
+// The first writes each image as <folder>/<use>-<hash>.png, its use being color, normal or linear,
+// unless <use>-<hash>.ktx2 is there from an earlier build, and lists their names without an ending
+// in <folder>/images.txt. The second writes the model with each image replaced by its .ktx2.
 //
 // The game's dream.toml gives the [lods] and [clips] settings and the platform's module lists.
 // Whatever there is nothing to cook for, as with `[lods] cook = false`, `levels = 0`, no mesh
@@ -17,9 +30,13 @@
 #include "dream/core/module_registry.h"
 #include "dream/mesh_simplifier/mesh_simplifier.h"
 #include "dream/runtime/model.h"
+#include "dream/runtime/model_images.h"
+#include "dream/runtime/texture.h"
 #include "dream/tangent_generator/tangent_generator.h"
+#include "write_png.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <format>
@@ -134,16 +151,147 @@ core::Result<std::vector<std::byte>> cook_clips(runtime::ModelData& data,
     return runtime::write_cooked_clips(data, source, system.cooked_format());
 }
 
+// An image of a model to cook, and the name its files go by: its use and a hash of its bytes, so
+// one that a new export of the model didn't change keeps its cooked file.
+struct ImageToCook {
+    runtime::EmbeddedImage image;
+    std::string name;
+};
+
+// The images in `model` for the texture cooker. Those left out stay as they are.
+core::Result<std::vector<ImageToCook>> images_to_cook(std::span<const std::byte> model) {
+    core::Result<std::vector<runtime::EmbeddedImage>> images = runtime::embedded_images(model);
+    if (!images.has_value()) {
+        return images.error();
+    }
+    std::vector<ImageToCook> found;
+    for (runtime::EmbeddedImage& image : images.value()) {
+        std::string_view use;
+        switch (image.use) {
+        case runtime::ModelImageUse::Color:
+            use = "color";
+            break;
+        case runtime::ModelImageUse::Normal:
+            use = "normal";
+            break;
+        case runtime::ModelImageUse::Linear:
+            use = "linear";
+            break;
+        case runtime::ModelImageUse::Mixed:
+        case runtime::ModelImageUse::None:
+            continue;
+        }
+        if (runtime::is_ktx2(image.file)) {
+            continue;
+        }
+        // FNV-1a, which is plenty to tell one model's images apart.
+        std::uint64_t hash = 14695981039346656037ull;
+        for (const std::byte byte : image.file) {
+            hash = (hash ^ static_cast<std::uint64_t>(byte)) * 1099511628211ull;
+        }
+        std::string name = std::format("{}-{:016x}", use, hash);
+        found.push_back(ImageToCook{.image = std::move(image), .name = std::move(name)});
+    }
+    return found;
+}
+
+int write_images(const std::filesystem::path& model_path, const std::filesystem::path& folder) {
+    const std::string model_name = model_path.filename().string();
+    const std::optional<std::vector<std::byte>> model = read_file(model_path);
+    if (!model.has_value()) {
+        return fail(model_name, "can't be read");
+    }
+    const core::Result<std::vector<runtime::EmbeddedImage>> all = runtime::embedded_images(*model);
+    const core::Result<std::vector<ImageToCook>> images = images_to_cook(*model);
+    if (!all.has_value() || !images.has_value()) {
+        return fail(model_name, all.has_value() ? images.error().message : all.error().message);
+    }
+    for (const runtime::EmbeddedImage& image : all.value()) {
+        if (image.use == runtime::ModelImageUse::Mixed && !runtime::is_ktx2(image.file)) {
+            std::fprintf(stderr,
+                         "dream_model_cook: %s: '%s' isn't cooked, as materials read it both as "
+                         "colors and as data; give each use an image of its own\n",
+                         model_name.c_str(), image.name.c_str());
+        }
+    }
+    std::string list;
+    for (const ImageToCook& to_cook : images.value()) {
+        const std::string line = to_cook.name + "\n";
+        // Two copies of one image are cooked once.
+        if (list.find(line) != std::string::npos) {
+            continue;
+        }
+        list += line;
+        std::error_code ignored;
+        if (std::filesystem::exists(folder / (to_cook.name + ".ktx2"), ignored)) {
+            continue;
+        }
+        const core::Result<runtime::ImageData> decoded = runtime::decode_image(to_cook.image.file);
+        if (!decoded.has_value()) {
+            return fail(model_name,
+                        std::format("'{}': {}", to_cook.image.name, decoded.error().message));
+        }
+        const std::vector<std::byte> png = tools::encode_png(
+            decoded.value().width, decoded.value().height, decoded.value().pixels);
+        if (png.empty() || !write_file(folder / (to_cook.name + ".png"), png)) {
+            return fail(model_name,
+                        std::format("can't write '{}' for cooking", to_cook.image.name));
+        }
+    }
+    return write_file(folder / "images.txt", std::as_bytes(std::span(list)))
+               ? 0
+               : fail(model_name, "can't write the list of its images");
+}
+
+int pack_images(const std::filesystem::path& model_path, const std::filesystem::path& folder,
+                const std::filesystem::path& output_path) {
+    const std::string model_name = model_path.filename().string();
+    const std::optional<std::vector<std::byte>> model = read_file(model_path);
+    if (!model.has_value()) {
+        return fail(model_name, "can't be read");
+    }
+    const core::Result<std::vector<ImageToCook>> images = images_to_cook(*model);
+    if (!images.has_value()) {
+        return fail(model_name, images.error().message);
+    }
+    std::vector<std::vector<std::byte>> files;
+    std::vector<runtime::ImageReplacement> replacements;
+    files.reserve(images.value().size());
+    for (const ImageToCook& to_cook : images.value()) {
+        std::optional<std::vector<std::byte>> ktx2 = read_file(folder / (to_cook.name + ".ktx2"));
+        if (!ktx2.has_value()) {
+            return fail(model_name, std::format("'{}' wasn't cooked", to_cook.image.name));
+        }
+        files.push_back(std::move(*ktx2));
+        replacements.push_back(
+            runtime::ImageReplacement{.view = to_cook.image.view, .ktx2 = files.back()});
+    }
+    const core::Result<std::vector<std::byte>> packed =
+        runtime::replace_embedded_images(*model, replacements);
+    if (!packed.has_value()) {
+        return fail(model_name, packed.error().message);
+    }
+    return write_file(output_path, packed.value()) ? 0 : fail(model_name, "can't write the output");
+}
+
 int main(int argc, char** argv) {
-    if (argc != 5 && argc != 6) {
+    if (argc == 4 && std::string_view(argv[1]) == "images") {
+        return write_images(argv[2], argv[3]);
+    }
+    if (argc == 5 && std::string_view(argv[1]) == "pack") {
+        return pack_images(argv[2], argv[3], argv[4]);
+    }
+    if (argc < 5 || argc > 7) {
         std::fprintf(stderr, "Usage: dream_model_cook <model.glb> <model.lods> <dream.toml> "
-                             "<windows|android|linux> [<model.clips>]\n");
+                             "<windows|android|linux> [<model.clips> [<folder>]]\n"
+                             "       dream_model_cook images <model.glb> <folder>\n"
+                             "       dream_model_cook pack <model.glb> <folder> <cooked.glb>\n");
         return 2;
     }
     const std::filesystem::path model_path = argv[1];
     const std::filesystem::path output_path = argv[2];
     const std::optional<std::filesystem::path> clips_path =
-        argc == 6 ? std::optional<std::filesystem::path>(argv[5]) : std::nullopt;
+        argc >= 6 ? std::optional<std::filesystem::path>(argv[5]) : std::nullopt;
     const std::string model_name = model_path.filename().string();
     const std::string platform = argv[4];
 
@@ -172,7 +320,8 @@ int main(int argc, char** argv) {
     }
     // Images beside the model, as the runtime reads them. They don't change the geometry, but the
     // model is read the same way, so it fails or succeeds as it would in the game.
-    const std::filesystem::path folder = model_path.parent_path();
+    const std::filesystem::path folder =
+        argc == 7 ? std::filesystem::path(argv[6]) : model_path.parent_path();
     const runtime::ModelFileReader read_image =
         [&folder](std::string_view relative) -> core::Result<std::vector<std::byte>> {
         std::optional<std::vector<std::byte>> image = read_file(folder / std::string(relative));

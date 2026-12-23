@@ -148,6 +148,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0141](0141-checking-libraries.md) | Every library asked about daily in OSV, the online services' containers and Gradle too, and its license checked on every pull request; `ktx` without its code that isn't open source |
 | [0142](0142-sanitizers-and-fuzzing.md) | The tests run on Linux under AddressSanitizer and UndefinedBehaviorSanitizer, with every module that needs no window; fuzzers for the files and messages the engine reads, on every pull request and for longer twice a week; all of the Windows build's tests under AddressSanitizer every week |
 | [0143](0143-material-shaders.md) | Games write shaders for their materials: small Slang files that change the standard surface, chosen by Blender's material names in a file beside the model, with parameters set by name |
+| [0144](0144-textures-inside-models.md) | The images inside a `.glb`, as Blender exports them, cooked at build time as their materials use them, and put back in the copy of the model the game ships |
 | [0145](0145-libraries-of-each-release.md) | Every release, and the SDK in it, lists its libraries in a CycloneDX file: versions, licenses, sources, our patches and the vulnerabilities that don't affect it; `check_dependencies.py` asks OSV about any release's list |
 
 ## Template

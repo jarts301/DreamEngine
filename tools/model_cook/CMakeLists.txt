@@ -1,5 +1,5 @@
-# The model cook tool (ADR 0042, 0072), which makes models' levels of detail and builds their clips
-# at build time. It compiles the engine's own model reading and animation modules, so it reads
+# The model cook tool (ADR 0042, 0072, 0144), which makes models' levels of detail, builds their
+# clips, and takes out and puts back the images inside them for cooking, at build time. It compiles the engine's own model reading and animation modules, so it reads
 # models and builds clips exactly as the runtime does, and builds either
 # inside the engine's build, for PC builds, or on its own, as the vcpkg port in
 # cmake/ports/dream-model-cook does for builds that cross-compile, such as Android's.
@@ -22,6 +22,8 @@ find_path(DREAM_COOK_TOMLPLUSPLUS_INCLUDE_DIR toml++/toml.hpp REQUIRED)
 set(root "${DREAM_ENGINE_ROOT}")
 add_executable(dream_model_cook
     model_cook.cpp
+    write_png.cpp
+    "${root}/runtime/src/model_images.cpp"
     "${root}/runtime/src/model_parse.cpp"
     "${root}/modules/animation/ozz/src/ozz_animation_system.cpp"
     "${root}/modules/animation/null/src/null_animation_system.cpp"
@@ -75,3 +77,16 @@ else()
 endif()
 
 install(TARGETS dream_model_cook RUNTIME DESTINATION bin)
+
+# Cooking the images inside a model, with the ktx tool that cooks games' textures (ADR 0144).
+if(DREAM_BUILD_TESTS AND DREAM_COOK_TEXTURES)
+    file(GLOB ktx_dirs "${VCPKG_INSTALLED_DIR}/*/tools/ktx")
+    find_program(DREAM_KTX ktx HINTS ${ktx_dirs} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    if(DREAM_KTX)
+        add_test(NAME dream_cook_model_images
+            COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/cook_model_images_test"
+                "-DMODEL_COOK=$<TARGET_FILE:dream_model_cook>" "-DKTX=${DREAM_KTX}"
+                "-DCONFIG=${root}/samples/render_demo/dream.toml"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cook_model_images_test.cmake")
+    endif()
+endif()
