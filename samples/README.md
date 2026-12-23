@@ -17,6 +17,7 @@ ones that show each feature.
 | [compute](compute) | A grid of colored cells filled by a compute shader in a storage buffer and drawn over the window, through the graphics interface alone | [Compute](../docs/guides/compute.md) |
 | [shadows](shadows) | A low sun turning over a long avenue, shadowed to 60 m in four cascades, with a cut-out fence's lattice in its shadow | [ADR 0029](../docs/adr/0029-directional-shadows.md) |
 | [environment](environment) | Spheres lit and reflecting an HDR sky, glowing lamps with bloom, and day, dusk and night | [Environment](../docs/guides/environment.md) |
+| [fog](fog) | A clearing in a valley of trees, in mist, in haze, in a low sun, or clear, over its water, glass, fires and sky | [Fog](../docs/guides/fog.md) |
 | [particles](particles) | A campfire of flipbook flames from an effect file, a fountain, sparkles, snow, explosions of streaking sparks set off from code, a comet with a trail, and a low mist fading into the ground with soft particles | [Particles](../docs/guides/particles.md) |
 | [gpu_particles](gpu_particles) | About 40,000 particles moved by compute shaders with the `gpu` module: a great fountain, sparkles, heavy snow, a campfire and bursts of 3,000 streaking sparks | [Particles](../docs/guides/particles.md) |
 | [animation](animation) | Skinned tentacles playing clips at different speeds, backward, once, and fading between clips | [Animation](../docs/guides/animation.md) |

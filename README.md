@@ -17,6 +17,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Material shaders](docs/guides/material-shaders.md) | Your own looks for Blender materials: wind, dissolving, water or a toon look, on top of the engine's lighting |
 | [Lighting](docs/guides/lighting.md) | The sun, point lights and spot lights: placing them, their shadows, and how bright to make them |
 | [Environment lighting and bloom](docs/guides/environment.md) | Light from the surroundings, from environment images, and bloom |
+| [Fog](docs/guides/fog.md) | A haze over what is far, mist lying in a valley, and a glow toward the sun |
 | [Particles](docs/guides/particles.md) | Emitters and their settings, flipbooks, trails and effect files, on the CPU or the GPU, and how to make common effects |
 | [Compute shaders](docs/guides/compute.md) | Work on the GPU that isn't drawing: storage buffers, dispatches, reading results in a draw |
 | [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
@@ -504,6 +505,22 @@ The render demo's yard has a generated sky, and `samples/environment` shows it a
 night. [Environment lighting and bloom](docs/guides/environment.md)
 explains finding images, brightness and tuning bloom, and
 [ADR 0040](docs/adr/0040-environment-lighting-and-bloom.md) records the design.
+
+## Fog
+
+A `fog` hides what is far from the camera, or lies low as mist, over the scene's models, sky,
+particles and trails:
+
+```toml
+[entities.mist.fog]
+color = [0.72, 0.8, 0.88]
+density = 0.09
+start = 9.0
+falloff = 0.3
+```
+
+`samples/fog` changes between a mist, a haze, a low sun and none. [Fog](docs/guides/fog.md) explains
+its settings, and [ADR 0146](docs/adr/0146-fog.md) records the design.
 
 ## Particles
 

@@ -13,6 +13,10 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/forward_masked_light_shadows.slang
         ${forward_dir}/shaders/forward_skinned_light_shadows.slang
         ${forward_dir}/shaders/forward_masked_skinned_light_shadows.slang
+        ${forward_dir}/shaders/forward_fog.slang
+        ${forward_dir}/shaders/forward_masked_fog.slang
+        ${forward_dir}/shaders/forward_fog_light_shadows.slang
+        ${forward_dir}/shaders/forward_masked_fog_light_shadows.slang
         ${forward_dir}/shaders/shadow.slang
         ${forward_dir}/shaders/shadow_masked.slang
         ${forward_dir}/shaders/shadow_skinned.slang
@@ -26,6 +30,10 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/particles.slang
         ${forward_dir}/shaders/trails.slang
         ${forward_dir}/shaders/trails_gpu.slang
+        ${forward_dir}/shaders/sky_fog.slang
+        ${forward_dir}/shaders/particles_fog.slang
+        ${forward_dir}/shaders/trails_fog.slang
+        ${forward_dir}/shaders/trails_gpu_fog.slang
         ${forward_dir}/shaders/sprites.slang
         ${forward_dir}/shaders/ui.slang
         ${forward_dir}/shaders/color_filter.slang
@@ -40,6 +48,10 @@ dream_add_module(renderer forward_plus
         ${forward_dir}/shaders/forward_masked.slang
         ${forward_dir}/shaders/forward_light_shadows.slang
         ${forward_dir}/shaders/forward_masked_light_shadows.slang
+        ${forward_dir}/shaders/forward_fog.slang
+        ${forward_dir}/shaders/forward_masked_fog.slang
+        ${forward_dir}/shaders/forward_fog_light_shadows.slang
+        ${forward_dir}/shaders/forward_masked_fog_light_shadows.slang
         ${forward_dir}/shaders/material_shadow.slang
 )
 target_compile_definitions(dream_module_renderer_forward_plus PRIVATE DREAM_FORWARD_PLUS)

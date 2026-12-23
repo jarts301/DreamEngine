@@ -215,8 +215,8 @@ m_renderer.set_material_time(m_game_seconds);
 - On phones, the sample's four shaders together add about 1 ms to a frame on a Galaxy A52s and 3 ms on
   a Redmi Note 10S. Shaders that do nothing add 0.2 and 0.4 ms.
 - `moves` draws the shadow with the shader's vertices, in each shadow pass, every frame.
-- Each shader adds nine compiled files for each graphics API to the game, about 170 KB for Vulkan and
-  110 KB for DirectX before compression, and each way of using it a pipeline, made when the model
+- Each shader adds 13 compiled files for each graphics API to the game, about 310 KB for Vulkan and
+  190 KB for DirectX before compression, and each way of using it a pipeline, made when the model
   loads.
 - A material in `"blend"` mode sorts and casts no shadow, as always.
 

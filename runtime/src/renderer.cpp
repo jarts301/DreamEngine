@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <format>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <set>
 #include <span>
@@ -44,6 +45,7 @@ Vec4 extend(Vec3 v, float w) {
 core::Result<void> read_mesh(ComponentContext& context);
 core::Result<void> read_camera(ComponentContext& context);
 core::Result<void> read_directional_light(ComponentContext& context);
+core::Result<void> read_fog(ComponentContext& context);
 core::Result<void> read_point_light(ComponentContext& context);
 core::Result<void> read_spot_light(ComponentContext& context);
 
@@ -100,6 +102,49 @@ void register_components(SceneLoader& scenes) {
                    .minimum = 0.0f,
                    .maximum = 2.0f},
          casts_shadows});
+    scenes.register_component(
+        "fog", &read_fog,
+        {FieldInfo{.name = "color", .kind = FieldKind::Color, .fallback = vec3(0.75, 0.82, 0.9)},
+         FieldInfo{.name = "density",
+                   .kind = FieldKind::Number,
+                   .fallback = 0.03,
+                   .minimum = 0.0f,
+                   .maximum = 1.0f,
+                   .help = "How much it thickens with each meter"},
+         FieldInfo{.name = "start",
+                   .kind = FieldKind::Number,
+                   .fallback = 0.0,
+                   .minimum = 0.0f,
+                   .maximum = 200.0f,
+                   .help = "Meters from the camera that stay clear"},
+         FieldInfo{.name = "height",
+                   .kind = FieldKind::Number,
+                   .fallback = 0.0,
+                   .minimum = -100.0f,
+                   .maximum = 100.0f,
+                   .help = "The height where its density is as given"},
+         FieldInfo{.name = "falloff",
+                   .kind = FieldKind::Number,
+                   .fallback = 0.0,
+                   .minimum = 0.0f,
+                   .maximum = 5.0f,
+                   .help = "How fast it thins with height; 0 is the same everywhere"},
+         FieldInfo{.name = "most",
+                   .kind = FieldKind::Number,
+                   .fallback = 1.0,
+                   .minimum = 0.0f,
+                   .maximum = 1.0f,
+                   .help = "The most it hides"},
+         FieldInfo{.name = "sky",
+                   .kind = FieldKind::Number,
+                   .fallback = 0.5,
+                   .minimum = 0.0f,
+                   .maximum = 1.0f,
+                   .help = "How much of it covers the sky overhead"},
+         FieldInfo{.name = "sun_color",
+                   .kind = FieldKind::Color,
+                   .fallback = vec3(0, 0, 0),
+                   .help = "Added to its color toward the sun"}});
     const std::vector<FieldInfo> light{
         color,
         FieldInfo{.name = "intensity",
@@ -266,6 +311,51 @@ core::Result<void> read_directional_light(ComponentContext& context) {
     context.world.registry().emplace<DirectionalLight>(context.entity, direction.value(),
                                                        color.value(), intensity.value(),
                                                        ambient.value(), casts_shadows.value());
+    return {};
+}
+
+core::Result<void> read_fog(ComponentContext& context) {
+    const ComponentData& data = context.data;
+    if (auto known = data.check_keys(
+            {"color", "density", "start", "height", "falloff", "most", "sky", "sun_color"});
+        !known.has_value()) {
+        return known;
+    }
+    Fog fog;
+    for (const auto& [name, value] :
+         {std::pair{"color", &fog.color}, std::pair{"sun_color", &fog.sun_color}}) {
+        const core::Result<Vec3> read = data.vec3(name, *value);
+        if (!read.has_value()) {
+            return read.error();
+        }
+        *value = read.value();
+    }
+    struct Number {
+        const char* name;
+        float* value;
+        float lowest;
+        float highest;
+    };
+    constexpr float k_any = std::numeric_limits<float>::max();
+    for (const Number& number :
+         {Number{"density", &fog.density, 0.0f, k_any}, Number{"start", &fog.start, 0.0f, k_any},
+          Number{"height", &fog.height, -k_any, k_any},
+          Number{"falloff", &fog.falloff, 0.0f, k_any}, Number{"most", &fog.most, 0.0f, 1.0f},
+          Number{"sky", &fog.sky, 0.0f, 1.0f}}) {
+        const core::Result<float> read = data.number(number.name, *number.value);
+        if (!read.has_value()) {
+            return read.error();
+        }
+        if (!(read.value() >= number.lowest && read.value() <= number.highest)) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               std::format("A fog's {} must be {}", number.name,
+                                           number.highest == 1.0f  ? "from 0 to 1"
+                                           : number.lowest == 0.0f ? "0 or more"
+                                                                   : "a number")};
+        }
+        *number.value = read.value();
+    }
+    context.world.registry().emplace_or_replace<Fog>(context.entity, fog);
     return {};
 }
 
@@ -1021,6 +1111,19 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                                            .intensity = light.intensity,
                                            .ambient = light.ambient,
                                            .casts_shadows = light.casts_shadows};
+        }
+
+        const auto fogs = world.registry().view<const Fog>();
+        if (const Entity fog_entity = fogs.front(); fog_entity != k_no_entity) {
+            const Fog& fog = fogs.get<const Fog>(fog_entity);
+            frame.fog = renderer::Fog{.color = fog.color,
+                                      .density = fog.density,
+                                      .start = fog.start,
+                                      .height = fog.height,
+                                      .falloff = fog.falloff,
+                                      .most = fog.most,
+                                      .sky = fog.sky,
+                                      .sun_color = fog.sun_color};
         }
 
         for (const auto [entity, transform, mesh] :

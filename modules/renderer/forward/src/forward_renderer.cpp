@@ -58,7 +58,11 @@ struct FrameUniforms {
     Vec4 camera_position;
     Vec4 direction_to_light;
     Vec4 light_color_and_ambient;
-    Mat4 light_view_projection;
+    // In the shadow passes, the columns of the view they draw. In the others, the fog (ADR 0146):
+    // its color and the most it covers; its density at the camera's height, where it starts and how
+    // fast it thins with height; what it adds toward the sun; and how far away the sky counts as
+    // and how much of it is covered overhead.
+    std::array<Vec4, 4> view_or_fog;
     // The shaders read these as 16 columns, not as an array of matrices, which Adreno drivers
     // misread from uniform blocks. The bytes are the same.
     std::array<Mat4, 4> cascades;
@@ -985,6 +989,29 @@ void set_component(Vec4& vector, std::uint32_t index, float value) {
     }
 }
 
+// The frame's fog as the shaders read it (ADR 0146): see FrameUniforms::view_or_fog.
+std::array<Vec4, 4> fog_uniforms(const Fog& fog, const View& camera, bool sun) {
+    const float falloff = std::max(fog.falloff, 0.0f);
+    // How dense it is at the camera's height, which the shader follows from there. Kept in range
+    // far above or below it.
+    const float thinner = std::clamp(falloff * (camera.eye.y - fog.height), -60.0f, 60.0f);
+    return {extend(fog.color, std::clamp(fog.most, 0.0f, 1.0f)),
+            Vec4{std::max(fog.density, 0.0f) * std::exp(-thinner), std::max(fog.start, 0.0f),
+                 falloff, 0.0f},
+            extend(sun ? fog.sun_color : Vec3{}, 0.0f),
+            Vec4{camera.z_far, std::clamp(fog.sky, 0.0f, 1.0f), 0.0f, 0.0f}};
+}
+
+// The color behind a scene without a sky, as sky.slang has the fog cover the horizon.
+rhi::ClearColor fogged_background(rhi::ClearColor clear, const std::array<Vec4, 4>& fog) {
+    const float path = std::max(fog[3].x - fog[1].y, 0.0f);
+    const float amount = (1.0f - std::exp(-path * fog[1].x)) * fog[0].w;
+    clear.r += (fog[0].x - clear.r) * amount;
+    clear.g += (fog[0].y - clear.g) * amount;
+    clear.b += (fog[0].z - clear.b) * amount;
+    return clear;
+}
+
 // Splits the shadowed part of the view among the cascades, near ones short and far ones long, as a
 // blend of even and logarithmic steps, and fits each one's box into its cell of the atlas.
 // `bounds` gets what each cascade's box sees, for skipping casters outside it.
@@ -1112,6 +1139,24 @@ struct LitPipelines {
     SidedPipelines blended_skinned;
 };
 
+// The one for a part of a lit pass.
+rhi::PipelineHandle lit_pipeline(const LitPipelines& lit, const MeshDraw& mesh) {
+    const bool skinned = !mesh.joint_matrices.empty();
+    const SidedPipelines* sided = nullptr;
+    switch (mesh.material.alpha_mode) {
+    case AlphaMode::Opaque:
+        sided = skinned ? &lit.forward_skinned : &lit.forward;
+        break;
+    case AlphaMode::Mask:
+        sided = skinned ? &lit.masked_skinned : &lit.masked;
+        break;
+    case AlphaMode::Blend:
+        sided = skinned ? &lit.blended_skinned : &lit.blended;
+        break;
+    }
+    return (mesh.material.double_sided ? sided->double_sided : sided->one_sided).get();
+}
+
 // A pipeline that draws into the window, and how to make its twin, which draws into the color
 // filter's target instead (ADR 0103). The twin is made the first time a frame has a filter, so
 // games that use none make no more pipelines.
@@ -1121,6 +1166,51 @@ struct WindowPipeline {
     std::vector<rhi::VertexAttribute> attributes;
     std::vector<rhi::VertexAttribute> instance_attributes;
     OwnedPipeline filtered;
+};
+
+// The shaders that draw the scene in fog (ADR 0146), whose code slows every pixel on phones, so
+// scenes without any draw without it. Skinned parts share theirs with static ones.
+enum class FogShader : std::uint8_t {
+    Lit,
+    MaskedLit,
+    LitLightShadows,
+    MaskedLitLightShadows,
+    Sky,
+    ParticlesVertex,
+    Particles,
+    TrailsVertex,
+    Trails,
+    GpuTrailsVertex,
+    GpuTrails,
+    Count,
+};
+constexpr std::size_t k_fog_shaders = static_cast<std::size_t>(FogShader::Count);
+constexpr std::array<std::string_view, k_fog_shaders> k_fog_shader_files{
+    "forward_fog.frag",
+    "forward_masked_fog.frag",
+    "forward_fog_light_shadows.frag",
+    "forward_masked_fog_light_shadows.frag",
+    "sky_fog.frag",
+    "particles_fog.vert",
+    "particles_fog.frag",
+    "trails_fog.vert",
+    "trails_fog.frag",
+    "trails_gpu_fog.vert",
+    "trails_gpu_fog.frag",
+};
+
+// A pipeline of the scene and how to make its twin for frames with fog, which is made the first
+// time such a frame draws with it: each takes a slow phone over a tenth of a second.
+struct FogTwin {
+    rhi::PipelineHandle plain;
+    rhi::PipelineDesc desc;
+    std::vector<rhi::VertexAttribute> attributes;
+    std::vector<rhi::VertexAttribute> instance_attributes;
+    // Without a vertex shader of its own, the plain one's.
+    std::optional<FogShader> vertex;
+    FogShader fragment = FogShader::Lit;
+    OwnedPipeline twin;
+    bool failed = false;
 };
 
 struct Pipelines {
@@ -1159,6 +1249,10 @@ struct Pipelines {
     // The frame onto the window through a color matrix (ADR 0103).
     OwnedPipeline color_filter;
     std::vector<WindowPipeline> window;
+    // The fog's shaders, each made when a twin first needs it, and the twins.
+    std::array<std::vector<std::byte>, k_fog_shaders> fog_code;
+    std::array<OwnedShader, k_fog_shaders> fog_shaders;
+    std::vector<FogTwin> fog;
 };
 
 // The stages a game's material shader is compiled into (ADR 0143), as the module's CMakeLists.txt
@@ -1172,6 +1266,10 @@ enum class MaterialStage : std::uint8_t {
     MaskedFragment,
     LightShadowsFragment,
     MaskedLightShadowsFragment,
+    FogFragment,
+    MaskedFogFragment,
+    FogLightShadowsFragment,
+    MaskedFogLightShadowsFragment,
     MaskedShadowFragment,
     Count,
 };
@@ -1185,6 +1283,10 @@ constexpr std::array<std::string_view, k_material_stages> k_material_stage_files
     "forward_masked.frag",
     "forward_light_shadows.frag",
     "forward_masked_light_shadows.frag",
+    "forward_fog.frag",
+    "forward_masked_fog.frag",
+    "forward_fog_light_shadows.frag",
+    "forward_masked_fog_light_shadows.frag",
     "material_shadow.frag",
 };
 constexpr bool is_vertex(MaterialStage stage) {
@@ -1200,20 +1302,21 @@ struct MaterialVariant {
     bool double_sided = false;
     // Reading spot and point lights' shadows (ADR 0063).
     bool light_shadows = false;
+    // In the scene's fog (ADR 0146).
+    bool fog = false;
 
-    static constexpr std::size_t k_count = 48;
+    static constexpr std::size_t k_count = 96;
     [[nodiscard]] constexpr std::size_t index() const {
-        return ((((shadow ? 1u : 0u) * 3 + static_cast<std::size_t>(alpha_mode)) * 2 +
-                 (skinned ? 1u : 0u)) *
-                    2 +
-                (double_sided ? 1u : 0u)) *
-                   2 +
-               (light_shadows ? 1u : 0u);
+        std::size_t at = (shadow ? 1u : 0u) * 3 + static_cast<std::size_t>(alpha_mode);
+        for (const bool way : {skinned, double_sided, light_shadows, fog}) {
+            at = at * 2 + (way ? 1u : 0u);
+        }
+        return at;
     }
 };
 
 // A game's material shader. Its shaders and pipelines are made as something is drawn, or about to
-// be, that needs them, as most materials need three of the 28 there could be.
+// be, that needs them, as most materials need three of the 52 there could be.
 struct MaterialShader {
     std::string name;
     MaterialShaderInfo info;
@@ -1545,6 +1648,10 @@ private:
     // Makes a pipeline, remembering in `made` how to make its twin if it draws into the window.
     core::Result<OwnedPipeline> make_pipeline(const rhi::PipelineDesc& desc, Pipelines& made);
     core::Result<Pipelines> make_pipelines(const FileReader& read_file);
+    // Whether the frame has fog, with the twins of the pipelines it draws with made (ADR 0146).
+    bool prepare_fog(const Frame& frame);
+    void make_fog_twin(rhi::PipelineHandle plain);
+    core::Result<rhi::ShaderHandle> fog_shader(FogShader which);
     // The 3D scene's pipelines, added to those make_pipelines made, which every renderer of this
     // file draws with.
     core::Result<Pipelines> make_scene_pipelines(const FileReader& read_file, Pipelines made);
@@ -1611,7 +1718,8 @@ private:
     void draw_trails(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
     void draw_ui(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
     // Draws the environment behind everything, into the pass begun. Says whether it drew.
-    bool draw_sky(rhi::CommandList& commands, const Frame& frame);
+    bool draw_sky(rhi::CommandList& commands, const Frame& frame,
+                  std::span<const std::byte> uniforms);
     // Adds the glow of the HDR target's brightest light back into it, between its pass and tone
     // mapping.
     void draw_bloom(rhi::CommandList& commands);
@@ -1689,6 +1797,9 @@ private:
     // Whether the frame draws lit parts with the shaders that read lights' shadows: only when one
     // is in view (ADR 0063).
     bool m_light_shadows_in_frame = false;
+    // Whether this frame has fog, and whether any had (ADR 0146).
+    bool m_fog_in_frame = false;
+    bool m_fog_used = false;
     // One texel pointing straight out of the surface, for parts without a normal map.
     OwnedTexture m_flat_normal;
     // The square every particle is drawn as, and what draw_particles reuses between frames.
@@ -1926,6 +2037,31 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
     const auto pipeline = [&](const rhi::PipelineDesc& desc) {
         return make_pipeline(desc, made);
     };
+    // The same, with a twin for frames with fog.
+    const auto scene_pipeline = [&](const rhi::PipelineDesc& desc,
+                                    std::optional<FogShader> fog_vertex, FogShader fog_fragment) {
+        core::Result<OwnedPipeline> plain = make_pipeline(desc, made);
+        if (plain.has_value()) {
+            made.fog.push_back(
+                FogTwin{.plain = plain.value().get(),
+                        .desc = desc,
+                        .attributes = {desc.attributes.begin(), desc.attributes.end()},
+                        .instance_attributes = {desc.instance_attributes.begin(),
+                                                desc.instance_attributes.end()},
+                        .vertex = fog_vertex,
+                        .fragment = fog_fragment,
+                        .twin = {}});
+        }
+        return plain;
+    };
+    for (std::size_t index = 0; index < k_fog_shaders; ++index) {
+        auto code = read_file(std::format("assets:/shaders/{}{}", k_fog_shader_files[index],
+                                          device.shader_file_suffix()));
+        if (!code.has_value()) {
+            return code.error();
+        }
+        made.fog_code[index] = std::move(code).value();
+    }
     constexpr std::array k_corner_attributes{
         rhi::VertexAttribute{0, rhi::VertexFormat::Float2, 0},
     };
@@ -1941,8 +2077,8 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
     }
     // One-sided and double-sided versions of a lit pipeline (ADR 0034), for static or skinned
     // parts.
-    const auto sided = [&](rhi::ShaderHandle fragment_shader, rhi::BlendMode blend, bool skinned,
-                           SidedPipelines& out) -> core::Result<void> {
+    const auto sided = [&](rhi::ShaderHandle fragment_shader, FogShader fog, rhi::BlendMode blend,
+                           bool skinned, SidedPipelines& out) -> core::Result<void> {
         rhi::PipelineDesc desc{
             .vertex_shader = skinned ? skinned_vertex.value() : vertex.value(),
             .fragment_shader = fragment_shader,
@@ -1957,12 +2093,12 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             .color_target = hdr,
             .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
         };
-        core::Result<OwnedPipeline> one_sided = pipeline(desc);
+        core::Result<OwnedPipeline> one_sided = scene_pipeline(desc, std::nullopt, fog);
         if (!one_sided.has_value()) {
             return one_sided.error();
         }
         desc.cull = rhi::CullMode::None;
-        core::Result<OwnedPipeline> double_sided = pipeline(desc);
+        core::Result<OwnedPipeline> double_sided = scene_pipeline(desc, std::nullopt, fog);
         if (!double_sided.has_value()) {
             return double_sided.error();
         }
@@ -1971,7 +2107,9 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         return {};
     };
     // Every lit pipeline, from the forward fragment shaders whose files end in `suffix`.
-    const auto lit = [&](std::string_view suffix, LitPipelines& out) -> core::Result<void> {
+    // Their twins' are `fog` and `masked_fog`.
+    const auto lit = [&](std::string_view suffix, FogShader fog, FogShader masked_fog,
+                         LitPipelines& out) -> core::Result<void> {
         std::array<rhi::ShaderHandle, 4> fragments{};
         const std::array<std::string_view, 4> names{"forward", "forward_masked", "forward_skinned",
                                                     "forward_masked_skinned"};
@@ -1985,32 +2123,39 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         }
         struct LitKind {
             rhi::ShaderHandle fragment;
+            FogShader fog;
             rhi::BlendMode blend;
             bool skinned;
             SidedPipelines* out;
         };
         for (const LitKind& kind : {
-                 LitKind{fragments[0], rhi::BlendMode::Opaque, false, &out.forward},
-                 LitKind{fragments[1], rhi::BlendMode::Opaque, false, &out.masked},
-                 LitKind{fragments[0], rhi::BlendMode::PremultipliedAlpha, false, &out.blended},
-                 LitKind{fragments[2], rhi::BlendMode::Opaque, true, &out.forward_skinned},
-                 LitKind{fragments[3], rhi::BlendMode::Opaque, true, &out.masked_skinned},
-                 LitKind{fragments[2], rhi::BlendMode::PremultipliedAlpha, true,
+                 LitKind{fragments[0], fog, rhi::BlendMode::Opaque, false, &out.forward},
+                 LitKind{fragments[1], masked_fog, rhi::BlendMode::Opaque, false, &out.masked},
+                 LitKind{fragments[0], fog, rhi::BlendMode::PremultipliedAlpha, false,
+                         &out.blended},
+                 LitKind{fragments[2], fog, rhi::BlendMode::Opaque, true, &out.forward_skinned},
+                 LitKind{fragments[3], masked_fog, rhi::BlendMode::Opaque, true,
+                         &out.masked_skinned},
+                 LitKind{fragments[2], fog, rhi::BlendMode::PremultipliedAlpha, true,
                          &out.blended_skinned},
              }) {
-            if (auto made_kind = sided(kind.fragment, kind.blend, kind.skinned, *kind.out);
+            if (auto made_kind =
+                    sided(kind.fragment, kind.fog, kind.blend, kind.skinned, *kind.out);
                 !made_kind.has_value()) {
                 return made_kind.error();
             }
         }
         return {};
     };
-    if (core::Result<void> made_lit = lit("", made.lit); !made_lit.has_value()) {
+    if (core::Result<void> made_lit = lit("", FogShader::Lit, FogShader::MaskedLit, made.lit);
+        !made_lit.has_value()) {
         return made_lit.error();
     }
     if (m_project.spot_shadows > 0 || m_project.point_shadows > 0) {
         made.lit_light_shadows.emplace();
-        if (core::Result<void> made_lit = lit("_light_shadows", *made.lit_light_shadows);
+        if (core::Result<void> made_lit =
+                lit("_light_shadows", FogShader::LitLightShadows, FogShader::MaskedLitLightShadows,
+                    *made.lit_light_shadows);
             !made_lit.has_value()) {
             return made_lit.error();
         }
@@ -2032,27 +2177,8 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         rhi::VertexAttribute{3, rhi::VertexFormat::Float4, offsetof(ParticleInstance, turn)},
         rhi::VertexAttribute{4, rhi::VertexFormat::Float4, offsetof(ParticleInstance, uv_rect)},
     };
-    core::Result<OwnedPipeline> particles = pipeline(rhi::PipelineDesc{
-        .vertex_shader = particle_vertex.value(),
-        .fragment_shader = particle_fragment.value(),
-        .vertex_stride = sizeof(core::Vec2),
-        .attributes = k_corner_attributes,
-        .instance_stride = sizeof(ParticleInstance),
-        .instance_attributes = k_particle_attributes,
-        .blend = rhi::BlendMode::PremultipliedAlpha,
-        .depth_write = false,
-        .cull = rhi::CullMode::None,
-        .color_target = hdr,
-        .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
-    });
-    if (!particles.has_value()) {
-        return particles.error();
-    }
-    made.particles = std::move(particles).value();
-    // The same, for soft particles: they test the scene's depth themselves, reading it, so their
-    // pass has none of its own.
-    if (hdr.has_value()) {
-        core::Result<OwnedPipeline> soft = pipeline(rhi::PipelineDesc{
+    core::Result<OwnedPipeline> particles = scene_pipeline(
+        rhi::PipelineDesc{
             .vertex_shader = particle_vertex.value(),
             .fragment_shader = particle_fragment.value(),
             .vertex_stride = sizeof(core::Vec2),
@@ -2060,11 +2186,34 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             .instance_stride = sizeof(ParticleInstance),
             .instance_attributes = k_particle_attributes,
             .blend = rhi::BlendMode::PremultipliedAlpha,
-            .depth_test = false,
             .depth_write = false,
             .cull = rhi::CullMode::None,
             .color_target = hdr,
-        });
+            .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
+        },
+        FogShader::ParticlesVertex, FogShader::Particles);
+    if (!particles.has_value()) {
+        return particles.error();
+    }
+    made.particles = std::move(particles).value();
+    // The same, for soft particles: they test the scene's depth themselves, reading it, so their
+    // pass has none of its own.
+    if (hdr.has_value()) {
+        core::Result<OwnedPipeline> soft = scene_pipeline(
+            rhi::PipelineDesc{
+                .vertex_shader = particle_vertex.value(),
+                .fragment_shader = particle_fragment.value(),
+                .vertex_stride = sizeof(core::Vec2),
+                .attributes = k_corner_attributes,
+                .instance_stride = sizeof(ParticleInstance),
+                .instance_attributes = k_particle_attributes,
+                .blend = rhi::BlendMode::PremultipliedAlpha,
+                .depth_test = false,
+                .depth_write = false,
+                .cull = rhi::CullMode::None,
+                .color_target = hdr,
+            },
+            FogShader::ParticlesVertex, FogShader::Particles);
         if (!soft.has_value()) {
             return soft.error();
         }
@@ -2085,17 +2234,19 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         rhi::VertexAttribute{1, rhi::VertexFormat::Float2, offsetof(TrailVertex, uv)},
         rhi::VertexAttribute{2, rhi::VertexFormat::Float4, offsetof(TrailVertex, color)},
     };
-    core::Result<OwnedPipeline> trails = pipeline(rhi::PipelineDesc{
-        .vertex_shader = trail_vertex.value(),
-        .fragment_shader = trail_fragment.value(),
-        .vertex_stride = sizeof(TrailVertex),
-        .attributes = k_trail_attributes,
-        .blend = rhi::BlendMode::PremultipliedAlpha,
-        .depth_write = false,
-        .cull = rhi::CullMode::None,
-        .color_target = hdr,
-        .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
-    });
+    core::Result<OwnedPipeline> trails = scene_pipeline(
+        rhi::PipelineDesc{
+            .vertex_shader = trail_vertex.value(),
+            .fragment_shader = trail_fragment.value(),
+            .vertex_stride = sizeof(TrailVertex),
+            .attributes = k_trail_attributes,
+            .blend = rhi::BlendMode::PremultipliedAlpha,
+            .depth_write = false,
+            .cull = rhi::CullMode::None,
+            .color_target = hdr,
+            .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
+        },
+        FogShader::TrailsVertex, FogShader::Trails);
     if (!trails.has_value()) {
         return trails.error();
     }
@@ -2116,17 +2267,19 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         constexpr std::array k_ribbon_attributes{
             rhi::VertexAttribute{0, rhi::VertexFormat::Float2, 0},
         };
-        core::Result<OwnedPipeline> gpu_trails = pipeline(rhi::PipelineDesc{
-            .vertex_shader = gpu_vertex.value(),
-            .fragment_shader = gpu_fragment.value(),
-            .vertex_stride = sizeof(core::Vec2),
-            .attributes = k_ribbon_attributes,
-            .blend = rhi::BlendMode::PremultipliedAlpha,
-            .depth_write = false,
-            .cull = rhi::CullMode::None,
-            .color_target = hdr,
-            .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
-        });
+        core::Result<OwnedPipeline> gpu_trails = scene_pipeline(
+            rhi::PipelineDesc{
+                .vertex_shader = gpu_vertex.value(),
+                .fragment_shader = gpu_fragment.value(),
+                .vertex_stride = sizeof(core::Vec2),
+                .attributes = k_ribbon_attributes,
+                .blend = rhi::BlendMode::PremultipliedAlpha,
+                .depth_write = false,
+                .cull = rhi::CullMode::None,
+                .color_target = hdr,
+                .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
+            },
+            FogShader::GpuTrailsVertex, FogShader::GpuTrails);
         if (!gpu_trails.has_value()) {
             return gpu_trails.error();
         }
@@ -2358,18 +2511,20 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         rhi::VertexAttribute{0, rhi::VertexFormat::Float2, offsetof(ScreenVertex, position)},
         rhi::VertexAttribute{1, rhi::VertexFormat::Float2, offsetof(ScreenVertex, uv)},
     };
-    core::Result<OwnedPipeline> sky = pipeline(rhi::PipelineDesc{
-        .vertex_shader = sky_vertex.value(),
-        .fragment_shader = sky_fragment.value(),
-        .vertex_stride = sizeof(ScreenVertex),
-        .attributes = k_sky_attributes,
-        // Behind everything, so only pixels nothing covers are shaded.
-        .depth_test = true,
-        .depth_write = false,
-        .cull = rhi::CullMode::None,
-        .color_target = hdr,
-        .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
-    });
+    core::Result<OwnedPipeline> sky = scene_pipeline(
+        rhi::PipelineDesc{
+            .vertex_shader = sky_vertex.value(),
+            .fragment_shader = sky_fragment.value(),
+            .vertex_stride = sizeof(ScreenVertex),
+            .attributes = k_sky_attributes,
+            // Behind everything, so only pixels nothing covers are shaded.
+            .depth_test = true,
+            .depth_write = false,
+            .cull = rhi::CullMode::None,
+            .color_target = hdr,
+            .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
+        },
+        std::nullopt, FogShader::Sky);
     if (!sky.has_value()) {
         return sky.error();
     }
@@ -2436,7 +2591,8 @@ void ForwardRenderer::fit_hdr_targets(platform::SurfaceSize size) {
     }
 }
 
-bool ForwardRenderer::draw_sky(rhi::CommandList& commands, const Frame& frame) {
+bool ForwardRenderer::draw_sky(rhi::CommandList& commands, const Frame& frame,
+                               std::span<const std::byte> uniforms) {
     if (!frame.environment.has_value() || !frame.environment->background ||
         !frame.environment->radiance.is_valid() || !m_pipelines->sky.exists()) {
         return false;
@@ -2452,6 +2608,9 @@ bool ForwardRenderer::draw_sky(rhi::CommandList& commands, const Frame& frame) {
         .environment = Vec4{environment.intensity, 0.0f, std::cos(environment.rotation),
                             std::sin(environment.rotation)}};
     bind(commands, m_pipelines->sky.get());
+    if (m_fog_in_frame) {
+        commands.set_uniforms(uniforms);
+    }
     commands.bind_texture(k_environment_slot, environment.radiance);
     commands.push_constants(std::as_bytes(std::span(&constants, 1)));
     commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
@@ -3028,13 +3187,18 @@ core::Result<void> ForwardRenderer::prepare_material_shader(MaterialShaderId id,
     }
     MaterialVariant variant{
         .alpha_mode = use.alpha_mode, .skinned = use.skinned, .double_sided = use.double_sided};
-    if (const auto made = make_material_pipeline(*shader, variant); !made.has_value()) {
-        return made.error();
-    }
-    if (m_project.spot_shadows > 0 || m_project.point_shadows > 0) {
-        variant.light_shadows = true;
-        if (const auto made = make_material_pipeline(*shader, variant); !made.has_value()) {
-            return made.error();
+    const bool lights_cast = m_project.spot_shadows > 0 || m_project.point_shadows > 0;
+    for (const bool light_shadows : {false, true}) {
+        // With fog too, once a frame had any (ADR 0146).
+        for (const bool fog : {false, true}) {
+            if ((light_shadows && !lights_cast) || (fog && !m_fog_used)) {
+                continue;
+            }
+            variant.light_shadows = light_shadows;
+            variant.fog = fog;
+            if (const auto made = make_material_pipeline(*shader, variant); !made.has_value()) {
+                return made.error();
+            }
         }
     }
     const bool casts =
@@ -3058,11 +3222,17 @@ std::pair<MaterialStage, std::optional<MaterialStage>> stages_of(const MaterialV
         return {variant.skinned ? MaterialStage::SkinnedShadowVertex : MaterialStage::ShadowVertex,
                 masked ? std::optional(MaterialStage::MaskedShadowFragment) : std::nullopt};
     }
-    return {variant.skinned ? MaterialStage::SkinnedVertex : MaterialStage::Vertex,
-            variant.light_shadows
-                ? (masked ? MaterialStage::MaskedLightShadowsFragment
-                          : MaterialStage::LightShadowsFragment)
-                : (masked ? MaterialStage::MaskedFragment : MaterialStage::Fragment)};
+    MaterialStage fragment = masked ? MaterialStage::MaskedFragment : MaterialStage::Fragment;
+    if (variant.fog && variant.light_shadows) {
+        fragment = masked ? MaterialStage::MaskedFogLightShadowsFragment
+                          : MaterialStage::FogLightShadowsFragment;
+    } else if (variant.fog) {
+        fragment = masked ? MaterialStage::MaskedFogFragment : MaterialStage::FogFragment;
+    } else if (variant.light_shadows) {
+        fragment = masked ? MaterialStage::MaskedLightShadowsFragment
+                          : MaterialStage::LightShadowsFragment;
+    }
+    return {variant.skinned ? MaterialStage::SkinnedVertex : MaterialStage::Vertex, fragment};
 }
 
 // The same state as the standard surface's pipelines, in make_scene_pipelines.
@@ -3275,26 +3445,20 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
     const auto pipeline_for = [&](const MeshDraw& mesh) {
         const bool skinned = !mesh.joint_matrices.empty();
         const Pipelines& made = *m_pipelines;
-        const LitPipelines& lit = m_light_shadows_in_frame && made.lit_light_shadows.has_value()
-                                      ? *made.lit_light_shadows
-                                      : made.lit;
-        const SidedPipelines* sided = nullptr;
         switch (pass) {
         case Pass::Shadow:
             return (skinned ? made.shadow_skinned : made.shadow).get();
         case Pass::ShadowMasked:
             return (skinned ? made.shadow_masked_skinned : made.shadow_masked).get();
         case Pass::Opaque:
-            sided = skinned ? &lit.forward_skinned : &lit.forward;
-            break;
         case Pass::Masked:
-            sided = skinned ? &lit.masked_skinned : &lit.masked;
-            break;
         case Pass::Blend:
-            sided = skinned ? &lit.blended_skinned : &lit.blended;
             break;
         }
-        return (mesh.material.double_sided ? sided->double_sided : sided->one_sided).get();
+        return lit_pipeline(m_light_shadows_in_frame && made.lit_light_shadows.has_value()
+                                ? *made.lit_light_shadows
+                                : made.lit,
+                            mesh);
     };
     rhi::PipelineHandle bound_pipeline;
     rhi::BufferHandle bound_vertices;
@@ -3324,7 +3488,8 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
                                         .alpha_mode = mesh.material.alpha_mode,
                                         .skinned = !mesh.joint_matrices.empty(),
                                         .double_sided = !casters && mesh.material.double_sided,
-                                        .light_shadows = !casters && m_light_shadows_in_frame});
+                                        .light_shadows = !casters && m_light_shadows_in_frame,
+                                        .fog = !casters && m_fog_in_frame});
             // Its time and parameters, when they aren't those of the draw before.
             if (wanted.is_valid() &&
                 (sent_shader != mesh.shader || sent_parameters != mesh.shader_parameters.data())) {
@@ -3833,7 +3998,116 @@ bool ForwardRenderer::prepare_filter(const Frame& frame) {
     return true;
 }
 
+core::Result<rhi::ShaderHandle> ForwardRenderer::fog_shader(FogShader which) {
+    const auto index = static_cast<std::size_t>(which);
+    OwnedShader& shader = m_pipelines->fog_shaders[index];
+    if (!shader.exists()) {
+        const core::Result<rhi::ShaderHandle> created = m_device->create_shader(
+            k_fog_shader_files[index].ends_with(".vert") ? rhi::ShaderStage::Vertex
+                                                         : rhi::ShaderStage::Fragment,
+            m_pipelines->fog_code[index]);
+        if (!created.has_value()) {
+            return created.error();
+        }
+        shader = OwnedShader(*m_device, created.value());
+    }
+    return shader.get();
+}
+
+void ForwardRenderer::make_fog_twin(rhi::PipelineHandle plain) {
+    const auto found = std::ranges::find(m_pipelines->fog, plain, &FogTwin::plain);
+    if (found == m_pipelines->fog.end() || found->twin.exists() || found->failed) {
+        return;
+    }
+    DREAM_PROFILE_ZONE("Make a fog pipeline");
+    const auto make = [&]() -> core::Result<void> {
+        rhi::PipelineDesc desc = found->desc;
+        desc.attributes = found->attributes;
+        desc.instance_attributes = found->instance_attributes;
+        if (found->vertex.has_value()) {
+            const core::Result<rhi::ShaderHandle> vertex = fog_shader(*found->vertex);
+            if (!vertex.has_value()) {
+                return vertex.error();
+            }
+            desc.vertex_shader = vertex.value();
+        }
+        const core::Result<rhi::ShaderHandle> fragment = fog_shader(found->fragment);
+        if (!fragment.has_value()) {
+            return fragment.error();
+        }
+        desc.fragment_shader = fragment.value();
+        core::Result<OwnedPipeline> twin = make_pipeline(desc, *m_pipelines);
+        if (!twin.has_value()) {
+            return twin.error();
+        }
+        found->twin = std::move(twin).value();
+        return {};
+    };
+    if (const core::Result<void> made = make(); !made.has_value()) {
+        DREAM_LOG_WARNING("Part of the scene has no fog: {}", made.error().message);
+        found->failed = true;
+    }
+}
+
+bool ForwardRenderer::prepare_fog(const Frame& frame) {
+    if (!frame.view.has_value() || !frame.fog.has_value() || !(frame.fog->density > 0.0f) ||
+        !(frame.fog->most > 0.0f)) {
+        return false;
+    }
+    m_fog_used = true;
+    // For everything in the scene, in view or not, so turning the camera makes none: with lights'
+    // shadows too, once there is a light that casts them.
+    const bool light_shadows = m_pipelines->lit_light_shadows.has_value() &&
+                               std::ranges::any_of(frame.lights, &Light::casts_shadows);
+    rhi::PipelineHandle last;
+    for (const MeshDraw& mesh : frame.meshes) {
+        if (MaterialShader* const shader = material_shader(mesh.shader); shader != nullptr) {
+            MaterialVariant variant{.alpha_mode = mesh.material.alpha_mode,
+                                    .skinned = !mesh.joint_matrices.empty(),
+                                    .double_sided = mesh.material.double_sided,
+                                    .fog = true};
+            for (const bool shadowed : {false, true}) {
+                variant.light_shadows = shadowed;
+                const MaterialShader::Made& made = shader->pipelines[variant.index()];
+                if ((!shadowed || light_shadows) && !made.pipeline.exists() && !made.failed) {
+                    // One that can't be made says so when it is drawn.
+                    (void)make_material_pipeline(*shader, variant);
+                }
+            }
+            continue;
+        }
+        const rhi::PipelineHandle plain = lit_pipeline(m_pipelines->lit, mesh);
+        if (plain == last) {
+            continue;
+        }
+        last = plain;
+        make_fog_twin(plain);
+        if (light_shadows) {
+            make_fog_twin(lit_pipeline(*m_pipelines->lit_light_shadows, mesh));
+        }
+    }
+    if (frame.environment.has_value() && frame.environment->background) {
+        make_fog_twin(m_pipelines->sky.get());
+    }
+    if (!frame.particles.empty()) {
+        const bool soft = m_settings.hdr_format.has_value() && m_settings.soft_particles > 0.0f &&
+                          m_pipelines->particles_soft.exists();
+        make_fog_twin((soft ? m_pipelines->particles_soft : m_pipelines->particles).get());
+    }
+    if (!frame.trails.empty()) {
+        make_fog_twin(m_pipelines->trails.get());
+        make_fog_twin(m_pipelines->trails_gpu.get());
+    }
+    return true;
+}
+
 void ForwardRenderer::bind(rhi::CommandList& commands, rhi::PipelineHandle pipeline) {
+    if (m_fog_in_frame) {
+        const auto found = std::ranges::find(m_pipelines->fog, pipeline, &FogTwin::plain);
+        if (found != m_pipelines->fog.end() && found->twin.exists()) {
+            pipeline = found->twin.get();
+        }
+    }
     if (m_filtering) {
         const auto found = std::ranges::find(m_pipelines->window, pipeline, &WindowPipeline::window);
         if (found != m_pipelines->window.end()) {
@@ -3909,6 +4183,8 @@ FrameStats ForwardRenderer::render(rhi::CommandList& commands, const Frame& fram
         commands.end_render_pass();
         return stats;
     }
+    // Before the filter's, which makes a twin of every pipeline that draws into the window.
+    m_fog_in_frame = !k_sprites_only && prepare_fog(frame);
     m_filtering = prepare_filter(frame);
     if constexpr (k_sprites_only) {
         return render_flat(commands, frame);
@@ -3922,6 +4198,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
 
     m_material_time = frame.material_time;
     m_material_bytes_used = 0;
+    rhi::ClearColor clear_color = frame.clear_color;
     // The frame's uniforms, which every pass reads, or nothing without a camera.
     std::optional<FrameUniforms> uniforms;
     bool shadows = false;
@@ -3933,7 +4210,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             .camera_position = extend(camera.eye, 1.0f),
             .direction_to_light = Vec4{0.0f, 1.0f, 0.0f, 0.0f},
             .light_color_and_ambient = Vec4{0.0f, 0.0f, 0.0f, 0.2f},
-            .light_view_projection = Mat4{},
+            .view_or_fog = {},
             .cascades = {},
             .cascade_far = Vec4{},
             .cascade_normal_offset = Vec4{},
@@ -3968,6 +4245,10 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                 m_settings.light_shadow_samples + 16 * m_settings.sun_shadow_samples);
             values.shadow_settings.z = static_cast<float>(atlas.cascade_size);
             values.shadow_settings.w = 1.0f / static_cast<float>(atlas.height());
+        }
+        if (m_fog_in_frame) {
+            values.view_or_fog = fog_uniforms(*frame.fog, camera, frame.sun.has_value());
+            clear_color = fogged_background(clear_color, values.view_or_fog);
         }
         uniforms = values;
     }
@@ -4047,7 +4328,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         const ShadowAtlas atlas = shadow_atlas(m_settings);
         FrameUniforms caster_uniforms = *uniforms;
         const auto draw_casters = [&](const Mat4& into_map, const core::Frustum* bounds) {
-            caster_uniforms.light_view_projection = into_map;
+            caster_uniforms.view_or_fog = into_map.columns;
             commands.bind_pipeline(m_pipelines->shadow.get());
             commands.set_uniforms(std::as_bytes(std::span(&caster_uniforms, 1)));
             draw_meshes(commands, frame.meshes, Pass::Shadow, bounds, stats);
@@ -4112,7 +4393,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         draw_meshes(commands, frame.meshes, Pass::Opaque, bounds, stats);
         draw_meshes(commands, frame.meshes, Pass::Masked, bounds, stats);
         // The environment where no opaque surface is, before what blends over it.
-        if (draw_sky(commands, frame)) {
+        if (draw_sky(commands, frame, uniform_bytes())) {
             commands.set_uniforms(uniform_bytes());
         }
         draw_meshes(commands, frame.meshes, Pass::Blend, bounds, stats);
@@ -4126,9 +4407,8 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     };
     if (hdr && m_hdr_color.exists()) {
         // The scene in HDR, then tone-mapped onto the window, with the lines and interface over it.
-        commands.begin_render_pass(rhi::RenderTargets{.color = m_hdr_color.get(),
-                                                      .depth = m_hdr_depth.get(),
-                                                      .clear_color = frame.clear_color});
+        commands.begin_render_pass(rhi::RenderTargets{
+            .color = m_hdr_color.get(), .depth = m_hdr_depth.get(), .clear_color = clear_color});
         draw_lit_scene();
         commands.end_render_pass();
         if (soft_particles) {
@@ -4175,7 +4455,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             commands.set_uniforms(uniform_bytes());
         }
     } else {
-        begin_window_pass(commands, frame.clear_color);
+        begin_window_pass(commands, clear_color);
         draw_lit_scene();
     }
 

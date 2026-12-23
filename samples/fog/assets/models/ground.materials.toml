@@ -1,0 +1,4 @@
+# The pool, with the material shaders sample's water. Fog covers it as it does the rest.
+[ground]
+shader = "ripples"
+alpha_mode = "blend"

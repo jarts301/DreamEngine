@@ -388,6 +388,58 @@ intensity = 7.0
     CHECK(light.intensity == Approx(7.0f));
 }
 
+TEST_CASE_FIXTURE(RenderFixture, "Renderer gives the first fog, as the scene file or game has it") {
+    const std::string_view scene = R"(
+[entities.cam.camera]
+target = [0.0, 0.0, -1.0]
+
+[entities.mist.fog]
+color = [0.1, 0.2, 0.3]
+density = 0.5
+start = 8.0
+height = -2.0
+falloff = 0.4
+most = 0.9
+sky = 0.25
+sun_color = [0.6, 0.5, 0.4]
+)";
+    in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
+        auto world = app.scenes().parse(scene);
+        REQUIRE(world.has_value());
+        world.value()->update_transforms();
+        renderer.render(*world.value(), commands, k_size);
+        CHECK(app.scenes().parse("[entities.plain.fog]\n").has_value());
+
+        for (const std::string_view mistake :
+             {"density = -1.0", "start = -1.0", "falloff = -0.1", "most = 1.5", "sky = -0.5",
+              "color = 3", "colour = [1, 1, 1]"}) {
+            CAPTURE(mistake);
+            CHECK_FALSE(
+                app.scenes().parse(std::format("[entities.a.fog]\n{}\n", mistake)).has_value());
+        }
+    });
+    const std::optional<renderer::Fog> fog = last_frame().fog;
+    REQUIRE(fog.has_value());
+    CHECK(fog->color.y == Approx(0.2f));
+    CHECK(fog->density == Approx(0.5f));
+    CHECK(fog->start == Approx(8.0f));
+    CHECK(fog->height == Approx(-2.0f));
+    CHECK(fog->falloff == Approx(0.4f));
+    CHECK(fog->most == Approx(0.9f));
+    CHECK(fog->sky == Approx(0.25f));
+    CHECK(fog->sun_color.x == Approx(0.6f));
+}
+
+TEST_CASE_FIXTURE(RenderFixture, "Renderer gives no fog in a world without one") {
+    World world;
+    in_frame([&](App&, Renderer& renderer, rhi::CommandList& commands) {
+        add_camera(world);
+        world.update_transforms();
+        renderer.render(world, commands, k_size);
+    });
+    CHECK_FALSE(last_frame().fog.has_value());
+}
+
 TEST_CASE_FIXTURE(RenderFixture, "Renderer reports a mistake in a mesh component") {
     std::string message;
     in_frame([&](App& app, Renderer&, rhi::CommandList&) {

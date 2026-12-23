@@ -8,7 +8,8 @@
 // alpha cuts holes in them (ADR 0034); only the masked files have a discard, which can stop phone
 // GPUs from testing depth before shading, so opaque parts are drawn without it. The _skinned
 // files define DREAM_SKINNED, for parts that a skeleton moves (ADR 0036), and the _light_shadows
-// files DREAM_LIGHT_SHADOWS, to read spot and point lights' shadows (ADR 0063).
+// files DREAM_LIGHT_SHADOWS, to read spot and point lights' shadows (ADR 0063). The _fog files define
+// DREAM_FOG, for scenes with fog (ADR 0146), whose code slows every pixel even where there is none.
 //
 // The build also compiles these files once for each of the game's material shaders (ADR 0143), with
 // DREAM_MATERIAL defined: material_surface.slang then includes the game's file, and its functions
@@ -27,7 +28,8 @@ struct FrameUniforms {
     // w: how many samples a pixel takes of a spot or point light's shadow (ADR 0062, 0076).
     float4 direction_to_light;
     float4 light_color_and_ambient;
-    // The cascade or light's view the shadow pass draws, which this shader doesn't read (ADR 0029).
+    // The cascade or light's view the shadow pass draws, which only a material shader's shadow reads
+    // here (ADR 0029). In the other passes, the scene's fog: see fog.slang.
     float4x4 light_view_projection;
     // From world space to each cascade's part of the shadow map, in its clip space: four columns
     // per cascade. Not an array of matrices, which Adreno drivers read wrongly from uniform blocks.
@@ -75,6 +77,10 @@ static const int k_light_texture_width = 256;
 static const float k_pi = 3.14159265;
 
 #include "environment.slang"
+
+#if defined(DREAM_FOG)
+#include "fog.slang"
+#endif
 
 #if defined(DREAM_SKINNED)
 #include "skinning.slang"
@@ -649,6 +655,9 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         const float shown = has_feature(input, k_feature_blend) ? base_color.a : 1.0;
         float3 plain = base_color.rgb * shown + surface.emissive;
         game::Material.finish(pixel, surface, plain);
+#if defined(DREAM_FOG)
+        plain = fogged(half3(plain), shown, fog_before(input.world_position));
+#endif
         return float4(plain, shown);
     }
 #endif
@@ -707,7 +716,13 @@ float4 fragment_main(VertexOutput input) : SV_Target {
 #if defined(DREAM_MATERIAL)
     float3 color = float3(diffuse_light * half(coverage) + specular_light + emissive);
     game::Material.finish(pixel, surface, color);
+#if defined(DREAM_FOG)
+    color = fogged(half3(color), coverage, fog_before(input.world_position));
+#endif
     return float4(color, coverage);
+#elif defined(DREAM_FOG)
+    const half3 color = diffuse_light * half(coverage) + specular_light + emissive;
+    return float4(fogged(color, coverage, fog_before(input.world_position)), coverage);
 #else
     return float4(float3(diffuse_light * half(coverage) + specular_light + emissive), coverage);
 #endif

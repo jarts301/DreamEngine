@@ -1,0 +1,92 @@
+# Fog (docs/guides/fog.md): a clearing with a campfire, a pool and a pane of glass, in a valley of
+# trees that goes on far behind. The game plants the trees, moves the comet, and changes the fog
+# between a mist that lies low, a haze over what is far, a low sun in it, and none.
+
+[entities.camera.transform]
+position = [0.0, 3.6, 11.0]
+
+[entities.camera.camera]
+vertical_fov = 45.0
+target = [0.0, 1.8, 0.0]
+
+[entities.sun.directional_light]
+direction = [-0.5, -1.0, -0.6]
+color = [1.0, 0.95, 0.85]
+intensity = 1.2
+
+[entities.sky.environment]
+map = "assets:/environments/sky.hdr"
+intensity = 0.7
+
+# The game's first look, "mist". Only the world's first fog is used.
+[entities.mist.fog]
+color = [0.72, 0.8, 0.88]
+density = 0.09
+start = 9.0
+height = 0.0
+falloff = 0.3
+most = 0.95
+sky = 0.0
+
+# The ground, one block pressed flat, its top at 0: two big triangles, on which fog worked out only
+# at the corners would look wrong.
+[entities.floor.transform]
+position = [0.0, -0.5, -60.0]
+scale = [90.0, 0.5, 90.0]
+
+[entities.floor.mesh]
+model = "assets:/models/block.glb"
+tint = [0.32, 0.42, 0.25]
+
+[entities.pool.transform]
+position = [2.6, 0.05, 3.2]
+scale = [1.7, 1.0, 1.2]
+
+[entities.pool.mesh]
+model = "assets:/models/ground.glb"
+casts_shadows = false
+
+[entities.glass.transform]
+position = [2.9, 0.8, -3.5]
+rotation = [0.0, -20.0, 0.0]
+
+[entities.glass.mesh]
+model = "assets:/models/glass_pane.glb"
+
+[entities.crate.transform]
+position = [0.2, 0.4, 2.2]
+rotation = [0.0, 30.0, 0.0]
+scale = [0.4, 0.4, 0.4]
+
+[entities.crate.mesh]
+model = "assets:/models/crate.glb"
+
+# Two fires: one near, and one that the fog dims.
+[entities.fire_near.transform]
+position = [-2.8, 0.05, 2.0]
+
+[entities.fire_near.particle_effect]
+file = "assets:/effects/campfire.effect"
+
+[entities.fire_far.transform]
+position = [-1.5, 0.05, -16.0]
+
+[entities.fire_far.particle_effect]
+file = "assets:/effects/campfire.effect"
+
+[entities.comet.transform]
+position = [0.0, 4.0, -6.0]
+scale = [0.12, 0.12, 0.12]
+
+[entities.comet.mesh]
+model = "assets:/models/lamp_blue.glb"
+casts_shadows = false
+
+[entities.comet.trail]
+seconds = 1.2
+width = 0.3
+end_width = 0.02
+color = [0.6, 1.4, 3.0]
+end_color = [0.6, 0.2, 1.5]
+end_alpha = 0.0
+min_distance = 0.05
