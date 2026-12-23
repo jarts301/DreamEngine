@@ -164,7 +164,10 @@ phones share an address behind a carrier's NAT. Change them in `[network.connect
 ## Updating
 
 - **Nakama's module:** copy the new `tools/online/modules` and `docker compose -f services.yml
-  restart nakama`.
+  restart nakama`. Back the database up first, as the older module may not read what the newer one
+  writes: `docker compose -f services.yml restart backup` makes a copy at once, which its log names.
+  The first start with the module of ADR [0151](../adr/0151-a-record-for-each-player.md) gives each
+  player a record of their own, and says in Nakama's log how many. Open lobbies and searches end.
 - **The relay or servers:** pull or build the new image, then `docker compose -f <file> up -d`.
   Matches on a server end when it restarts, so update between them. A relay's rooms wait for their
   hosts to come back for 30 seconds ([Networking](networking.md#when-a-player-drops)).

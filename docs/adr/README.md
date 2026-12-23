@@ -155,6 +155,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0148](0148-box-shadows.md) | Box shadows in RmlUi's interfaces, drawn as triangles, without layers in the renderer; what transforms can and can't do |
 | [0149](0149-picking-models.md) | `pick_model` finds the model under a finger by the boxes around its parts, without physics |
 | [0150](0150-player-data.md) | What a game keeps online for each player: entries the player's game changes and entries only a dedicated server gives, saved over the copy last seen or not at all |
+| [0151](0151-a-record-for-each-player.md) | The Nakama module gives each player, lobby, server and search a storage object of its own, changed together or not at all, so thousands can be online |
 
 ## Template
 

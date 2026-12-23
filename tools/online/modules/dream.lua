@@ -69,8 +69,7 @@ such match is recorded, for its server to report once:
   dream_leaderboard      a player: {"mode", "range": "top" or "around", "count"} -> {"mode",
                          "entries": [{"rank", "player", "rating"}]}, at most 50.
 
-Each ranked mode's ratings are one object, as the social one is, and each player's history an
-object of their own.
+Each ranked mode's ratings are one object, which suits a game of several thousand ranked players.
 
 What a game keeps for each player (ADR 0150): named entries of text, "player" ones that the player's
 game changes, and "server" ones that only a dedicated server does. An entry is {"player", "kind",
@@ -97,61 +96,197 @@ that aren't kept for those not connected:
 
 Players without the socket ask as before, and those with it ask less often, in case one is lost.
 
-The social object holds every player's name and friends, so it suits a game of a few thousand
-players; a bigger one would keep each player's in an object of their own.
+Each player, lobby, server and search is a storage object of its own (ADR 0151).
 ]]
 
 local nk = require("nakama")
 
-local COLLECTION = "dream_matchmaking"
-local KEY = "state"
+------------------------------------------------------------------------------------------------
+-- Records (ADR 0151): each player, lobby, server and search is a storage object of its own, so
+-- calls about different ones never wait for each other. A call reads those it needs, changes them,
+-- and writes them together, all or none, and only if nobody wrote one of them since it was read.
+
+-- A player's: their name, friends, invites and ban; and what they are doing.
+local PROFILES, PROFILE_KEY = "dream_players", "profile"
+local PRESENCES, PRESENCE_KEY = "dream_presence", "now"
+-- Whose a name is, by the name in small letters; lobbies by id; and lobbies' ids by their codes.
+local NAMES = "dream_names"
+local LOBBIES = "dream_lobbies"
+local CODES = "dream_lobby_codes"
+-- Dedicated servers by id; a player's search for a match, a record of theirs; each server's last
+-- ranked matches; and when each mode's players were last paired.
+local SERVERS = "dream_servers"
+local SEARCHES, SEARCH_KEY = "dream_searches", "now"
+local MATCHES = "dream_matches"
+local PAIRINGS = "dream_pairings"
+
+local NOBODY = "00000000-0000-0000-0000-000000000000"
+local LONGEST_KEY = 128
+
+-- What one call has read and changed. `told` is what players hear of once it is written; it is
+-- here and never in a local of the module: Nakama runs calls in parallel over one copy of those,
+-- so a table there would mix what calls tell, and crash Nakama when two write it at once.
+local function new_change()
+  return { records = {}, now = nk.time(), told = { lobbies = {}, players = {}, direct = {} } }
+end
+
+local function record_id(collection, key, user)
+  return collection .. "\n" .. key .. "\n" .. (user or "")
+end
+
+local function owner_of(object)
+  local user = object.user_id
+  return (user ~= "" and user ~= NOBODY) and user or nil
+end
+
+local function keep(tx, object)
+  local user = owner_of(object)
+  local record = { collection = object.collection, key = object.key, user = user,
+                   value = object.value, version = object.version }
+  tx.records[record_id(object.collection, object.key, user)] = record
+  return record
+end
+
+-- Reads those of `wanted`, {collection, key, user or nil} each, not read yet, in one query.
+local function read(tx, wanted)
+  local missing = {}
+  for _, one in ipairs(wanted) do
+    local id = record_id(one[1], one[2], one[3])
+    if tx.records[id] == nil then
+      -- "*" writes it only if it still isn't there.
+      tx.records[id] = { collection = one[1], key = one[2], user = one[3], version = "*" }
+      table.insert(missing, { collection = one[1], key = one[2], user_id = one[3] })
+    end
+  end
+  if #missing > 0 then
+    for _, object in ipairs(nk.storage_read(missing)) do
+      keep(tx, object)
+    end
+  end
+end
+
+-- One record: its `value` is nil when it isn't there. After changing it, `save`.
+local function record(tx, collection, key, user)
+  read(tx, { { collection, key, user } })
+  return tx.records[record_id(collection, key, user)]
+end
+
+local function save(one, value)
+  if value ~= nil then
+    one.value = value
+  end
+  one.changed = true
+end
+
+local function remove(one)
+  one.value = nil
+  one.changed = true
+end
+
+-- Writes what changed. False, and nothing written, when someone else changed one of them first.
+local function write(tx)
+  local writes, deletes = {}, {}
+  for _, one in pairs(tx.records) do
+    if one.changed and one.value ~= nil then
+      table.insert(writes, { collection = one.collection, key = one.key, user_id = one.user,
+                             value = one.value, version = one.version,
+                             permission_read = 0, permission_write = 0 })
+    elseif one.changed and one.version ~= "*" then
+      table.insert(deletes, { collection = one.collection, key = one.key, user_id = one.user,
+                              version = one.version })
+    end
+  end
+  if #writes == 0 and #deletes == 0 then
+    return true
+  end
+  return (pcall(nk.multi_update, {}, writes, deletes, {}, false))
+end
+
+local send_told
+
+-- Runs `work` on a new change and writes it, again if another call was first.
+local function change(work)
+  for _ = 1, 20 do
+    local tx = new_change()
+    local result = work(tx)
+    if write(tx) then
+      send_told(tx)
+      return result
+    end
+  end
+  error("The game's online services are busy: try again")
+end
+
+-- A collection's records, by their keys, at most `pages` of 100.
+local function list(tx, collection, pages)
+  local records = {}
+  local cursor = nil
+  for _ = 1, pages do
+    local objects, next_cursor = nk.storage_list(nil, collection, 100, cursor)
+    for _, object in ipairs(objects) do
+      table.insert(records, keep(tx, object))
+    end
+    cursor = next_cursor
+    if cursor == nil or cursor == "" then
+      break
+    end
+  end
+  return records
+end
+
+local function valid_user(id)
+  return type(id) == "string" and #id == 36 and id ~= NOBODY
+    and string.find(id, "^%x+%-%x+%-%x+%-%x+%-%x+$") ~= nil
+end
+
+-- Matchmaking (ADR 0119) ------------------------------------------------------------------------
+
 local PLAYERS_PER_MATCH = 2
 -- A server not heard from in this long isn't handed out, and is forgotten after a minute.
 local SERVER_SEEN_MS = 15000
 local SERVER_FORGOTTEN_MS = 60000
 -- A server handed out is held this long for its players to arrive.
 local RESERVED_MS = 30000
--- A player that stops asking leaves the queue.
+-- A player that stops asking leaves the queue. Asking is written down only this often.
 local WAITING_MS = 10000
+local REFRESH_MS = 3000
+-- While players only wait, a mode's are paired at most this often, by whichever asks.
+local PAIRING_MS = 500
 
-local function load()
-  local objects = nk.storage_read({ { collection = COLLECTION, key = KEY } })
-  if #objects == 0 then
-    return { servers = {}, waiting = {}, assigned = {}, matches = {} }, "*"
-  end
-  local state = objects[1].value
-  state.servers = state.servers or {}
-  state.waiting = state.waiting or {}
-  state.assigned = state.assigned or {}
-  state.matches = state.matches or {}
-  return state, objects[1].version
+local function is_free(server, mode, now)
+  return server.mode == mode and now - server.seen < SERVER_SEEN_MS and server.players == 0
+    and (server.reserved_until or 0) < now
 end
 
--- Runs `change` on the state and writes it back, again if another call wrote it first.
-local function update(change)
+-- The free servers of `mode`, by id. Forgets those long gone.
+local function free_servers(tx, mode)
+  local free = {}
+  for _, one in ipairs(list(tx, SERVERS, 10)) do
+    if tx.now - one.value.seen > SERVER_FORGOTTEN_MS then
+      pcall(nk.storage_delete, { { collection = SERVERS, key = one.key, version = one.version } })
+    elseif is_free(one.value, mode, tx.now) then
+      table.insert(free, one)
+    end
+  end
+  table.sort(free, function(a, b) return a.key < b.key end)
+  return free
+end
+
+-- Holds a free server of `mode` for a lobby's players; nil when there is none.
+local function take_server(mode)
   for _ = 1, 20 do
-    local state, version = load()
-    local result = change(state, nk.time())
-    local written = pcall(nk.storage_write, { {
-      collection = COLLECTION, key = KEY, value = state, version = version,
-      permission_read = 0, permission_write = 0,
-    } })
-    if written then
-      return result
+    local tx = new_change()
+    local server = free_servers(tx, mode)[1]
+    if server == nil then
+      return nil
+    end
+    server.value.reserved_until = tx.now + RESERVED_MS
+    save(server)
+    if write(tx) then
+      return server.value
     end
   end
   error("Matchmaking is busy: try again")
-end
-
-local function free_server(state, mode, now)
-  local best_id, best = nil, nil
-  for id, server in pairs(state.servers) do
-    if server.mode == mode and now - server.seen < SERVER_SEEN_MS and server.players == 0
-        and (server.reserved_until or 0) < now and (best_id == nil or id < best_id) then
-      best_id, best = id, server
-    end
-  end
-  return best, best_id
 end
 
 -- Ranked play (ADR 0131) ------------------------------------------------------------------------
@@ -307,91 +442,120 @@ local function same_players(a, b)
   return true
 end
 
--- Pairs a ranked mode's waiting players, the longest waiting first, each with the longest
--- waiting one close enough to their rating, on a free server of the mode, and records the match.
-local function pair_ranked(state, mode, players, now, gap)
-  local taken = {}
+-- Each server's last ranked matches, the newest last: {"mode", "players", "at", "reported"?,
+-- "rematched"?}. A few, as a server may be given new players before it has reported the last ones'.
+local MOST_MATCHES = 5
+
+local function matches_of(tx, server)
+  local one = record(tx, MATCHES, server)
+  local recent = {}
+  for _, match in ipairs(one.value ~= nil and one.value.matches or {}) do
+    if tx.now - match.at < RANKED_MATCH_MS then
+      table.insert(recent, match)
+    end
+  end
+  return one, recent
+end
+
+local function add_match(tx, server, match)
+  local one, recent = matches_of(tx, server)
+  table.insert(recent, match)
+  while #recent > MOST_MATCHES do
+    table.remove(recent, 1)
+  end
+  save(one, { matches = recent })
+end
+
+-- The next two of `players` to play each other, the longest waiting first: in ranked modes, two
+-- close enough in rating. Nil when no two are.
+local function next_pair(players, ranked, gap, now)
   for i = 1, #players do
     for j = i + 1, #players do
-      local a, b = players[i], players[j]
-      if not taken[i] and not taken[j] and close_enough(gap, a, b, now) then
-        local server, server_id = free_server(state, mode, now)
-        if server == nil then
-          return
-        end
-        server.reserved_until = now + RESERVED_MS
-        local ids = { a.id, b.id }
-        table.sort(ids)
-        for _, id in ipairs(ids) do
-          state.waiting[id] = nil
-          state.assigned[id] = {
-            address = server.address, port = server.port, key = server.key, at = now,
-          }
-        end
-        state.next_match = (state.next_match or 0) + 1
-        state.matches[tostring(state.next_match)] = {
-          mode = base_mode(mode), server = server_id, players = ids, at = now,
-        }
-        taken[i], taken[j] = true, true
+      if not ranked or close_enough(gap, players[i].value, players[j].value, now) then
+        local b = table.remove(players, j)
+        local a = table.remove(players, i)
+        return a, b
       end
     end
   end
+  return nil
 end
 
--- Matches waiting players with free servers, oldest first: by rating in ranked modes.
-local function pair(state, now, context)
-  local ranked = ranked_modes(context)
+-- Pairs once with what is there. False when another call was first to some of it.
+local function pair_once(context, mode)
+  local tx = new_change()
+  local servers = free_servers(tx, mode)
+  if #servers == 0 then
+    return true -- However many wait: they needn't be looked at.
+  end
+  local ranked = ranked_modes(context)[base_mode(mode)] == true
+  local players = {}
+  for _, one in ipairs(list(tx, SEARCHES, 10)) do
+    local search = one.value
+    local over = search.match ~= nil and tx.now - search.match.at > RESERVED_MS
+    if over or (search.match == nil and tx.now - search.seen > WAITING_MS) then
+      pcall(nk.storage_delete, { { collection = SEARCHES, key = one.key, user_id = one.user,
+                                   version = one.version } })
+    elseif search.match == nil and search.mode == mode then
+      table.insert(players, one)
+    end
+  end
+  if #players < PLAYERS_PER_MATCH then
+    return true
+  end
+  table.sort(players, function(a, b)
+    if a.value.since ~= b.value.since then
+      return a.value.since < b.value.since
+    end
+    return a.user < b.user
+  end)
+  local all = true
   local gap = rating_gap(context)
-  for id, match in pairs(state.matches) do
-    if now - match.at > RANKED_MATCH_MS then
-      state.matches[id] = nil
+  for _, server in ipairs(servers) do
+    local a, b = next_pair(players, ranked, gap, tx.now)
+    if a == nil then
+      break
     end
-  end
-  for id, player in pairs(state.waiting) do
-    if now - player.seen > WAITING_MS then
-      state.waiting[id] = nil
+    -- Each match is written alone, so one that fails holds back no other.
+    local match = new_change()
+    local place = server.value
+    place.reserved_until = tx.now + RESERVED_MS
+    save(server)
+    match.records = { server, a, b }
+    for _, player in ipairs({ a, b }) do
+      player.value.match = { address = place.address, port = place.port, key = place.key,
+                             at = tx.now }
+      save(player)
     end
-  end
-  for id, server in pairs(state.servers) do
-    if now - server.seen > SERVER_FORGOTTEN_MS then
-      state.servers[id] = nil
+    if ranked then
+      local ids = { a.user, b.user }
+      table.sort(ids)
+      add_match(match, server.key, { mode = base_mode(mode), players = ids, at = tx.now })
     end
+    all = write(match) and all
   end
-  local by_mode = {}
-  for id, player in pairs(state.waiting) do
-    by_mode[player.mode] = by_mode[player.mode] or {}
-    table.insert(by_mode[player.mode], { id = id, since = player.since,
-                                         rating = player.rating or NEW_RATING.value })
-  end
-  for mode, players in pairs(by_mode) do
-    table.sort(players, function(a, b) return a.since < b.since end)
-    if ranked[base_mode(mode)] then
-      pair_ranked(state, mode, players, now, gap)
-    end
-    while not ranked[base_mode(mode)] and #players >= PLAYERS_PER_MATCH do
-      local server = free_server(state, mode, now)
-      if server == nil then
-        break
-      end
-      server.reserved_until = now + RESERVED_MS
-      for _ = 1, PLAYERS_PER_MATCH do
-        local player = table.remove(players, 1)
-        state.waiting[player.id] = nil
-        state.assigned[player.id] = {
-          address = server.address, port = server.port, key = server.key, at = now,
-        }
-      end
-    end
-  end
+  return all
 end
 
-local function answer(state, user)
-  local match = state.assigned[user]
-  if match ~= nil then
-    state.assigned[user] = nil
-    return { status = "found", address = match.address, port = match.port, key = match.key }
+local function pair(context, mode)
+  for _ = 1, 5 do
+    if pair_once(context, mode) then
+      return
+    end
   end
-  return { status = "waiting" }
+  -- Still not: the players ask again in a second.
+end
+
+-- Whether it is this call that pairs the mode's players now, so that many waiting for a server
+-- don't all look at once.
+local function my_turn(mode)
+  local tx = new_change()
+  local last = record(tx, PAIRINGS, mode)
+  if last.value ~= nil and tx.now - last.value.at < PAIRING_MS then
+    return false
+  end
+  save(last, { at = tx.now })
+  return write(tx)
 end
 
 local function player_of(context)
@@ -403,7 +567,8 @@ end
 
 local function mode_of(payload)
   local ok, request = pcall(nk.json_decode, payload ~= "" and payload or "{}")
-  if not ok or type(request) ~= "table" or type(request.mode) ~= "string" or request.mode == "" then
+  if not ok or type(request) ~= "table" or type(request.mode) ~= "string" or request.mode == ""
+      or #request.mode > LONGEST_KEY then
     error("Give the match's mode, as {\"mode\": \"duo\"}")
   end
   return request.mode
@@ -418,40 +583,64 @@ local function waiting_rating(context, user, mode)
   return rating_of(base, user).value
 end
 
+-- The match found for `user`, once; else nil.
+local function take_match(user)
+  return change(function(tx)
+    local search = record(tx, SEARCHES, SEARCH_KEY, user)
+    local match = search.value ~= nil and search.value.match or nil
+    if match == nil or tx.now - match.at > RESERVED_MS then
+      return nil
+    end
+    remove(search)
+    return { status = "found", address = match.address, port = match.port, key = match.key }
+  end)
+end
+
 local function find_match(context, payload)
   local user = player_of(context)
   local mode = mode_of(payload)
   local rating = waiting_rating(context, user, mode)
-  return nk.json_encode(update(function(state, now)
-    state.assigned[user] = nil
-    state.waiting[user] = { mode = mode, since = now, seen = now, rating = rating }
-    pair(state, now, context)
-    return answer(state, user)
-  end))
+  change(function(tx)
+    save(record(tx, SEARCHES, SEARCH_KEY, user),
+         { mode = mode, since = tx.now, seen = tx.now, rating = rating })
+  end)
+  pair(context, mode)
+  return nk.json_encode(take_match(user) or { status = "waiting" })
 end
 
 local function match_status(context, payload)
   local user = player_of(context)
   local mode = mode_of(payload)
-  return nk.json_encode(update(function(state, now)
-    local waiting = state.waiting[user]
-    if waiting ~= nil then
-      waiting.seen = now
-    elseif state.assigned[user] == nil then
-      -- Dropped from the queue while away: back in, at the end.
-      state.waiting[user] = { mode = mode, since = now, seen = now,
-                              rating = waiting_rating(context, user, mode) }
+  local found = take_match(user)
+  if found == nil then
+    mode = change(function(tx)
+      local search = record(tx, SEARCHES, SEARCH_KEY, user)
+      local value = search.value
+      if value == nil or value.match ~= nil or tx.now - value.seen > WAITING_MS then
+        if value ~= nil and value.match ~= nil and tx.now - value.match.at <= RESERVED_MS then
+          return value.mode -- Paired a moment ago: taken below.
+        end
+        -- Dropped from the queue while away: back in, at the end.
+        save(search, { mode = mode, since = tx.now, seen = tx.now,
+                       rating = waiting_rating(context, user, mode) })
+      elseif tx.now - value.seen > REFRESH_MS then
+        value.seen = tx.now
+        save(search)
+      end
+      return search.value.mode
+    end)
+    if my_turn(mode) then
+      pair(context, mode)
     end
-    pair(state, now, context)
-    return answer(state, user)
-  end))
+    found = take_match(user)
+  end
+  return nk.json_encode(found or { status = "waiting" })
 end
 
 local function cancel_match(context, _)
   local user = player_of(context)
-  update(function(state, _)
-    state.waiting[user] = nil
-    state.assigned[user] = nil
+  change(function(tx)
+    remove(record(tx, SEARCHES, SEARCH_KEY, user))
   end)
   return "{}"
 end
@@ -463,20 +652,25 @@ local function server_heartbeat(context, payload)
   end
   local ok, server = pcall(nk.json_decode, payload)
   if not ok or type(server) ~= "table" or type(server.id) ~= "string" or server.id == ""
-      or type(server.address) ~= "string" or type(server.port) ~= "number"
-      or type(server.mode) ~= "string" or type(server.players) ~= "number" then
+      or #server.id > LONGEST_KEY or type(server.address) ~= "string"
+      or type(server.port) ~= "number" or type(server.mode) ~= "string" or server.mode == ""
+      or #server.mode > LONGEST_KEY or type(server.players) ~= "number" then
     error("Give the server's id, address, port, key, mode and players")
   end
-  update(function(state, now)
-    local before = state.servers[server.id] or {}
-    state.servers[server.id] = {
+  local free = change(function(tx)
+    local one = record(tx, SERVERS, server.id)
+    local before = one.value or {}
+    save(one, {
       address = server.address, port = server.port, key = server.key or "", mode = server.mode,
-      players = server.players, seen = now,
+      players = server.players, seen = tx.now,
       -- Players arriving end the hold; until then it stands.
       reserved_until = server.players > 0 and 0 or (before.reserved_until or 0),
-    }
-    pair(state, now, context)
+    })
+    return is_free(one.value, server.mode, tx.now)
   end)
+  if free and my_turn(server.mode) then
+    pair(context, server.mode)
+  end
   return nk.json_encode({ ok = true })
 end
 
@@ -486,8 +680,6 @@ nk.register_rpc(server_heartbeat, "dream_server_heartbeat")
 ------------------------------------------------------------------------------------------------
 -- Names, friends, what players are doing, lobbies and bans (ADR 0122).
 
-local SOCIAL = "state"
-local SOCIAL_COLLECTION = "dream_social"
 -- A player not heard from in this long is offline, and leaves their lobby.
 local PRESENCE_MS = 15000
 local LOBBY_MEMBER_MS = 15000
@@ -499,47 +691,30 @@ local MOST_PLAYERS = 16
 -- A lobby's match is given to its members this long; then the lobby can start another.
 local LOBBY_MATCH_MS = 60000
 
-local function load_social()
-  local objects = nk.storage_read({ { collection = SOCIAL_COLLECTION, key = SOCIAL } })
-  local state = #objects > 0 and objects[1].value or {}
-  for _, part in ipairs({ "names", "by_name", "friends", "presence", "invites", "lobbies",
-                          "codes", "bans" }) do
-    state[part] = state[part] or {}
-  end
-  return state, #objects > 0 and objects[1].version or "*"
-end
-
 -- Realtime notifications (ADR 0133) -------------------------------------------------------------
 
 local NOTIFY_LOBBY = 101
 local NOTIFY_FRIENDS = 102
 
--- What the change being made to the social object will tell players once it is written: the
--- lobbies that changed, players whose friends should hear of them, and players told directly. It
--- goes with the state being changed, as `state.told`, and isn't written with it. Never in a local
--- of the module: Nakama runs calls in parallel over one copy of those, so a table there would mix
--- what calls tell, and crash Nakama when two write it at once.
-local function nothing_told()
-  return { lobbies = {}, players = {}, direct = {} }
+-- What to tell once a change is written: lobbies that changed, players whose friends should hear
+-- of them, and players told directly.
+local function lobby_changed(tx, lobby)
+  tx.told.lobbies[lobby.key] = lobby
 end
 
-local function lobby_changed(state, lobby)
-  state.told.lobbies[lobby.id] = true
+local function player_changed(tx, user)
+  tx.told.players[user] = true
 end
 
-local function player_changed(state, user)
-  state.told.players[user] = true
-end
-
-local function tell_friends(state, user)
-  state.told.direct[user] = true
+local function tell_friends(tx, user)
+  tx.told.direct[user] = true
 end
 
 local lobby_view
 
 -- Sent after the change is written, so nobody hears of one that was tried again or failed.
 -- Notifications only reach players with the socket open; Nakama drops the rest, as asked.
-local function send_told(state, told)
+function send_told(tx)
   local notes = {}
   local friends_told = {}
   local function friends_note(user)
@@ -549,10 +724,10 @@ local function send_told(state, told)
                             code = NOTIFY_FRIENDS, persistent = false })
     end
   end
-  for id in pairs(told.lobbies) do
-    local lobby = state.lobbies[id]
+  for _, one in pairs(tx.told.lobbies) do
+    local lobby = one.value
     if lobby ~= nil then
-      local content = { lobby = lobby_view(state, lobby), messages = lobby.messages or {} }
+      local content = { lobby = lobby_view(tx, lobby), messages = lobby.messages or {} }
       if lobby.match ~= nil then
         content.match = lobby.match
       end
@@ -562,39 +737,21 @@ local function send_told(state, told)
       end
     end
   end
-  for user in pairs(told.players) do
-    for other, relation in pairs(state.friends[user] or {}) do
+  for user in pairs(tx.told.players) do
+    local profile = record(tx, PROFILES, PROFILE_KEY, user).value
+    for other, relation in pairs(profile ~= nil and profile.friends or {}) do
       if relation == "friend" then
         friends_note(other)
       end
     end
   end
-  for user in pairs(told.direct) do
+  for user in pairs(tx.told.direct) do
     friends_note(user)
   end
   if #notes > 0 then
     -- A notification that can't be sent is only late: the player still asks now and then.
     pcall(nk.notifications_send, notes)
   end
-end
-
-local function update_social(change)
-  for _ = 1, 20 do
-    local state, version = load_social()
-    state.told = nothing_told()
-    local result = change(state, nk.time())
-    local told = state.told
-    state.told = nil
-    local written = pcall(nk.storage_write, { {
-      collection = SOCIAL_COLLECTION, key = SOCIAL, value = state, version = version,
-      permission_read = 0, permission_write = 0,
-    } })
-    if written then
-      send_told(state, told)
-      return result
-    end
-  end
-  error("The game's online services are busy: try again")
 end
 
 local function request_of(payload)
@@ -613,45 +770,79 @@ local function string_field(request, name, longest)
   return value
 end
 
-local function name_of(state, user)
-  if state.names[user] == nil then
-    -- Digits from the id, more if taken, so every player has a name from the start.
-    local digits = string.gsub(user, "[^0-9]", "")
-    for length = 4, #digits do
-      local name = "Player-" .. string.sub(digits, 1, length)
-      if state.by_name[string.lower(name)] == nil then
-        state.names[user] = name
-        state.by_name[string.lower(name)] = user
+-- What a player without a profile yet is called: digits from their id, `length` of them.
+local function digits_name(user, length)
+  return "Player-" .. string.sub((string.gsub(user, "[^0-9]", "")), 1, length)
+end
+
+-- Whose `name` is; nil when it is free, as one of a player who is gone is.
+local function name_owner(tx, name)
+  local taken = record(tx, NAMES, string.lower(name)).value
+  if taken == nil then
+    return nil
+  end
+  local profile = record(tx, PROFILES, PROFILE_KEY, taken.player).value
+  if profile == nil or string.lower(profile.name) ~= string.lower(name) then
+    return nil
+  end
+  return taken.player
+end
+
+-- A player's profile, made the first time, with a name nobody has.
+local function profile_of(tx, user)
+  local one = record(tx, PROFILES, PROFILE_KEY, user)
+  if one.value == nil then
+    local name = "Player-" .. string.sub(user, 1, 8)
+    for length = 4, #(string.gsub(user, "[^0-9]", "")) do
+      local shorter = digits_name(user, length)
+      if name_owner(tx, shorter) == nil then
+        name = shorter
         break
       end
     end
-    if state.names[user] == nil then
-      state.names[user] = "Player-" .. string.sub(user, 1, 8)
-      state.by_name[string.lower(state.names[user])] = user
-    end
+    save(record(tx, NAMES, string.lower(name)), { player = user })
+    save(one, { name = name, friends = {}, invites = {} })
   end
-  return state.names[user]
+  return one
 end
 
-local function ban_of(state, user, now)
-  local ban = state.bans[user]
-  if ban ~= nil and ban["until"] <= now then
-    state.bans[user] = nil
-    return nil
+-- Another player's, who must have one.
+local function others_profile(tx, user)
+  local one = valid_user(user) and record(tx, PROFILES, PROFILE_KEY, user) or nil
+  if one == nil or one.value == nil then
+    error("No such player")
   end
-  return ban
+  return one
 end
 
-local function refuse_banned(state, user, now)
-  local ban = ban_of(state, user, now)
+local function read_profiles(tx, users)
+  local wanted = {}
+  for _, user in ipairs(users) do
+    table.insert(wanted, { PROFILES, PROFILE_KEY, user })
+  end
+  read(tx, wanted)
+end
+
+local function name_of(tx, user)
+  local profile = record(tx, PROFILES, PROFILE_KEY, user).value
+  return profile ~= nil and profile.name or digits_name(user, 4)
+end
+
+local function player(tx, user)
+  return { id = user, name = name_of(tx, user) }
+end
+
+local function ban_of(profile, now)
+  local ban = profile ~= nil and profile.ban or nil
+  return ban ~= nil and ban["until"] > now and ban or nil
+end
+
+local function refuse_banned(tx, user)
+  local ban = ban_of(record(tx, PROFILES, PROFILE_KEY, user).value, tx.now)
   if ban ~= nil then
-    error(string.format("Banned for %d more minutes: %s", math.ceil((ban["until"] - now) / 60000),
-                        ban.reason))
+    error(string.format("Banned for %d more minutes: %s",
+                        math.ceil((ban["until"] - tx.now) / 60000), ban.reason))
   end
-end
-
-local function player(state, user)
-  return { id = user, name = name_of(state, user) }
 end
 
 -- Orders two versions as the engine's core::compare_versions does: part by part between the dots,
@@ -721,10 +912,10 @@ local function hello(context, payload)
   local user = player_of(context)
   local request = request_of(payload)
   local oldest = update_required(context, request.version)
-  return nk.json_encode(update_social(function(state, now)
-    local answer = player(state, user)
-    answer.update_required = oldest
-    local ban = ban_of(state, user, now)
+  return nk.json_encode(change(function(tx)
+    local profile = profile_of(tx, user).value
+    local answer = { id = user, name = profile.name, update_required = oldest }
+    local ban = ban_of(profile, tx.now)
     if ban ~= nil then
       answer.banned = { ["until"] = ban["until"], reason = ban.reason }
     end
@@ -738,23 +929,19 @@ local function set_name(context, payload)
   if #name < 3 or string.find(name, "[^%w_%-]") ~= nil then
     error("A name is 3 to 16 letters, digits, '_' and '-'")
   end
-  return nk.json_encode(update_social(function(state, now)
-    refuse_banned(state, user, now)
-    local owner = state.by_name[string.lower(name)]
+  return nk.json_encode(change(function(tx)
+    refuse_banned(tx, user)
+    local owner = name_owner(tx, name)
     if owner ~= nil and owner ~= user then
       error("Someone already has that name")
     end
-    local old = name_of(state, user)
-    state.by_name[string.lower(old)] = nil
-    state.names[user] = name
-    state.by_name[string.lower(name)] = user
+    local mine = profile_of(tx, user)
+    remove(record(tx, NAMES, string.lower(mine.value.name)))
+    save(record(tx, NAMES, string.lower(name)), { player = user })
+    mine.value.name = name
+    save(mine)
     return { name = name }
   end))
-end
-
-local function friends_of(state, user)
-  state.friends[user] = state.friends[user] or {}
-  return state.friends[user]
 end
 
 local function presence(context, payload)
@@ -764,29 +951,51 @@ local function presence(context, payload)
   if activity ~= "online" and activity ~= "lobby" and activity ~= "playing" then
     error("Give the activity: online, lobby or playing")
   end
-  return nk.json_encode(update_social(function(state, now)
-    name_of(state, user)
-    local seen = state.presence[user] or {}
-    if seen.activity ~= activity or seen.seen == nil or now - seen.seen >= PRESENCE_MS then
-      player_changed(state, user)
+  return nk.json_encode(change(function(tx)
+    read(tx, { { PROFILES, PROFILE_KEY, user }, { PRESENCES, PRESENCE_KEY, user } })
+    local mine = profile_of(tx, user)
+    local here = record(tx, PRESENCES, PRESENCE_KEY, user)
+    local seen = here.value or {}
+    if seen.activity ~= activity or seen.seen == nil or tx.now - seen.seen >= PRESENCE_MS then
+      player_changed(tx, user)
     end
-    state.presence[user] = { activity = activity, lobby = seen.lobby, seen = now }
+    save(here, { activity = activity, lobby = seen.lobby, seen = tx.now })
+    -- Every friend's name and presence in one query, then the lobbies they are in in another.
+    local wanted = {}
+    for other, relation in pairs(mine.value.friends) do
+      table.insert(wanted, { PROFILES, PROFILE_KEY, other })
+      if relation == "friend" then
+        table.insert(wanted, { PRESENCES, PRESENCE_KEY, other })
+      end
+    end
+    read(tx, wanted)
     local friends = {}
-    for other, relation in pairs(friends_of(state, user)) do
-      local entry = { id = other, name = name_of(state, other), state = relation,
+    local lobbies = {}
+    for other, relation in pairs(mine.value.friends) do
+      local entry = { id = other, name = name_of(tx, other), state = relation,
                       activity = "offline" }
-      local there = state.presence[other]
-      if relation == "friend" and there ~= nil and now - there.seen < PRESENCE_MS then
+      local there = relation == "friend" and record(tx, PRESENCES, PRESENCE_KEY, other).value or nil
+      if there ~= nil and tx.now - there.seen < PRESENCE_MS then
         entry.activity = there.activity
-        if there.activity == "lobby" and there.lobby ~= nil and state.lobbies[there.lobby] then
+        if there.activity == "lobby" and there.lobby ~= nil then
           entry.lobby = there.lobby
+          table.insert(lobbies, { LOBBIES, there.lobby })
         end
       end
       table.insert(friends, entry)
     end
+    read(tx, lobbies)
+    for _, entry in ipairs(friends) do
+      if entry.lobby ~= nil and record(tx, LOBBIES, entry.lobby).value == nil then
+        entry.lobby = nil
+      end
+    end
     table.sort(friends, function(a, b) return a.name < b.name end)
-    local invites = state.invites[user] or {}
-    state.invites[user] = nil
+    local invites = mine.value.invites or {}
+    if #invites > 0 then
+      mine.value.invites = {}
+      save(mine)
+    end
     return { friends = friends, invites = invites }
   end))
 end
@@ -794,22 +1003,26 @@ end
 local function add_friend(context, payload)
   local user = player_of(context)
   local name = string_field(request_of(payload), "name", 16)
-  update_social(function(state, now)
-    refuse_banned(state, user, now)
-    local other = state.by_name[string.lower(name)]
+  change(function(tx)
+    refuse_banned(tx, user)
+    local other = name_owner(tx, name)
     if other == nil or other == user then
       error("No other player is called " .. name)
     end
-    local mine, theirs = friends_of(state, user), friends_of(state, other)
-    if mine[other] == "asked_you" then
-      mine[other], theirs[user] = "friend", "friend"
-      tell_friends(state, other)
-    elseif mine[other] ~= "friend" then
-      mine[other] = "asked"
+    local mine, theirs = profile_of(tx, user), others_profile(tx, other)
+    if mine.value.friends[other] == "asked_you" then
+      mine.value.friends[other], theirs.value.friends[user] = "friend", "friend"
+      save(mine)
+      save(theirs)
+      tell_friends(tx, other)
+    elseif mine.value.friends[other] ~= "friend" then
+      mine.value.friends[other] = "asked"
+      save(mine)
       -- Someone blocked doesn't learn it: their ask simply goes unanswered.
-      if theirs[user] ~= "blocked" then
-        theirs[user] = "asked_you"
-        tell_friends(state, other)
+      if theirs.value.friends[user] ~= "blocked" then
+        theirs.value.friends[user] = "asked_you"
+        save(theirs)
+        tell_friends(tx, other)
       end
     end
   end)
@@ -819,15 +1032,21 @@ end
 local function remove_friend(context, payload)
   local user = player_of(context)
   local other = string_field(request_of(payload), "id", 64)
-  update_social(function(state, _)
-    if state.names[other] == nil then
-      error("No such player")
+  change(function(tx)
+    local mine = profile_of(tx, user)
+    -- One whose account is gone is only on this player's list.
+    if valid_user(other) and mine.value.friends[other] ~= nil then
+      mine.value.friends[other] = nil
+      save(mine)
+      if record(tx, PROFILES, PROFILE_KEY, other).value == nil then
+        return
+      end
     end
-    local mine, theirs = friends_of(state, user), friends_of(state, other)
-    mine[other] = nil
-    if theirs[user] ~= "blocked" then
-      theirs[user] = nil
-      tell_friends(state, other)
+    local theirs = others_profile(tx, other)
+    if theirs.value.friends[user] ~= "blocked" then
+      theirs.value.friends[user] = nil
+      save(theirs)
+      tell_friends(tx, other)
     end
   end)
   return "{}"
@@ -836,14 +1055,13 @@ end
 local function block(context, payload)
   local user = player_of(context)
   local other = string_field(request_of(payload), "id", 64)
-  update_social(function(state, _)
-    if state.names[other] == nil then
-      error("No such player")
-    end
-    local mine, theirs = friends_of(state, user), friends_of(state, other)
-    mine[other] = "blocked"
-    if theirs[user] ~= "blocked" then
-      theirs[user] = nil
+  change(function(tx)
+    local mine, theirs = profile_of(tx, user), others_profile(tx, other)
+    mine.value.friends[other] = "blocked"
+    save(mine)
+    if theirs.value.friends[user] ~= "blocked" then
+      theirs.value.friends[user] = nil
+      save(theirs)
     end
   end)
   return "{}"
@@ -851,111 +1069,165 @@ end
 
 -- Lobbies --------------------------------------------------------------------------------------
 
-function lobby_view(state, lobby)
+function lobby_view(tx, lobby)
+  local users = {}
+  for _, member in ipairs(lobby.members) do
+    table.insert(users, member.id)
+  end
+  read_profiles(tx, users)
   local members = {}
   for _, member in ipairs(lobby.members) do
-    table.insert(members, { id = member.id, name = name_of(state, member.id),
-                            ready = member.ready })
+    table.insert(members, { id = member.id, name = name_of(tx, member.id), ready = member.ready })
   end
   return { id = lobby.id, code = lobby.code, mode = lobby.mode, owner = lobby.owner,
            listed = lobby.listed, max_players = lobby.max_players, members = members,
            data = lobby.data, version = lobby.version }
 end
 
-local function touch(state, lobby)
-  lobby.version = (lobby.version or 0) + 1
-  lobby_changed(state, lobby)
+local function touch(tx, one)
+  one.value.version = (one.value.version or 0) + 1
+  save(one)
+  lobby_changed(tx, one)
 end
 
-local function leave(state, user, now)
-  local seen = state.presence[user]
-  local id = seen ~= nil and seen.lobby or nil
-  if id == nil then
+local function close(tx, one)
+  remove(record(tx, CODES, one.value.code))
+  remove(one)
+end
+
+local function member_of(lobby, user)
+  for i, member in ipairs(lobby.members) do
+    if member.id == user then
+      return member, i
+    end
+  end
+  return nil
+end
+
+-- A lobby by its id; its value is nil when it is gone.
+local function lobby_record(tx, id)
+  if string.find(id, "^[%w%-]+$") == nil then
+    return { value = nil }
+  end
+  return record(tx, LOBBIES, id)
+end
+
+-- The lobby `user` is in, and them in it; nil when they are in none, as when they left it, or
+-- weren't heard from and it went on without them.
+local function lobby_of(tx, user)
+  local here = record(tx, PRESENCES, PRESENCE_KEY, user).value
+  if here == nil or here.lobby == nil then
+    return nil
+  end
+  local one = record(tx, LOBBIES, here.lobby)
+  local member = one.value ~= nil and member_of(one.value, user) or nil
+  if member == nil then
+    return nil
+  end
+  return one, member
+end
+
+local function my_lobby(tx, user)
+  local one, member = lobby_of(tx, user)
+  if one == nil then
+    error("Not in a lobby")
+  end
+  return one, member
+end
+
+local function leave(tx, user)
+  local here = record(tx, PRESENCES, PRESENCE_KEY, user)
+  if here.value == nil or here.value.lobby == nil then
     return
   end
-  seen.lobby = nil
-  player_changed(state, user)
-  local lobby = state.lobbies[id]
+  local one = record(tx, LOBBIES, here.value.lobby)
+  here.value.lobby = nil
+  save(here)
+  player_changed(tx, user)
+  if one.value == nil then
+    return
+  end
+  local _, at = member_of(one.value, user)
+  if at == nil then
+    return
+  end
+  table.remove(one.value.members, at)
+  if #one.value.members == 0 then
+    close(tx, one)
+    return
+  end
+  if one.value.owner == user then
+    one.value.owner = one.value.members[1].id
+  end
+  touch(tx, one)
+end
+
+-- Members not heard from leave; a lobby with none closes; a match given long enough is over.
+local function sweep(tx, one)
+  local lobby = one.value
   if lobby == nil then
     return
   end
-  for i, member in ipairs(lobby.members) do
-    if member.id == user then
+  local i = 1
+  while i <= #lobby.members do
+    if tx.now - lobby.members[i].seen > LOBBY_MEMBER_MS then
       table.remove(lobby.members, i)
-      break
+      touch(tx, one)
+    else
+      i = i + 1
     end
   end
   if #lobby.members == 0 then
-    state.codes[lobby.code] = nil
-    state.lobbies[id] = nil
+    close(tx, one)
     return
   end
-  if lobby.owner == user then
+  if lobby.match ~= nil and tx.now - (lobby.match_at or 0) > LOBBY_MATCH_MS then
+    lobby.match, lobby.match_at = nil, nil
+    for _, member in ipairs(lobby.members) do
+      member.ready = false
+    end
+    touch(tx, one)
+  end
+  if member_of(lobby, lobby.owner) == nil then
+    -- The owner left: the oldest member takes over.
     lobby.owner = lobby.members[1].id
+    touch(tx, one)
   end
-  touch(state, lobby)
 end
 
--- Members not heard from leave; lobbies with none close.
-local function sweep(state, now)
-  for _, lobby in pairs(state.lobbies) do
-    local i = 1
-    while i <= #lobby.members do
-      local member = lobby.members[i]
-      if now - member.seen > LOBBY_MEMBER_MS then
-        if state.presence[member.id] ~= nil then
-          state.presence[member.id].lobby = nil
-        end
-        table.remove(lobby.members, i)
-        touch(state, lobby)
-      else
-        i = i + 1
-      end
+local function enter(tx, user, one)
+  save(record(tx, PRESENCES, PRESENCE_KEY, user),
+       { activity = "lobby", lobby = one.key, seen = tx.now })
+  table.insert(one.value.members, { id = user, ready = false, seen = tx.now })
+  touch(tx, one)
+  player_changed(tx, user)
+end
+
+local function players_there(lobby, now)
+  local count = 0
+  for _, member in ipairs(lobby.members) do
+    if now - member.seen <= LOBBY_MEMBER_MS then
+      count = count + 1
     end
-    if lobby.match ~= nil and now - (lobby.match_at or 0) > LOBBY_MATCH_MS then
-      lobby.match, lobby.match_at = nil, nil
-      for _, member in ipairs(lobby.members) do
-        member.ready = false
-      end
-      touch(state, lobby)
-    end
-    if #lobby.members == 0 then
-      state.codes[lobby.code] = nil
-      state.lobbies[lobby.id] = nil
-    else
-      -- The owner left: the oldest member takes over.
-      local found = false
-      for _, member in ipairs(lobby.members) do
-        found = found or member.id == lobby.owner
-      end
-      if not found then
-        lobby.owner = lobby.members[1].id
-        touch(state, lobby)
-      end
+  end
+  return count
+end
+
+-- Closes lobbies whose players all went without leaving, among the oldest, which come first as
+-- their ids start with the time.
+local function close_empty_lobbies()
+  local tx = new_change()
+  for _, one in ipairs(list(tx, LOBBIES, 1)) do
+    if players_there(one.value, tx.now) == 0 then
+      local closing = new_change()
+      closing.records[record_id(LOBBIES, one.key)] = one
+      close(closing, one)
+      write(closing) -- If someone just came back, it stays.
     end
   end
 end
 
-local function lobby_of(state, user)
-  local seen = state.presence[user]
-  local lobby = seen ~= nil and seen.lobby ~= nil and state.lobbies[seen.lobby] or nil
-  if lobby == nil then
-    error("Not in a lobby")
-  end
-  return lobby
-end
-
-local function enter(state, user, lobby, now)
-  state.presence[user] = state.presence[user] or { activity = "lobby", seen = now }
-  state.presence[user].lobby = lobby.id
-  state.presence[user].activity = "lobby"
-  state.presence[user].seen = now
-  table.insert(lobby.members, { id = user, ready = false, seen = now })
-  touch(state, lobby)
-  player_changed(state, user)
-end
-
-local function new_code(state)
+local function new_code(tx)
   for _ = 1, 50 do
     local id = nk.uuid_v4()
     local code = ""
@@ -964,8 +1236,9 @@ local function new_code(state)
       local at = n % #CODE_LETTERS + 1
       code = code .. string.sub(CODE_LETTERS, at, at)
     end
-    if state.codes[code] == nil then
-      return code
+    local one = record(tx, CODES, code)
+    if one.value == nil then
+      return one
     end
   end
   error("No lobby code is free: try again")
@@ -983,75 +1256,87 @@ local function lobby_create(context, payload)
   if type(data) ~= "string" or #data > 1024 then
     error("A lobby's data is text, up to 1024 characters")
   end
-  return nk.json_encode(update_social(function(state, now)
-    refuse_banned(state, user, now)
-    sweep(state, now)
-    leave(state, user, now)
-    local lobby = {
-      id = nk.uuid_v4(), code = new_code(state), mode = mode, owner = user,
-      listed = request.listed == true, max_players = math.floor(max_players), members = {},
-      data = data, version = 0, messages = {}, seq = 0, created = now,
-    }
-    state.lobbies[lobby.id] = lobby
-    state.codes[lobby.code] = lobby.id
-    enter(state, user, lobby, now)
-    return { lobby = lobby_view(state, lobby) }
+  close_empty_lobbies()
+  return nk.json_encode(change(function(tx)
+    refuse_banned(tx, user)
+    leave(tx, user)
+    local code = new_code(tx)
+    local id = string.format("%d", tx.now) .. "-" .. nk.uuid_v4()
+    local one = record(tx, LOBBIES, id)
+    save(code, { lobby = id })
+    save(one, {
+      id = id, code = code.key, mode = mode, owner = user, listed = request.listed == true,
+      max_players = math.floor(max_players), members = {}, data = data, version = 0,
+      messages = {}, seq = 0, created = tx.now,
+    })
+    enter(tx, user, one)
+    return { lobby = lobby_view(tx, one.value) }
   end))
 end
 
 local function lobby_join(context, payload)
   local user = player_of(context)
   local wanted = string_field(request_of(payload), "lobby", 64)
-  return nk.json_encode(update_social(function(state, now)
-    refuse_banned(state, user, now)
-    sweep(state, now)
-    local id = state.codes[string.upper(wanted)] or wanted
-    local lobby = state.lobbies[id]
-    if lobby == nil then
-      error("That lobby is gone")
+  local answer = change(function(tx)
+    refuse_banned(tx, user)
+    local code = string.upper(wanted)
+    local by_code = string.find(code, "^%w%w%w%w%w$") and record(tx, CODES, code).value or nil
+    local one = lobby_record(tx, by_code ~= nil and by_code.lobby or wanted)
+    sweep(tx, one)
+    if one.value == nil then
+      return { gone = true }
     end
-    for _, member in ipairs(lobby.members) do
-      if member.id == user then
-        member.seen = now
-        return { lobby = lobby_view(state, lobby) }
-      end
+    local member = member_of(one.value, user)
+    if member ~= nil then
+      member.seen = tx.now
+      save(one)
+      return { lobby = lobby_view(tx, one.value) }
     end
-    if lobby.match ~= nil then
+    if one.value.match ~= nil then
       error("That lobby's match has started")
     end
-    if #lobby.members >= lobby.max_players then
+    if #one.value.members >= one.value.max_players then
       error("That lobby is full")
     end
-    leave(state, user, now)
-    enter(state, user, lobby, now)
-    return { lobby = lobby_view(state, lobby) }
-  end))
+    leave(tx, user)
+    enter(tx, user, one)
+    return { lobby = lobby_view(tx, one.value) }
+  end)
+  if answer.gone then
+    error("That lobby is gone")
+  end
+  return nk.json_encode(answer)
 end
 
 local function lobby_status(context, payload)
   local user = player_of(context)
   local request = request_of(payload)
   local after = type(request.after) == "number" and request.after or 0
-  return nk.json_encode(update_social(function(state, now)
-    sweep(state, now)
-    local seen = state.presence[user]
-    local lobby = seen ~= nil and seen.lobby ~= nil and state.lobbies[seen.lobby] or nil
-    if lobby == nil then
+  return nk.json_encode(change(function(tx)
+    local one = lobby_of(tx, user)
+    if one ~= nil then
+      sweep(tx, one)
+    end
+    local lobby = one ~= nil and one.value or nil
+    local member = lobby ~= nil and member_of(lobby, user) or nil
+    if member == nil then
       return { gone = true }
     end
-    for _, member in ipairs(lobby.members) do
-      if member.id == user then
-        member.seen = now
-      end
+    -- That they are here is written now and then, not each second for each member.
+    if tx.now - member.seen > REFRESH_MS then
+      member.seen = tx.now
+      save(one)
+      local here = record(tx, PRESENCES, PRESENCE_KEY, user)
+      here.value.seen = tx.now
+      save(here)
     end
-    seen.seen = now
     local messages = {}
     for _, message in ipairs(lobby.messages) do
       if message.seq > after then
         table.insert(messages, message)
       end
     end
-    local answer = { lobby = lobby_view(state, lobby), messages = messages }
+    local answer = { lobby = lobby_view(tx, lobby), messages = messages }
     if lobby.match ~= nil then
       answer.match = lobby.match
     end
@@ -1061,8 +1346,8 @@ end
 
 local function lobby_leave(context, _)
   local user = player_of(context)
-  update_social(function(state, now)
-    leave(state, user, now)
+  change(function(tx)
+    leave(tx, user)
   end)
   return "{}"
 end
@@ -1070,13 +1355,11 @@ end
 local function lobby_ready(context, payload)
   local user = player_of(context)
   local ready = request_of(payload).ready == true
-  update_social(function(state, _)
-    local lobby = lobby_of(state, user)
-    for _, member in ipairs(lobby.members) do
-      if member.id == user and member.ready ~= ready then
-        member.ready = ready
-        touch(state, lobby)
-      end
+  change(function(tx)
+    local one, member = my_lobby(tx, user)
+    if member.ready ~= ready then
+      member.ready = ready
+      touch(tx, one)
     end
   end)
   return "{}"
@@ -1088,13 +1371,13 @@ local function lobby_data(context, payload)
   if type(data) ~= "string" or #data > 1024 then
     error("A lobby's data is text, up to 1024 characters")
   end
-  update_social(function(state, _)
-    local lobby = lobby_of(state, user)
-    if lobby.owner ~= user then
+  change(function(tx)
+    local one = my_lobby(tx, user)
+    if one.value.owner ~= user then
       error("Only the lobby's owner changes its data")
     end
-    lobby.data = data
-    touch(state, lobby)
+    one.value.data = data
+    touch(tx, one)
   end)
   return "{}"
 end
@@ -1102,16 +1385,18 @@ end
 local function lobby_message(context, payload)
   local user = player_of(context)
   local text = string_field(request_of(payload), "text", LONGEST_MESSAGE)
-  update_social(function(state, now)
-    refuse_banned(state, user, now)
-    local lobby = lobby_of(state, user)
+  change(function(tx)
+    refuse_banned(tx, user)
+    local one = my_lobby(tx, user)
+    local lobby = one.value
     lobby.seq = (lobby.seq or 0) + 1
-    table.insert(lobby.messages, { seq = lobby.seq, from = user, name = name_of(state, user),
+    table.insert(lobby.messages, { seq = lobby.seq, from = user, name = name_of(tx, user),
                                    text = text })
     while #lobby.messages > LOBBY_MESSAGES do
       table.remove(lobby.messages, 1)
     end
-    lobby_changed(state, lobby)
+    save(one)
+    lobby_changed(tx, one)
   end)
   return "{}"
 end
@@ -1119,16 +1404,18 @@ end
 local function lobby_invite(context, payload)
   local user = player_of(context)
   local other = string_field(request_of(payload), "id", 64)
-  update_social(function(state, _)
-    local lobby = lobby_of(state, user)
-    if friends_of(state, user)[other] ~= "friend" then
+  change(function(tx)
+    local one = my_lobby(tx, user)
+    if profile_of(tx, user).value.friends[other] ~= "friend" then
       error("Only friends can be invited")
     end
-    state.invites[other] = state.invites[other] or {}
-    if #state.invites[other] < 10 then
-      table.insert(state.invites[other], { from = user, name = name_of(state, user),
-                                           lobby = lobby.id, code = lobby.code })
-      tell_friends(state, other)
+    local theirs = others_profile(tx, other)
+    theirs.value.invites = theirs.value.invites or {}
+    if #theirs.value.invites < 10 then
+      table.insert(theirs.value.invites, { from = user, name = name_of(tx, user), lobby = one.key,
+                                           code = one.value.code })
+      save(theirs)
+      tell_friends(tx, other)
     end
   end)
   return "{}"
@@ -1137,15 +1424,21 @@ end
 local function lobby_find(context, payload)
   player_of(context)
   local mode = string_field(request_of(payload), "mode", 32)
-  local social = load_social()
-  local found = {}
-  for _, lobby in pairs(social.lobbies) do
-    if lobby.listed and lobby.mode == mode and lobby.match == nil
-        and #lobby.members < lobby.max_players and #found < MOST_LOBBIES_LISTED then
-      table.insert(found, { id = lobby.id, mode = lobby.mode,
-                            owner_name = social.names[lobby.owner] or "",
-                            players = #lobby.members, max_players = lobby.max_players })
+  local tx = new_change()
+  local found, owners = {}, {}
+  for _, one in ipairs(list(tx, LOBBIES, 10)) do
+    local lobby = one.value
+    local players = players_there(lobby, tx.now)
+    if lobby.listed and lobby.mode == mode and lobby.match == nil and players > 0
+        and players < lobby.max_players and #found < MOST_LOBBIES_LISTED then
+      table.insert(owners, lobby.owner)
+      table.insert(found, { id = lobby.id, mode = lobby.mode, players = players,
+                            max_players = lobby.max_players })
     end
+  end
+  read_profiles(tx, owners)
+  for i, owner in ipairs(owners) do
+    found[i].owner_name = name_of(tx, owner)
   end
   return nk.json_encode({ lobbies = found })
 end
@@ -1163,12 +1456,7 @@ local function lobby_start(context, payload)
   end
   -- Checked first, then a server taken, then the lobby marked: a lobby that changed in between
   -- gives its server back.
-  local social = load_social()
-  local seen = social.presence[user]
-  local lobby = seen ~= nil and seen.lobby ~= nil and social.lobbies[seen.lobby] or nil
-  if lobby == nil then
-    error("Not in a lobby")
-  end
+  local lobby = my_lobby(new_change(), user).value
   if lobby.owner ~= user then
     error("Only the lobby's owner starts it")
   end
@@ -1180,31 +1468,24 @@ local function lobby_start(context, payload)
       error("Everyone must be ready")
     end
   end
-  local id = lobby.id
   local match
   if relay ~= nil then
     -- The owner hosts through the relay: the others join its room.
     match = { status = "found", relay = relay, key = host_key, host = user }
   else
-    match = update(function(state, now)
-    local server = free_server(state, lobby.mode, now)
+    local server = take_server(lobby.mode)
     if server == nil then
-      return nil
+      error("No server is free for this lobby: try again soon")
     end
-    server.reserved_until = now + RESERVED_MS
-    return { status = "found", address = server.address, port = server.port, key = server.key }
-  end)
+    match = { status = "found", address = server.address, port = server.port, key = server.key }
   end
-  if match == nil then
-    error("No server is free for this lobby: try again soon")
-  end
-  update_social(function(state, now)
-    local started = state.lobbies[id]
-    if started == nil then
+  change(function(tx)
+    local started = record(tx, LOBBIES, lobby.id)
+    if started.value == nil then
       error("The lobby closed")
     end
-    started.match, started.match_at = match, now
-    touch(state, started)
+    started.value.match, started.value.match_at = match, tx.now
+    touch(tx, started)
   end)
   return "{}"
 end
@@ -1220,14 +1501,19 @@ local function ban(context, payload)
   if type(minutes) ~= "number" or minutes <= 0 or minutes > 525600 * 10 then
     error("Give the ban's minutes")
   end
-  return nk.json_encode(update_social(function(state, now)
-    leave(state, user, now)
-    local ends = now + math.floor(minutes * 60000)
-    local before = state.bans[user]
+  if not valid_user(user) or #nk.users_get_id({ user }) == 0 then
+    error("No such player")
+  end
+  return nk.json_encode(change(function(tx)
+    leave(tx, user)
+    local ends = tx.now + math.floor(minutes * 60000)
+    local one = profile_of(tx, user)
+    local before = ban_of(one.value, tx.now)
     if before == nil or before["until"] < ends then
-      state.bans[user] = { ["until"] = ends, reason = reason }
+      one.value.ban = { ["until"] = ends, reason = reason }
+      save(one)
     end
-    return { player = user, ["until"] = state.bans[user]["until"] }
+    return { player = user, ["until"] = one.value.ban["until"] }
   end))
 end
 
@@ -1295,18 +1581,19 @@ local function report_result(context, payload)
     table.insert(ids, entry.player)
   end
   table.sort(ids)
-  local mode = update(function(state, now)
-    local found_id, found = nil, nil
-    for id, match in pairs(state.matches) do
-      if match.server == server and not match.reported and same_players(match.players, ids)
-          and now - match.at < RANKED_MATCH_MS and (found == nil or match.at > found.at) then
-        found_id, found = id, match
+  local mode = change(function(tx)
+    local one, recent = matches_of(tx, server)
+    local found = nil
+    for _, match in ipairs(recent) do
+      if not match.reported and same_players(match.players, ids) then
+        found = match
       end
     end
     if found == nil then
       error("No ranked match on this server is waiting for these players' result")
     end
-    found.reported, found.at = true, now
+    found.reported, found.at = true, tx.now
+    save(one, { matches = recent })
     return found.mode
   end)
   -- In the order reported, as the server gave them.
@@ -1334,10 +1621,11 @@ local function report_result(context, payload)
       break
     end
   end
-  local social = load_social()
+  local names = new_change()
+  read_profiles(names, order)
   local results = {}
   for i, id in ipairs(order) do
-    table.insert(results, { player = player(social, id), score = scores[id], before = before[i],
+    table.insert(results, { player = player(names, id), score = scores[id], before = before[i],
                             after = after[i] })
   end
   local entry = { mode = mode, ended = nk.time(), players = results }
@@ -1352,12 +1640,11 @@ local function rematch(context, payload)
   local request = request_of(payload)
   local server = string_field(request, "server", 128)
   local ids = players_field(request)
-  return nk.json_encode(update(function(state, now)
+  return nk.json_encode(change(function(tx)
+    local one, recent = matches_of(tx, server)
     local last = nil
-    for _, match in pairs(state.matches) do
-      if match.server == server and match.reported and not match.rematched
-          and same_players(match.players, ids) and now - match.at < RANKED_MATCH_MS
-          and (last == nil or match.at > last.at) then
+    for _, match in ipairs(recent) do
+      if match.reported and not match.rematched and same_players(match.players, ids) then
         last = match
       end
     end
@@ -1365,10 +1652,8 @@ local function rematch(context, payload)
       error("These players' last ranked match here hasn't been reported")
     end
     last.rematched = true
-    state.next_match = (state.next_match or 0) + 1
-    state.matches[tostring(state.next_match)] = {
-      mode = last.mode, server = server, players = ids, at = now,
-    }
+    save(one, { matches = recent })
+    add_match(tx, server, { mode = last.mode, players = ids, at = tx.now })
     return { mode = last.mode }
   end))
 end
@@ -1420,10 +1705,16 @@ local function leaderboard(context, payload)
     end
     first = math.max(1, math.min(mine - math.floor(count / 2), #board - count + 1))
   end
-  local social = load_social()
+  local last = math.min(#board, first + count - 1)
+  local users = {}
+  for i = first, last do
+    table.insert(users, board[i].id)
+  end
+  local names = new_change()
+  read_profiles(names, users)
   local entries = {}
-  for i = first, math.min(#board, first + count - 1) do
-    table.insert(entries, { rank = i, player = player(social, board[i].id),
+  for i = first, last do
+    table.insert(entries, { rank = i, player = player(names, board[i].id),
                             rating = copy_rating(board[i].rating) })
   end
   return nk.json_encode({ mode = mode, entries = entries })
@@ -1497,8 +1788,7 @@ local function relay_ticket(context, payload)
   local region = type(request.region) == "string" and string.sub(request.region, 1, 64) or ""
   local room = type(request.room) == "string" and string.sub(request.room, 1, 5) or ""
   local relay = pick_relay(relays_of(context), region, room)
-  local state = load_social()
-  refuse_banned(state, user, nk.time())
+  refuse_banned(new_change(), user)
   local signed = user .. "." .. string.format("%d", nk.time() + RELAY_TICKET_MS)
   local signature = string.lower(nk.base16_encode(nk.hmac_sha256_hash(signed, secret)))
   local answer = { ticket = signed .. "." .. signature }
@@ -1513,11 +1803,7 @@ nk.register_rpc(relay_ticket, "dream_relay_ticket")
 -- The matchmaking RPCs refuse banned players too.
 local function unless_banned(rpc)
   return function(context, payload)
-    local user = player_of(context)
-    local state = load_social()
-    if state.bans[user] ~= nil and state.bans[user]["until"] > nk.time() then
-      refuse_banned(state, user, nk.time())
-    end
+    refuse_banned(new_change(), player_of(context))
     return rpc(context, payload)
   end
 end
@@ -1730,3 +2016,72 @@ end
 
 nk.register_req_before(guard_storage("objects"), "WriteStorageObjects")
 nk.register_req_before(guard_storage("object_ids"), "DeleteStorageObjects")
+
+-- Before ADR 0151, one object had every player's name, friends and ban, and another every server,
+-- search and ranked match. The first start of this module gives each player a record of their own
+-- from them. Nothing of the old ones is removed until all of it is written, so a start that fails
+-- halfway goes on with the next. What only lasts while someone plays, as lobbies, isn't kept.
+local function carry_over()
+  local old = {}
+  for _, object in ipairs(nk.storage_read({
+    { collection = "dream_social", key = "state" },
+    { collection = "dream_matchmaking", key = "state" },
+  })) do
+    old[object.collection] = object
+  end
+  local social = old["dream_social"]
+  if social ~= nil then
+    local state = social.value
+    local users = {}
+    for user in pairs(state.names or {}) do
+      if valid_user(user) then
+        table.insert(users, user)
+      end
+    end
+    local kept = 0
+    for first = 1, #users, 50 do
+      local some = {}
+      for i = first, math.min(#users, first + 49) do
+        table.insert(some, users[i])
+      end
+      -- Those whose account was deleted have nothing to keep it with.
+      local there = {}
+      for _, account in ipairs(nk.users_get_id(some)) do
+        there[account.user_id or account.id] = true
+      end
+      local tx = new_change()
+      read_profiles(tx, some)
+      for _, user in ipairs(some) do
+        local one = record(tx, PROFILES, PROFILE_KEY, user)
+        if there[user] and one.value == nil then
+          save(one, { name = state.names[user], friends = (state.friends or {})[user] or {},
+                      invites = {}, ban = (state.bans or {})[user] })
+          save(record(tx, NAMES, string.lower(state.names[user])), { player = user })
+          kept = kept + 1
+        end
+      end
+      if not write(tx) then
+        error("dream.lua can't give each player their own record: see ADR 0151")
+      end
+    end
+    nk.logger_info(string.format("Gave %d players a record of their own (ADR 0151)", kept))
+  end
+  local matchmaking = old["dream_matchmaking"]
+  if matchmaking ~= nil then
+    -- Ranked matches being played, so that their servers can still report them.
+    local tx = new_change()
+    for _, match in pairs(matchmaking.value.matches or {}) do
+      add_match(tx, match.server, { mode = match.mode, players = match.players, at = match.at,
+                                    reported = match.reported, rematched = match.rematched })
+    end
+    if not write(tx) then
+      error("dream.lua can't carry over the ranked matches being played: see ADR 0151")
+    end
+  end
+  for _, object in pairs(old) do
+    nk.storage_delete({ { collection = object.collection, key = object.key,
+                          version = object.version } })
+  end
+end
+
+nk.run_once(carry_over)
