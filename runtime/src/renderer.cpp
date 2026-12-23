@@ -46,6 +46,7 @@ core::Result<void> read_mesh(ComponentContext& context);
 core::Result<void> read_camera(ComponentContext& context);
 core::Result<void> read_directional_light(ComponentContext& context);
 core::Result<void> read_fog(ComponentContext& context);
+core::Result<void> read_wind(ComponentContext& context);
 core::Result<void> read_point_light(ComponentContext& context);
 core::Result<void> read_spot_light(ComponentContext& context);
 
@@ -145,6 +146,25 @@ void register_components(SceneLoader& scenes) {
                    .kind = FieldKind::Color,
                    .fallback = vec3(0, 0, 0),
                    .help = "Added to its color toward the sun"}});
+    scenes.register_component("wind", &read_wind,
+                              {FieldInfo{.name = "direction",
+                                         .kind = FieldKind::Vec3,
+                                         .fallback = vec3(1, 0, 0),
+                                         .minimum = -1.0f,
+                                         .maximum = 1.0f,
+                                         .help = "Where it blows, along the ground"},
+                               FieldInfo{.name = "strength",
+                                         .kind = FieldKind::Number,
+                                         .fallback = 1.0,
+                                         .minimum = 0.0f,
+                                         .maximum = 3.0f,
+                                         .help = "1 is the wind that shaders are made for"},
+                               FieldInfo{.name = "gusts",
+                                         .kind = FieldKind::Number,
+                                         .fallback = 0.5,
+                                         .minimum = 0.0f,
+                                         .maximum = 1.0f,
+                                         .help = "How much gusts add and take away"}});
     const std::vector<FieldInfo> light{
         color,
         FieldInfo{.name = "intensity",
@@ -356,6 +376,41 @@ core::Result<void> read_fog(ComponentContext& context) {
         *number.value = read.value();
     }
     context.world.registry().emplace_or_replace<Fog>(context.entity, fog);
+    return {};
+}
+
+core::Result<void> read_wind(ComponentContext& context) {
+    const ComponentData& data = context.data;
+    if (auto known = data.check_keys({"direction", "strength", "gusts"}); !known.has_value()) {
+        return known;
+    }
+    Wind wind;
+    const core::Result<Vec3> direction = data.vec3("direction", wind.direction);
+    const core::Result<float> strength = data.number("strength", wind.strength);
+    const core::Result<float> gusts = data.number("gusts", wind.gusts);
+    if (!direction.has_value()) {
+        return direction.error();
+    }
+    if (!strength.has_value()) {
+        return strength.error();
+    }
+    if (!gusts.has_value()) {
+        return gusts.error();
+    }
+    wind =
+        Wind{.direction = direction.value(), .strength = strength.value(), .gusts = gusts.value()};
+    if (!(std::hypot(wind.direction.x, wind.direction.z) > 0.0f)) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "A wind's direction must point along the ground: its first and "
+                           "third numbers can't both be 0"};
+    }
+    if (!(wind.strength >= 0.0f)) {
+        return core::Error{core::ErrorCode::InvalidArgument, "A wind's strength must be 0 or more"};
+    }
+    if (!(wind.gusts >= 0.0f && wind.gusts <= 1.0f)) {
+        return core::Error{core::ErrorCode::InvalidArgument, "A wind's gusts must be from 0 to 1"};
+    }
+    context.world.registry().emplace_or_replace<Wind>(context.entity, wind);
     return {};
 }
 
@@ -1124,6 +1179,13 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                                       .most = fog.most,
                                       .sky = fog.sky,
                                       .sun_color = fog.sun_color};
+        }
+
+        const auto winds = world.registry().view<const Wind>();
+        if (const Entity wind_entity = winds.front(); wind_entity != k_no_entity) {
+            const Wind& wind = winds.get<const Wind>(wind_entity);
+            frame.wind = renderer::Wind{
+                .direction = wind.direction, .strength = wind.strength, .gusts = wind.gusts};
         }
 
         for (const auto [entity, transform, mesh] :

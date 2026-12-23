@@ -1,6 +1,6 @@
 # Material shaders (docs/guides/material-shaders.md): the game's own looks for models that other
-# samples also use, chosen in assets/models/*.materials.toml. The leaves sway, each tree at its own
-# moment; the crates dissolve, each as far as its entity_values say, and are still one draw; the
+# samples also use, chosen in assets/models/*.materials.toml. The leaves bend in the scene's wind, all
+# the same way however each tree is turned; the crates dissolve, each as far as its entity_values say, and are still one draw; the
 # walker and the balls have light around them, each ball by its own parameters; and the pool ripples.
 
 [entities.camera.transform]
@@ -18,6 +18,11 @@ intensity = 1.3
 [entities.sky.environment]
 map = "assets:/environments/sky.hdr"
 intensity = 0.8
+
+[entities.breeze.wind]
+direction = [1.0, 0.0, 0.4]
+strength = 1.0
+gusts = 0.5
 
 # The floor, a block pressed flat, its top at 0.
 [entities.floor.transform]
@@ -59,6 +64,7 @@ model = "assets:/models/trunk.glb"
 
 [entities.canopy_1.transform]
 position = [-1.2, 2.76, -2.6]
+rotation = [0.0, 90.0, 0.0]
 scale = [1.15, 1.15, 1.15]
 
 [entities.canopy_1.mesh]
@@ -87,6 +93,7 @@ model = "assets:/models/trunk.glb"
 
 [entities.canopy_3.transform]
 position = [3.7, 2.64, -1.5]
+rotation = [0.0, 200.0, 0.0]
 scale = [1.1, 1.1, 1.1]
 
 [entities.canopy_3.mesh]

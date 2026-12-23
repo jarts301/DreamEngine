@@ -169,6 +169,10 @@ VertexOutput vertex_main(VertexInput input) {
     vertex.color = input.vertex_color;
 #endif
     vertex.origin = input.model_w.xyz;
+    vertex.world_position = input.model_x.xyz * p.x + input.model_y.xyz * p.y +
+                            input.model_z.xyz * p.z + input.model_w.xyz;
+    // The normals' matrix is the model's inverse, transposed, so its columns are the inverse's rows.
+    vertex.to_model = float3x3(input.normal_x.xyz, input.normal_y.xyz, input.normal_z.xyz);
     // The normals' other two columns carry the entity's own numbers, as the first its cutoff.
     vertex.entity_values = float2(input.normal_y.w, input.normal_z.w);
     game::Material.move_vertex(vertex);

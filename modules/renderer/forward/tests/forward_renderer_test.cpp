@@ -2066,6 +2066,38 @@ TEST_CASE_FIXTURE(Fixture,
     CHECK(first(unknown, "draw_uniforms") == static_cast<std::ptrdiff_t>(unknown.size()));
 }
 
+TEST_CASE_FIXTURE(Fixture, "Material shaders read the scene's wind beside the time (ADR 0147)") {
+    start();
+    REQUIRE(renderer->load_material_shader("leaves", files.reader()).has_value());
+    const auto parameters = parameters_of(0.5f);
+    std::array meshes{mesh(0)};
+    meshes[0].shader = 1;
+    meshes[0].shader_parameters = parameters;
+    Frame frame{
+        .size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes, .material_time = 2.0f};
+    const auto clock = [&] {
+        draw(frame);
+        return Vec4{
+            read_float(state.last_draw_uniforms, 0), read_float(state.last_draw_uniforms, 4),
+            read_float(state.last_draw_uniforms, 8), read_float(state.last_draw_uniforms, 12)};
+    };
+    CHECK(clock() == Vec4{2.0f, 0.0f, 0.0f, 0.0f});
+
+    // As long as it is strong, whatever its direction's length and height.
+    frame.wind = Wind{.direction = {3.0f, 9.0f, -4.0f}, .strength = 2.0f, .gusts = 0.25f};
+    const Vec4 blowing = clock();
+    CHECK(blowing.y == doctest::Approx(1.2f));
+    CHECK(blowing.z == doctest::Approx(-1.6f));
+    CHECK(blowing.w == 0.25f);
+    CHECK(read_float(state.last_draw_uniforms, 16) == 0.5f);
+
+    // What a game may set by mistake is no wind, not one of no direction.
+    frame.wind = Wind{.direction = {0.0f, 1.0f, 0.0f}};
+    CHECK(clock() == Vec4{2.0f, 0.0f, 0.0f, 0.0f});
+    frame.wind = Wind{.strength = -1.0f};
+    CHECK(clock() == Vec4{2.0f, 0.0f, 0.0f, 0.0f});
+}
+
 TEST_CASE_FIXTURE(Fixture, "Only parts a material shader moves or cuts out cast its own shadow") {
     state.render_target_formats = {rhi::TextureFormat::Depth32Float};
     start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024");

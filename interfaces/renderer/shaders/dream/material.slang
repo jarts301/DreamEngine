@@ -33,6 +33,11 @@ struct MaterialVertex {
     float4 color;
     // Where the entity is in the world, for making copies differ. The same for every vertex.
     float3 origin;
+    // Where the vertex is in the world, before it is moved.
+    float3 world_position;
+    // Turns a direction in the world into the model's space: mul(to_model, direction). Its length
+    // changes with the entity's scale.
+    float3x3 to_model;
     // The two numbers the game gives this entity, MeshRenderer::entity_values.
     float2 entity_values;
 };
@@ -82,7 +87,7 @@ interface IMaterial {
 };
 
 struct MaterialBlock {
-    // x: seconds.
+    // x: seconds. y and z: the wind along the world's X and Z, as long as it is strong. w: its gusts.
     float4 clock;
     Parameters values;
 };
@@ -98,6 +103,34 @@ Parameters parameters() {
 // The app's time in seconds, or the game's own, from Renderer::set_material_time.
 float time() {
     return material_block.clock.x;
+}
+
+// The scene's wind (ADR 0147), without its gusts: where it blows in the world, along the ground, with
+// its strength as its length. Zero in a scene without any.
+float3 wind() {
+    return float3(material_block.clock.y, 0.0, material_block.clock.z);
+}
+
+// The wind at a place in the world, now, with the gusts that cross the scene with it. At most
+// 1 + gusts times as strong as `wind()`, and never blowing back.
+float3 wind_at(float3 position) {
+    const float3 steady = wind();
+    const float3 along = steady / max(length(steady), 1e-6);
+    // Two rows of waves of different lengths, bent so that they don't look like rows. They move at
+    // the same speed whatever the strength, so that a game can change it without a jump.
+    const float ahead = dot(position, along);
+    const float aside = position.x * along.z - position.z * along.x;
+    const float wide = sin(ahead * 0.35 - time() * 1.3 + 1.5 * sin(aside * 0.23));
+    const float narrow = sin(ahead * 0.83 - time() * 2.9 + aside * 0.31);
+    return steady * (1.0 + material_block.clock.w * (wide * 0.6 + narrow * 0.4));
+}
+
+// The same at a vertex, in the model's space, for `move_vertex`. As long as the wind is strong,
+// whatever the entity's scale, so what it moves grows with the entity, as `moves` does.
+float3 wind_on(MaterialVertex vertex) {
+    const float3 here = wind_at(vertex.world_position);
+    const float3 turned = mul(vertex.to_model, here);
+    return turned * (length(here) / max(length(turned), 1e-6));
 }
 
 // A direction read from a normal map, turned into the world. The mesh's normal without tangents.

@@ -207,6 +207,16 @@ struct Fog {
     core::Vec3 sun_color{0.0f, 0.0f, 0.0f};
 };
 
+// The scene's wind, which the game's material shaders read (ADR 0147). It moves nothing by itself.
+struct Wind {
+    // Where it blows, in the world. Only its direction along the ground counts.
+    core::Vec3 direction{1.0f, 0.0f, 0.0f};
+    // 1 is the wind that shaders are made for, 0 is none.
+    float strength = 1.0f;
+    // How much gusts add and take away, from 0 to 1, as a share of the strength.
+    float gusts = 0.5f;
+};
+
 // A light other than the sun (ADR 0037): a point that shines every way, or a spot that shines in a
 // cone. Neither casts shadows.
 enum class LightType : std::uint8_t { Point, Spot };
@@ -389,6 +399,8 @@ struct Frame {
     float material_time = 0.0f;
     // Without one, the scene has no fog. A renderer may draw none (ADR 0146).
     std::optional<Fog> fog;
+    // Without one, material shaders read a wind of 0 (ADR 0147).
+    std::optional<Wind> wind;
 };
 
 // What one frame drew, for profiling and tests.

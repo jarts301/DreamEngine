@@ -468,6 +468,16 @@ the model gives them to materials by their names in Blender, with parameters tha
 change. See [Material shaders](docs/guides/material-shaders.md) and
 [ADR 0143](docs/adr/0143-material-shaders.md).
 
+A scene's `wind` has a direction, a strength and gusts, which every material shader can read, so
+leaves, grass and flags bend together ([ADR 0147](docs/adr/0147-wind.md)):
+
+```toml
+[entities.breeze.wind]
+direction = [1.0, 0.0, 0.4]
+strength = 1.0
+gusts = 0.5
+```
+
 On Mali phones the lighting math runs partly at 16-bit precision: shaders write `half` for values
 that tolerate it, and at build time `dream_shader_relax` turns those into 32-bit floats marked
 RelaxedPrecision, `mediump` in OpenGL ES, which GPUs that can't use it ignore. See

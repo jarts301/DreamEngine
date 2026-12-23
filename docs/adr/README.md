@@ -151,6 +151,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0144](0144-textures-inside-models.md) | The images inside a `.glb`, as Blender exports them, cooked at build time as their materials use them, and put back in the copy of the model the game ships |
 | [0145](0145-libraries-of-each-release.md) | Every release, and the SDK in it, lists its libraries in a CycloneDX file: versions, licenses, sources, our patches and the vulnerabilities that don't affect it; `check_dependencies.py` asks OSV about any release's list |
 | [0146](0146-fog.md) | Fog for a scene: a haze over what is far or mist that lies low, over models, the sky, particles and trails, worked out for each pixel by a formula |
+| [0147](0147-wind.md) | One wind for a scene, with gusts that cross it, which every material shader can read, so all that bends moves together |
 
 ## Template
 
