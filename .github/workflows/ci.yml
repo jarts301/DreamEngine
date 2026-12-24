@@ -11,20 +11,30 @@ name: CI
 # merge of a `release: none` pull request, which passed them before it merged. The one check the
 # rulesets require from here is "CI passed", which waits for the others and fails if any of them
 # failed, so job names can change without touching the rulesets.
+#
+# Every night, and when run by hand, it makes the full checks (ADR 0153): the same, and the samples'
+# GPU checks built too, which no runner can run and which are over a third of the Windows build's
+# programs. promote.yml refuses a beta whose commit hasn't passed them. A night when main hasn't
+# changed since they last passed skips the builds.
+#
+# GitHub turns schedules off after 60 days without a commit; the Actions tab turns them on again.
 on:
   pull_request:
     branches: [main, "release/**"]
   push:
     branches: [main, "release/**"]
+  schedule:
+    - cron: "41 7 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # A newer push to the same pull request replaces a run still going. Each merge has a run of its own,
-# since one that skips the builds would otherwise cancel those of the merge before it.
+# since one that skips the builds would otherwise cancel those of the merge before it, and so do the
+# full checks of the same commit.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -37,10 +47,12 @@ jobs:
     name: What changed
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
       build: ${{ steps.files.outputs.build }}
+      gpu_checks: ${{ steps.files.outputs.gpu_checks }}
     steps:
       # A pull request is checked out as its merge into the base, whose first parent is the base. A
       # merge into main or a release branch is one squashed commit, whose parent is the one before.
@@ -56,10 +68,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" = "workflow_dispatch" ]; then
-            echo "Run by hand: build everything."
+            echo "Run by hand: the full checks."
             echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "gpu_checks=ON" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$EVENT" = "schedule" ]; then
+            echo "gpu_checks=ON" >> "$GITHUB_OUTPUT"
+            passed=$(python3 tools/full_checks.py "$GITHUB_SHA")
+            if [ -n "$passed" ]; then
+              echo "This commit already passed the full checks: $passed"
+              echo "build=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "The full checks."
+              echo "build=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          echo "gpu_checks=OFF" >> "$GITHUB_OUTPUT"
           # A commit whose label can't be read, or that no pull request brought, builds.
           if [ "$EVENT" = "push" ]; then
             label=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
@@ -115,6 +141,10 @@ jobs:
       # What the workflows download with.
       - name: Test trying downloads again
         run: python3 tools/test_retry.py
+
+      # What decides whether a commit passed the full checks, for the nightly run and promote.yml.
+      - name: Test finding the full checks
+        run: python3 tools/test_full_checks.py
 
       - name: Check the licenses
         run: python3 tools/check_dependencies.py licenses
@@ -187,6 +217,7 @@ jobs:
       NINJA_SHA256: 07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65
       # vcpkg's built libraries, kept between runs, so a run doesn't build them all again.
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+      GPU_CHECKS: ${{ needs.changes.outputs.gpu_checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -234,7 +265,7 @@ jobs:
       - name: Configure, build and test
         shell: pwsh
         run: |
-          python tools/retry.py --if-download-fails -- cmake --preset windows-debug
+          python tools/retry.py --if-download-fails -- cmake --preset windows-debug "-DDREAM_BUILD_GPU_CHECKS=$env:GPU_CHECKS"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset windows-debug
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -256,6 +287,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+      GPU_CHECKS: ${{ needs.changes.outputs.gpu_checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -295,7 +327,7 @@ jobs:
 
       - name: Configure and build
         run: |
-          python3 tools/retry.py --if-download-fails -- cmake --preset android-arm64-debug
+          python3 tools/retry.py --if-download-fails -- cmake --preset android-arm64-debug "-DDREAM_BUILD_GPU_CHECKS=$GPU_CHECKS"
           cmake --build --preset android-arm64-debug
 
       - name: Save vcpkg's built libraries

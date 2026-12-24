@@ -1,4 +1,5 @@
 include(cmake/FeatureSample.cmake)
+include(cmake/GpuChecks.cmake)
 
 # A build of dedicated servers alone (ADR 0117) needs only the samples that have one.
 if(DREAM_SERVERS_ONLY)
@@ -44,3 +45,7 @@ add_subdirectory(color_vision)
 add_subdirectory(text_fields)
 add_subdirectory(quality)
 add_subdirectory(physics)
+
+if(NOT DREAM_BUILD_GPU_CHECKS)
+    dream_leave_out_gpu_checks("${CMAKE_CURRENT_SOURCE_DIR}")
+endif()

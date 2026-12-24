@@ -54,7 +54,8 @@ number was promoted is published after it. The renamed files keep the beta's byt
 and the SDK inside still says `0.3.0-beta.4` in `dream version`: it names the build that was
 checked. Before promoting, the beta passes the checks run before a release until now: every PC
 graphics backend, both phones, and Toppler Valley built with it; the workflow's description lists
-them.
+them. Since [ADR 0153](0153-full-checks-before-a-stable.md), Promote also refuses a beta whose commit
+hasn't passed CI's full checks.
 
 GitHub doesn't let a workflow's own token tag a commit whose files in `.github/workflows` differ
 from the default branch's, by a release, a push or its API. That happens when a workflow changes

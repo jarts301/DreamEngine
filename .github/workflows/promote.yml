@@ -13,6 +13,9 @@ name: Promote
 # publishing anything, and prints the command that pushes the tag from the owner's PC. Run again,
 # it finds the tag and does the rest.
 #
+# It refuses a beta whose commit hasn't passed ci.yml's full checks (ADR 0153), which run every
+# night on main, and prints the command that runs them on the beta.
+#
 # Before promoting, check the beta as before a release:
 #   - every PC graphics backend: DirectX 11, DirectX 12, Vulkan and OpenGL;
 #   - both phones: the Android phone and the iPhone;
@@ -26,6 +29,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -66,6 +70,30 @@ jobs:
           python3 tools/release_version.py --promote "$BETA" | tee -a "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "tagged=$tagged" | tee -a "$GITHUB_OUTPUT"
+
+      # Before anything is tagged or published.
+      - name: Check that the beta passed the full checks
+        env:
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          python3 tools/test_full_checks.py
+          passed=$(python3 tools/full_checks.py "$COMMIT")
+          if [ -n "$passed" ]; then
+            echo "Passed: $passed"
+            exit 0
+          fi
+          command="gh workflow run ci.yml --repo $GITHUB_REPOSITORY --ref $BETA"
+          echo "::error::$BETA's commit hasn't passed the full checks, so nothing was published. Run: $command  Then run Promote again with $BETA once they pass."
+          {
+            echo "\`$BETA\`'s commit hasn't passed the full checks, so nothing was published. Run:"
+            echo
+            echo '```'
+            echo "$command"
+            echo '```'
+            echo
+            echo "Then run Promote again with \`$BETA\` once they pass."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Take the beta's files under the stable's name
         env:

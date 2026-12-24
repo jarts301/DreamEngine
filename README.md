@@ -883,6 +883,11 @@ and a checked beta is promoted to stable from the Actions tab, which also delete
 needed, and asks for one command from the owner's PC when a workflow file changed after the beta. See
 [ADR 0110](docs/adr/0110-sdk-releases-from-every-merge.md).
 
+CI runs every test for each pull request, but leaves out the samples' GPU checks, which its machines
+can't run, with `-DDREAM_BUILD_GPU_CHECKS=OFF`. Its full checks build those too, every night, and a
+beta becomes stable only once its commit has passed them. See
+[ADR 0153](docs/adr/0153-full-checks-before-a-stable.md).
+
 The engine's workflows and each game's name the actions they use by their commits, and the engine's
 check every file they download, and try again when a server doesn't answer; CI checks the workflows
 and shell scripts themselves on every pull request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
