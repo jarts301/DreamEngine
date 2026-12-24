@@ -33,8 +33,9 @@ class App;
 //     }
 //
 // A project that lists no online_services module has none: every request is answered with
-// Failed. So are names, friends, lobbies, checks of players and bans (ADR 0122), and ranked play
-// (ADR 0131), and data kept for players (ADR 0150), with a module that hasn't them, as `null`.
+// Failed. So are names, friends, lobbies, checks of players and bans (ADR 0122), ranked play
+// (ADR 0131), data kept for players (ADR 0150), and accounts (ADR 0152), with a module that hasn't
+// them, as `null`.
 //
 // It keeps what the events said: the player's id, name and session, their friends, and the lobby
 // they are in.
@@ -145,6 +146,20 @@ public:
     void save_player_data(std::uint32_t ticket,
                           std::span<const online_services::DataEntry> entries);
 
+    // Whether the module can find a player again on another device, and delete one (ADR 0152).
+    [[nodiscard]] bool accounts() const {
+        return m_service != nullptr && m_service->accounts();
+    }
+    void request_accounts();
+    void link_account(const player_account::Proof& proof);
+    void unlink_account(std::string_view account);
+    void request_recovery_code();
+    // The player before is left as they were: when they can't be found again, tell the person
+    // first.
+    void sign_in_with(const player_account::Proof& proof);
+    void sign_in_with_code(std::string_view code);
+    void delete_player();
+
     // What the events said so far. Empty before signing in.
     [[nodiscard]] const std::string& player() const noexcept {
         return m_player;
@@ -176,6 +191,8 @@ private:
     online_services::OnlineService* ranked_service();
     // The module, when it keeps data for players; otherwise answers Failed and gives null.
     online_services::OnlineService* data_service(std::uint32_t ticket);
+    // The module, when it can find players again; otherwise answers Failed and gives null.
+    online_services::OnlineService* account_service();
 
     std::unique_ptr<online_services::OnlineService> m_service;
     std::vector<online_services::Event> m_events;

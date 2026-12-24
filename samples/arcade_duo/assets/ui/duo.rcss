@@ -151,8 +151,50 @@
     display: none;
 }
 
-.pair #standings, .pair #leave_match, .pair #standings_back {
+.pair #standings, .pair #leave_match, .pair #standings_back, .pair #account_back {
     margin-left: 8dp;
+}
+
+/* Keeping and finding the player again (ADR 0152): its button, without online services that can;
+   and its panel. */
+#account.offline, .wide button.offline {
+    display: none;
+}
+
+.social .pair #account, .social .pair #account_delete {
+    width: 200dp;
+}
+
+.social .pair #account {
+    margin-left: 8dp;
+}
+
+.account {
+    margin-top: -150dp;
+}
+
+.social .address #account_typed {
+    width: 258dp;
+}
+
+.wide {
+    margin: 6dp 0dp;
+}
+
+.social .wide button {
+    width: 250dp;
+}
+
+.code {
+    margin: 6dp 0dp;
+    font-size: 18dp;
+    font-weight: bold;
+}
+
+#account_kept, #account_status {
+    margin: 4dp 0dp;
+    font-size: 13dp;
+    color: #ffffffcc;
 }
 
 .heading {
