@@ -1,0 +1,29 @@
+<rml>
+<head>
+    <title>Duo account</title>
+    <link type="text/rcss" href="style.rcss"/>
+    <link type="text/rcss" href="duo.rcss"/>
+</head>
+<body class="menu">
+    <div class="panel social account">
+        <h1>Your player</h1>
+        <p id="account_kept"></p>
+        <div class="columns">
+            <div class="column">
+                <p class="heading">Keep this player</p>
+                <div class="wide"><button id="account_code">New recovery code</button></div>
+                <p id="account_code_text" class="code"></p>
+                <div class="wide"><button id="account_link">Link store account</button></div>
+            </div>
+            <div class="column">
+                <p class="heading">Get a player back</p>
+                <div class="address"><input id="account_typed" type="text" maxlength="24"/></div>
+                <div class="wide"><button id="account_use">Use code</button></div>
+                <div class="wide"><button id="account_switch">Use store account</button></div>
+            </div>
+        </div>
+        <div class="pair"><button id="account_delete">Delete</button><button id="account_back">Back</button></div>
+        <p id="account_status"></p>
+    </div>
+</body>
+</rml>

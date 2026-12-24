@@ -8,6 +8,10 @@
 // this player is in every poll_seconds. So are ranked results, rematches, match history and
 // leaderboards (ADR 0131); which modes are ranked is the module's DREAM_RANKED_MODES.
 //
+// Finding a player again on another device (ADR 0152) uses Nakama's own accounts: a store account
+// is linked to the player's, and a recovery code is its custom id, which only the module gives it.
+// This device then gets an id of its own for that player, kept in place of the one before.
+//
 // Where the platform opens WebSockets, a signed-in player also keeps Nakama's realtime socket open
 // (ADR 0133), on a thread of its own, and the module's notifications bring a lobby's changes, with
 // its state, and a word to ask for friends again, as they happen. The lobby is then asked for only
@@ -24,6 +28,8 @@
 //     presence_seconds = 5                 # How often a player says what they are doing.
 //     realtime = true                      # Whether to keep the realtime socket open.
 //     realtime_poll_seconds = 5            # How often a lobby is asked for while it is.
+//     test_accounts = false                # Takes player_account's made-up accounts, for tests:
+//                                          # never in a game's release, as anyone can be them.
 
 #include "dream/core/config.h"
 #include "dream/core/json_text.h"
@@ -72,6 +78,7 @@ struct Settings {
     double presence_seconds = 5.0;
     bool realtime = true;
     double realtime_poll_seconds = 5.0;
+    bool test_accounts = false;
 };
 
 std::string base64(std::string_view text) {
@@ -406,6 +413,60 @@ bool token_shape(std::string_view token) {
     });
 }
 
+// How Nakama takes a store account's proof (ADR 0152): the name in its paths,
+// /v2/account/authenticate/<way> and /v2/account/link/<way>, and what each is sent.
+struct Way {
+    std::string way;
+    std::string sign_in;
+    std::string link;
+};
+
+// A made-up account, for tests, is one more device to Nakama, with an id that starts with this.
+constexpr std::string_view k_test_account = "dream-test-account-";
+constexpr std::string_view k_recovery = "recovery:";
+constexpr std::size_t k_longest_proof = 16 * 1024;
+
+core::Result<Way> way_of(const player_account::Proof& proof, bool test_accounts) {
+    const auto wrong = [](std::string message) {
+        return core::Error{core::ErrorCode::InvalidArgument, std::move(message)};
+    };
+    if (proof.account == player_account::k_game_center) {
+        std::string body = "{";
+        for (const std::string_view name : {"player_id", "bundle_id", "timestamp_seconds", "salt",
+                                            "signature", "public_key_url"}) {
+            const std::string_view value = proof.detail(name);
+            if (value.empty() || value.size() > k_longest_proof) {
+                return wrong(std::format("the account's proof has no {}", name));
+            }
+            body += std::format("{}\"{}\":{}", body.size() > 1 ? "," : "", name,
+                                core::json_string(value));
+        }
+        body += "}";
+        return Way{.way = "gamecenter", .sign_in = body, .link = body};
+    }
+    if (proof.token.empty() || proof.token.size() > k_longest_proof) {
+        return wrong("the account's proof is empty or too long");
+    }
+    if (proof.account == player_account::k_test) {
+        if (!test_accounts) {
+            return wrong("made-up accounts need online_services.nakama.test_accounts, for tests "
+                         "only");
+        }
+        const std::string body = std::format(
+            "{{\"id\":{}}}", core::json_string(std::string(k_test_account) + proof.token));
+        return Way{.way = "device", .sign_in = body, .link = body};
+    }
+    const std::string body = std::format("{{\"token\":{}}}", core::json_string(proof.token));
+    if (proof.account == player_account::k_google || proof.account == player_account::k_apple) {
+        return Way{.way = proof.account, .sign_in = body, .link = body};
+    }
+    if (proof.account == player_account::k_steam) {
+        return Way{.way = proof.account,
+                   .sign_in = body,
+                   .link = std::format("{{\"account\":{},\"sync\":false}}", body)};
+    }
+    return wrong(std::format("Nakama knows no '{}' accounts", proof.account));
+}
 
 class NakamaOnline final : public OnlineService {
 public:
@@ -439,6 +500,8 @@ public:
         m_send = context.send;
         m_open_socket = context.open_socket;
         m_version = context.version;
+        m_files = context.files;
+        m_device_file = context.device_file;
         if (!m_send) {
             return core::Error{core::ErrorCode::InvalidArgument,
                                "Nakama needs a way to send HTTP requests"};
@@ -840,7 +903,156 @@ public:
                   data_problem(entries, true));
     }
 
+    bool accounts() const override {
+        return true;
+    }
+
+    void request_accounts() override {
+        queue([this] {
+            const core::Result<std::string> answer = rpc("dream_account", "{}", false);
+            if (!answer.has_value()) {
+                fail("Reading the player's accounts", answer.error());
+                return;
+            }
+            const Json json(answer.value());
+            Event event{.kind = EventKind::AccountsFound, .player = m_player};
+            event.accounts.recovery_code = flag_at(json.root(), "recovery_code");
+            // Lua writes an empty list as an object, which has nothing to go through either.
+            if (yyjson_val* names = value_at(json.root(), "accounts"); yyjson_is_arr(names)) {
+                std::size_t index = 0;
+                std::size_t count = 0;
+                yyjson_val* name = nullptr;
+                yyjson_arr_foreach(names, index, count, name) {
+                    if (yyjson_is_str(name)) {
+                        event.accounts.accounts.emplace_back(yyjson_get_str(name),
+                                                             yyjson_get_len(name));
+                    }
+                }
+            }
+            push(std::move(event));
+        });
+    }
+
+    void link_account(const player_account::Proof& proof) override {
+        queue([this, proof] {
+            constexpr std::string_view what = "Linking the account";
+            const core::Result<Way> way = way_of(proof, m_settings.test_accounts);
+            if (!way.has_value()) {
+                fail(what, way.error());
+                return;
+            }
+            // First a call that renews an ended session: a proof is often good only once, and
+            // Nakama answers a wrong one as it does an ended session.
+            if (const core::Result<std::string> ready = rpc("dream_account", "{}", false);
+                !ready.has_value()) {
+                fail(what, ready.error());
+                return;
+            }
+            const core::Result<platform::HttpResponse> answer =
+                post("/v2/account/link/" + way.value().way, way.value().link, "Bearer " + m_token);
+            if (!answer.has_value()) {
+                fail(what, answer.error());
+            } else if (answer.value().status == 409) {
+                push(Event{.kind = EventKind::AccountInUse, .text = proof.account});
+            } else if (answer.value().status != 200) {
+                fail(what, refused(answer.value()));
+            } else {
+                push(Event{.kind = EventKind::AccountLinked, .text = proof.account});
+            }
+        });
+    }
+
+    void unlink_account(std::string_view account) override {
+        queue([this, account = std::string(account)] {
+            const core::Result<std::string> answer =
+                rpc("dream_account_unlink",
+                    std::format("{{\"account\":{}}}", core::json_string(account)), false);
+            if (!answer.has_value()) {
+                fail("Unlinking the account", answer.error());
+                return;
+            }
+            push(Event{.kind = EventKind::AccountUnlinked, .text = account});
+        });
+    }
+
+    void request_recovery_code() override {
+        queue([this] {
+            const core::Result<std::string> answer = rpc("dream_recovery_code", "{}", false);
+            if (!answer.has_value()) {
+                fail("Making a recovery code", answer.error());
+                return;
+            }
+            const Json json(answer.value());
+            const std::string code = text_at(json.root(), "code");
+            if (code.empty()) {
+                fail("Making a recovery code",
+                     core::Error{core::ErrorCode::ParseError, "Nakama gave no code"});
+                return;
+            }
+            push(Event{.kind = EventKind::RecoveryCode, .text = code});
+        });
+    }
+
+    void sign_in_with(const player_account::Proof& proof) override {
+        queue([this, proof] {
+            const core::Result<Way> way = way_of(proof, m_settings.test_accounts);
+            if (!way.has_value()) {
+                fail(k_switching, way.error());
+                return;
+            }
+            switch_player(way.value().way, way.value().sign_in, proof.account);
+        });
+    }
+
+    void sign_in_with_code(std::string_view code) override {
+        queue([this, code = std::string(code.substr(0, 64))] {
+            if (std::ranges::none_of(code, [](char c) {
+                    return std::isalnum(static_cast<unsigned char>(c)) != 0;
+                })) {
+                push(Event{.kind = EventKind::NoSuchPlayer});
+                return;
+            }
+            switch_player(
+                "custom",
+                std::format("{{\"id\":{}}}", core::json_string(std::string(k_recovery) + code)),
+                "");
+        });
+    }
+
+    void delete_player() override {
+        queue([this] {
+            constexpr std::string_view what = "Deleting the player";
+            // As this device's player, whoever is signed in, and even one who is banned; never
+            // one made only to be deleted.
+            const core::Result<std::optional<Session>> session =
+                open_session("device", device_body(m_device));
+            if (!session.has_value()) {
+                fail(what, session.error());
+                return;
+            }
+            if (session.value().has_value()) {
+                const core::Result<std::string> answer =
+                    rpc("dream_account_delete", "{}", false, session.value()->token);
+                if (!answer.has_value()) {
+                    fail(what, answer.error());
+                    return;
+                }
+            }
+            const std::string next = core::random_id();
+            if (const core::Result<void> kept = keep_device(next); !kept.has_value()) {
+                DREAM_LOG_WARNING("The next player keeps this device's id: {}",
+                                  kept.error().message);
+            } else {
+                m_device = next;
+            }
+            forget_player();
+            m_signed_out = true;
+            push(Event{.kind = EventKind::PlayerDeleted});
+        });
+    }
+
 private:
+    static constexpr std::string_view k_switching = "Signing in as another player";
     static constexpr std::string_view k_loading = "Loading a player's data";
     static constexpr std::string_view k_saving = "Saving a player's data";
 
@@ -953,14 +1165,27 @@ private:
                            std::format("Nakama answered {}: {}", response.status, message)};
     }
 
-    // Signs in with this device's id, making the account the first time.
-    core::Result<void> authenticate() {
-        core::Result<platform::HttpResponse> answer =
-            post("/v2/account/authenticate/device?create=true",
-                 std::format("{{\"id\":{}}}", core::json_string(m_device)),
+    struct Session {
+        std::string token;
+        std::string player;
+    };
+
+    static std::string device_body(const std::string& device) {
+        return std::format("{{\"id\":{}}}", core::json_string(device));
+    }
+
+    // Asks Nakama for a session, by the device's id, a store account or a code. None when nobody
+    // has it and it isn't to `create` a player.
+    core::Result<std::optional<Session>>
+    open_session(const std::string& way, const std::string& body, bool create = false) {
+        const core::Result<platform::HttpResponse> answer =
+            post(std::format("/v2/account/authenticate/{}?create={}", way, create), body,
                  "Basic " + base64(m_settings.server_key + ":"));
         if (!answer.has_value()) {
             return answer.error();
+        }
+        if (answer.value().status == 404 && !create) {
+            return std::optional<Session>{};
         }
         if (answer.value().status != 200) {
             return refused(answer.value());
@@ -970,21 +1195,156 @@ private:
         if (!token.has_value()) {
             return core::Error{core::ErrorCode::ParseError, "Nakama gave no session"};
         }
-        m_token = *token;
+        Session session{.token = *token};
+        // The player's id is the session token's "uid".
+        const std::size_t first = token->find('.');
+        const std::size_t second = token->find('.', first + 1);
+        if (first != std::string::npos && second != std::string::npos) {
+            const Json claims(
+                base64url_decode(std::string_view(*token).substr(first + 1, second - first - 1)));
+            session.player = claims.string("uid").value_or("");
+        }
+        return std::optional<Session>{std::move(session)};
+    }
+
+    void use_session(const Session& session) {
+        m_token = session.token;
+        m_player = session.player;
+        m_signed_out = false;
         {
             const std::scoped_lock lock(m_mutex);
             m_socket_token = m_token;
         }
         m_socket_wake.notify_all();
-        // The player's id is the session token's "uid".
-        const std::size_t first = m_token.find('.');
-        const std::size_t second = m_token.find('.', first + 1);
-        if (first != std::string::npos && second != std::string::npos) {
-            const Json claims(base64url_decode(
-                std::string_view(m_token).substr(first + 1, second - first - 1)));
-            m_player = claims.string("uid").value_or("");
+    }
+
+    // Signs in with this device's id, making the account the first time.
+    core::Result<void> authenticate() {
+        const core::Result<std::optional<Session>> session =
+            open_session("device", device_body(m_device), true);
+        if (!session.has_value()) {
+            return session.error();
         }
+        if (!m_player.empty() && m_player != session.value()->player) {
+            // Deleted meanwhile, as from another device (ADR 0152): this is someone new.
+            forget_player();
+        }
+        use_session(*session.value());
         return {};
+    }
+
+    core::Result<void> keep_device(const std::string& device) const {
+        return m_files.write ? m_files.write(m_device_file, device) : core::Result<void>{};
+    }
+
+    // Nothing known of the player before is the next one's: their session, friends, lobby, search
+    // and socket.
+    void forget_player() {
+        m_token.clear();
+        m_player.clear();
+        m_name.clear();
+        m_announced = false;
+        m_presence_ok = true;
+        m_friends.clear();
+        m_friends_told = false;
+        if (m_lobby.has_value()) {
+            set_lobby(std::nullopt, 0);
+            push(Event{.kind = EventKind::LobbyLeft, .message = "The player changed"});
+        }
+        std::shared_ptr<platform::WebSocket> socket;
+        bool searching = false;
+        {
+            const std::scoped_lock lock(m_mutex);
+            searching = m_search.has_value();
+            m_search.reset();
+            m_socket_token.clear();
+            m_presence_due = Clock::now();
+            socket = m_socket;
+        }
+        if (searching) {
+            push(Event{.kind = EventKind::Cancelled});
+        }
+        if (socket != nullptr) {
+            socket->close();
+        }
+    }
+
+    // Signs in as the player with a store account or a code, `account` naming it, and makes this
+    // device theirs (ADR 0152). Nothing changes unless all of it works.
+    void switch_player(const std::string& way, const std::string& body,
+                       const std::string& account) {
+        const core::Result<std::optional<Session>> found = open_session(way, body);
+        if (!found.has_value()) {
+            fail(k_switching, found.error());
+            return;
+        }
+        if (!found.value().has_value()) {
+            push(Event{.kind = EventKind::NoSuchPlayer, .text = account});
+            return;
+        }
+        const Session& session = *found.value();
+        const core::Result<std::string> name = greet(session.token);
+        if (!name.has_value()) {
+            fail(k_switching, name.error());
+            return;
+        }
+        // Who this device's player is, when nobody signed in yet: it may be theirs already.
+        std::string mine = m_player;
+        if (mine.empty()) {
+            const core::Result<std::optional<Session>> before =
+                open_session("device", device_body(m_device));
+            if (!before.has_value()) {
+                fail(k_switching, before.error());
+                return;
+            }
+            mine = before.value().has_value() ? before.value()->player : std::string();
+        }
+        if (session.player.empty() || mine != session.player) {
+            // A device id of its own for them: the one before stays with the player before.
+            const std::string device = core::random_id();
+            const core::Result<platform::HttpResponse> linked =
+                post("/v2/account/link/device", device_body(device), "Bearer " + session.token);
+            if (!linked.has_value() || linked.value().status != 200) {
+                fail(k_switching, linked.has_value() ? refused(linked.value()) : linked.error());
+                return;
+            }
+            if (const core::Result<void> kept = keep_device(device); !kept.has_value()) {
+                fail(k_switching, kept.error());
+                return;
+            }
+            m_device = device;
+            if (!m_token.empty()) {
+                // As the player before, who would be waited for otherwise.
+                if (m_lobby.has_value()) {
+                    (void)rpc("dream_lobby_leave", "{}", false, m_token);
+                }
+                if (searching()) {
+                    (void)rpc("dream_cancel_match", "{}", false, m_token);
+                }
+            }
+            forget_player();
+        }
+        use_session(session);
+        m_name = name.value();
+        announce();
+    }
+
+    bool searching() {
+        const std::scoped_lock lock(m_mutex);
+        return m_search.has_value();
+    }
+
+    bool still_on(const Search& search) {
+        const std::scoped_lock lock(m_mutex);
+        return m_search.has_value() && m_search->since == search.since;
+    }
+
+    void announce() {
+        m_announced = true;
+        push(Event{.kind = EventKind::SignedIn,
+                   .player = m_player,
+                   .player_name = m_name,
+                   .token = m_token});
     }
 
     // Calls the game's server module, as the player, or as the server with its HTTP key. Signs in
@@ -1028,19 +1388,32 @@ private:
         if (core::Result<void> signed_in = authenticate(); !signed_in.has_value()) {
             return signed_in;
         }
-        core::Result<std::string> answer = rpc(
-            "dream_hello", std::format("{{\"version\":{}}}", core::json_string(m_version)), false);
-        if (!answer.has_value()) {
+        const core::Result<std::string> name = greet();
+        if (!name.has_value()) {
             m_token.clear();
+            return name.error();
+        }
+        m_name = name.value();
+        if (!m_announced) {
+            announce();
+        }
+        return {};
+    }
+
+    // The name of the player whose session `token` is, or else of this one, whose session is
+    // renewed if it has ended. Refuses one who is banned, and a game that is too old.
+    core::Result<std::string> greet(std::string_view token = {}) {
+        const core::Result<std::string> answer =
+            rpc("dream_hello", std::format("{{\"version\":{}}}", core::json_string(m_version)),
+                false, token);
+        if (!answer.has_value()) {
             return answer.error();
         }
         const Json json(answer.value());
         if (yyjson_val* banned = value_at(json.root(), "banned"); banned != nullptr) {
-            m_token.clear();
             return core::Error{core::ErrorCode::InvalidArgument, banned_text(banned)};
         }
         if (const std::string oldest = text_at(json.root(), "update_required"); !oldest.empty()) {
-            m_token.clear();
             if (!m_update_told) {
                 m_update_told = true;
                 push(Event{.kind = EventKind::UpdateRequired, .text = oldest});
@@ -1049,15 +1422,7 @@ private:
                 core::ErrorCode::InvalidArgument,
                 std::format("version {} or newer is needed: update the game", oldest)};
         }
-        m_name = text_at(json.root(), "name");
-        if (!m_announced) {
-            m_announced = true;
-            push(Event{.kind = EventKind::SignedIn,
-                       .player = m_player,
-                       .player_name = m_name,
-                       .token = m_token});
-        }
-        return {};
+        return text_at(json.root(), "name");
     }
 
     static std::string banned_text(yyjson_val* banned) {
@@ -1394,7 +1759,8 @@ private:
                 m_socket_wake.wait_for(lock, std::chrono::seconds(1));
                 continue;
             }
-            const std::string url = socket_url(m_socket_token);
+            const std::string token = m_socket_token;
+            const std::string url = socket_url(token);
             lock.unlock();
             core::Result<std::unique_ptr<platform::WebSocket>> opened = m_open_socket(
                 platform::WebSocketRequest{.url = url, .headers = {}, .timeout_seconds = 10});
@@ -1404,6 +1770,10 @@ private:
                     opened.value()->close();
                 }
                 break;
+            }
+            if (opened.has_value() && m_socket_token != token) {
+                opened.value()->close(); // Another player signed in meanwhile.
+                continue;
             }
             if (!opened.has_value()) {
                 if (!told) {
@@ -1516,13 +1886,14 @@ private:
             for (std::function<void()>& job : jobs) {
                 job();
             }
-            if (activity.has_value()) {
+            if (activity.has_value() && !m_signed_out) {
                 do_presence(*activity, false);
             }
             if (lobby_due) {
                 lobby_status();
             }
-            if (search.has_value()) {
+            // Not one that ended meanwhile, with the player before (ADR 0152).
+            if (search.has_value() && still_on(*search)) {
                 step_search(*search);
             }
             if (server.has_value()) {
@@ -1536,6 +1907,8 @@ private:
     Settings m_settings;
     Sender m_send;
     SocketOpener m_open_socket;
+    core::UserFiles m_files;
+    std::string m_device_file;
     std::string m_device;
     std::string m_version;
     bool m_update_told = false;
@@ -1546,6 +1919,8 @@ private:
     bool m_offered_once = false;
     std::string m_name;
     bool m_announced = false;
+    // After deleting the player: nothing makes a new one until the game asks for something.
+    bool m_signed_out = false;
     bool m_presence_ok = true;
     std::vector<Friend> m_friends;
     bool m_friends_told = false;
@@ -1618,13 +1993,18 @@ core::Result<std::unique_ptr<OnlineService>> create(const core::Config& config) 
         }
         *field = *value;
     }
-    if (config.contains("online_services.nakama.realtime")) {
-        const std::optional<bool> realtime = config.get_bool("online_services.nakama.realtime");
-        if (!realtime.has_value()) {
-            return core::Error{core::ErrorCode::InvalidArgument,
-                               "Setting 'online_services.nakama.realtime' must be true or false"};
+    for (const auto& [name, field] : {std::pair{"realtime", &settings.realtime},
+                                      std::pair{"test_accounts", &settings.test_accounts}}) {
+        const std::string key = std::format("online_services.nakama.{}", name);
+        if (!config.contains(key)) {
+            continue;
         }
-        settings.realtime = *realtime;
+        const std::optional<bool> value = config.get_bool(key);
+        if (!value.has_value()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               std::format("Setting '{}' must be true or false", key)};
+        }
+        *field = *value;
     }
     return std::unique_ptr<OnlineService>{std::make_unique<NakamaOnline>(std::move(settings))};
 }

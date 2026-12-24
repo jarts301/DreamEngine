@@ -18,6 +18,10 @@
 // offers itself to matchmaking, at [duo] public_address, as players reach it. [duo] online = true
 // has the checks' guests find their server that way too.
 //
+// "Your player", in the standings, keeps the player (ADR 0152): a recovery code to write down, or a
+// store account linked to them, either of which gets them back on another device; and deletes them.
+// The check "accounts" goes through all of it, with a made-up account, and plays no match.
+//
 // Through the relay (ADR 0123), for players who can't reach each other: "Host online" opens a
 // room on the game's relay, [network.relay], and shows its code, which the other player types and
 // joins. A lobby with no free server starts on its owner's room. Online services sign each player's
@@ -46,9 +50,10 @@
 #include "dream/runtime/network.h"
 #include "dream/runtime/online_services.h"
 #include "dream/runtime/physics_3d.h"
+#include "dream/runtime/player_account.h"
 #include "dream/runtime/relay.h"
-#include "dream/runtime/replication.h"
 #include "dream/runtime/renderer.h"
+#include "dream/runtime/replication.h"
 #include "dream/runtime/ui.h"
 #include "dream/runtime/world.h"
 
@@ -138,6 +143,9 @@ enum class Message : std::uint8_t {
     Results,
     Rematch,
 };
+
+// What a proof of the player's store account was asked for (ADR 0152).
+enum class ProofFor { Link, SignIn };
 
 // What the server waits for from its online services, about a ranked match.
 enum class ServicesAsked : std::uint8_t { None, Report, Rematch };
@@ -430,7 +438,7 @@ public:
         for (core::Result<void> ready :
              {m_server_online.initialize(app, "online_device_server.txt"),
               m_online[0].initialize(app, "online_device.txt"),
-              m_online[1].initialize(app, "online_device_2.txt")}) {
+              m_online[1].initialize(app, "online_device_2.txt"), m_account.initialize(app)}) {
             if (!ready.has_value()) {
                 return ready;
             }
@@ -517,10 +525,13 @@ public:
                     connect_guest(guest, address, port);
                 }
             }
+        } else if (role == "accounts") {
+            m_accounts_check = true;
+            m_online[0].sign_in();
         } else if (!role.empty()) {
             return core::Error{core::ErrorCode::InvalidArgument,
                                std::format("[duo] role must be host, join, server, both, "
-                                           "server_and_guests or guests, not '{}'",
+                                           "server_and_guests, guests or accounts, not '{}'",
                                            role)};
         }
         return {};
@@ -602,10 +613,15 @@ public:
         watch_match(app);
         show_clock();
 
-        if (m_scripted) {
+        if (m_accounts_check) {
+            if (m_simulated_seconds > 30.0) {
+                DREAM_LOG_ERROR("The accounts check stopped after {} steps", m_accounts_steps);
+                m_script_done = true;
+            }
+        } else if (m_scripted) {
             run_script(app);
         } else if (app.input().was_pressed("throw") && !m_interface.wants_pointer() &&
-                   !m_lobby_shown && !m_standings_shown && !m_results_shown &&
+                   !m_lobby_shown && !m_standings_shown && !m_results_shown && !m_account_shown &&
                    m_role != Role::Server) {
             const auto pointer = app.input().pointer_position();
             throw_from(app, pointer.x, pointer.y);
@@ -660,7 +676,8 @@ public:
             "states_after_return={} relay_room={} direct={} ranked_results={} rematches={} "
             "history={} "
             "leaderboard={} around_me={} realtime={} lobby_seconds={:.1f} update_required={} "
-            "version_problem={} secrets_mine={} secrets_theirs={} hidden={} coins={} data_kept={}",
+            "version_problem={} secrets_mine={} secrets_theirs={} hidden={} coins={} data_kept={} "
+            "accounts={}",
             peers, first.replication.stats().backend.states_received, m_crates_match ? "yes" : "no",
             m_scores[0], m_scores[1], balls, guests.adopted, guests.refused, guests.corrections,
             guests.largest_correction,
@@ -683,7 +700,8 @@ public:
             m_board_count, m_around_me ? "yes" : "no", m_lobby_realtime ? "yes" : "no",
             m_lobby_seconds, m_update_required.empty() ? "no" : m_update_required,
             m_version_problem.empty() ? "no" : m_version_problem, secrets_mine() ? "yes" : "no",
-            secrets_theirs(), host.hidden, m_coins_shown, m_data_kept ? "yes" : "no");
+            secrets_theirs(), host.hidden, m_coins_shown, m_data_kept ? "yes" : "no",
+            m_accounts_steps);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         std::fflush(stdout);
@@ -913,6 +931,10 @@ private:
         if (!standings.has_value()) {
             return standings.error();
         }
+        core::Result<ui::DocumentHandle> account = ui.load_document("assets:/ui/duo_account.rml");
+        if (!account.has_value()) {
+            return account.error();
+        }
         core::Result<ui::DocumentHandle> results = ui.load_document("assets:/ui/duo_results.rml");
         if (!results.has_value()) {
             return results.error();
@@ -921,6 +943,7 @@ private:
         m_lobby = lobby.value();
         m_friends = friends.value();
         m_standings = standings.value();
+        m_account_panel = account.value();
         m_results = results.value();
         ui.show(m_hud);
         show_lobby(!m_scripted);
@@ -929,6 +952,11 @@ private:
         (void)ui.set_class(m_lobby, "online", "offline", !m_online[0].available());
         // Ranked play needs online services that have it (ADR 0132).
         (void)ui.set_class(m_lobby, "ranked_row", "offline", !m_online[0].ranked());
+        // Getting a player back needs online services that can, and a store account to link one.
+        (void)ui.set_class(m_standings, "account", "offline", !m_online[0].accounts());
+        for (const char* button : {"account_link", "account_switch"}) {
+            (void)ui.set_class(m_account_panel, button, "offline", !m_account.available());
+        }
         // Friends and lobbies need online services that have them.
         (void)ui.set_class(m_lobby, "friends", "offline", !m_online[0].social());
         (void)ui.set_class(m_lobby, "host_online", "offline",
@@ -969,6 +997,9 @@ private:
         }
         if (shown || m_standings_shown) {
             show_standings(false);
+        }
+        if (shown || m_account_shown) {
+            show_account(false);
         }
         m_lobby_shown = shown;
         if (shown) {
@@ -1335,6 +1366,13 @@ private:
         m_server_online.update();
         for (const online_services::Event& event : m_server_online.events()) {
             on_server_online_event(event);
+            if (m_accounts_check) {
+                accounts_script(2, event);
+            }
+        }
+        m_account.update();
+        for (const player_account::Event& event : m_account.events()) {
+            on_proof(event);
         }
         for (std::size_t i = 0; i < m_online.size(); ++i) {
             m_online[i].update();
@@ -1346,6 +1384,10 @@ private:
                 if (i == 0) {
                     show_social(event);
                     show_ranked(event);
+                    show_kept(event);
+                }
+                if (m_accounts_check) {
+                    accounts_script(i, event);
                 }
             }
         }
@@ -1826,8 +1868,7 @@ private:
             }
         }
         m_coins_shown = coins;
-        (void)m_interface.ui().set_text(m_standings, "coins",
-                                        std::format("[PLACEHOLDER] Coins: {}", coins));
+        (void)m_interface.ui().set_text(m_standings, "coins", std::format("Coins: {}", coins));
     }
 
     // The ranked check ends once it has the history, both leaderboards and the kept data.
@@ -1961,6 +2002,210 @@ private:
             break;
         default:
             break;
+        }
+    }
+
+    // The player's own panel (ADR 0152): keeping them, getting one back, and deleting them
+    // ---------
+
+    void show_account(bool shown) {
+        m_account_shown = shown;
+        m_account_sure.clear();
+        if (!shown) {
+            m_interface.ui().hide(m_account_panel);
+            // A code is shown while the panel is open, and never again.
+            (void)m_interface.ui().set_text(m_account_panel, "account_code_text", "");
+            return;
+        }
+        show_standings(false);
+        m_interface.ui().show(m_account_panel);
+        account_status("");
+        m_online[0].request_accounts();
+    }
+
+    void account_status(const std::string& text) {
+        (void)m_interface.ui().set_text(m_account_panel, "account_status", text);
+    }
+
+    // Whether the player pressed `button` twice in a row: what can't be undone asks first.
+    bool sure(const std::string& button, const std::string& question) {
+        if (m_account_sure == button) {
+            m_account_sure.clear();
+            return true;
+        }
+        m_account_sure = button;
+        account_status(question);
+        return false;
+    }
+
+    // Before another player takes this one's place: when this one couldn't be got back, asks.
+    bool may_leave_player(const std::string& button) {
+        return m_kept.recoverable() ||
+               sure(button, "This player has no code or account, and would be lost. "
+                            "Press again to go on.");
+    }
+
+    // A click on the player's panel, or on the button that opens it: whether it was one.
+    bool on_account_click(const std::string& id) {
+        runtime::OnlineServices& online = m_online[0];
+        if (id == "account") {
+            show_account(true);
+        } else if (id == "account_back") {
+            show_account(false);
+            show_standings(true);
+        } else if (id == "account_code") {
+            online.request_recovery_code();
+        } else if (id == "account_link") {
+            ask_for_proof(ProofFor::Link);
+        } else if (id == "account_use") {
+            if (may_leave_player(id)) {
+                online.sign_in_with_code(m_interface.ui()
+                                             .value(m_account_panel, "account_typed")
+                                             .value_or(std::string()));
+            }
+        } else if (id == "account_switch") {
+            if (may_leave_player(id)) {
+                ask_for_proof(ProofFor::SignIn);
+            }
+        } else if (id == "account_delete") {
+            if (sure(id, "This deletes your player for good, with everything they "
+                         "have. Press again to delete.")) {
+                online.delete_player();
+            }
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    // A store's proof is good once, so each use asks for a new one.
+    void ask_for_proof(ProofFor use, std::size_t who = 0) {
+        m_proof_for = use;
+        m_proof_who = who;
+        m_account.request_proof(player_account::Ask::Player);
+    }
+
+    void on_proof(const player_account::Event& event) {
+        switch (event.kind) {
+        case player_account::EventKind::Proved:
+            if (m_proof_for == ProofFor::Link) {
+                m_online[m_proof_who].link_account(event.proof);
+            } else {
+                m_online[m_proof_who].sign_in_with(event.proof);
+            }
+            break;
+        case player_account::EventKind::Cancelled:
+            account_status("");
+            break;
+        case player_account::EventKind::Failed:
+            account_status(event.message);
+            break;
+        }
+    }
+
+    // What the services said of the player's accounts, on their panel.
+    void show_kept(const online_services::Event& event) {
+        using online_services::EventKind;
+        ui::GameUi& ui = m_interface.ui();
+        switch (event.kind) {
+        case EventKind::AccountsFound:
+            m_kept = event.accounts;
+            (void)ui.set_text(
+                m_account_panel, "account_kept",
+                m_kept.recoverable()
+                    ? std::format("{} can be got back on another device.", m_online[0].name())
+                    : std::format("{} is only on this device: make a code, or link "
+                                  "an account, to keep them.",
+                                  m_online[0].name()));
+            break;
+        case EventKind::RecoveryCode:
+            (void)ui.set_text(m_account_panel, "account_code_text", event.text);
+            account_status("Write this code down, and show it to nobody: it is your "
+                           "player. Any code before it no longer works.");
+            m_online[0].request_accounts();
+            break;
+        case EventKind::AccountLinked:
+            account_status("Your account is linked.");
+            m_online[0].request_accounts();
+            break;
+        case EventKind::AccountInUse:
+            account_status("That account already has another player. Use it to play "
+                           "as them, or link another.");
+            break;
+        case EventKind::NoSuchPlayer:
+            account_status(event.text.empty() ? "No player has that code."
+                                              : "That account has no player yet.");
+            break;
+        case EventKind::SignedIn:
+            if (m_account_shown) {
+                (void)ui.set_text(m_account_panel, "account_code_text", "");
+                (void)ui.set_value(m_account_panel, "account_typed", "");
+                account_status(std::format("Playing as {}.", event.player_name));
+                m_online[0].request_accounts();
+            }
+            break;
+        case EventKind::PlayerDeleted:
+            m_kept = {};
+            m_coins_shown = 0;
+            m_board_saved = {};
+            if (m_account_shown) {
+                show_lobby(true);
+            }
+            set_status("Your player was deleted. Playing online starts a new one.");
+            break;
+        case EventKind::Failed:
+            if (m_account_shown) {
+                account_status(event.message);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    // The check "accounts": three devices, 0, 1 and 2, the last with the server's services. The
+    // first's player saves something and links the account; the second, with a player of its own,
+    // can't link it too, and signs in with it; the third finds the player by their code; and once
+    // the first deletes them, the code finds nobody.
+    void accounts_script(std::size_t who, const online_services::Event& event) {
+        using online_services::EventKind;
+        const auto step = [&](int number, std::size_t from, EventKind kind) {
+            if (m_accounts_steps != number || who != from || event.kind != kind) {
+                return false;
+            }
+            ++m_accounts_steps;
+            DREAM_LOG_INFO("Accounts check: step {} done", m_accounts_steps);
+            return true;
+        };
+        const std::string& player = m_online[0].player();
+        if (event.kind == EventKind::Failed) {
+            DREAM_LOG_ERROR("Accounts check, device {}: {}", who, event.message);
+            m_script_done = true;
+        } else if (step(0, 0, EventKind::SignedIn)) {
+            const online_services::DataEntry entry{.key = std::string(k_board), .value = "around"};
+            m_online[0].save_data(k_data_ticket, std::span(&entry, 1));
+        } else if (step(1, 0, EventKind::DataSaved)) {
+            ask_for_proof(ProofFor::Link, 0);
+        } else if (step(2, 0, EventKind::AccountLinked)) {
+            m_online[1].sign_in();
+        } else if (event.player != player && step(3, 1, EventKind::SignedIn)) {
+            ask_for_proof(ProofFor::Link, 1);
+        } else if (step(4, 1, EventKind::AccountInUse)) {
+            ask_for_proof(ProofFor::SignIn, 1);
+        } else if (event.player == player && step(5, 1, EventKind::SignedIn)) {
+            m_online[1].load_data(k_data_ticket);
+        } else if (event.data.size() == 1 && event.data[0].value == "around" &&
+                   step(6, 1, EventKind::DataLoaded)) {
+            m_online[0].request_recovery_code();
+        } else if (step(7, 0, EventKind::RecoveryCode)) {
+            m_accounts_code = event.text;
+            m_server_online.sign_in_with_code(m_accounts_code);
+        } else if (event.player == player && step(8, 2, EventKind::SignedIn)) {
+            m_online[0].delete_player();
+        } else if (step(9, 0, EventKind::PlayerDeleted)) {
+            m_online[1].sign_in_with_code(m_accounts_code);
+        } else if (step(10, 1, EventKind::NoSuchPlayer)) {
+            m_script_done = true;
         }
     }
 
@@ -2642,8 +2887,9 @@ private:
             }
         } else if (event.element_id == "online") {
             play_online(k_mode);
-        } else if (on_friends_click(event.element_id) || on_ranked_click(event.element_id)) {
-            // The friends panel's, or the standings' and the results'.
+        } else if (on_friends_click(event.element_id) || on_ranked_click(event.element_id) ||
+                   on_account_click(event.element_id)) {
+            // The friends panel's, the standings' and the results', or the player's own.
         } else if (event.element_id == "alone") {
             show_lobby(false);
         } else if (event.element_id == "restart") {
@@ -3016,6 +3262,18 @@ private:
     ui::DocumentHandle m_results{};
     ui::DocumentHandle m_standings{};
     bool m_results_shown = false;
+    // The player's own panel (ADR 0152): how they can be got back, what a proof was asked for, and
+    // the button to press again.
+    runtime::PlayerAccount m_account;
+    ui::DocumentHandle m_account_panel{};
+    bool m_account_shown = false;
+    online_services::LinkedAccounts m_kept;
+    std::string m_account_sure;
+    ProofFor m_proof_for = ProofFor::Link;
+    std::size_t m_proof_who = 0;
+    bool m_accounts_check = false;
+    int m_accounts_steps = 0;
+    std::string m_accounts_code;
     bool m_standings_shown = false;
     bool m_standings_after_sign_in = false;
     online_services::LeaderboardRange m_board_range = online_services::LeaderboardRange::Top;

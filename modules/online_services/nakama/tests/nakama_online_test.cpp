@@ -5,14 +5,15 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <random>
 #include <ostream> // Needed for doctest to print std::string.
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -44,6 +45,8 @@ const std::string k_token = "eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOiJwbGF5ZXItNyJ9.sig";
 // Other players' sessions, which a server checks: one banned, one Nakama doesn't know.
 const std::string k_banned_token = "banned.player.sig";
 const std::string k_unknown_token = "unknown.player.sig";
+// Another player's, whose claims are {"uid":"player-8"}.
+const std::string k_other_token = "eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOiJwbGF5ZXItOCJ9.sig";
 
 // A lobby as the module gives it.
 const std::string k_lobby =
@@ -65,6 +68,9 @@ struct FakeNakama {
     bool relays = false;
     // Whether loading data answers something else (ADR 0150).
     bool broken_data = false;
+    // Whether another player has the account being linked (ADR 0152).
+    bool account_in_use = false;
+    bool refuse_links = false;
 
     static std::string body_of(const platform::HttpRequest& request) {
         return {reinterpret_cast<const char*>(request.body.data()), request.body.size()};
@@ -147,7 +153,44 @@ struct FakeNakama {
             url.find("/v2/rpc/dream_rematch") != std::string::npos) {
             return {401, R"({"message":"HTTP key invalid"})"};
         }
-        if (!has_header("Authorization", bearer)) {
+        // Finding a player again (ADR 0152): player-8 has the store accounts, and a code.
+        const std::string other = "Bearer " + k_other_token;
+        if (url.find("/v2/account/authenticate/") != std::string::npos) {
+            const std::string body = body_of(request);
+            if (url.find("/device?create=false") != std::string::npos &&
+                body.find("dream-test-account-") == std::string::npos) {
+                return {200, "{\"token\":\"" + k_token + "\"}"};
+            }
+            if (body.find("nobody") != std::string::npos) {
+                return {404, R"({"message":"User account not found.","code":5})"};
+            }
+            return {200, "{\"token\":\"" +
+                             (body.find("banned") != std::string::npos ? k_banned_token
+                                                                       : k_other_token) +
+                             "\"}"};
+        }
+        if (url.find("/v2/account/link/") != std::string::npos) {
+            if (refuse_links) {
+                return {401, R"({"message":"Could not authenticate Google profile.","code":16})"};
+            }
+            return account_in_use ? platform::HttpResponse{409, R"({"message":"in use","code":6})"}
+                                  : platform::HttpResponse{200, "{}"};
+        }
+        if (url.find("/v2/rpc/dream_account_unlink?unwrap=true") != std::string::npos ||
+            url.find("/v2/rpc/dream_account_delete?unwrap=true") != std::string::npos) {
+            return {200, "{}"};
+        }
+        if (url.find("/v2/rpc/dream_account?unwrap=true") != std::string::npos) {
+            return {200, R"({"accounts":["google","steam"],"recovery_code":true})"};
+        }
+        if (url.find("/v2/rpc/dream_recovery_code?unwrap=true") != std::string::npos) {
+            return {200, R"({"code":"ABCD-EFGH-JKMN-PQRS"})"};
+        }
+        if (url.find("/v2/rpc/dream_hello?unwrap=true") != std::string::npos &&
+            has_header("Authorization", other)) {
+            return {200, R"({"id":"player-8","name":"Eve"})"};
+        }
+        if (!has_header("Authorization", bearer) && !has_header("Authorization", other)) {
             return {401, R"({"message":"Auth token invalid"})"};
         }
         if (refuse_sessions > 0) {
@@ -1178,4 +1221,198 @@ TEST_CASE("Realtime settings are checked") {
         CHECK_FALSE(
             registry.create<OnlineService>(std::vector<std::string>{"nakama"}, config).has_value());
     }
+}
+
+namespace {
+
+// The user folder, which the worker thread writes to as well.
+struct SharedFiles {
+    std::mutex mutex;
+    std::string device = "device-of-player-7";
+    bool full = false;
+
+    core::UserFiles user_files() {
+        return {.read = [this](std::string_view) -> core::Result<std::string> {
+                    const std::scoped_lock lock(mutex);
+                    return device;
+                },
+                .write = [this](std::string_view, std::string_view text) -> core::Result<void> {
+                    const std::scoped_lock lock(mutex);
+                    if (full) {
+                        return core::Error{core::ErrorCode::IoError, "The disk is full"};
+                    }
+                    device = std::string(text);
+                    return {};
+                }};
+    }
+    std::string kept() {
+        const std::scoped_lock lock(mutex);
+        return device;
+    }
+};
+
+std::string last_body(FakeNakama& nakama, std::string_view part) {
+    const std::scoped_lock lock(nakama.mutex);
+    for (auto request = nakama.requests.rbegin(); request != nakama.requests.rend(); ++request) {
+        if (request->url.find(part) != std::string::npos) {
+            return FakeNakama::body_of(*request);
+        }
+    }
+    return {};
+}
+
+Event last_of(const std::vector<Event>& events, EventKind kind) {
+    REQUIRE_FALSE(events.empty());
+    REQUIRE(events.back().kind == kind);
+    return events.back();
+}
+
+} // namespace
+
+TEST_CASE("A player's accounts are read, linked and unlinked") {
+    FakeNakama nakama;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    CHECK(service->accounts());
+    service->request_accounts();
+    const Event found =
+        last_of(wait_for(*service, EventKind::AccountsFound), EventKind::AccountsFound);
+    CHECK(found.accounts.accounts == std::vector<std::string>{"google", "steam"});
+    CHECK(found.accounts.recovery_code);
+
+    service->link_account({.account = "google", .token = "a \"code\""});
+    CHECK(last_of(wait_for(*service, EventKind::AccountLinked), EventKind::AccountLinked).text ==
+          "google");
+    CHECK(last_body(nakama, "/v2/account/link/google") == R"({"token":"a \"code\""})");
+    service->link_account({.account = "steam", .token = "0a"});
+    (void)wait_for(*service, EventKind::AccountLinked);
+    CHECK(last_body(nakama, "/v2/account/link/steam") ==
+          R"({"account":{"token":"0a"},"sync":false})");
+    service->link_account({.account = "game_center",
+                           .details = {{"player_id", "p"},
+                                       {"bundle_id", "b"},
+                                       {"timestamp_seconds", "12"},
+                                       {"salt", "s"},
+                                       {"signature", "g"},
+                                       {"public_key_url", "u"}}});
+    (void)wait_for(*service, EventKind::AccountLinked);
+    CHECK(last_body(nakama, "/v2/account/link/gamecenter") ==
+          R"({"player_id":"p","bundle_id":"b","timestamp_seconds":"12","salt":"s",)"
+          R"("signature":"g","public_key_url":"u"})");
+
+    nakama.account_in_use = true;
+    service->link_account({.account = "google", .token = "t"});
+    CHECK(last_of(wait_for(*service, EventKind::AccountInUse), EventKind::AccountInUse).text ==
+          "google");
+    nakama.account_in_use = false;
+    // A proof Nakama refuses is sent once: it isn't taken for a session that ended.
+    nakama.refuse_links = true;
+    const std::size_t before = nakama.count("/v2/account/link/google");
+    service->link_account({.account = "google", .token = "t"});
+    CHECK(last_of(wait_for(*service, EventKind::Failed), EventKind::Failed)
+              .message.find("Google profile") != std::string::npos);
+    CHECK(nakama.count("/v2/account/link/google") == before + 1);
+
+    service->unlink_account("google");
+    (void)last_of(wait_for(*service, EventKind::AccountUnlinked), EventKind::AccountUnlinked);
+    CHECK(last_body(nakama, "dream_account_unlink") == R"({"account":"google"})");
+    service->request_recovery_code();
+    CHECK(last_of(wait_for(*service, EventKind::RecoveryCode), EventKind::RecoveryCode).text ==
+          "ABCD-EFGH-JKMN-PQRS");
+}
+
+TEST_CASE("Proofs that aren't any are refused before they are sent") {
+    FakeNakama nakama;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    for (const player_account::Proof& proof :
+         {player_account::Proof{}, player_account::Proof{.account = "google"},
+          player_account::Proof{.account = "../rpc", .token = "t"},
+          player_account::Proof{.account = "game_center", .token = "t"},
+          player_account::Proof{.account = "test", .token = "ana"},
+          player_account::Proof{.account = "google", .token = std::string(20'000, 'a')}}) {
+        service->link_account(proof);
+        (void)last_of(wait_for(*service, EventKind::Failed), EventKind::Failed);
+        service->sign_in_with(proof);
+        (void)last_of(wait_for(*service, EventKind::Failed), EventKind::Failed);
+    }
+    CHECK(nakama.count("/v2/account/") == 0);
+
+    // Made-up accounts only where the settings take them.
+    const auto tests = make("test_accounts = true\n");
+    REQUIRE(tests->start({.send = nakama.sender()}).has_value());
+    tests->sign_in_with({.account = "test", .token = "ana"});
+    CHECK(last_of(wait_for(*tests, EventKind::SignedIn), EventKind::SignedIn).player == "player-8");
+}
+
+TEST_CASE("Signing in as another player makes the device theirs") {
+    FakeNakama nakama;
+    SharedFiles files;
+    const auto service = make();
+    REQUIRE(service->start({.files = files.user_files(), .send = nakama.sender()}).has_value());
+    service->sign_in();
+    CHECK(last_of(wait_for(*service, EventKind::SignedIn), EventKind::SignedIn).player ==
+          "player-7");
+    service->create_lobby({.mode = "duo"});
+    (void)wait_for(*service, EventKind::LobbyChanged);
+
+    // Nobody, someone banned, and a full disk change nothing.
+    service->sign_in_with({.account = "google", .token = "nobody"});
+    CHECK(last_of(wait_for(*service, EventKind::NoSuchPlayer), EventKind::NoSuchPlayer).text ==
+          "google");
+    service->sign_in_with_code(" - ");
+    (void)last_of(wait_for(*service, EventKind::NoSuchPlayer), EventKind::NoSuchPlayer);
+    service->sign_in_with({.account = "google", .token = "banned"});
+    CHECK(
+        last_of(wait_for(*service, EventKind::Failed), EventKind::Failed).message.find("Banned") !=
+        std::string::npos);
+    files.full = true;
+    service->sign_in_with({.account = "google", .token = "eve"});
+    CHECK(last_of(wait_for(*service, EventKind::Failed), EventKind::Failed)
+              .message.find("disk is full") != std::string::npos);
+    files.full = false;
+    CHECK(files.kept() == "device-of-player-7");
+    CHECK(nakama.count("dream_lobby_leave") == 0);
+
+    service->sign_in_with_code("abcd efgh");
+    const std::vector<Event> events = wait_for(*service, EventKind::SignedIn);
+    const Event now = last_of(events, EventKind::SignedIn);
+    CHECK(now.player == "player-8");
+    CHECK(now.player_name == "Eve");
+    CHECK(now.token == k_other_token);
+    CHECK(
+        std::ranges::any_of(events, [](const Event& e) { return e.kind == EventKind::LobbyLeft; }));
+    CHECK(nakama.count("dream_lobby_leave") == 1);
+    CHECK(last_body(nakama, "authenticate/custom") == R"({"id":"recovery:abcd efgh"})");
+    CHECK(files.kept() != "device-of-player-7");
+    CHECK(last_body(nakama, "/v2/account/link/device") == "{\"id\":\"" + files.kept() + "\"}");
+
+    // Again as the same player: nothing to change.
+    const std::size_t links = nakama.count("/v2/account/link/device");
+    service->sign_in_with_code("abcd efgh");
+    CHECK(last_of(wait_for(*service, EventKind::SignedIn), EventKind::SignedIn).player ==
+          "player-8");
+    CHECK(nakama.count("/v2/account/link/device") == links);
+}
+
+TEST_CASE("Deleting the player ends everything of theirs, and makes nobody new") {
+    FakeNakama nakama;
+    SharedFiles files;
+    const auto service = make("presence_seconds = 0.05\n");
+    REQUIRE(service->start({.files = files.user_files(), .send = nakama.sender()}).has_value());
+    service->set_activity(Activity::Online);
+    (void)wait_for(*service, EventKind::FriendsChanged);
+    service->delete_player();
+    (void)wait_for(*service, EventKind::PlayerDeleted);
+    CHECK(nakama.count("dream_account_delete") == 1);
+    CHECK(files.kept() != "device-of-player-7");
+    const std::size_t signed_in = nakama.count("create=true");
+    // The game goes on saying what the player does, which makes no new one.
+    service->set_activity(Activity::Online);
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    CHECK(nakama.count("create=true") == signed_in);
+    service->sign_in();
+    CHECK(std::ranges::any_of(wait_for(*service, EventKind::SignedIn),
+                              [](const Event& e) { return e.kind == EventKind::SignedIn; }));
+    CHECK(last_body(nakama, "create=true") == "{\"id\":\"" + files.kept() + "\"}");
 }

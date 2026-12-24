@@ -527,6 +527,16 @@ jobs:
           test "$(docker compose -f tools/online/docker-compose.yml logs relay 2>&1 | grep -cE "Room C[A-Z0-9]{4} opened")" -ge 2
           grep -q "handed out the relay at 127.0.0.1:27100, in ci" "$RUNNER_TEMP/relay.log"
 
+      # Getting a player back on another device, by a made-up account and by a code, then deleting
+      # them (ADR 0152).
+      - name: Find a player again through Nakama
+        run: |
+          docker run --rm --network host arcade-duo-server:ci \
+            duo.role=accounts duo.scripted=true \
+            online_services.nakama.test_accounts=true \
+            online_services.nakama.url=http://127.0.0.1:7350 | tee "$RUNNER_TEMP/accounts.log"
+          grep -E "duo: .* accounts=11" "$RUNNER_TEMP/accounts.log"
+
       # The servers too (ADR 0119). Two guests ask Nakama for a match and play it on the server
       # matchmaking gives, checked by the key it gives. The third plays ranked matches.
       - name: Start the servers

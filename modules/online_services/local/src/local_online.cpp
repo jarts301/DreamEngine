@@ -22,7 +22,8 @@
 // instances in the program, as the `nakama` backend's do between programs, and arrive at the next
 // poll. So does ranked play: a ranked mode's players wait until another of a close rating waits
 // too and a server of the mode is free, as with Nakama, and its server reports the result. What a
-// game keeps for each player (ADR 0150) lasts as long as the program.
+// game keeps for each player (ADR 0150) lasts as long as the program, and so do the store accounts
+// and recovery codes that find a player again (ADR 0152), which are taken without any check.
 
 #include "dream/core/config.h"
 #include "dream/core/json_text.h"
@@ -113,6 +114,10 @@ struct PlayerState {
     // A ban's end, in seconds of the steady clock, and why.
     double banned_until = 0.0;
     std::string ban_reason;
+    // Finding them again (ADR 0152): store accounts by name, each with what proved it, and their
+    // recovery code's letters.
+    std::map<std::string, std::string> accounts;
+    std::string code;
 };
 
 // Everything the program's instances share.
@@ -121,6 +126,8 @@ struct Shared {
     std::vector<Offered> offered;
     std::map<std::string, PlayerState> players;
     std::map<std::string, std::string> tokens;
+    // Whose a device is, once it was made another player's than its own (ADR 0152).
+    std::map<std::string, std::string> devices;
     std::map<std::string, LobbyState> lobbies;
     std::uint64_t next_lobby = 1;
     std::map<std::string, Waiting> waiting;
@@ -209,7 +216,7 @@ public:
         Shared& state = shared();
         const std::scoped_lock lock(state.mutex);
         std::erase_if(state.offered, [this](const Offered& entry) { return entry.owner == this; });
-        if (!m_player.empty()) {
+        if (!m_player.empty() && state.players.contains(m_player)) {
             leave(state);
             state.players[m_player].activity.reset();
             state.waiting.erase(m_player);
@@ -222,6 +229,8 @@ public:
 
     core::Result<void> start(const Context& context) override {
         m_version = context.version;
+        m_files = context.files;
+        m_device_file = context.device_file;
         core::Result<std::string> kept = context.files.read
                                              ? context.files.read(context.device_file)
                                              : core::Result<std::string>{core::Error{
@@ -365,7 +374,8 @@ public:
     void set_activity(Activity activity) override {
         Shared& state = shared();
         const std::scoped_lock lock(state.mutex);
-        if (!signed_in(state)) {
+        // Said again and again, so it doesn't make the next player after one is deleted.
+        if (m_signed_out || !signed_in(state)) {
             return;
         }
         PlayerState& me = state.players[m_player];
@@ -751,16 +761,23 @@ public:
         const std::vector<Rating> after = rate_match(before, points);
         Event event{.kind = EventKind::ResultRecorded, .text = match->mode};
         for (std::size_t i = 0; i < scores.size(); ++i) {
-            ratings[scores[i].player] = after[i];
-            event.results.push_back(
-                PlayerResult{.player = Player{.id = scores[i].player,
-                                              .name = state.players[scores[i].player].name},
-                             .score = scores[i].score,
-                             .before = before[i],
-                             .after = after[i]});
+            // Someone deleted since isn't put back among them (ADR 0152).
+            if (state.players.contains(scores[i].player)) {
+                ratings[scores[i].player] = after[i];
+            } else {
+                ratings.erase(scores[i].player);
+            }
+            event.results.push_back(PlayerResult{
+                .player = Player{.id = scores[i].player, .name = name_of(state, scores[i].player)},
+                .score = scores[i].score,
+                .before = before[i],
+                .after = after[i]});
         }
         const PastMatch past{.mode = match->mode, .ended_ms = unix_ms(), .players = event.results};
         for (const Score& score : scores) {
+            if (!state.players.contains(score.player)) {
+                continue;
+            }
             std::vector<PastMatch>& history = state.history[score.player];
             history.insert(history.begin(), past);
             if (history.size() > k_most_history) {
@@ -809,6 +826,11 @@ public:
         const std::size_t most =
             std::min<std::size_t>(std::clamp<std::uint32_t>(count, 1, 20), history.size());
         event.history.assign(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(most));
+        for (PastMatch& past : event.history) {
+            for (PlayerResult& result : past.players) {
+                result.player.name = name_of(state, result.player.id);
+            }
+        }
         m_pending.push_back(std::move(event));
     }
 
@@ -871,6 +893,126 @@ public:
         Shared& state = shared();
         const std::scoped_lock lock(state.mutex);
         save_entries(state, ticket, entries, true);
+    }
+
+    bool accounts() const override {
+        return true;
+    }
+
+    void request_accounts() override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!signed_in(state)) {
+            return;
+        }
+        const PlayerState& me = state.players[m_player];
+        Event event{.kind = EventKind::AccountsFound, .player = m_player};
+        event.accounts.recovery_code = !me.code.empty();
+        for (const auto& [account, proof] : me.accounts) {
+            event.accounts.accounts.push_back(account);
+        }
+        m_pending.push_back(std::move(event));
+    }
+
+    void link_account(const player_account::Proof& proof) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!signed_in(state)) {
+            return;
+        }
+        if (!usable(proof)) {
+            failed("Linking the account", "the account's proof is empty");
+            return;
+        }
+        const std::string text = proof_text(proof);
+        for (const auto& [id, player] : state.players) {
+            const auto theirs = player.accounts.find(proof.account);
+            if (id != m_player && theirs != player.accounts.end() && theirs->second == text) {
+                m_pending.push_back(Event{.kind = EventKind::AccountInUse, .text = proof.account});
+                return;
+            }
+        }
+        state.players[m_player].accounts[proof.account] = text;
+        m_pending.push_back(Event{.kind = EventKind::AccountLinked, .text = proof.account});
+    }
+
+    void unlink_account(std::string_view account) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!signed_in(state)) {
+            return;
+        }
+        state.players[m_player].accounts.erase(std::string(account));
+        m_pending.push_back(
+            Event{.kind = EventKind::AccountUnlinked, .text = std::string(account)});
+    }
+
+    void request_recovery_code() override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!signed_in(state)) {
+            return;
+        }
+        // Four groups of four, as the Nakama module's.
+        const std::string letters = code_letters(core::random_id()).substr(0, 16);
+        state.players[m_player].code = letters;
+        std::string shown = letters;
+        for (const std::size_t at : {12U, 8U, 4U}) {
+            shown.insert(at, "-");
+        }
+        m_pending.push_back(Event{.kind = EventKind::RecoveryCode, .text = shown});
+    }
+
+    void sign_in_with(const player_account::Proof& proof) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        if (!usable(proof)) {
+            failed(k_switching, "the account's proof is empty");
+            return;
+        }
+        switch_player(state, proof.account,
+                      [&proof, text = proof_text(proof)](const PlayerState& player) {
+                          const auto theirs = player.accounts.find(proof.account);
+                          return theirs != player.accounts.end() && theirs->second == text;
+                      });
+    }
+
+    void sign_in_with_code(std::string_view code) override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        switch_player(state, "", [letters = code_letters(code)](const PlayerState& player) {
+            return !letters.empty() && player.code == letters;
+        });
+    }
+
+    void delete_player() override {
+        Shared& state = shared();
+        const std::scoped_lock lock(state.mutex);
+        std::string player = m_player;
+        if (player.empty()) {
+            const auto theirs = state.devices.find(m_device);
+            player =
+                theirs != state.devices.end() ? theirs->second : "local-" + m_device.substr(0, 8);
+        }
+        if (!new_device("Deleting the player")) {
+            return;
+        }
+        forget_player(state);
+        state.players.erase(player);
+        for (auto& [id, other] : state.players) {
+            other.friends.erase(player);
+        }
+        state.data.erase(player);
+        state.history.erase(player);
+        for (auto& [mode, ratings] : state.ratings) {
+            ratings.erase(player);
+        }
+        std::erase_if(state.tokens,
+                      [&player](const auto& entry) { return entry.second == player; });
+        std::erase_if(state.devices,
+                      [&player](const auto& entry) { return entry.second == player; });
+        m_signed_out = true;
+        m_pending.push_back(Event{.kind = EventKind::PlayerDeleted});
     }
 
 private:
@@ -1008,10 +1150,127 @@ private:
         return "local-token-" + m_device;
     }
 
+    static constexpr std::string_view k_switching = "Signing in as another player";
+
+    // Another id for this device, kept in place of the one before. False, with Failed, when it
+    // can't be.
+    bool new_device(std::string_view what) {
+        const std::string next = core::random_id();
+        if (m_files.write) {
+            if (const core::Result<void> written = m_files.write(m_device_file, next);
+                !written.has_value()) {
+                failed(what, written.error().message);
+                return false;
+            }
+        }
+        m_device = next;
+        return true;
+    }
+
+    // Nothing known of the player before is the next one's: their lobby, search and friends.
+    void forget_player(Shared& state) {
+        if (state.players.contains(m_player)) {
+            leave(state);
+            state.players[m_player].activity.reset();
+        }
+        state.waiting.erase(m_player);
+        state.assigned.erase(m_player);
+        if (m_searching.has_value() || m_ranked_search) {
+            m_searching.reset();
+            m_ranked_search = false;
+            m_pending.push_back(Event{.kind = EventKind::Cancelled});
+        }
+        if (m_in_lobby) {
+            m_in_lobby = false;
+            m_pending.push_back(
+                Event{.kind = EventKind::LobbyLeft, .message = "The player changed"});
+        }
+        m_player.clear();
+        m_announced = false;
+        m_friends.clear();
+        m_friends_told = false;
+    }
+
+    // Makes this device's player the one `is_theirs` finds. NoSuchPlayer names `account`.
+    template <typename IsTheirs>
+    void switch_player(Shared& state, const std::string& account, const IsTheirs& is_theirs) {
+        const auto found = std::ranges::find_if(
+            state.players, [&is_theirs](const auto& entry) { return is_theirs(entry.second); });
+        if (found == state.players.end()) {
+            m_pending.push_back(Event{.kind = EventKind::NoSuchPlayer, .text = account});
+            return;
+        }
+        const std::string player = found->first;
+        if (const std::optional<std::string> ban = ban_of(state, player); ban.has_value()) {
+            failed(k_switching, *ban);
+            return;
+        }
+        if (player != m_player) {
+            if (!new_device(k_switching)) {
+                return;
+            }
+            forget_player(state);
+            state.devices[m_device] = player;
+        }
+        const bool announced = m_announced;
+        if (signed_in(state) && announced) {
+            announce(state);
+        }
+    }
+
+    void announce(Shared& state) {
+        m_announced = true;
+        m_pending.push_back(Event{.kind = EventKind::SignedIn,
+                                  .player = m_player,
+                                  .player_name = state.players[m_player].name,
+                                  .token = token()});
+    }
+
+    // A code as typed: with any spaces, dashes and small letters.
+    static std::string code_letters(std::string_view code) {
+        std::string letters;
+        for (const char c : code) {
+            if (std::isalnum(static_cast<unsigned char>(c)) != 0) {
+                letters += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            }
+        }
+        return letters;
+    }
+
+    // A player's name; one who was deleted has the one they began with, as nothing else is kept.
+    static std::string name_of(const Shared& state, const std::string& player) {
+        const auto found = state.players.find(player);
+        return found != state.players.end()
+                   ? found->second.name
+                   : "Player-" +
+                         player.substr(std::min<std::size_t>(std::string_view("local-").size(),
+                                                             player.size()),
+                                       4);
+    }
+
+    // What tells one store account from another: here, all of its proof.
+    static std::string proof_text(const player_account::Proof& proof) {
+        std::string text = proof.token;
+        for (const auto& [name, value] : proof.details) {
+            text += std::format("\n{}={}", name, value);
+        }
+        return text;
+    }
+
+    static bool usable(const player_account::Proof& proof) {
+        return !proof.account.empty() && (!proof.token.empty() || !proof.details.empty());
+    }
+
     // Signs in: the player's name is theirs from the start. False, with Failed, when banned.
     bool signed_in(Shared& state) {
+        m_signed_out = false;
+        if (!m_player.empty() && !state.players.contains(m_player)) {
+            forget_player(state); // Deleted from another device: this is someone new.
+        }
         if (m_player.empty()) {
-            m_player = "local-" + m_device.substr(0, 8);
+            const auto theirs = state.devices.find(m_device);
+            m_player =
+                theirs != state.devices.end() ? theirs->second : "local-" + m_device.substr(0, 8);
             PlayerState& me = state.players[m_player];
             if (me.name.empty()) {
                 me.name = "Player-" + m_device.substr(0, 4);
@@ -1031,11 +1290,7 @@ private:
             return false;
         }
         if (!m_announced) {
-            m_announced = true;
-            m_pending.push_back(Event{.kind = EventKind::SignedIn,
-                                      .player = m_player,
-                                      .player_name = state.players[m_player].name,
-                                      .token = token()});
+            announce(state);
         }
         return true;
     }
@@ -1146,7 +1401,7 @@ private:
 
     // What changed for this player since the last poll: friends, invites and their lobby.
     void watch(Shared& state) {
-        if (m_player.empty()) {
+        if (m_player.empty() || !state.players.contains(m_player)) {
             return;
         }
         PlayerState& me = state.players[m_player];
@@ -1257,9 +1512,13 @@ private:
     bool m_ranked_search = false;
     std::string m_version;
     bool m_update_told = false;
+    core::UserFiles m_files;
+    std::string m_device_file;
     std::string m_device;
     std::string m_player;
     bool m_announced = false;
+    // After deleting the player: nothing makes a new one until the game asks for something.
+    bool m_signed_out = false;
     std::optional<std::string> m_searching;
     std::vector<Event> m_pending;
     std::vector<Friend> m_friends;

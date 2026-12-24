@@ -1,5 +1,6 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/online_services.h"
+#include "dream/runtime/player_account.h"
 #include "fake_platform.h"
 
 #include <doctest/doctest.h>
@@ -221,4 +222,65 @@ TEST_CASE("Online services refuse to start without a service") {
     App app{std::make_unique<FakePlatform>(state), k_config};
     OnlineServices online;
     CHECK_FALSE(online.initialize(app, std::unique_ptr<OnlineService>{}).has_value());
+}
+
+TEST_CASE("Finding a player again fails without a module that can") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    OnlineServices online;
+    CHECK_FALSE(online.accounts());
+    online.request_accounts();
+    online.link_account({.account = "google", .token = "t"});
+    online.unlink_account("google");
+    online.request_recovery_code();
+    online.sign_in_with({.account = "google", .token = "t"});
+    online.sign_in_with_code("ABCD");
+    online.delete_player();
+    online.update();
+    REQUIRE(online.events().size() == 7);
+    for (const Event& event : online.events()) {
+        CHECK(event.kind == EventKind::Failed);
+    }
+}
+
+TEST_CASE("Another player signing in, or deleting one, forgets what was known") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    OnlineServices online;
+    auto owned = std::make_unique<LobbyFake>();
+    LobbyFake& fake = *owned;
+    REQUIRE(online.initialize(app, std::move(owned)).has_value());
+    const Event friends{.kind = EventKind::FriendsChanged, .friends = {Friend{}}};
+    fake.coming = {Event{.kind = EventKind::SignedIn, .player = "a", .player_name = "Ana"},
+                   friends};
+    online.update();
+    CHECK(online.friends().size() == 1);
+    // The same player again, as after sign_in twice, keeps them.
+    fake.coming = {Event{.kind = EventKind::SignedIn, .player = "a", .player_name = "Ana"}};
+    online.update();
+    CHECK(online.friends().size() == 1);
+    fake.coming = {Event{.kind = EventKind::SignedIn, .player = "b", .player_name = "Ben"}};
+    online.update();
+    CHECK(online.friends().empty());
+    CHECK(online.name() == "Ben");
+    fake.coming = {Event{.kind = EventKind::PlayerDeleted}};
+    online.update();
+    CHECK(online.player().empty());
+    CHECK(online.token().empty());
+}
+
+TEST_CASE("Without a player_account module, asking for a proof fails") {
+    FakeState state;
+    App app{std::make_unique<FakePlatform>(state), k_config};
+    PlayerAccount account;
+    REQUIRE(account.initialize(app).has_value());
+    CHECK_FALSE(account.available());
+    CHECK(account.account().empty());
+    account.request_proof(player_account::Ask::Player);
+    account.update();
+    REQUIRE(account.events().size() == 1);
+    CHECK(account.events()[0].kind == player_account::EventKind::Failed);
+    account.update();
+    CHECK(account.events().empty());
+    CHECK_FALSE(account.initialize(nullptr).has_value());
 }

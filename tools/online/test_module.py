@@ -65,9 +65,8 @@ class Nakama:
         return json.loads(text) if text else {}
 
     def player(self):
-        basic = base64.b64encode((SERVER_KEY + ":").encode()).decode()
         session = self.post("/v2/account/authenticate/device?create=true",
-                            {"id": "dream-test-" + uuid.uuid4().hex}, "Basic " + basic)
+                            {"id": "dream-test-" + uuid.uuid4().hex}, basic())
         return Player(self, session["token"])
 
     def server(self, rpc, body):
@@ -804,6 +803,131 @@ def test_data(nakama):
           held == ["85"] and not problems)
 
 
+def basic():
+    return "Basic " + base64.b64encode((SERVER_KEY + ":").encode()).decode()
+
+
+def sign_in_by(nakama, way, body):
+    """Signs a new device in by a way linked to a player, as the game does: a Player, or None when
+    nobody has it."""
+    # A client that asks for a new account to be made with it must not get one.
+    create = "true" if way == "custom" else "false"
+    try:
+        session = nakama.post(f"/v2/account/authenticate/{way}?create={create}", body, basic())
+    except Refused as error:
+        if "not found" in str(error):
+            return None
+        raise
+    return Player(nakama, session["token"])
+
+
+def test_accounts(nakama, modes):
+    """A player is found again on another device by a recovery code or a linked account, and deleted
+    with all that is kept for them (ADR 0152)."""
+    ana, ben = nakama.player(), nakama.player()
+
+    def by_code(code):
+        return sign_in_by(nakama, "custom", {"id": "recovery:" + code})
+
+    empty = ana.rpc("dream_account")
+    check("a new player can't be found again", not empty["accounts"] and not empty["recovery_code"])
+    code = ana.rpc("dream_recovery_code")["code"]
+    check(f"a recovery code is four groups of four ({len(code)})",
+          [len(part) for part in code.split("-")] == [4, 4, 4, 4])
+    check("then they can be", ana.rpc("dream_account")["recovery_code"] is True)
+    found = by_code(code)
+    check("another device finds the player by it", found is not None and found.id == ana.id)
+    typed = by_code(code.lower().replace("-", " "))
+    check("typed with spaces and small letters too", typed is not None and typed.id == ana.id)
+    wrong = ("B" if code[0] == "A" else "A") + code[1:]
+    check("a wrong code finds nobody, and makes nobody", by_code(wrong) is None and
+          by_code(wrong) is None)
+    newer = ana.rpc("dream_recovery_code")["code"]
+    check("a new code ends the one before", newer != code and by_code(code) is None and
+          by_code(newer).id == ana.id)
+    kept = "dream-recovery-" + hashlib.sha256(newer.replace("-", "").encode()).hexdigest()
+    refused("what is kept of a code doesn't sign in",
+            lambda: nakama.post("/v2/account/authenticate/custom", {"id": kept}, basic()))
+    for made_up in (kept, "recovery:mine"):
+        refused("a player can't make a code up", lambda made_up=made_up: nakama.post(
+            "/v2/account/link/custom", {"id": made_up}, "Bearer " + ben.token))
+    codes = [answer["code"] for answer in
+             at_once([lambda: ana.rpc("dream_recovery_code") for _ in range(6)])]
+    check("of codes asked for at once, one works",
+          len(set(codes)) == 6 and sum(by_code(one) is not None for one in codes) == 1)
+
+    # Made-up accounts, which are devices to Nakama, answer as the stores' do.
+    account = "dream-test-account-" + uuid.uuid4().hex
+
+    def link(player, identifier):
+        nakama.post("/v2/account/link/device", {"id": identifier}, "Bearer " + player.token)
+        return True
+
+    check("nobody has an account before it is linked",
+          sign_in_by(nakama, "device", {"id": account}) is None)
+    link(ana, account)
+    check("a linked account is listed", ana.rpc("dream_account")["accounts"] == ["test"])
+    check("and finds the player", sign_in_by(nakama, "device", {"id": account}).id == ana.id)
+    refused("it can't be another player's too", lambda: link(ben, account), "in use")
+    ana.rpc("dream_account_unlink", {"account": "test"})
+    check("unlinked, it finds nobody", not ana.rpc("dream_account")["accounts"] and
+          sign_in_by(nakama, "device", {"id": account}) is None)
+    refused("an account that isn't one can't be unlinked",
+            lambda: ana.rpc("dream_account_unlink", {"account": "device"}), "Give the account")
+    wanted = at_once([lambda one=one: link(one, account) for one in (ana, ben)])
+    check("of two players linking one account at once, one gets it",
+          sum(answer is True for answer in wanted) == 1)
+
+    # Deleting: a player with a name, a friend, a lobby, data and ranked matches.
+    name = "Gone-" + uuid.uuid4().hex[:8]
+    ana.rpc("dream_set_name", {"name": name})
+    ana.rpc("dream_add_friend", {"name": ben.name})
+    ben.rpc("dream_add_friend", {"name": name})
+    ana.rpc("dream_data_save", {"entries": [{"key": "deck", "value": "1", "version": ""}]})
+    lobby = ana.rpc("dream_lobby_create", {"mode": "duo", "max_players": 2, "listed": False,
+                                           "data": ""})["lobby"]
+    ben.rpc("dream_lobby_join", {"lobby": lobby["id"]})
+    base = modes.replace(";", " ").split()[0] if modes else ""
+    server, scores = "test-gone-" + uuid.uuid4().hex[:8], []
+    if base:
+        mode = f"{base}@test-{uuid.uuid4().hex[:8]}"
+        nakama.server("dream_server_heartbeat", {
+            "id": server, "address": "203.0.113.9", "port": 27501, "key": "", "mode": mode,
+            "players": 0})
+        ana.rpc("dream_find_match", {"mode": mode})
+        ben.rpc("dream_find_match", {"mode": mode})
+        scores = [{"player": ana.id, "score": 3}, {"player": ben.id, "score": 1}]
+        nakama.server("dream_report_result", {"server": server, "scores": scores})
+        nakama.server("dream_rematch", {"server": server, "players": [ana.id, ben.id]})
+    code = ana.rpc("dream_recovery_code")["code"]
+    ana.rpc("dream_account_delete")
+    refused("a deleted player's session ends", lambda: ana.rpc("dream_hello"))
+    check("their code finds nobody", by_code(code) is None)
+    check("their friend's list is without them", not friends_of(ben))
+    left = ben.rpc("dream_lobby_status", {"after": 0})["lobby"]
+    check("their lobby goes on without them",
+          left["owner"] == ben.id and [one["id"] for one in left["members"]] == [ben.id])
+    data = nakama.server("dream_player_data_load", {"player": ana.id})
+    check("their data is gone", not data["entries"])
+    check("their name is free", ben.rpc("dream_set_name", {"name": name})["name"] == name)
+    if base:
+        result = nakama.server("dream_report_result", {"server": server, "scores": scores})
+        check("a match they were in still has its result", len(result["results"]) == 2)
+        history = ben.rpc("dream_match_history", {"count": 5})["matches"]
+        text = json.dumps(history)
+        check("their opponent's history keeps the matches, without their name",
+              len(history) == 2 and ana.id in text and
+              all(one["player"]["name"].startswith("Player-") for match in history
+                  for one in match["players"] if one["player"]["id"] == ana.id))
+        board = ben.rpc("dream_leaderboard", {"mode": base, "range": "around", "count": 50})
+        check("the leaderboard is without them, even after that result",
+              ana.id not in json.dumps(board) and ben.id in json.dumps(board))
+    nakama.server("dream_account_delete", {"player": ben.id})
+    refused("a server deletes who asks for it elsewhere", lambda: ben.rpc("dream_hello"))
+    refused("but only someone there is", lambda: nakama.server("dream_account_delete",
+                                                               {"player": ben.id}), "No such")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://127.0.0.1:7350")
@@ -825,6 +949,7 @@ def main():
     test_relays(nakama, arguments.relays)
     test_ranked(nakama, arguments.ranked_modes)
     test_data(nakama)
+    test_accounts(nakama, arguments.ranked_modes)
     test_many(nakama)
     if failures:
         print(f"{len(failures)} failed")

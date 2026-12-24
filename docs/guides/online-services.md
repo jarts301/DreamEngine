@@ -79,6 +79,53 @@ one player, as a check does, gives each its own file: `initialize(app, "online_d
 `SignedIn` carries the player's id (Nakama's user id), their name, and the session token. A banned
 player's sign-in fails, saying for how long and why.
 
+The id is lost with the app's data, and the player with it, unless they keep them as below.
+
+## Getting a player back on another device
+
+People play at once, with no account. To find the same player after reinstalling, or on a new phone,
+they make a **recovery code** or link a **store account**, both optional
+([ADR 0152](../adr/0152-player-accounts.md)). Show these only when `m_online.accounts()` is true:
+
+```cpp
+m_online.request_accounts();          // AccountsFound: event.accounts.recoverable(), what is linked
+m_online.request_recovery_code();     // RecoveryCode: event.text, to show once
+m_online.sign_in_with_code(typed);    // SignedIn as that player, or NoSuchPlayer
+m_online.delete_player();             // PlayerDeleted: ask twice first
+```
+
+Capitals, spaces and dashes in a typed code don't matter. A new code cancels the one before.
+
+A store account comes from a `player_account` module, which asks the store for a proof. A proof usually
+works once, so ask for one each time:
+
+```cpp
+m_account.request_proof(player_account::Ask::Player);
+// ...once m_account.update() brings Proved:
+m_online.link_account(event.proof);   // AccountLinked, or AccountInUse
+m_online.sign_in_with(event.proof);   // SignedIn as the account's player, or NoSuchPlayer
+```
+
+| Module | What it does |
+|---|---|
+| `local` | A made-up account, `[player_account.local] name`, for tests. Nakama takes it only from a game with `[online_services.nakama] test_accounts = true`. **Never release a game with it**: anyone can make up the same name |
+| `null` | No account |
+| Your game's | A real store's, such as Google Play Games ([Game modules](../adr/0093-game-module-folders.md)). Its `Proof` says `google`, `apple`, `steam` or `game_center`; `player_account.h` lists what each needs |
+
+What the game must do:
+
+- **Ask when an account already has another player** (`AccountInUse`): play as them, or stay. Players are
+  never merged.
+- **Warn before changing player** when this one has no code or account, since they would be lost.
+- **Tell the player to keep the code secret.** Whoever has it has the player. A new code stops the old
+  one, but not a device that already used it.
+- **Say what deleting removes**: name, friends, ranking and data, at once and for good.
+
+Put the new `dream.lua` on Nakama before a game that uses this. For store accounts, Nakama also needs
+the game's credentials with the store ([Hosting](hosting.md#store-accounts)).
+
+In `arcade_duo`, "Standings" leads to a screen that does all of this.
+
 ## Matchmaking
 
 `find_match(mode)` puts the player in the queue for `mode`, a name of the game's own for a kind of
@@ -515,8 +562,8 @@ Three things to know:
 
 - **Never keep anything of value in a player's own entries.** A server that uses them, such as a deck,
   checks them first: that the player has those cards.
-- **A player who reinstalls the game or changes phones is a new player**, as the account is the
-  device's ([Signing in](#signing-in)).
+- **A player who reinstalls the game or changes phones is a new player**, unless they made a recovery
+  code or linked an account ([above](#getting-a-player-back-on-another-device)).
 - **Put the new `dream.lua` on Nakama before a game that uses this.** It also refuses direct writes to
   the engine's collections, whose names start with `dream_`, through Nakama's own storage calls.
 
@@ -528,7 +575,7 @@ remembers which leaderboard the player last looked at.
 - Matchmaking still asks each second while a player waits; only lobbies and friends come over the
   realtime socket.
 - A mode's ratings live in one storage object, for a game of several thousand ranked players.
-- Store accounts (Steam, Epic, Google Play, Game Center), as game modules of this interface.
+- Modules for real store accounts (Google Play Games, Game Center, Steam): each game adds its own.
 - Ranked matches hosted by a player, on a local network or through the relay: only a dedicated
   server's result is trusted.
 - Seasons, ratings that fall when a player stops playing, and ranked matches of teams.

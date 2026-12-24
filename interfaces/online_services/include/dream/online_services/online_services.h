@@ -5,6 +5,7 @@
 #include "dream/online_services/player_data.h"
 #include "dream/online_services/ratings.h"
 #include "dream/platform/platform.h"
+#include "dream/player_account/player_account.h"
 
 #include <cstdint>
 #include <functional>
@@ -20,9 +21,9 @@ namespace dream::online_services {
 // on (ADR 0119); names, friends and what they are doing, lobbies that start a match together, and
 // a dedicated server's checks of who its players are, and bans (ADR 0122); and ranked play: results
 // that dedicated servers report, skill ratings that matchmaking pairs by, match history and
-// leaderboards (ADR 0131); and what a game keeps for each player (ADR 0150). As with the store's
-// services (ADR 0094), nothing waits: a game starts requests, and the results arrive as events,
-// gathered once a frame by poll.
+// leaderboards (ADR 0131); what a game keeps for each player (ADR 0150); and finding a player again
+// on another device (ADR 0152). As with the store's services (ADR 0094), nothing waits: a game
+// starts requests, and the results arrive as events, gathered once a frame by poll.
 //
 // A dedicated server takes part too: it offers itself to matchmaking, and says how many play on
 // it, so a busy server isn't handed out. The engine's backends are `nakama`, for Nakama servers,
@@ -231,6 +232,21 @@ enum class LeaderboardRange {
     AroundMe,
 };
 
+// How a player can be found again on another device (ADR 0152): with neither, whoever loses this
+// device loses the player.
+struct LinkedAccounts {
+    // Store accounts, by player_account's names, such as "google".
+    std::vector<std::string> accounts;
+    // Whether they have a recovery code. The code itself is shown only when it is made.
+    bool recovery_code = false;
+
+    [[nodiscard]] bool recoverable() const {
+        return recovery_code || !accounts.empty();
+    }
+
+    friend bool operator==(const LinkedAccounts&, const LinkedAccounts&) = default;
+};
+
 enum class EventKind {
     // The player signed in, as `player`, with `name`; `token` proves it to dedicated servers.
     SignedIn,
@@ -296,6 +312,27 @@ enum class EventKind {
     // each entry that changed, with an empty version if it was removed. Work out the change again
     // from those, and save again.
     DataConflict,
+    // Finding a player again (ADR 0152). After sign_in_with and sign_in_with_code, SignedIn says
+    // who this device's player is now; another than before leaves their lobby and search.
+    //
+    // request_accounts' answer: `accounts`.
+    AccountsFound,
+    // link_account linked the account in `text` to this player, in place of another of its kind.
+    AccountLinked,
+    // The account in `text` already has another player, and nothing changed: the game asks which
+    // to play, and to change, asks the store for a new proof and calls sign_in_with.
+    AccountInUse,
+    // unlink_account unlinked the account in `text`.
+    AccountUnlinked,
+    // No player has the account given to sign_in_with, in `text`, or the code given to
+    // sign_in_with_code, with `text` empty. Nothing changed.
+    NoSuchPlayer,
+    // request_recovery_code's answer: `text` is the player's code, for them to write down. It
+    // isn't kept anywhere it could be read again, and the one before it no longer works.
+    RecoveryCode,
+    // delete_player deleted the player and all that was kept for them. Nobody is signed in: the
+    // next sign_in makes a new player.
+    PlayerDeleted,
 };
 
 struct Event {
@@ -316,6 +353,7 @@ struct Event {
     std::vector<PastMatch> history;
     std::vector<LeaderboardEntry> leaderboard;
     std::vector<DataEntry> data;
+    LinkedAccounts accounts;
 };
 
 class OnlineService {
@@ -443,6 +481,28 @@ public:
                                   std::span<const std::string> /*keys*/) {}
     virtual void save_player_data(std::uint32_t /*ticket*/,
                                   std::span<const DataEntry> /*entries*/) {}
+
+    // Finding a player again on another device, and deleting them (ADR 0152). Whether the calls
+    // below are there; each has a default that does nothing, which the runtime answers with Failed.
+    [[nodiscard]] virtual bool accounts() const {
+        return false;
+    }
+    // How this player can be found again. AccountsFound or Failed.
+    virtual void request_accounts() {}
+    // Links a store account to this player. AccountLinked, AccountInUse or Failed.
+    virtual void link_account(const player_account::Proof& /*proof*/) {}
+    // By its name, such as "google". AccountUnlinked or Failed.
+    virtual void unlink_account(std::string_view /*account*/) {}
+    // Makes this player a new recovery code, in place of any before. RecoveryCode or Failed.
+    virtual void request_recovery_code() {}
+    // Makes this device's player the one with this account or code, from now on. SignedIn,
+    // NoSuchPlayer or Failed. The player before is left as they were: when they can't be found
+    // again, tell the person first.
+    virtual void sign_in_with(const player_account::Proof& /*proof*/) {}
+    virtual void sign_in_with_code(std::string_view /*code*/) {}
+    // Deletes this device's player and all that is kept for them, for good. PlayerDeleted or
+    // Failed.
+    virtual void delete_player() {}
 };
 
 } // namespace dream::online_services

@@ -48,6 +48,7 @@ add_library(dream_runtime STATIC
     src/particles.cpp
     src/physics_2d.cpp
     src/physics_3d.cpp
+    src/player_account.cpp
     src/presence.cpp
     src/profiling.cpp
     src/program.cpp
@@ -83,6 +84,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_benchmark dream::interface_consent dream::interface_analytics
     dream::interface_net_crypto
     dream::interface_online_services
+    dream::interface_player_account
     dream::interface_net_transport
     dream::interface_net_replication
     dream::interface_net_rollback

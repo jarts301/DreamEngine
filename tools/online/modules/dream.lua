@@ -83,6 +83,18 @@ removes it:
   dream_player_data_load a server, with the runtime's HTTP key: {"player", "keys"?} -> {"entries"}
   dream_player_data_save a server: {"entries"}, "server" ones of one or more players -> the same
 
+Finding a player again on another device, and deleting them (ADR 0152). Store accounts are linked
+through Nakama's own calls, /v2/account/link/google and the like, and found by its
+/v2/account/authenticate/google?create=false:
+
+  dream_account          a player: {} -> {"accounts": ["google", ...], "recovery_code": true}
+  dream_account_unlink   a player: {"account": "google"} -> {}
+  dream_recovery_code    a player: {} -> {"code"}, in place of any before. Only its SHA-256 is
+                         kept, as the account's custom id, so nobody can read it back. A device
+                         signs in with /v2/account/authenticate/custom, {"id": "recovery:<code>"}.
+  dream_account_delete   a player: {}; or a server, with the runtime's HTTP key: {"player"}, as
+                         for someone who asks by email. Deletes the account and all kept for it.
+
 Players' programs can't write to collections starting with "dream_" through Nakama's own storage
 calls, which would let them make "server" entries.
 
@@ -1601,6 +1613,11 @@ local function report_result(context, payload)
   for _, entry in ipairs(request.scores) do
     table.insert(order, entry.player)
   end
+  -- Someone who deleted their account since isn't put back among the ratings.
+  local there = {}
+  for _, account in ipairs(nk.users_get_id(order)) do
+    there[account.user_id or account.id] = true
+  end
   local before, after = {}, {}
   for _ = 1, 20 do
     local ratings, version = load_ratings(mode)
@@ -1611,7 +1628,7 @@ local function report_result(context, payload)
     end
     after = rate_match(before, points)
     for i, id in ipairs(order) do
-      ratings.players[id] = after[i]
+      ratings.players[id] = there[id] and after[i] or nil
     end
     local written = pcall(nk.storage_write, { {
       collection = RATINGS_COLLECTION, key = mode, value = ratings, version = version,
@@ -1628,9 +1645,16 @@ local function report_result(context, payload)
     table.insert(results, { player = player(names, id), score = scores[id], before = before[i],
                             after = after[i] })
   end
-  local entry = { mode = mode, ended = nk.time(), players = results }
+  -- Without names, which are looked up when it is read: a deleted player's isn't kept (ADR 0152).
+  local entry = { mode = mode, ended = nk.time(), players = {} }
+  for i, id in ipairs(order) do
+    entry.players[i] = { player = { id = id }, score = scores[id], before = before[i],
+                         after = after[i] }
+  end
   for _, id in ipairs(order) do
-    add_history(id, entry)
+    if there[id] then
+      add_history(id, entry)
+    end
   end
   return nk.json_encode({ mode = mode, results = results })
 end
@@ -1665,9 +1689,20 @@ local function match_history(context, payload)
   local objects = nk.storage_read({ { collection = HISTORY_COLLECTION, key = HISTORY_KEY,
                                       user_id = user } })
   local matches = {}
+  local users = {}
   for _, past in ipairs(#objects > 0 and objects[1].value.matches or {}) do
     if #matches < count then
       table.insert(matches, past)
+      for _, result in ipairs(past.players) do
+        table.insert(users, result.player.id)
+      end
+    end
+  end
+  local names = new_change()
+  read_profiles(names, users)
+  for _, past in ipairs(matches) do
+    for _, result in ipairs(past.players) do
+      result.player = player(names, result.player.id)
     end
   end
   return nk.json_encode({ matches = matches })
@@ -1999,6 +2034,172 @@ nk.register_rpc(function(context, payload)
   only_servers(context, "give players anything")
   return save_data(request_of(payload).entries, "server", nil)
 end, "dream_player_data_save")
+
+-- Finding a player again, and deleting them (ADR 0152) ------------------------------------------
+
+-- Nakama's field for each store account; and what a made-up one, for tests, is a device id with.
+local ACCOUNT_FIELDS = { apple = "apple_id", game_center = "gamecenter_id", google = "google_id",
+                         steam = "steam_id" }
+local TEST_ACCOUNT = "dream-test-account-"
+-- A device asks to sign in with "recovery:<code>"; the account has the code's hash as its custom id.
+local RECOVERY_ASKED = "recovery:"
+local RECOVERY_KEPT = "dream-recovery-"
+local RECOVERY_LETTERS = 16
+
+local function starts_with(text, start)
+  return string.sub(string.lower(tostring(text)), 1, #start) == start
+end
+
+-- A code as typed: with any spaces, dashes and small letters.
+local function recovery_id(code)
+  return RECOVERY_KEPT .. nk.sha256_hash((string.gsub(string.upper(code), "[^%w]", "")))
+end
+
+local function test_accounts(account)
+  local ids = {}
+  for _, device in ipairs(account.devices or {}) do
+    if starts_with(device.id, TEST_ACCOUNT) then
+      table.insert(ids, device.id)
+    end
+  end
+  return ids
+end
+
+local function account_info(context, _)
+  local account = nk.account_get_id(player_of(context))
+  local accounts = {}
+  for name, field in pairs(ACCOUNT_FIELDS) do
+    if (account.user[field] or "") ~= "" then
+      table.insert(accounts, name)
+    end
+  end
+  if #test_accounts(account) > 0 then
+    table.insert(accounts, "test")
+  end
+  table.sort(accounts)
+  return nk.json_encode({ accounts = accounts,
+                          recovery_code = starts_with(account.custom_id or "", RECOVERY_KEPT) })
+end
+
+local function account_unlink(context, payload)
+  local user = player_of(context)
+  local name = string_field(request_of(payload), "account", 32)
+  if name == "google" then
+    nk.unlink_google(user, "")
+  elseif name == "apple" then
+    nk.unlink_apple(user, "")
+  elseif name == "steam" then
+    nk.unlink_steam(user, "")
+  elseif name == "game_center" then
+    nk.unlink_gamecenter(user, "", "", 0, "", "", "")
+  elseif name == "test" then
+    for _, id in ipairs(test_accounts(nk.account_get_id(user))) do
+      nk.unlink_device(user, id)
+    end
+  else
+    error("Give the account: apple, game_center, google or steam")
+  end
+  return "{}"
+end
+
+-- Sixteen letters of 31, from 244 random bits: too many to guess, even for someone with the hash.
+local function recovery_code(context, _)
+  local user = player_of(context)
+  local custom = nk.account_get_id(user).custom_id or ""
+  if custom ~= "" and not starts_with(custom, RECOVERY_KEPT) then
+    error("This game uses its players' custom ids for something else")
+  end
+  local random = nk.sha256_hash(nk.uuid_v4() .. nk.uuid_v4())
+  local shown = ""
+  for i = 1, RECOVERY_LETTERS do
+    local at = tonumber(string.sub(random, i * 4 - 3, i * 4), 16) % #CODE_LETTERS + 1
+    shown = shown .. ((i > 1 and i % 4 == 1) and "-" or "") .. string.sub(CODE_LETTERS, at, at)
+  end
+  nk.link_custom(user, recovery_id(shown))
+  return nk.json_encode({ code = shown })
+end
+
+-- Everything of `user`'s that isn't deleted with their account, then the account. Each part can be
+-- done again, so a deletion that fails halfway is asked for again.
+local function delete_player(user)
+  change(function(tx)
+    leave(tx, user)
+    local profile = record(tx, PROFILES, PROFILE_KEY, user)
+    if profile.value ~= nil then
+      local others = {}
+      for other in pairs(profile.value.friends) do
+        table.insert(others, other)
+      end
+      read_profiles(tx, others)
+      for _, other in ipairs(others) do
+        local theirs = record(tx, PROFILES, PROFILE_KEY, other)
+        if theirs.value ~= nil and theirs.value.friends[user] ~= nil then
+          theirs.value.friends[user] = nil
+          save(theirs)
+          tell_friends(tx, other)
+        end
+      end
+      if name_owner(tx, profile.value.name) == user then
+        remove(record(tx, NAMES, string.lower(profile.value.name)))
+      end
+      remove(profile)
+    end
+    remove(record(tx, SEARCHES, SEARCH_KEY, user))
+    remove(record(tx, PRESENCES, PRESENCE_KEY, user))
+  end)
+  for _, mode in ipairs(list(new_change(), RATINGS_COLLECTION, 10)) do
+    if mode.value.players ~= nil and mode.value.players[user] ~= nil then
+      change(function(tx)
+        local ratings = record(tx, RATINGS_COLLECTION, mode.key)
+        if ratings.value ~= nil and ratings.value.players[user] ~= nil then
+          ratings.value.players[user] = nil
+          save(ratings)
+        end
+      end)
+    end
+  end
+  nk.account_delete_id(user, false)
+end
+
+local function account_delete(context, payload)
+  if context.user_id ~= nil and context.user_id ~= "" then
+    delete_player(context.user_id)
+    return "{}"
+  end
+  local user = string.lower(string_field(request_of(payload), "player", 64))
+  if not valid_user(user) or #nk.users_get_id({ user }) == 0 then
+    error("No such player")
+  end
+  delete_player(user)
+  return "{}"
+end
+
+nk.register_rpc(account_info, "dream_account")
+nk.register_rpc(account_unlink, "dream_account_unlink")
+nk.register_rpc(recovery_code, "dream_recovery_code")
+nk.register_rpc(account_delete, "dream_account_delete")
+
+-- A code finds the player it was made for, and never makes one. The hash itself is refused, so
+-- someone who reads the database can't sign in with what is there. Other custom ids are a game's.
+nk.register_req_before(function(_, payload)
+  local id = payload.account ~= nil and payload.account.id or ""
+  if starts_with(id, RECOVERY_KEPT) then
+    return nil
+  end
+  if starts_with(id, RECOVERY_ASKED) then
+    payload.account.id = recovery_id(string.sub(id, #RECOVERY_ASKED + 1))
+    payload.create = false
+  end
+  return payload
+end, "AuthenticateCustom")
+
+-- Only this module gives an account a code, so that none is one a player made up.
+nk.register_req_before(function(_, payload)
+  if starts_with(payload.id, RECOVERY_KEPT) or starts_with(payload.id, RECOVERY_ASKED) then
+    return nil
+  end
+  return payload
+end, "LinkCustom")
 
 -- Nakama lets a player's program write objects of its own in any collection, with any permissions:
 -- not in the engine's, whose objects are the module's alone. A game's own collections are left as
