@@ -323,3 +323,38 @@ TEST_CASE("The KTX decoder refuses small files that would take gigabytes") {
     REQUIRE_FALSE(read.has_value());
     CHECK(read.error().message.find("512 MB") != std::string::npos);
 }
+
+// Found by fuzz/ktx2_fuzzer.cpp (ADR 0142).
+TEST_CASE("The KTX decoder refuses ETC1S textures whose codes have branches left out") {
+    FakeDeviceState state;
+    const FakeDevice device(state);
+    std::vector<std::byte> file = make_ktx2(8, 8, false, false, true);
+    REQUIRE(load_ktx2(file, device).has_value());
+
+    // The endpoints come after the shared data's header, of 20 bytes, and the only image's, of 20.
+    std::uint64_t shared = 0;
+    std::uint32_t endpoints_size = 0;
+    std::memcpy(&shared, file.data() + 64, sizeof(shared));
+    std::memcpy(&endpoints_size, file.data() + shared + 4, sizeof(endpoints_size));
+    const std::size_t endpoints = static_cast<std::size_t>(shared) + 40;
+    REQUIRE(endpoints_size >= 44);
+    REQUIRE(endpoints + endpoints_size <= file.size());
+    std::fill_n(file.begin() + static_cast<std::ptrdiff_t>(endpoints), endpoints_size, std::byte{0});
+    std::size_t bit = 0;
+    const auto put = [&](std::uint32_t value, std::size_t bits) {
+        for (std::size_t index = 0; index < bits; ++index, ++bit) {
+            file[endpoints + bit / 8] |= static_cast<std::byte>((value >> index & 1U) << bit % 8);
+        }
+    };
+    for (int table = 0; table < 4; ++table) {
+        put(1, 14); // One symbol,
+        put(21, 5); // whose code's length is one of 21, in an order of their own,
+        for (int length = 0; length < 21; ++length) {
+            put(length == 4 || length == 20 ? 1 : 0, 3); // of which 0 and 16 are used,
+        }
+        put(1, 1); // and it is 16.
+    }
+    put(0, 1);
+    put(0x8000, 16); // The branch beside that symbol's, which there isn't.
+    CHECK_FALSE(load_ktx2(file, device).has_value());
+}

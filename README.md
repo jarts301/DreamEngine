@@ -803,9 +803,9 @@ PNG files in a `textures` folder among a game's assets are cooked at build time 
 which the game transcodes to BC7 on PCs and ASTC on phones and Apple silicon, with their mipmaps
 made in advance. A model that names `textures/crate.png` loads the cooked `textures/crate.ktx2`. The
 images inside a `.glb`, as Blender exports them, are cooked too, each as its material uses it ([ADR
-0144](docs/adr/0144-textures-inside-models.md)). A texture can take up to 512 MB once decoded, enough
-for 16384x16384 compressed or 8192x8192 uncompressed. A project picks its texture cooker in `dream.toml`,
-for every platform or one, such as smaller ETC1S files on phones:
+0144](docs/adr/0144-textures-inside-models.md)). A texture or an image can take
+up to 512 MB once decoded, enough for 16384x16384 compressed or 8192x8192 uncompressed. A project
+picks its texture cooker in `dream.toml`, for every platform or one, such as smaller ETC1S files on phones:
 
 ```toml
 [cook]

@@ -72,6 +72,40 @@ TEST_CASE("decode_image rejects files that aren't images") {
     CHECK_FALSE(decode_image({}).has_value());
 }
 
+// Found by fuzz/image_fuzzer.cpp (ADR 0142).
+TEST_CASE("decode_image refuses small files that would take gigabytes") {
+    // A PNG's and a JPEG's headers, then nothing. Their widths and heights are put in below.
+    std::vector<std::byte> png(png_file().begin(), png_file().end());
+    constexpr unsigned char k_jpeg[] = {0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00,
+                                        0x00, 0x00, 0x00, 0x01, 0x01, 0x11, 0x00};
+    const auto start = std::as_bytes(std::span(k_jpeg));
+    std::vector<std::byte> jpeg(start.begin(), start.end());
+    const auto message = [](const std::vector<std::byte>& file) {
+        const core::Result<ImageData> image = decode_image(file);
+        REQUIRE_FALSE(image.has_value());
+        return image.error().message;
+    };
+
+    png[18] = png[22] = std::byte{0x40}; // 16384 or a little more, each way.
+    CHECK(message(png).find("512 MB") != std::string::npos);
+    png.assign(png_file().begin(), png_file().end());
+    png[33] = std::byte{0x40}; // The length of its data, over 1 GB.
+    CHECK(message(png).find("cut short") != std::string::npos);
+    jpeg[7] = jpeg[9] = std::byte{0x40};
+    CHECK(message(jpeg).find("512 MB") != std::string::npos);
+    jpeg[7] = jpeg[9] = std::byte{0x20};
+    CHECK(message(jpeg).find("cut short") != std::string::npos);
+    jpeg.insert(jpeg.begin(), std::byte{0xff}); // stb_image passes over more of these.
+    CHECK(message(jpeg).find("cut short") != std::string::npos);
+
+    jpeg[8] = jpeg[10] = std::byte{0};
+    jpeg[9] = jpeg[11] = std::byte{0x08};
+    for (int scan = 0; scan < 1000; ++scan) {
+        jpeg.insert(jpeg.end(), {std::byte{0xff}, std::byte{0xda}});
+    }
+    CHECK(message(jpeg).find("too many scans") != std::string::npos);
+}
+
 TEST_CASE("parse_glb reads geometry and material") {
     const auto file = make_glb(model_json(R"({"mesh":0})", k_attributes), triangle_binary());
 

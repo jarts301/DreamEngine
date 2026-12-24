@@ -61,14 +61,26 @@ struct CgltfDeleter {
 
 using GltfPointer = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
-// Each image the model has read, by its glTF image and whether it is read as colors.
-using KnownImages = std::map<std::pair<const cgltf_image*, bool>, int>;
+// The most memory an image may take once decoded, as for cooked textures.
+constexpr std::uint64_t k_most_image_bytes = std::uint64_t{512} * 1024 * 1024;
+// Over that much in all, a model's images may take this many times what their files do. PNGs of real
+// textures take a few times less than their pixels, and flat ones hundreds.
+constexpr std::uint64_t k_most_image_growth = 256;
+
+// The images the model has read.
+struct KnownImages {
+    // By their glTF image and whether it is read as colors.
+    std::map<std::pair<const cgltf_image*, bool>, int> indices;
+    std::uint64_t file_bytes = 0;
+    std::uint64_t decoded_bytes = 0;
+};
 
 // Decodes an image once, however many materials use it the same way, and returns its index in
 // `model.images`. A KTX2 image is kept as it is, to be transcoded once the device is known.
 core::Result<int> add_image(const cgltf_image& image, bool color, ModelData& model,
                             KnownImages& known, const ModelFileReader& read_file) {
-    if (const auto existing = known.find({&image, color}); existing != known.end()) {
+    if (const auto existing = known.indices.find({&image, color});
+        existing != known.indices.end()) {
         return existing->second;
     }
 
@@ -102,6 +114,13 @@ core::Result<int> add_image(const cgltf_image& image, bool color, ModelData& mod
             return decoded.error();
         }
         data = std::move(decoded).value();
+        // Many images can be the same small part of the file.
+        known.file_bytes += file.size();
+        known.decoded_bytes += data.pixels.size();
+        if (known.decoded_bytes > k_most_image_bytes &&
+            known.decoded_bytes / k_most_image_growth > known.file_bytes) {
+            return model_error("The model's images take far more memory than their files could hold");
+        }
     }
 
     data.color = color;
@@ -110,7 +129,7 @@ core::Result<int> add_image(const cgltf_image& image, bool color, ModelData& mod
                                         : std::format("image {}", model.images.size());
     const int index = static_cast<int>(model.images.size());
     model.images.push_back(std::move(data));
-    known.emplace(std::make_pair(&image, color), index);
+    known.indices.emplace(std::make_pair(&image, color), index);
     return index;
 }
 
@@ -615,6 +634,43 @@ void read_clips(const cgltf_data& gltf, const SkeletonNodes& skeleton, ModelData
     }
 }
 
+// Whether a PNG has all of a block it says is there: stb_image makes room for one before reading it.
+// Each is its length, its kind, that many bytes and a checksum, after a signature of 8 bytes.
+bool png_cut_short(std::span<const std::byte> file) {
+    constexpr std::size_t k_signature = 8;
+    constexpr std::size_t k_header = 8;
+    constexpr std::size_t k_checksum = 4;
+    for (std::size_t at = k_signature; at + k_header <= file.size();) {
+        std::size_t length = 0;
+        for (std::size_t index = 0; index < 4; ++index) {
+            length = length << 8U | std::to_integer<std::size_t>(file[at + index]);
+        }
+        const bool last = std::memcmp(file.data() + at + 4, "IEND", 4) == 0;
+        if (last) {
+            return false;
+        }
+        at += k_header;
+        if (length > file.size() - at) {
+            return true;
+        }
+        at += length + k_checksum;
+    }
+    return false;
+}
+
+// Whether a JPEG goes over its pixels more often than any real one. Each scan starts with these two
+// bytes, which its compressed data never has, and takes time for the whole image however short it is.
+bool too_many_scans(std::span<const std::byte> file) {
+    constexpr std::size_t k_most_scans = 200; // Encoders write about ten.
+    std::size_t scans = 0;
+    for (std::size_t at = 0; at + 1 < file.size(); ++at) {
+        if (file[at] == std::byte{0xff} && file[at + 1] == std::byte{0xda}) {
+            ++scans;
+        }
+    }
+    return scans > k_most_scans;
+}
+
 } // namespace
 
 core::Result<ImageData> decode_image(std::span<const std::byte> file) {
@@ -622,12 +678,31 @@ core::Result<ImageData> decode_image(std::span<const std::byte> file) {
         return model_error("The image file is empty or too large");
     }
 
+    const auto* const bytes = reinterpret_cast<const stbi_uc*>(file.data());
+    const int length = static_cast<int>(file.size());
     int width = 0;
     int height = 0;
     int channels = 0;
-    stbi_uc* const pixels =
-        stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(file.data()),
-                              static_cast<int>(file.size()), &width, &height, &channels, 4);
+    // The size it claims, before making room for it: a file of a few hundred bytes can claim any.
+    if (stbi_info_from_memory(bytes, length, &width, &height, &channels) == 0) {
+        return model_error(std::format("Could not read an image: {}", stbi_failure_reason()));
+    }
+    const std::uint64_t claimed =
+        static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
+    if (claimed * 4 > k_most_image_bytes) {
+        return model_error("Could not read an image: it takes more than 512 MB of memory");
+    }
+    // stb_image reads a JPEG that ends early as if zeros followed. Each block of 8x8 pixels takes at
+    // least a bit, so one with fewer isn't whole. What isn't a PNG is a JPEG, the only other kind
+    // read, though its first bytes can differ from most.
+    const bool png = file[0] == std::byte{0x89};
+    if (png ? png_cut_short(file) : claimed / (std::uint64_t{64} * 8) > file.size()) {
+        return model_error("Could not read an image: it is cut short");
+    }
+    if (!png && too_many_scans(file)) {
+        return model_error("Could not read an image: it has too many scans");
+    }
+    stbi_uc* const pixels = stbi_load_from_memory(bytes, length, &width, &height, &channels, 4);
     if (pixels == nullptr) {
         return model_error(std::format("Could not read an image: {}", stbi_failure_reason()));
     }

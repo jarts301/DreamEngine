@@ -60,10 +60,11 @@ would have the same mistake. The fuzzers find it again on a PC.
 - **Textures.** The KTX decoder believed what a file says in the blocks before its pixels, and
   libktx went on when it couldn't read the tables of an ETC1S texture. The decoder now checks those
   blocks, and a patch in the `ktx` overlay port makes libktx refuse the texture. Since the
-  first long run, a texture that takes more than 512 MB once decoded is refused too.
+  first long runs, a texture that takes more than 512 MB once decoded is refused too, and a second
+  patch makes Basis Universal refuse more tables that no encoder writes.
 - **Settings and scenes.** toml++ assumes some things about the text before it checks them. A patch
-  in its overlay port takes those assumptions out, so that the checks after them refuse the text. Since the
-  first long run, names can't be empty and tables can be 32 deep, with a second patch for the names.
+  in its overlay port takes those assumptions out, so that the checks after them refuse the text.
+  Since the first long run, names can't be empty and tables can be 32 deep, with a second patch for the names.
 - **Tile maps.** Since the first long run, a layer's size is checked against its cells first.
 - **Skies.** An `.hdr` image could ask for far more memory than its file could fill. This one was
   found by reading, while writing its fuzzer.
@@ -71,7 +72,10 @@ would have the same mistake. The fuzzers find it again on a PC.
   addresses. A patch in its overlay port copies them out first. A later run on `main` found one that
   the patch had missed, where it checks a mesh's indices, and reading the rest found two more.
 - **Images.** stb_image copied no bytes to a null address when a PNG's first data chunk is empty. It
-  did no harm; a patch in a new overlay port for stb leaves the copy out.
+  did no harm; a patch in a new overlay port for stb leaves the copy out. Since the first long runs,
+  what an image claims is checked against its file before stb_image reads it, and one that takes more
+  than 512 MB once decoded is refused. So is a model whose images take far more than their files could
+  hold.
 - **2D physics.** Chipmunk's release builds let the compiler assume that no number is infinite, while
   Chipmunk gives an infinite mass to what can't move. With Clang, things fell through the ground.
   Its overlay port builds it without that option. The tests on other systems use debug builds of the
