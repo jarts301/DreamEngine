@@ -527,7 +527,7 @@ remembers which leaderboard the player last looked at.
 
 - Matchmaking still asks each second while a player waits; only lobbies and friends come over the
   realtime socket.
-- Names, friends and lobbies live in one storage object, for a game of a few thousand players.
+- A mode's ratings live in one storage object, for a game of several thousand ranked players.
 - Store accounts (Steam, Epic, Google Play, Game Center), as game modules of this interface.
 - Ranked matches hosted by a player, on a local network or through the relay: only a dedicated
   server's result is trusted.

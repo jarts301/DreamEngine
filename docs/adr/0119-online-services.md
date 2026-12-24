@@ -1,6 +1,6 @@
 # 0119. Online services: `online_services` with Nakama, and matchmaking onto dedicated servers
 
-- Status: Accepted
+- Status: Accepted; how Nakama stores it changed in [ADR 0151](0151-a-record-for-each-player.md)
 - Date: 2026-12-15
 
 ## Context

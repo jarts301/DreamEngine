@@ -1,6 +1,6 @@
 # 0122. Accounts, bans, friends and lobbies in `online_services`
 
-- Status: Accepted
+- Status: Accepted; how Nakama stores it changed in [ADR 0151](0151-a-record-for-each-player.md)
 - Date: 2026-12-16
 
 ## Context

@@ -593,6 +593,86 @@ def test_ranked(nakama, modes):
     check("no one is around a player before their first ranked match", len(nobody) == 0)
 
 
+def at_once(calls):
+    """Runs every call at the same time: their answers, or the Refused or OSError each raised."""
+    answers = [None] * len(calls)
+
+    def run(i):
+        try:
+            answers[i] = calls[i]()
+        except (Refused, OSError) as error:
+            answers[i] = error
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(calls))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return answers
+
+
+def test_many(nakama, count=160, rounds=3):
+    """Many players at once (ADR 0151): each has records of their own, so none wait for others."""
+    players = []
+    for _ in range(count // 20):
+        players += at_once([nakama.player] * 20)
+    refusals = [player for player in players if not isinstance(player, Player)]
+    check(f"many players sign in at once {refusals[:1]}", not refusals)
+    if refusals:
+        return
+    check("each with a name of their own", len({player.name for player in players}) == count)
+    problems = []
+    for _ in range(rounds):
+        answers = at_once([lambda p=player: friends_of(p) for player in players])
+        problems += [answer for answer in answers if isinstance(answer, Exception)]
+    check(f"and say what they do at once, none turned away {problems[:1]}", not problems)
+
+    name = "Cat" + uuid.uuid4().hex[:8]
+    answers = at_once([lambda p=player: p.rpc("dream_set_name", {"name": name})
+                       for player in players[:20]])
+    check("a name twenty want at once goes to one",
+          sum(not isinstance(answer, Exception) for answer in answers) == 1)
+    ana, ben = players[20], players[21]
+    at_once([lambda: ana.rpc("dream_add_friend", {"name": ben.name}),
+             lambda: ben.rpc("dream_add_friend", {"name": ana.name})])
+    check("two asking each other at once are friends",
+          friends_of(ana)[ben.id]["state"] == friends_of(ben)[ana.id]["state"] == "friend")
+
+    lobby = ana.rpc("dream_lobby_create", {"mode": "test-many", "max_players": 4})["lobby"]
+    at_once([lambda p=player: p.rpc("dream_lobby_join", {"lobby": lobby["code"]})
+             for player in players[22:42]])
+    members = ana.rpc("dream_lobby_status")["lobby"]["members"]
+    check("a lobby many join at once takes only as many as fit", len(members) == 4)
+    for member in members:
+        next(p for p in players if p.id == member["id"]).rpc("dream_lobby_leave")
+    refused("and is gone once all leave", lambda: ben.rpc(
+        "dream_lobby_join", {"lobby": lobby["code"]}), "gone")
+
+    # Forty looking for a match as twenty servers offer themselves.
+    mode = "test-many-" + uuid.uuid4().hex[:8]
+
+    def server(port, there):
+        nakama.server("dream_server_heartbeat", {
+            "id": f"{mode}-{port}", "address": "203.0.113.9", "port": port, "key": "ab" * 32,
+            "mode": mode, "players": there})
+
+    def search(player):
+        answer = player.rpc("dream_find_match", {"mode": mode})
+        deadline = time.monotonic() + 9
+        while answer["status"] != "found" and time.monotonic() < deadline:
+            time.sleep(0.5)
+            answer = player.rpc("dream_match_status", {"mode": mode})
+        return answer.get("port")
+
+    ports = range(20000, 20020)
+    found = at_once([lambda p=player: search(p) for player in players[:40]] +
+                    [lambda p=port: server(p, 0) for port in ports])[:40]
+    check("many searching at once are paired, two on each server",
+          sorted(map(str, found)) == sorted([str(port) for port in ports] * 2))
+    for port in ports:
+        server(port, 1)
+
+
 def test_data(nakama):
     """What a game keeps for each player (ADR 0150), and the ways a cheater could change it."""
     ana, ben = nakama.player(), nakama.player()
@@ -745,6 +825,7 @@ def main():
     test_relays(nakama, arguments.relays)
     test_ranked(nakama, arguments.ranked_modes)
     test_data(nakama)
+    test_many(nakama)
     if failures:
         print(f"{len(failures)} failed")
         return 1
