@@ -92,4 +92,5 @@ key, on the Play Console's app signing page, and the upload key's too for APKs y
 | Target API 36, since August 2026 | The template targets 36. Google raises it each August, and the engine follows |
 | An icon, for the app and the store page | The app's is made from the PNG that `dream_add_game`'s `ICON` names. The store page's, 512x512, is uploaded in the Play Console |
 | 64-bit code | Only `arm64-v8a` is built |
+| A way to delete an account, in the game and from a web page, if players can make one | A recovery code or a linked account may count as one. `OnlineServices::delete_player` deletes it in the game. The page is yours, and [Hosting](hosting.md#deleting-a-player-who-asks) says how to do what it asks |
 | 16 KB memory pages | The NDK aligns libraries for them. A library a game adds, prebuilt, must be too |

@@ -71,6 +71,39 @@ anything: anyone with the game has it. The other secrets guard everything. To ch
 its file, run `make-secrets.sh` again, copy it where it goes, and run `docker compose ... up -d` on
 the machines that use it. Games don't need a new build.
 
+### Store accounts
+
+Only for a game whose players link a store account
+([Online services](online-services.md#getting-a-player-back-on-another-device)). Add the store's part to
+`secrets/nakama.yml`, then restart Nakama:
+
+```yaml
+google_auth:
+  # The whole JSON file of the "game server" credential from the Play Console, on one line.
+  credentials_json: '{"web":{"client_id":"...","client_secret":"...", ...}}'
+social:
+  steam:
+    app_id: 480
+    publisher_key: "..."
+  apple:
+    bundle_id: "com.example.game"
+```
+
+**Don't take Google accounts without `credentials_json`**: Nakama then can't check that a proof was made
+for your game, and one made for another game could sign in here.
+
+### Deleting a player who asks
+
+Google Play wants players to be able to ask from a web page too. With their player id, which the game can
+show them, on the services machine:
+
+```sh
+curl "https://nakama.example.com/v2/rpc/dream_account_delete?http_key=$(cat secrets/nakama_http_key)&unwrap" \
+  -H "Content-Type: application/json" -d '{"player":"<the player's id>"}'
+```
+
+It can't be undone. Check first that the player is the one asking.
+
 ## 3. The services
 
 ```sh

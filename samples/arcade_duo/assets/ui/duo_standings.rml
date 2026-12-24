@@ -17,7 +17,7 @@
                 <p id="board" class="list">No one is ranked yet</p>
             </div>
         </div>
-        <div class="pair"><button id="ranked_play">Play ranked</button><button id="standings_back">Back</button></div>
+        <div class="pair"><button id="ranked_play">Play ranked</button><button id="account">[PLACEHOLDER] Your player</button><button id="standings_back">Back</button></div>
         <p id="coins"></p>
         <p id="standings_status"></p>
     </div>

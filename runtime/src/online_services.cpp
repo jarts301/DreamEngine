@@ -99,12 +99,24 @@ void OnlineServices::update() {
         }
         switch (event.kind) {
         case EventKind::SignedIn:
+            if (m_player != event.player) {
+                // Another player than before (ADR 0152): what was known was the other's.
+                m_friends.clear();
+                m_lobby.reset();
+            }
             m_player = event.player;
             m_name = event.player_name;
             m_token = event.token;
             break;
         case EventKind::NameSet:
             m_name = event.player_name;
+            break;
+        case EventKind::PlayerDeleted:
+            m_player.clear();
+            m_name.clear();
+            m_token.clear();
+            m_friends.clear();
+            m_lobby.reset();
             break;
         case EventKind::FriendsChanged:
             m_friends = event.friends;
@@ -332,6 +344,60 @@ void OnlineServices::load_player_data(std::uint32_t ticket, std::string_view pla
 void OnlineServices::save_player_data(std::uint32_t ticket, std::span<const DataEntry> entries) {
     if (OnlineService* service = data_service(ticket); service != nullptr) {
         service->save_player_data(ticket, entries);
+    }
+}
+
+OnlineService* OnlineServices::account_service() {
+    if (m_service != nullptr && m_service->accounts()) {
+        return m_service.get();
+    }
+    m_unanswered.push_back(Event{.kind = EventKind::Failed,
+                                 .message = m_service == nullptr
+                                                ? "This game has no online services"
+                                                : "This game's online services can't find a "
+                                                  "player again on another device"});
+    return nullptr;
+}
+
+void OnlineServices::request_accounts() {
+    if (OnlineService* service = account_service(); service != nullptr) {
+        service->request_accounts();
+    }
+}
+
+void OnlineServices::link_account(const player_account::Proof& proof) {
+    if (OnlineService* service = account_service(); service != nullptr) {
+        service->link_account(proof);
+    }
+}
+
+void OnlineServices::unlink_account(std::string_view account) {
+    if (OnlineService* service = account_service(); service != nullptr) {
+        service->unlink_account(account);
+    }
+}
+
+void OnlineServices::request_recovery_code() {
+    if (OnlineService* service = account_service(); service != nullptr) {
+        service->request_recovery_code();
+    }
+}
+
+void OnlineServices::sign_in_with(const player_account::Proof& proof) {
+    if (OnlineService* service = account_service(); service != nullptr) {
+        service->sign_in_with(proof);
+    }
+}
+
+void OnlineServices::sign_in_with_code(std::string_view code) {
+    if (OnlineService* service = account_service(); service != nullptr) {
+        service->sign_in_with_code(code);
+    }
+}
+
+void OnlineServices::delete_player() {
+    if (OnlineService* service = account_service(); service != nullptr) {
+        service->delete_player();
     }
 }
 

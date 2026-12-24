@@ -5,6 +5,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -12,6 +14,7 @@
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace dream::modules {
@@ -799,4 +802,160 @@ TEST_CASE("A player's data has limits") {
     CHECK_FALSE(data_problem(large, false).empty());
     large.pop_back();
     CHECK(data_problem(large, false).empty());
+}
+
+namespace {
+
+// The last event of `kind` at the next poll; fails the test when there is none.
+Event the(OnlineService& service, EventKind kind) {
+    for (const Event& event : poll(service)) {
+        if (event.kind == kind) {
+            return event;
+        }
+    }
+    FAIL("no such event");
+    return {};
+}
+
+std::unique_ptr<OnlineService> device(Files& files, const std::string& name) {
+    auto service = make();
+    REQUIRE(service->start({.files = files.user_files(), .device_file = name}).has_value());
+    return service;
+}
+
+player_account::Proof proof_of(std::string name) {
+    return {.account = "test", .token = std::move(name)};
+}
+
+} // namespace
+
+TEST_CASE("A recovery code finds the player on another device, for good") {
+    Files files;
+    const auto old_phone = device(files, "code-old.txt");
+    old_phone->sign_in();
+    const std::string player = the(*old_phone, EventKind::SignedIn).player;
+    old_phone->request_accounts();
+    CHECK_FALSE(the(*old_phone, EventKind::AccountsFound).accounts.recoverable());
+    old_phone->request_recovery_code();
+    const std::string code = the(*old_phone, EventKind::RecoveryCode).text;
+    CHECK(code.size() == 19);
+    old_phone->request_accounts();
+    CHECK(the(*old_phone, EventKind::AccountsFound).accounts.recovery_code);
+
+    {
+        const auto new_phone = device(files, "code-new.txt");
+        new_phone->sign_in();
+        CHECK(the(*new_phone, EventKind::SignedIn).player != player);
+        const std::string before = files.stored["code-new.txt"];
+        for (const char* wrong : {"", "-- --", "AAAA-AAAA-AAAA-AAAA"}) {
+            new_phone->sign_in_with_code(wrong);
+            CHECK(the(*new_phone, EventKind::NoSuchPlayer).text.empty());
+        }
+        CHECK(files.stored["code-new.txt"] == before);
+        std::string typed = " " + code;
+        for (char& c : typed) {
+            c = c == '-' ? ' ' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        new_phone->sign_in_with_code(typed);
+        CHECK(the(*new_phone, EventKind::SignedIn).player == player);
+        CHECK(files.stored["code-new.txt"] != before);
+    }
+    const auto next_day = device(files, "code-new.txt");
+    next_day->sign_in();
+    CHECK(the(*next_day, EventKind::SignedIn).player == player);
+
+    // A new code ends the one before.
+    next_day->request_recovery_code();
+    const std::string newer = the(*next_day, EventKind::RecoveryCode).text;
+    const auto third = device(files, "code-third.txt");
+    third->sign_in_with_code(code);
+    CHECK(the(*third, EventKind::NoSuchPlayer).kind == EventKind::NoSuchPlayer);
+    third->sign_in_with_code(newer);
+    CHECK(the(*third, EventKind::SignedIn).player == player);
+}
+
+TEST_CASE("A store account is one player's, and finds them") {
+    Files files;
+    const auto ana = device(files, "link-ana.txt");
+    const auto ben = device(files, "link-ben.txt");
+    ana->sign_in();
+    const std::string player = the(*ana, EventKind::SignedIn).player;
+    ben->sign_in_with(proof_of("link-ana"));
+    CHECK(the(*ben, EventKind::NoSuchPlayer).text == "test");
+    ana->link_account(proof_of("link-ana"));
+    CHECK(the(*ana, EventKind::AccountLinked).text == "test");
+    ben->link_account(proof_of("link-ana"));
+    CHECK(the(*ben, EventKind::AccountInUse).text == "test");
+    ana->request_accounts();
+    CHECK(the(*ana, EventKind::AccountsFound).accounts.accounts ==
+          std::vector<std::string>{"test"});
+
+    // Switching leaves the lobby the player before was in.
+    ben->create_lobby({.mode = "duo"});
+    (void)the(*ben, EventKind::LobbyChanged);
+    ben->sign_in_with(proof_of("link-ana"));
+    const std::vector<Event> events = poll(*ben);
+    CHECK(
+        std::ranges::any_of(events, [](const Event& e) { return e.kind == EventKind::LobbyLeft; }));
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().kind == EventKind::SignedIn);
+    CHECK(events.back().player == player);
+
+    ana->unlink_account("test");
+    CHECK(the(*ana, EventKind::AccountUnlinked).text == "test");
+    const auto third = device(files, "link-third.txt");
+    third->sign_in_with(proof_of("link-ana"));
+    CHECK(the(*third, EventKind::NoSuchPlayer).text == "test");
+    third->sign_in_with(player_account::Proof{});
+    CHECK(the(*third, EventKind::Failed).kind == EventKind::Failed);
+}
+
+TEST_CASE("A deleted player is gone, and no new one is made until asked") {
+    Files files;
+    const auto ana = device(files, "delete-ana.txt");
+    const auto ben = device(files, "delete-ben.txt");
+    const auto tablet = device(files, "delete-tablet.txt");
+    for (const auto& [service, name] :
+         {std::pair{ana.get(), "DeleteAna"}, std::pair{ben.get(), "DeleteBen"}}) {
+        service->set_name(name);
+        service->set_activity(Activity::Online);
+        (void)the(*service, EventKind::NameSet);
+    }
+    ana->add_friend("DeleteBen");
+    ben->add_friend("DeleteAna");
+    CHECK(the(*ben, EventKind::FriendsChanged).friends.size() == 1);
+    ana->request_recovery_code();
+    const std::string code = the(*ana, EventKind::RecoveryCode).text;
+    tablet->sign_in_with_code(code);
+    const std::string player = the(*tablet, EventKind::SignedIn).player;
+
+    ana->delete_player();
+    CHECK(the(*ana, EventKind::PlayerDeleted).kind == EventKind::PlayerDeleted);
+    CHECK(the(*ben, EventKind::FriendsChanged).friends.empty());
+    ana->set_activity(Activity::Online);
+    CHECK(poll(*ana).empty());
+    const auto other = device(files, "delete-other.txt");
+    other->sign_in_with_code(code);
+    CHECK(the(*other, EventKind::NoSuchPlayer).text.empty());
+    ben->set_name("DeleteAna");
+    CHECK(the(*ben, EventKind::NameSet).player_name == "DeleteAna");
+    ana->sign_in();
+    CHECK(the(*ana, EventKind::SignedIn).player != player);
+    // Their other device finds out when it next asks for anything.
+    tablet->request_accounts();
+    CHECK(the(*tablet, EventKind::SignedIn).player != player);
+}
+
+TEST_CASE("A banned player isn't reached by their code") {
+    Files files;
+    const auto ana = device(files, "ban-ana.txt");
+    ana->sign_in();
+    const std::string player = the(*ana, EventKind::SignedIn).player;
+    ana->request_recovery_code();
+    const std::string code = the(*ana, EventKind::RecoveryCode).text;
+    const auto server = device(files, "ban-server.txt");
+    server->ban(player, "testing", 5);
+    const auto other = device(files, "ban-other.txt");
+    other->sign_in_with_code(code);
+    CHECK(the(*other, EventKind::Failed).message.find("Banned") != std::string::npos);
 }

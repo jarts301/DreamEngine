@@ -1,0 +1,108 @@
+# Getting a player back on another device (ADR 0152): three devices in one program, each with online
+# services of its own. The first's player links a made-up store account and gets a recovery code; the
+# second signs in with the account and finds what the first saved, the third with the code; and once
+# the player is deleted, neither finds anybody. No match is played. Given
+# online_services.nakama.url, the same goes through a Nakama.
+[app]
+max_fps = 120
+fixed_rate = 120
+orientation = "landscape"
+
+[duo]
+role = "accounts"
+scripted = true
+
+[online_services.nakama]
+test_accounts = true
+
+# A server never draws its textures.
+[cook]
+textures = "none"
+
+[input.actions]
+throw = ["key:space"]
+
+[modules.windows]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["nakama", "local"]
+player_account = ["local"]
+
+[modules.android]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["nakama", "local"]
+player_account = ["local"]
+
+[modules.linux]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["nakama", "local"]
+player_account = ["local"]
+
+[modules.macos]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["nakama", "local"]
+player_account = ["local"]
+
+[modules.ios]
+platform = ["headless"]
+input_device = ["null"]
+rhi = ["null"]
+renderer = ["null"]
+mesh_simplifier = ["null"]
+tangent_generator = ["null"]
+physics3d = ["jolt"]
+audio = ["null"]
+ui = ["null"]
+texture_decoder = ["null"]
+net_transport = ["enet"]
+net_crypto = ["sodium"]
+net_replication = ["snapshot"]
+online_services = ["nakama", "local"]
+player_account = ["local"]

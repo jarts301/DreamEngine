@@ -601,13 +601,14 @@ needs them.
 | Online play on Apple platforms ([#123](https://github.com/jarts301/DreamEngine/issues/123)) | Hosts and players over IPv6; the local network's use declared, and searches that say why an iPhone can't find hosts; the online checks run on a Mac and on an iPhone. On 2026-12-21 an iPhone 11 and a Mac each played an Android phone and a PC, through a dedicated server and through the relay, at 150 ms and 5% loss simulated on one home network: all eight matches stayed in sync. iPhones search for hosts only with Apple's multicast entitlement, and join by address, a server or the relay without it | ADRs [0124](adr/0124-apple-checks-on-a-mac.md), [0125](adr/0125-ipv6.md) and [0126](adr/0126-local-network-on-apple-devices.md) | `arcade_duo` |
 | Data for each player | `online_services` keeps what a game saves for each player: entries of text that the player's game changes, such as a deck, and entries that only a dedicated server gives, such as coins; saved over the copy last seen or not at all, several together, also of several players; direct writes to the engine's collections refused by the Nakama module | ADR [0150](adr/0150-player-data.md), [Online services](guides/online-services.md#data-for-each-player) | `arcade_duo` (coins in "Standings") |
 | Thousands of players online | The Nakama module gives each player, lobby, server and search a storage object of its own, changed together or not at all, where two objects held everyone and broke down at about 200 online; the first start carries players over | ADR [0151](adr/0151-a-record-for-each-player.md), [Hosting](guides/hosting.md#updating) | |
+| Getting a player back on another device | `online_services` finds the same player again by a recovery code or a linked store account, never merges two, and deletes a player with all their data; the new `player_account` interface asks a store who the player is, with `local` for tests and `null`; Nakama keeps only a code's hash | ADR [0152](adr/0152-player-accounts.md), [Online services](guides/online-services.md#getting-a-player-back-on-another-device) | `arcade_duo` ("Standings") |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 5 | Steam, and physics in rollback | `steam_networking` as a game module; physics whose worlds save and load and play alike everywhere (Jolt's state recorder and its cross-platform determinism), behind a setting, for games that roll back; spectators | A Steamworks account; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md); rollback (done) |
-| 9 | Store accounts ([#128](https://github.com/jarts301/DreamEngine/issues/128)) | Store accounts as game modules (Steam, Epic, Google Play, Game Center) | Accounts and lobbies (done); the stores' accounts |
+| 9 | Store accounts ([#128](https://github.com/jarts301/DreamEngine/issues/128)) | Store accounts as game modules of `player_account` (Steam, Epic, Google Play, Game Center) | Accounts, lobbies and linking accounts (done); the stores' accounts |
 | 13 | Running the services, the other half ([#127](https://github.com/jarts301/DreamEngine/issues/127)) | A copy of `tools/online/production` set up from nothing with a cloud provider, following [Hosting](guides/hosting.md), with `arcade_duo` played through it from phones on mobile data, one of them connecting directly to the other through its relay; servers started and stopped as players need them | The engine's half (done); an account with a cloud provider |
 
 **Notes**
@@ -620,7 +621,8 @@ Online play splits into interfaces, so each part can be replaced:
 | `net_replication` | Keeping the world in sync | Done: `snapshot` (server-authoritative state with interpolation and client prediction) and `null` |
 | `net_rollback` | Keeping deterministic games alike from inputs alone, for fighting and action games | Done: `inputs` and `null` |
 | `anti_cheat` | Deciding what to do about a player's reports: warnings, disconnects and bans | Done: `server` (a score from weighted reports) and `null` |
-| `online_services` | Accounts, friends, presence, lobbies, matchmaking, bans, leaderboards | Done: `nakama` (Apache 2.0, self-hostable: sign-in, names, friends, lobbies, bans and matchmaking onto servers), `local` for tests, `null`. Planned as game modules: `steam`, `epic`, `google_play`, `game_center` |
+| `online_services` | Accounts, friends, presence, lobbies, matchmaking, bans, leaderboards | Done: `nakama` (Apache 2.0, self-hostable: sign-in, names, friends, lobbies, bans and matchmaking onto servers), `local` for tests, `null` |
+| `player_account` | Proving which store account a player has, to link it to their player | Done: `local` for tests, `null`. Planned as game modules: `steam`, `epic`, `google_play`, `game_center` |
 | `voice_chat` (later) | Voice between players | `opus` (BSD), `null` |
 
 Decided when the phase started:

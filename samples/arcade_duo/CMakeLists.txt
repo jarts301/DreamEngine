@@ -61,6 +61,10 @@ if(DREAM_BUILD_TESTS)
     _duo_check(ranked
         "duo: peers=2 states=[1-9][0-9]+ crates_match=yes .* encrypted=yes refused_messages=0 online_matches=2 .* verified=2 .* ranked_results=4 rematches=1 history=2 leaderboard=2 around_me=yes .* coins=[1-9][0-9]* data_kept=yes")
 
+    # Getting a player back (ADR 0152): by a linked store account, with what they saved, and by a
+    # recovery code, on other devices, until they are deleted.
+    _duo_check(accounts "duo: .* accounts=11")
+
     # Friends and a lobby (ADR 0122): two guests choose names, become friends, and meet in a lobby
     # that starts them together on the server, which checks who each is.
     _duo_check(lobby

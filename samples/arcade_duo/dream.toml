@@ -71,6 +71,9 @@ ban_minutes = 10
 [input.actions]
 throw = ["key:space", "mouse:left", "touch", "gamepad:south"]
 
+# A store account to link the player to (ADR 0152): a game lists its own module, such as Google Play
+# Games' (ADR 0093). To try it, list "local", a made-up account, and set
+# online_services.nakama.test_accounts = true; never in a release.
 [modules.windows]
 platform = ["sdl3"]
 input_device = ["sdl3_gamepad", "null"]
@@ -87,6 +90,7 @@ net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 anti_cheat = ["server", "null"]
 online_services = ["nakama", "null"]
+player_account = ["null"]
 
 [modules.android]
 platform = ["sdl3"]
@@ -104,6 +108,7 @@ net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 anti_cheat = ["server", "null"]
 online_services = ["nakama", "null"]
+player_account = ["null"]
 
 [modules.linux]
 platform = ["sdl3"]
@@ -121,6 +126,7 @@ net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 anti_cheat = ["server", "null"]
 online_services = ["nakama", "null"]
+player_account = ["null"]
 
 [modules.macos]
 platform = ["sdl3"]
@@ -138,6 +144,7 @@ net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 anti_cheat = ["server", "null"]
 online_services = ["nakama", "null"]
+player_account = ["null"]
 
 [modules.ios]
 platform = ["sdl3"]
@@ -155,6 +162,7 @@ net_crypto = ["sodium", "null"]
 net_replication = ["snapshot", "null"]
 anti_cheat = ["server", "null"]
 online_services = ["nakama", "null"]
+player_account = ["null"]
 
 # The server's modules: no window, drawing, sound or input, but the game's physics and network.
 [modules.server]
@@ -173,3 +181,5 @@ net_crypto = ["sodium"]
 net_replication = ["snapshot"]
 anti_cheat = ["server"]
 online_services = ["nakama", "null"]
+# For the check duo.role=accounts, against a Nakama; Nakama's module takes it only for tests.
+player_account = ["local"]
