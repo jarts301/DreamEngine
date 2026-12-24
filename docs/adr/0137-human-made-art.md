@@ -33,10 +33,10 @@ texture, packing an atlas, or making levels of detail. Nor are these art:
 
 Text that players read may be written by AI for the time being: a story, dialogue, names,
 descriptions, help, translations and store listings. It must say so where it is, by starting with
-`[PLACEHOLDER]`:
+`[PH]`, which stands for placeholder:
 
 ```
-[PLACEHOLDER] The valley has been quiet since the towers fell.
+[PH] The valley has been quiet since the towers fell.
 ```
 
 The mark shows on the screen, so nobody mistakes it for finished text, and a search for it lists
@@ -66,3 +66,10 @@ Text for players from before the rule stays unmarked, such as the settings menu'
 - Features and games that need art wait for a person at that step, so plans name the art early.
 - `CLAUDE.md`, in this repository and in each new game, tells AI assistants the rule. Games made
   before it add the file by hand.
+
+## Addendum (2026-12-23): the mark is shorter
+
+The mark was `[PLACEHOLDER]` until this date, and is now `[PH]`, because the long one made the
+text around it too long. Only the mark changed, not the rule. Text with the old mark gets the new
+one, and is still a placeholder until a person replaces it. Games made with the old mark change it
+in their `CLAUDE.md`, their `README.md` and their text by hand.

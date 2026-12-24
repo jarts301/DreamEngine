@@ -4,7 +4,7 @@
 
 <!--
 New art (models, textures, images, icons, sounds, music, fonts)? Say who made it: AI may not (ADR
-0137). List any new [PLACEHOLDER] text for players, and any art still missing.
+0137). List any new [PH] text for players, and any art still missing.
 -->
 
 ## Checked

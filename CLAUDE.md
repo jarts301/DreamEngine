@@ -15,8 +15,9 @@ are from before this rule: don't make new art with them.
 ## Text for players may be a marked placeholder
 
 You may write text that players read, such as a story, dialogue, descriptions, translations or a
-store listing, only as a placeholder that starts with `[PLACEHOLDER]`. Tell the user what you added,
-so that a person replaces it with their own. Never take the mark off text a person didn't write.
+store listing, only as a placeholder that starts with `[PH]`, which stands for placeholder. Tell the
+user what you added, so that a person replaces it with their own. Never take the mark off text a
+person didn't write.
 
 The details, and what isn't art, are in
 [ADR 0137](docs/adr/0137-human-made-art.md).

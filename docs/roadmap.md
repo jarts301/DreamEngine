@@ -50,7 +50,7 @@ and `null` modules ([ADR 0030](adr/0030-renderer-module.md)).
 Models, textures, images, icons, animations, fonts, music, sounds and other art, in the engine and
 in every game made with it, are provided by a person and never made by AI, not even as a stand-in.
 A step that needs art waits for it, and says what it needs. Text that players read may be written by
-AI as a placeholder that starts with `[PLACEHOLDER]`, until a person replaces it
+AI as a placeholder that starts with `[PH]`, until a person replaces it
 ([ADR 0137](adr/0137-human-made-art.md)).
 
 | Art still to be made by a person | Made until now by |
