@@ -45,7 +45,8 @@ button:focus-visible {
     color: #1b2333;
 }
 
-/* Menus darken the game behind them. */
+/* Menus darken the game behind them. Their panels shrink on a screen too narrow for them, as a phone
+   held upright may be. */
 
 body.cover {
     background-color: #00000080;
@@ -55,8 +56,10 @@ body.cover {
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 340dp;
-    margin-left: -190dp;
+    box-sizing: border-box;
+    width: 380dp;
+    max-width: 94%;
+    transform: translateX(-50%);
     margin-top: -170dp;
     padding: 20dp;
     background-color: #1b2333ee;
@@ -93,7 +96,7 @@ body.cover {
 
 input.range {
     display: inline-block;
-    width: 170dp;
+    width: 50%;
     height: 24dp;
 }
 
@@ -144,12 +147,37 @@ input.checkbox:checked:focus-visible {
     background-color: #ffffff;
 }
 
-/* The Controls screen: a row an action, with its key and gamepad bindings (ADR 0074). */
+/* The Controls screen: a row an action, with its key and gamepad bindings (ADR 0074). It is too tall
+   for some phones on their side, where it scrolls, by a finger, the wheel or the focus. */
 
 .panel.controls {
-    width: 460dp;
-    margin-left: -250dp;
-    margin-top: -230dp;
+    width: 500dp;
+    transform: translate(-50%, -50%);
+    margin-top: 0dp;
+    padding: 0dp 20dp;
+    max-height: 96%;
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.panel.controls h1 {
+    padding-top: 20dp;
+}
+
+/* Room under the last button, which scrolls with the rest. */
+.end {
+    height: 14dp;
+}
+
+scrollbarvertical {
+    width: 6dp;
+}
+
+scrollbarvertical sliderbar {
+    width: 4dp;
+    min-height: 24dp;
+    background-color: #ffffff66;
+    border-radius: 2dp;
 }
 
 .binding_row {
@@ -164,12 +192,12 @@ input.checkbox:checked:focus-visible {
 
 .binding_row .action {
     display: inline-block;
-    width: 100dp;
+    width: 24%;
 }
 
 .binding_row .column {
     display: inline-block;
-    width: 160dp;
+    width: 38%;
     text-align: center;
 }
 
@@ -179,10 +207,18 @@ input.checkbox:checked:focus-visible {
 
 button.bind {
     display: inline-block;
-    width: 136dp;
-    margin: 0dp 6dp;
-    padding: 8dp 6dp;
+    box-sizing: border-box;
+    width: 36%;
+    margin: 0dp 1%;
+    padding: 8dp 0dp;
     font-weight: normal;
+}
+
+/* So that the longest text still fits its cell on a phone held upright. */
+@media (max-width: 440dp) {
+    button.bind {
+        font-size: 15dp;
+    }
 }
 
 /* The heads-up display. */
