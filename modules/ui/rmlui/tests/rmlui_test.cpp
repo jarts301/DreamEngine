@@ -437,6 +437,45 @@ div { display: block; position: absolute; left: 100px; top: 100px; width: 200px;
     }
 }
 
+TEST_CASE_FIXTURE(Fixture, "RmlUi keeps a box's size where its shadow is larger than the screen") {
+    // On this screen of 800 by 600, the first shadow is too wide and the second too tall.
+    host.files["assets:/ui/large.rml"] = R"(<rml><head><style>
+body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; }
+div { display: block; position: absolute; box-shadow: #000000 0px 0px 40px 0px; }
+#wide { left: 20px; top: 200px; width: 760px; height: 100px; background-color: #336699; }
+#tall { left: 300px; top: 10px; width: 100px; height: 580px; background-color: #996633; }
+</style></head><body><div id="wide"></div><div id="tall"></div></body></rml>)";
+    const core::Result<DocumentHandle> shown = ui->load_document("assets:/ui/large.rml");
+    REQUIRE(shown.has_value());
+    ui->show(shown.value());
+    frame();
+    // The first drawing makes the shadows, and the next ones keep them.
+    for (int times = 0; times < 2; ++times) {
+        const DrawList& list = ui->render();
+        const auto check_box = [&](std::uint32_t color, core::Vec2 top_left,
+                                   core::Vec2 bottom_right) {
+            core::Vec2 low{10000.0f, 10000.0f};
+            core::Vec2 high{-10000.0f, -10000.0f};
+            for (const DrawCommand& command : list.commands) {
+                for (std::uint32_t i = 0; i < command.index_count; ++i) {
+                    const Vertex& vertex = list.vertices[list.indices[command.first_index + i]];
+                    if (vertex.color == color) {
+                        const core::Vec2 at = vertex.position + command.translation;
+                        low = core::Vec2{std::min(low.x, at.x), std::min(low.y, at.y)};
+                        high = core::Vec2{std::max(high.x, at.x), std::max(high.y, at.y)};
+                    }
+                }
+            }
+            CHECK(low.x == doctest::Approx(top_left.x));
+            CHECK(low.y == doctest::Approx(top_left.y));
+            CHECK(high.x == doctest::Approx(bottom_right.x));
+            CHECK(high.y == doctest::Approx(bottom_right.y));
+        };
+        check_box(0xff996633u, core::Vec2{20.0f, 200.0f}, core::Vec2{780.0f, 300.0f});
+        check_box(0xff336699u, core::Vec2{300.0f, 10.0f}, core::Vec2{400.0f, 590.0f});
+    }
+}
+
 TEST_CASE_FIXTURE(Fixture, "RmlUi grows text sized in em, not in pixels") {
     host.files["assets:/ui/sizes.rml"] = R"(<rml><head><style>
 body { font-family: LatoLatin; font-size: 20px; width: 100%; height: 100%; }

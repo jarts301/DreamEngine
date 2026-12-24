@@ -25,6 +25,7 @@
         </div>
         <button id="reset" data-text="controls.reset">Reset to defaults</button>
         <button id="controls_back" data-text="menu.back">Back</button>
+        <div class="end"/>
     </div>
 </body>
 </rml>

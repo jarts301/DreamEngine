@@ -290,9 +290,7 @@ public:
         if (m_layers.empty()) {
             return 0;
         }
-        Picture picture{.pieces = m_layers.back(),
-                        .size = core::Vec2{static_cast<float>(m_scissor.width),
-                                           static_cast<float>(m_scissor.height)}};
+        Picture picture{.pieces = m_layers.back()};
         // Cut once here rather than each time it is drawn.
         for (Piece& piece : picture.pieces) {
             if (!piece.outside.empty()) {
@@ -421,7 +419,6 @@ private:
     // A layer kept as a texture: what was drawn into it, in pixels from its top left.
     struct Picture {
         std::vector<Piece> pieces;
-        core::Vec2 size;
     };
 
     static constexpr Rml::TextureHandle k_first_picture = Rml::TextureHandle{1} << 30;
@@ -460,38 +457,27 @@ private:
         });
     }
 
-    // Draws a picture where a rectangle with it as its texture goes.
+    // Draws a picture where a rectangle with it as its texture goes. RmlUi draws a shadow's at its
+    // own size, so its pixels only move: the scissor it was made with isn't its size, as RmlUi cuts
+    // that to the window, which a large box's shadow goes past.
     void draw_picture(const Picture& picture, const Geometry& rectangle,
                       Rml::Vector2f translation) {
         if (rectangle.vertices.empty()) {
             return;
         }
         const Rml::Vertex* low = &rectangle.vertices.front();
-        const Rml::Vertex* high = low;
         for (const Rml::Vertex& vertex : rectangle.vertices) {
             if (vertex.tex_coord.x + vertex.tex_coord.y < low->tex_coord.x + low->tex_coord.y) {
                 low = &vertex;
             }
-            if (vertex.tex_coord.x + vertex.tex_coord.y > high->tex_coord.x + high->tex_coord.y) {
-                high = &vertex;
-            }
         }
-        // From the picture's pixels to the rectangle's.
-        const auto along = [](float from, float to, float from_uv, float to_uv, float at) {
-            return to_uv > from_uv ? from + (to - from) * (at - from_uv) / (to_uv - from_uv) : from;
-        };
+        const core::Vec2 top_left{low->position.x, low->position.y};
         const std::uint32_t tint = packed(low->colour);
         for (const Piece& kept : picture.pieces) {
             Piece piece = kept;
             for (Vertex& vertex : piece.shape.vertices) {
-                const core::Vec2 at{(vertex.position.x + piece.translation.x) / picture.size.x,
-                                    (vertex.position.y + piece.translation.y) / picture.size.y};
                 vertex.position =
-                    transformed(core::Vec2{along(low->position.x, high->position.x,
-                                                 low->tex_coord.x, high->tex_coord.x, at.x),
-                                           along(low->position.y, high->position.y,
-                                                 low->tex_coord.y, high->tex_coord.y, at.y)},
-                                translation);
+                    transformed(top_left + vertex.position + piece.translation, translation);
                 vertex.color = multiplied(vertex.color, tint);
             }
             piece.translation = {};
