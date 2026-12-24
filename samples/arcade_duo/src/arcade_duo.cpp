@@ -1868,8 +1868,7 @@ private:
             }
         }
         m_coins_shown = coins;
-        (void)m_interface.ui().set_text(m_standings, "coins",
-                                        std::format("[PLACEHOLDER] Coins: {}", coins));
+        (void)m_interface.ui().set_text(m_standings, "coins", std::format("Coins: {}", coins));
     }
 
     // The ranked check ends once it has the history, both leaderboards and the kept data.
@@ -2042,7 +2041,7 @@ private:
     // Before another player takes this one's place: when this one couldn't be got back, asks.
     bool may_leave_player(const std::string& button) {
         return m_kept.recoverable() ||
-               sure(button, "[PLACEHOLDER] This player has no code or account, and would be lost. "
+               sure(button, "This player has no code or account, and would be lost. "
                             "Press again to go on.");
     }
 
@@ -2069,7 +2068,7 @@ private:
                 ask_for_proof(ProofFor::SignIn);
             }
         } else if (id == "account_delete") {
-            if (sure(id, "[PLACEHOLDER] This deletes your player for good, with everything they "
+            if (sure(id, "This deletes your player for good, with everything they "
                          "have. Press again to delete.")) {
                 online.delete_player();
             }
@@ -2114,35 +2113,34 @@ private:
             (void)ui.set_text(
                 m_account_panel, "account_kept",
                 m_kept.recoverable()
-                    ? std::format("[PLACEHOLDER] {} can be got back on another device.",
-                                  m_online[0].name())
-                    : std::format("[PLACEHOLDER] {} is only on this device: make a code, or link "
+                    ? std::format("{} can be got back on another device.", m_online[0].name())
+                    : std::format("{} is only on this device: make a code, or link "
                                   "an account, to keep them.",
                                   m_online[0].name()));
             break;
         case EventKind::RecoveryCode:
             (void)ui.set_text(m_account_panel, "account_code_text", event.text);
-            account_status("[PLACEHOLDER] Write this code down, and show it to nobody: it is your "
+            account_status("Write this code down, and show it to nobody: it is your "
                            "player. Any code before it no longer works.");
             m_online[0].request_accounts();
             break;
         case EventKind::AccountLinked:
-            account_status("[PLACEHOLDER] Your account is linked.");
+            account_status("Your account is linked.");
             m_online[0].request_accounts();
             break;
         case EventKind::AccountInUse:
-            account_status("[PLACEHOLDER] That account already has another player. Use it to play "
+            account_status("That account already has another player. Use it to play "
                            "as them, or link another.");
             break;
         case EventKind::NoSuchPlayer:
-            account_status(event.text.empty() ? "[PLACEHOLDER] No player has that code."
-                                              : "[PLACEHOLDER] That account has no player yet.");
+            account_status(event.text.empty() ? "No player has that code."
+                                              : "That account has no player yet.");
             break;
         case EventKind::SignedIn:
             if (m_account_shown) {
                 (void)ui.set_text(m_account_panel, "account_code_text", "");
                 (void)ui.set_value(m_account_panel, "account_typed", "");
-                account_status(std::format("[PLACEHOLDER] Playing as {}.", event.player_name));
+                account_status(std::format("Playing as {}.", event.player_name));
                 m_online[0].request_accounts();
             }
             break;
@@ -2153,7 +2151,7 @@ private:
             if (m_account_shown) {
                 show_lobby(true);
             }
-            set_status("[PLACEHOLDER] Your player was deleted. Playing online starts a new one.");
+            set_status("Your player was deleted. Playing online starts a new one.");
             break;
         case EventKind::Failed:
             if (m_account_shown) {
