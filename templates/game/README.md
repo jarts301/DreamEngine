@@ -109,11 +109,11 @@ loads its scene again when the file changes. See the editor's section in the eng
 The game's art, such as models, textures, icons, music and sounds, is made by people, not by AI. The
 crate and the ground this project starts with were made by a script: replace them before a release.
 
-Text for players that AI wrote is a placeholder, and starts with `[PLACEHOLDER]` until a person
-replaces it. This lists what is left:
+Text for players that AI wrote is a placeholder, and starts with `[PH]`, for placeholder, until a
+person replaces it. This lists what is left:
 
 ```powershell
-git grep -n -F "[PLACEHOLDER]" -- . ":!README.md" ":!CLAUDE.md"
+git grep -n -F "[PH]" -- . ":!README.md" ":!CLAUDE.md"
 ```
 
 `CLAUDE.md` tells AI assistants these rules.

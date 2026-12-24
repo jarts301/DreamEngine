@@ -1826,8 +1826,7 @@ private:
             }
         }
         m_coins_shown = coins;
-        (void)m_interface.ui().set_text(m_standings, "coins",
-                                        std::format("[PLACEHOLDER] Coins: {}", coins));
+        (void)m_interface.ui().set_text(m_standings, "coins", std::format("[PH] Coins: {}", coins));
     }
 
     // The ranked check ends once it has the history, both leaderboards and the kept data.
