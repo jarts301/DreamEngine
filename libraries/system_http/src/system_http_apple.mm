@@ -125,7 +125,7 @@ std::unique_ptr<WebSocket> open_websocket(const SocketRequest& request, std::str
         text.replace(0, text.find("://"), parts.secure ? "wss" : "ws");
         NSURL* const url = [NSURL URLWithString:to_ns(text)];
         if (url == nil) {
-            error = std::format("'{}' isn't a URL", request.url);
+            error = std::format("'{}' isn't a URL", shown_url(request.url));
             return nullptr;
         }
         NSMutableURLRequest* const sent = [NSMutableURLRequest requestWithURL:url];
@@ -154,12 +154,12 @@ std::unique_ptr<WebSocket> open_websocket(const SocketRequest& request, std::str
         if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, wait)) != 0) {
             [task cancel];
             [session invalidateAndCancel];
-            error = std::format("'{}' didn't open a WebSocket in time", request.url);
+            error = std::format("'{}' didn't open a WebSocket in time", shown_url(request.url));
             return nullptr;
         }
         if (failure != nil) {
             [session invalidateAndCancel];
-            error = std::format("Opening a WebSocket to '{}': {}", request.url, described(failure));
+            error = std::format("Opening a WebSocket to '{}': {}", shown_url(request.url), described(failure));
             return nullptr;
         }
         return std::make_unique<AppleSocket>(session, task);
@@ -171,7 +171,7 @@ bool post(const Request& request, Response& response, std::string& error) {
         NSString* const text = to_ns(request.url);
         NSURL* const url = text != nil ? [NSURL URLWithString:text] : nil;
         if (url == nil || url.host == nil) {
-            error = std::format("'{}' isn't a URL", request.url);
+            error = std::format("'{}' isn't a URL", shown_url(request.url));
             return false;
         }
         NSMutableURLRequest* const sent = [NSMutableURLRequest requestWithURL:url];
@@ -210,7 +210,7 @@ bool post(const Request& request, Response& response, std::string& error) {
         dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
         [session finishTasksAndInvalidate];
         if (failure != nil) {
-            error = std::format("Sending to '{}': {}", request.url,
+            error = std::format("Sending to '{}': {}", shown_url(request.url),
                                 failure.localizedDescription.UTF8String);
             return false;
         }

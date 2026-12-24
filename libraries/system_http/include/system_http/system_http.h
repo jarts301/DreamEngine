@@ -80,6 +80,10 @@ struct SocketUrl {
     std::string target;
 };
 
+// A URL as messages show it: without its query, fragment, user name and password, which may hold a
+// player's session or a server's key (ADR 0139). For every message that names a URL.
+[[nodiscard]] std::string shown_url(std::string_view url);
+
 // Splits a ws://, wss://, http:// or https:// URL. False, with why in `error`, for anything else.
 [[nodiscard]] bool parse_socket_url(std::string_view url, SocketUrl& parts, std::string& error);
 

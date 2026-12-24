@@ -73,6 +73,8 @@ enum class FileRoot : std::uint8_t {
 //
 // All functions must be called from the thread that created the Platform.
 // An HTTPS request a platform sends for the engine, such as a crash report's upload (ADR 0043).
+// Errors, which games log, name its URL without the query, as those of a WebSocketRequest do: it
+// may hold a player's session or a server's key (ADR 0139).
 struct HttpRequest {
     std::string url;
     // Name and value of each header, such as {"Content-Type", "application/json"}.

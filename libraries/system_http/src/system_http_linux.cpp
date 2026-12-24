@@ -223,7 +223,7 @@ std::unique_ptr<WebSocket> open_websocket(const SocketRequest& request, std::str
         socket = active;
     }
     if (connected != 0 || socket < 0) {
-        error = std::format("Connecting to '{}': {}", request.url,
+        error = std::format("Connecting to '{}': {}", shown_url(request.url),
                             connected != 0 ? api.strerror(connected) : "no connection");
         api.cleanup(handle);
         return nullptr;
@@ -280,7 +280,7 @@ bool post(const Request& request, Response& response, std::string& error) {
     api.list_free(headers);
     api.cleanup(handle);
     if (sent != 0) {
-        error = std::format("Sending to '{}': {}", request.url, api.strerror(sent));
+        error = std::format("Sending to '{}': {}", shown_url(request.url), api.strerror(sent));
         return false;
     }
     response.status = static_cast<int>(status);

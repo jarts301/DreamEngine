@@ -687,7 +687,8 @@ Games play over a network through six modules, each listed only by the games tha
   player's reports, warns them, then disconnects them, and with `[anti_cheat] ban_minutes` bans
   their account ([Security](docs/guides/security.md), [ADR 0121](docs/adr/0121-security.md)).
   The tokens that let a dropped player back in, and the relay's room keys, come from the system's
-  secure randomness ([ADR 0139](docs/adr/0139-secrets-and-untrusted-sizes.md)).
+  secure randomness, and error messages leave sessions and keys out of the addresses they name
+  ([ADR 0139](docs/adr/0139-secrets-and-untrusted-sizes.md)).
 - **Online services**: with `online_services = ["nakama", "null"]`, players sign in and matchmaking
   puts them on a free dedicated server through Nakama, a game server you run yourself, with the
   engine's matchmaking module and a Docker Compose file in `tools/online/`

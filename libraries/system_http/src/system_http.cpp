@@ -157,7 +157,7 @@ std::unique_ptr<WebSocket> open_websocket(const SocketRequest& request, std::str
     WinHttpSetTimeouts(session.get(), timeout, timeout, timeout, timeout);
     Handle connection(WinHttpConnect(session.get(), host.c_str(), parts.port, 0));
     if (connection.get() == nullptr) {
-        last_error(std::format("Connecting to '{}'", request.url), error);
+        last_error(std::format("Connecting to '{}'", shown_url(request.url)), error);
         return nullptr;
     }
     const Handle opening(WinHttpOpenRequest(connection.get(), L"GET", target.c_str(), nullptr,
@@ -176,7 +176,7 @@ std::unique_ptr<WebSocket> open_websocket(const SocketRequest& request, std::str
                             headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
                             static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(opening.get(), nullptr)) {
-        last_error(std::format("Opening a WebSocket to '{}'", request.url), error);
+        last_error(std::format("Opening a WebSocket to '{}'", shown_url(request.url)), error);
         return nullptr;
     }
     DWORD status = 0;
@@ -185,7 +185,8 @@ std::unique_ptr<WebSocket> open_websocket(const SocketRequest& request, std::str
                         WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
                         WINHTTP_NO_HEADER_INDEX);
     if (status != 101) {
-        error = std::format("'{}' refused the WebSocket with HTTP status {}", request.url, status);
+        error = std::format("'{}' refused the WebSocket with HTTP status {}",
+                            shown_url(request.url), status);
         return nullptr;
     }
     HINTERNET const socket = WinHttpWebSocketCompleteUpgrade(opening.get(), 0);
@@ -207,7 +208,7 @@ bool post(const Request& request, Response& response, std::string& error) {
     parts.dwUrlPathLength = static_cast<DWORD>(-1);
     parts.dwExtraInfoLength = static_cast<DWORD>(-1);
     if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts)) {
-        return last_error(std::format("'{}' isn't a URL", request.url), error);
+        return last_error(std::format("'{}' isn't a URL", shown_url(request.url)), error);
     }
     const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
     std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
@@ -222,7 +223,7 @@ bool post(const Request& request, Response& response, std::string& error) {
     WinHttpSetTimeouts(session.get(), timeout, timeout, timeout, timeout);
     const Handle connection(WinHttpConnect(session.get(), host.c_str(), parts.nPort, 0));
     if (connection.get() == nullptr) {
-        return last_error(std::format("Connecting to '{}'", request.url), error);
+        return last_error(std::format("Connecting to '{}'", shown_url(request.url)), error);
     }
     const DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     const Handle sent(WinHttpOpenRequest(connection.get(), L"POST", path.c_str(), nullptr,
@@ -239,7 +240,7 @@ bool post(const Request& request, Response& response, std::string& error) {
     if (!WinHttpSendRequest(sent.get(), headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
                             static_cast<DWORD>(-1), body, size, size, 0) ||
         !WinHttpReceiveResponse(sent.get(), nullptr)) {
-        return last_error(std::format("Sending to '{}'", request.url), error);
+        return last_error(std::format("Sending to '{}'", shown_url(request.url)), error);
     }
     DWORD status = 0;
     DWORD status_size = sizeof(status);

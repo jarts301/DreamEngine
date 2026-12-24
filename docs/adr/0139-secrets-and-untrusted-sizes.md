@@ -23,6 +23,9 @@ A review of the engine's security found four things to make stronger:
   take a seed. On every platform the engine is built for, `std::random_device` reads the operating
   system's or the processor's secure source. `mt19937_64` stays where numbers aren't secret, such as
   the simulated network's losses.
+- **Messages name a URL without its query, fragment, user name and password**, through `system_http`'s
+  `shown_url`, since they end up in logs (added on 2026-12-24). Online services put a player's
+  session, and a server its key, in the query.
 - **The `ktx` module checks a file's header before libktx reads it**: at most 16384 pixels a side,
   one layer and face, no more levels than the size allows, each level inside the file, and none
   larger than RGBA8 would be. It then checks each level against the pixels libktx holds before
