@@ -321,6 +321,19 @@ std::string websocket_accept(std::string_view key) {
     return base64(sha1(std::string(key) + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
 }
 
+std::string shown_url(std::string_view url) {
+    const std::size_t scheme_end = url.find("://");
+    const std::size_t host_at = scheme_end == std::string_view::npos ? 0 : scheme_end + 3;
+    const std::string_view scheme = url.substr(0, host_at);
+    std::string_view rest = url.substr(host_at);
+    rest = rest.substr(0, rest.find_first_of("?#"));
+    const std::size_t user_end = rest.substr(0, rest.find('/')).rfind('@');
+    if (user_end != std::string_view::npos) {
+        rest.remove_prefix(user_end + 1);
+    }
+    return std::string(scheme) + std::string(rest);
+}
+
 bool parse_socket_url(std::string_view url, SocketUrl& parts, std::string& error) {
     parts = {};
     const std::size_t scheme_end = url.find("://");
@@ -332,7 +345,7 @@ bool parse_socket_url(std::string_view url, SocketUrl& parts, std::string& error
     } else if (same_letters(scheme, "ws") || same_letters(scheme, "http")) {
         parts.port = 80;
     } else {
-        error = std::format("'{}' isn't a ws://, wss://, http:// or https:// URL", url);
+        error = std::format("'{}' isn't a ws://, wss://, http:// or https:// URL", shown_url(url));
         return false;
     }
     std::string_view rest = url.substr(scheme_end + 3);
@@ -346,7 +359,7 @@ bool parse_socket_url(std::string_view url, SocketUrl& parts, std::string& error
     if (authority.starts_with('[')) {
         const std::size_t closing = authority.find(']');
         if (closing == std::string_view::npos) {
-            error = std::format("'{}' has an IPv6 address without its ']'", url);
+            error = std::format("'{}' has an IPv6 address without its ']'", shown_url(url));
             return false;
         }
         parts.host = std::string(authority.substr(1, closing - 1));
@@ -354,7 +367,7 @@ bool parse_socket_url(std::string_view url, SocketUrl& parts, std::string& error
         if (authority.starts_with(':')) {
             port = authority.substr(1);
         } else if (!authority.empty()) {
-            error = std::format("'{}' has something after its IPv6 address", url);
+            error = std::format("'{}' has something after its IPv6 address", shown_url(url));
             return false;
         }
     } else {
@@ -365,7 +378,7 @@ bool parse_socket_url(std::string_view url, SocketUrl& parts, std::string& error
         }
     }
     if (parts.host.empty()) {
-        error = std::format("'{}' has no host", url);
+        error = std::format("'{}' has no host", shown_url(url));
         return false;
     }
     if (!port.empty()) {
@@ -373,7 +386,7 @@ bool parse_socket_url(std::string_view url, SocketUrl& parts, std::string& error
         const auto [end, problem] = std::from_chars(port.data(), port.data() + port.size(), number);
         if (problem != std::errc{} || end != port.data() + port.size() || number < 1 ||
             number > 65535) {
-            error = std::format("'{}' has a port that isn't one", url);
+            error = std::format("'{}' has a port that isn't one", shown_url(url));
             return false;
         }
         parts.port = static_cast<std::uint16_t>(number);
@@ -407,7 +420,7 @@ std::unique_ptr<WebSocket> websocket_over(std::unique_ptr<Stream> stream,
     opening += "\r\n";
     if (!stream->write(std::as_bytes(std::span(opening.data(), opening.size())))) {
         stream->close();
-        error = std::format("Sending the opening request to '{}' failed", request.url);
+        error = std::format("Sending the opening request to '{}' failed", shown_url(request.url));
         return nullptr;
     }
 
@@ -417,7 +430,7 @@ std::unique_ptr<WebSocket> websocket_over(std::unique_ptr<Stream> stream,
     while (head_end == std::string_view::npos) {
         if (answer.size() > k_largest_answer) {
             stream->close();
-            error = std::format("'{}' answered with too long a head", request.url);
+            error = std::format("'{}' answered with too long a head", shown_url(request.url));
             return nullptr;
         }
         std::byte chunk[1024];
@@ -425,7 +438,7 @@ std::unique_ptr<WebSocket> websocket_over(std::unique_ptr<Stream> stream,
             stream->read(chunk, std::max<std::uint32_t>(request.timeout_seconds, 1));
         if (read == 0) {
             stream->close();
-            error = std::format("'{}' didn't answer the opening request", request.url);
+            error = std::format("'{}' didn't answer the opening request", shown_url(request.url));
             return nullptr;
         }
         answer.insert(answer.end(), chunk, chunk + read);
@@ -441,7 +454,7 @@ std::unique_ptr<WebSocket> websocket_over(std::unique_ptr<Stream> stream,
     const std::size_t space = status_line.find(' ');
     if (space == std::string_view::npos || status_line.substr(space + 1, 3) != "101") {
         stream->close();
-        error = std::format("'{}' refused the WebSocket: {}", request.url,
+        error = std::format("'{}' refused the WebSocket: {}", shown_url(request.url),
                             space == std::string_view::npos ? status_line
                                                             : status_line.substr(space + 1));
         return nullptr;
@@ -461,7 +474,8 @@ std::unique_ptr<WebSocket> websocket_over(std::unique_ptr<Stream> stream,
     }
     if (!accepted) {
         stream->close();
-        error = std::format("'{}' answered the WebSocket's opening wrongly", request.url);
+        error =
+            std::format("'{}' answered the WebSocket's opening wrongly", shown_url(request.url));
         return nullptr;
     }
     return std::make_unique<FramedSocket>(std::move(stream), std::move(rest));

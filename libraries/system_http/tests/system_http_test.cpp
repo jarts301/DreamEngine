@@ -23,6 +23,48 @@ TEST_CASE("Nothing listening fails with a message") {
     CHECK_FALSE(error.empty());
 }
 
+// What a URL may hold that no message may show (ADR 0139).
+TEST_CASE("A URL is shown without its query, fragment, user name and password") {
+    using system_http::shown_url;
+    CHECK(shown_url("wss://example.com/ws?token=secret") == "wss://example.com/ws");
+    CHECK(shown_url("http://[::1]:7350?token=secret") == "http://[::1]:7350");
+    CHECK(shown_url("https://example.com/a/b#secret") == "https://example.com/a/b");
+    CHECK(shown_url("https://me:secret@example.com:81/a@b") == "https://example.com:81/a@b");
+    CHECK(shown_url("me:secret@example.com/a?secret") == "example.com/a");
+    CHECK(shown_url("not a url") == "not a url");
+    CHECK(shown_url("https://") == "https://");
+    CHECK(shown_url("").empty());
+}
+
+TEST_CASE("No message shows a URL's query") {
+    const auto hidden = [](const std::string& error) {
+        CAPTURE(error);
+        CHECK_FALSE(error.empty());
+        CHECK(error.find("secret") == std::string::npos);
+    };
+    for (const char* url : {"not a url?token=secret", "http://127.0.0.1:9/path?token=secret",
+                            "http://me:secret@127.0.0.1:9/path"}) {
+        system_http::Response response;
+        std::string error;
+        CHECK_FALSE(system_http::post({.url = url, .timeout_seconds = 2}, response, error));
+        hidden(error);
+    }
+    for (const char* url : {"ftp://example.com?token=secret", "ws://:80/?token=secret",
+                            "ws://example.com:99999/?token=secret", "ws://[::1/?token=secret",
+                            "ws://[::1]x/?token=secret"}) {
+        system_http::SocketUrl parts;
+        std::string error;
+        CHECK_FALSE(system_http::parse_socket_url(url, parts, error));
+        hidden(error);
+    }
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
+    std::string error;
+    CHECK(system_http::open_websocket(
+              {.url = "ws://127.0.0.1:9/ws?token=secret", .timeout_seconds = 2}, error) == nullptr);
+    hidden(error);
+#endif
+}
+
 // WebSockets (ADR 0133): URLs, and the library's own framing against a server scripted here.
 
 #include <cstring>
@@ -223,7 +265,7 @@ std::unique_ptr<system_http::WebSocket> open_on(const std::shared_ptr<Wire>& wir
     const std::pair<std::string, std::string> headers[] = {{"Authorization", "Bearer x"}};
     return system_http::websocket_over(
         std::make_unique<WireStream>(wire),
-        {.url = "ws://example.com:7350/ws?token=t", .headers = headers, .timeout_seconds = 2},
+        {.url = "ws://example.com:7350/ws?token=secret", .headers = headers, .timeout_seconds = 2},
         error);
 }
 
@@ -237,7 +279,7 @@ TEST_CASE("A WebSocket opens with RFC 6455's request, and passes text each way")
     const auto socket = open_on(wire, error);
     REQUIRE_MESSAGE(socket != nullptr, error);
     const std::string opening = wire->opening();
-    CHECK(opening.starts_with("GET /ws?token=t HTTP/1.1\r\n"));
+    CHECK(opening.starts_with("GET /ws?token=secret HTTP/1.1\r\n"));
     CHECK(opening.find("Host: example.com:7350\r\n") != std::string::npos);
     CHECK(opening.find("Upgrade: websocket\r\n") != std::string::npos);
     CHECK(opening.find("Sec-WebSocket-Version: 13\r\n") != std::string::npos);
@@ -360,6 +402,7 @@ TEST_CASE("A WebSocket isn't opened when the server refuses or answers wrongly")
         std::string error;
         CHECK(open_on(wire, error) == nullptr);
         CHECK(error.find("401") != std::string::npos);
+        CHECK(error.find("secret") == std::string::npos);
         CHECK(wire->closed);
     }
     {
@@ -367,6 +410,8 @@ TEST_CASE("A WebSocket isn't opened when the server refuses or answers wrongly")
         wire->wrong_accept = true;
         std::string error;
         CHECK(open_on(wire, error) == nullptr);
+        CHECK(error.find("example.com:7350/ws'") != std::string::npos);
+        CHECK(error.find("secret") == std::string::npos);
         CHECK(wire->closed);
     }
 }

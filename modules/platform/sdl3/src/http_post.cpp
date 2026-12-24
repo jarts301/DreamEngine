@@ -13,9 +13,8 @@
 #if defined(__ANDROID__)
 #include <SDL3/SDL_system.h>
 #include <jni.h>
-#else
-#include <system_http/system_http.h>
 #endif
+#include <system_http/system_http.h>
 
 namespace dream::modules::sdl3 {
 namespace {
@@ -26,8 +25,9 @@ core::Error http_error(std::string message) {
 
 #if defined(__ANDROID__)
 
-// Takes a pending Java exception, as an error naming what was being done.
-bool failed(JNIEnv* env, std::string_view what, core::Error& error) {
+// Takes a pending Java exception, as an error naming what was being done to `url`. Java's own text
+// may quote the URL, so it is shown there as in the engine's messages.
+bool failed(JNIEnv* env, std::string_view what, std::string_view url, core::Error& error) {
     if (!env->ExceptionCheck()) {
         return false;
     }
@@ -45,7 +45,12 @@ bool failed(JNIEnv* env, std::string_view what, core::Error& error) {
         }
         env->ExceptionClear();
     }
-    error = http_error(std::format("{}: {}", what, text));
+    const std::string shown = system_http::shown_url(url);
+    for (std::size_t at = 0; !url.empty() && (at = text.find(url, at)) != std::string::npos;
+         at += shown.size()) {
+        text.replace(at, url.size(), shown);
+    }
+    error = http_error(std::format("{} '{}': {}", what, shown, text));
     return true;
 }
 
@@ -67,12 +72,12 @@ core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) 
     jclass url_class = env->FindClass("java/net/URL");
     jmethodID url_init = env->GetMethodID(url_class, "<init>", "(Ljava/lang/String;)V");
     jobject url = env->NewObject(url_class, url_init, env->NewStringUTF(request.url.c_str()));
-    if (failed(env, std::format("'{}' isn't a URL", request.url), error)) {
+    if (failed(env, "Reading the URL", request.url, error)) {
         return done(error);
     }
     jmethodID open = env->GetMethodID(url_class, "openConnection", "()Ljava/net/URLConnection;");
     jobject connection = env->CallObjectMethod(url, open);
-    if (failed(env, "Opening the connection", error)) {
+    if (failed(env, "Opening the connection to", request.url, error)) {
         return done(error);
     }
     jclass http = env->FindClass("java/net/HttpURLConnection");
@@ -90,13 +95,13 @@ core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) 
         call_void("setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V",
                   env->NewStringUTF(name.c_str()), env->NewStringUTF(value.c_str()));
     }
-    if (failed(env, "Preparing the request", error)) {
+    if (failed(env, "Preparing the request to", request.url, error)) {
         return done(error);
     }
 
     jmethodID get_output = env->GetMethodID(http, "getOutputStream", "()Ljava/io/OutputStream;");
     jobject output = env->CallObjectMethod(connection, get_output);
-    if (failed(env, std::format("Connecting to '{}'", request.url), error)) {
+    if (failed(env, "Connecting to", request.url, error)) {
         return done(error);
     }
     jbyteArray bytes = env->NewByteArray(static_cast<jsize>(request.body.size()));
@@ -105,14 +110,14 @@ core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) 
     jclass output_class = env->FindClass("java/io/OutputStream");
     env->CallVoidMethod(output, env->GetMethodID(output_class, "write", "([B)V"), bytes);
     env->CallVoidMethod(output, env->GetMethodID(output_class, "close", "()V"));
-    if (failed(env, std::format("Sending to '{}'", request.url), error)) {
+    if (failed(env, "Sending to", request.url, error)) {
         return done(error);
     }
 
     platform::HttpResponse response;
     response.status =
         env->CallIntMethod(connection, env->GetMethodID(http, "getResponseCode", "()I"));
-    if (failed(env, "Reading the answer", error)) {
+    if (failed(env, "Reading the answer of", request.url, error)) {
         return done(error);
     }
     // The answer, up to 64 KB, from the error stream for a failure status.
