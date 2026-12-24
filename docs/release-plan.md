@@ -105,7 +105,8 @@ before publishing and prints the command to run on the owner's PC; run it, then 
 
 Before promoting, the beta passes the checks the user runs today: every PC graphics backend, both
 phones, and Toppler Valley built with it. A checklist in the Promote workflow's description lists
-them. A fix-only beta could be promoted automatically later, once the checks run in CI.
+them. Promote itself refuses a beta whose commit hasn't passed CI's full checks, which run every night
+([ADR 0153](adr/0153-full-checks-before-a-stable.md)). A fix-only beta could be promoted automatically later, once the checks run in CI.
 
 Release candidates (`-rc.N`) aren't needed: a beta that was checked plays that part.
 
@@ -158,7 +159,9 @@ a secret to keep for no gain.
 - CI stays fast enough to wait for: games that use the same shaders in the same formats share one
   compiled set instead of compiling it each (about 17,000 identical compiles on Windows before),
   Windows runs its tests 4 at a time, and a pull request that only changes Markdown files skips the
-  builds. One job, **CI passed**, sums up the others for the rulesets.
+  builds. One job, **CI passed**, sums up the others for the rulesets. The samples' GPU checks, which
+  no runner can run, are built every night instead of for each change
+  ([ADR 0153](adr/0153-full-checks-before-a-stable.md)).
 - The workflows and shell scripts are checked too, in a job of about a minute beside the others.
   Actions are named by their commits, downloads are checked by their SHA-256, and a closed pull
   request's caches are removed ([ADR 0140](adr/0140-workflow-safety.md)).

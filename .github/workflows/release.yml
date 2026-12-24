@@ -157,10 +157,11 @@ jobs:
           python tools/retry.py -- "$root/bootstrap-vcpkg.bat" -disableMetrics
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
 
-      # At the release's version, which the engine, `dream version` and the SDK report.
+      # At the release's version, which the engine, `dream version` and the SDK report. The samples'
+      # GPU checks, which nothing here can run, are left to ci.yml's full checks (ADR 0153).
       - name: Configure, build and test
         run: |
-          python tools/retry.py --if-download-fails -- cmake --preset windows-release "-DDREAM_RELEASE_VERSION=$env:VERSION"
+          python tools/retry.py --if-download-fails -- cmake --preset windows-release "-DDREAM_RELEASE_VERSION=$env:VERSION" -DDREAM_BUILD_GPU_CHECKS=OFF
           cmake --build --preset windows-release
           ctest --preset windows-release
 

@@ -46,6 +46,9 @@ endif()
 
 option(DREAM_BUILD_TESTS "Build the engine's tests" ${PROJECT_IS_TOP_LEVEL})
 option(DREAM_BUILD_SAMPLES "Build the sample programs" ${PROJECT_IS_TOP_LEVEL})
+# The samples' checks on each graphics backend need a GPU, which build servers don't have, so CTest
+# never runs them. Off leaves them out of a build of everything (ADR 0153).
+option(DREAM_BUILD_GPU_CHECKS "Build the samples' checks that need a GPU" ON)
 option(DREAM_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 # Which profiler records the zones is chosen in the project configuration. OFF removes the zones
 # from the engine and games altogether, for builds that ship. See docs/adr/0015-profiling.md.
