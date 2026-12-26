@@ -158,6 +158,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0151](0151-a-record-for-each-player.md) | The Nakama module gives each player, lobby, server and search a storage object of its own, changed together or not at all, so thousands can be online |
 | [0152](0152-player-accounts.md) | A player is found again on another device by a recovery code or a linked store account, never merged with another, and can be deleted; `player_account` asks a store who they are |
 | [0153](0153-full-checks-before-a-stable.md) | CI builds the samples' GPU checks, which no runner can run, every night instead of for each change; Promote refuses a beta that hasn't passed those full checks |
+| [0154](0154-compiler-cache.md) | CI's Windows build reuses what `main` last compiled, with ccache; only `main` writes it, and the full checks and releases compile everything |
 
 ## Template
 

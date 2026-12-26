@@ -888,6 +888,12 @@ can't run, with `-DDREAM_BUILD_GPU_CHECKS=OFF`. Its full checks build those too,
 beta becomes stable only once its commit has passed them. See
 [ADR 0153](docs/adr/0153-full-checks-before-a-stable.md).
 
+CI's Windows build also reuses what `main` last compiled, with [ccache](https://ccache.dev), and
+compiles only what a pull request changes. The full checks and releases compile everything. A build
+on a PC can do the same, with ccache on the `PATH`:
+`-DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`. See
+[ADR 0154](docs/adr/0154-compiler-cache.md).
+
 The engine's workflows and each game's name the actions they use by their commits, and the engine's
 check every file they download, and try again when a server doesn't answer; CI checks the workflows
 and shell scripts themselves on every pull request. See [ADR 0140](docs/adr/0140-workflow-safety.md).
