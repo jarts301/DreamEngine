@@ -20,9 +20,15 @@ function(dream_configure_target target)
         # program, so a release's crashes can be read (ADR 0048). /Z7 puts it in each object file,
         # which builds in parallel without a shared .pdb; the linker gathers it. /OPT keeps the
         # program as small as without it.
+        # Other builds use a shared .pdb unless told otherwise, as CI does for its compiler cache,
+        # which can't keep one (ADR 0154).
         if(DREAM_RELEASE_SYMBOLS)
+            set(format ProgramDatabase)
+            if(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
+                set(format "${CMAKE_MSVC_DEBUG_INFORMATION_FORMAT}")
+            endif()
             set_property(TARGET ${target} PROPERTY MSVC_DEBUG_INFORMATION_FORMAT
-                "$<IF:$<CONFIG:Release>,Embedded,ProgramDatabase>")
+                "$<IF:$<CONFIG:Release>,Embedded,${format}>")
         endif()
         get_target_property(type ${target} TYPE)
         if(DREAM_RELEASE_SYMBOLS AND

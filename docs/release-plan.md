@@ -161,7 +161,8 @@ a secret to keep for no gain.
   Windows runs its tests 4 at a time, and a pull request that only changes Markdown files skips the
   builds. One job, **CI passed**, sums up the others for the rulesets. The samples' GPU checks, which
   no runner can run, are built every night instead of for each change
-  ([ADR 0153](adr/0153-full-checks-before-a-stable.md)).
+  ([ADR 0153](adr/0153-full-checks-before-a-stable.md)), and the Windows build reuses what `main`
+  last compiled ([ADR 0154](adr/0154-compiler-cache.md)).
 - The workflows and shell scripts are checked too, in a job of about a minute beside the others.
   Actions are named by their commits, downloads are checked by their SHA-256, and a closed pull
   request's caches are removed ([ADR 0140](adr/0140-workflow-safety.md)).
