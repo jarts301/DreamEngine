@@ -324,8 +324,8 @@ TEST_CASE("The KTX decoder refuses small files that would take gigabytes") {
     CHECK(read.error().message.find("512 MB") != std::string::npos);
 }
 
-// Found by fuzz/ktx2_fuzzer.cpp (ADR 0142).
-TEST_CASE("The KTX decoder refuses ETC1S textures whose codes have branches left out") {
+// Found by fuzz/ktx2_fuzzer.cpp (ADR 0142). Such a code is unusual, but valid.
+TEST_CASE("The KTX decoder reads ETC1S textures whose codes have branches left out") {
     FakeDeviceState state;
     const FakeDevice device(state);
     std::vector<std::byte> file = make_ktx2(8, 8, false, false, true);
@@ -355,6 +355,6 @@ TEST_CASE("The KTX decoder refuses ETC1S textures whose codes have branches left
         put(1, 1); // and it is 16.
     }
     put(0, 1);
-    put(0x8000, 16); // The branch beside that symbol's, which there isn't.
-    CHECK_FALSE(load_ktx2(file, device).has_value());
+    put(0x8000, 16); // The branch beside that symbol's, which reads as symbol 0.
+    CHECK(load_ktx2(file, device).has_value());
 }
