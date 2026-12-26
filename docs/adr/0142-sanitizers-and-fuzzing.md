@@ -61,10 +61,12 @@ would have the same mistake. The fuzzers find it again on a PC.
   libktx went on when it couldn't read the tables of an ETC1S texture. The decoder now checks those
   blocks, and a patch in the `ktx` overlay port makes libktx refuse the texture. Since the
   first long runs, a texture that takes more than 512 MB once decoded is refused too, and a second
-  patch makes Basis Universal refuse more tables that no encoder writes.
+  patch brings Basis Universal's own correction of how it reads such tables, which KTX-Software
+  doesn't have yet.
 - **Settings and scenes.** toml++ assumes some things about the text before it checks them. A patch
   in its overlay port takes those assumptions out, so that the checks after them refuse the text.
-  Since the first long run, names can't be empty and tables can be 32 deep, with a second patch for the names.
+  Since the first long run, names can't be empty and tables can be 32 deep, with a second patch for
+  the names.
 - **Tile maps.** Since the first long run, a layer's size is checked against its cells first.
 - **Skies.** An `.hdr` image could ask for far more memory than its file could fill. This one was
   found by reading, while writing its fuzzer.
