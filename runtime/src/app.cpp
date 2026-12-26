@@ -727,3 +727,4 @@ void App::handle_event(Game& game, const platform::Event& event) {
 }
 
 } // namespace dream::runtime
+// Measuring the compiler cache of CI (ADR 0154); not for merging.
