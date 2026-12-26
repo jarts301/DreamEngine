@@ -215,6 +215,14 @@ jobs:
       CTEST_PARALLEL_LEVEL: 4
       NINJA_VERSION: v1.13.2
       NINJA_SHA256: 07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65
+      CCACHE_VERSION: 4.14.4
+      CCACHE_SHA256: e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e
+      # What was compiled, kept between runs (ADR 0154). The compiler is known by what is in it, not
+      # by its date, and the files each source includes by its own list of them, with no second pass.
+      CCACHE_DIR: ${{ github.workspace }}/ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: "1"
+      CCACHE_MAXSIZE: 1G
       # vcpkg's built libraries, kept between runs, so a run doesn't build them all again.
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
       GPU_CHECKS: ${{ needs.changes.outputs.gpu_checks }}
@@ -237,6 +245,30 @@ jobs:
           if ($sha -ne $env:NINJA_SHA256) { throw "ninja-win.zip isn't the file expected: its SHA-256 is $sha" }
           Expand-Archive $zip "$env:RUNNER_TEMP/ninja"
           "$env:RUNNER_TEMP/ninja" >> $env:GITHUB_PATH
+
+      # The full checks use none of what other runs compiled: they compile everything again, and
+      # keep that instead.
+      - name: Install ccache
+        shell: pwsh
+        run: |
+          $name = "ccache-$env:CCACHE_VERSION-windows-x86_64"
+          $zip = "$env:RUNNER_TEMP/ccache.zip"
+          curl.exe -fsSL --retry 5 --retry-all-errors -o $zip "https://github.com/ccache/ccache/releases/download/v$env:CCACHE_VERSION/$name.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($sha -ne $env:CCACHE_SHA256) { throw "$name.zip isn't the file expected: its SHA-256 is $sha" }
+          Expand-Archive $zip "$env:RUNNER_TEMP/ccache"
+          "$env:RUNNER_TEMP/ccache/$name" >> $env:GITHUB_PATH
+          if ($env:GPU_CHECKS -eq "ON") { "CCACHE_RECACHE=1" >> $env:GITHUB_ENV }
+
+      # Only main's runs save it, below, so no pull request can change what another one uses.
+      - name: Restore what main compiled
+        if: needs.changes.outputs.gpu_checks != 'ON'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ccache
+          key: ccache-windows-debug-run-${{ github.run_id }}
+          restore-keys: ccache-windows-debug-
 
       # Restored here and saved below even when a later step fails, so a run after a failure
       # doesn't build every library again. Pull requests read what runs on main saved, the
@@ -265,10 +297,12 @@ jobs:
       - name: Configure, build and test
         shell: pwsh
         run: |
-          python tools/retry.py --if-download-fails -- cmake --preset windows-debug "-DDREAM_BUILD_GPU_CHECKS=$env:GPU_CHECKS"
+          python tools/retry.py --if-download-fails -- cmake --preset windows-debug "-DDREAM_BUILD_GPU_CHECKS=$env:GPU_CHECKS" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ccache --zero-stats
           cmake --build --preset windows-debug
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ccache --show-stats
           ctest --preset windows-debug
 
       - name: Save vcpkg's built libraries
@@ -279,6 +313,22 @@ jobs:
           # The libraries' own name only when all of them were built, which the build's files show:
           # a cache is never written again, so a part of them would stay a part.
           key: ${{ hashFiles('build/windows-debug/build.ninja') != '' && steps.vcpkg-cache.outputs.cache-primary-key || format('vcpkg-windows-debug-run-{0}', github.run_id) }}
+
+      # Without what this run didn't use, so it doesn't grow with every merge.
+      - name: Drop what is no longer compiled
+        id: compiled
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          ccache --evict-older-than 1d
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save what was compiled
+        if: steps.compiled.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ccache
+          key: ccache-windows-debug-run-${{ github.run_id }}
 
   android:
     name: Android (android-arm64-debug)

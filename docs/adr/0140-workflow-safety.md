@@ -19,7 +19,7 @@ Nothing checked the workflows or the shell scripts, and the repository's caches 
 
 - **Every action is named by its commit**, with its version in a comment. Dependabot opens one pull
   request a month that moves them all, a week or more after each release. The versions didn't change.
-- **Every download is checked by its SHA-256**: the NDK, Ninja, the checkers below, and Gradle, by its
+- **Every download is checked by its SHA-256**: the NDK, Ninja, ccache, the checkers below, and Gradle, by its
   wrapper, for games too. In a workflow, a version and its checksum are changed together, by hand.
 - **A checkout doesn't keep the token**, except in `promote.yml`, which pushes tags. Each workflow
   says which rights it has; in a game's, only the job that publishes can write.
@@ -48,7 +48,7 @@ program on the makers' machine (ADR [0048](0048-release-pipeline.md)).
 
 - An action or a download that changes under its name stops the run instead of running.
 - vcpkg itself was already named by its commit, and checks what it downloads.
-- Dependabot doesn't move the NDK, Ninja, Gradle, the checkers or `@sentry/cli`.
+- Dependabot doesn't move the NDK, Ninja, ccache, Gradle, the checkers or `@sentry/cli`.
 - A game made before this keeps its workflow: its makers can copy `.github/` from a new project of
   `dream new`.
 - As with every change to a workflow file, a beta made before this can't be tagged by Promote alone
