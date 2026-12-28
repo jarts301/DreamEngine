@@ -1,11 +1,11 @@
-// Eats a model away, with a glowing edge. entity_values.x is how much is gone, from 0 to 1, and
-// entity_values.y makes the holes fall elsewhere, so many entities can each be at their own point
-// and still be drawn together.
+// Eats a model away, with a glowing edge. Each entity has its own four numbers, so many can each be
+// at their own point, and look their own way, and still be drawn together:
+//   entity_values.x       how much is gone, from 0 to 1
+//   entity_values.y       makes the holes fall elsewhere
+//   more_entity_values.x  how many holes fit across one of the model's units
+//   more_entity_values.y  how wide the glowing edge is
 struct Parameters {
     [Default(3.0, 1.1, 0.25)] float3 edge_color;
-    [Default(0.07)] float edge_width;
-    // How many holes fit across one of the model's units.
-    [Default(1.8)] float grain;
 };
 #include "dream/material.slang"
 
@@ -29,23 +29,19 @@ float noise(float3 p) {
 }
 
 struct Material : IMaterial {
-    static override void move_vertex(inout MaterialVertex v) {
-        // The holes stay where they are on the model as it moves: this model has no vertex colors,
-        // so its place in the model rides to `surface` in them.
-        v.color.rgb = v.position;
-    }
-
     static override void surface(MaterialPixel p, inout Surface s) {
         const float gone = p.entity_values.x;
         if (gone <= 0.0) {
             return;
         }
         // Above 0 where something is left.
-        const float left = noise((p.color.rgb + p.entity_values.y * 7.3) * parameters().grain) - gone;
+        // The holes stay where they are on the model as it moves.
+        const float left =
+            noise((p.model_position + p.entity_values.y * 7.3) * p.more_entity_values.x) - gone;
         // The material is cut out, so pixels with an alpha under its cutoff aren't drawn, and cast
         // no shadow.
         s.base_color.a = left > 0.0 ? 1.0 : 0.0;
-        const float edge = 1.0 - saturate(left / max(parameters().edge_width, 0.001));
+        const float edge = 1.0 - saturate(left / max(p.more_entity_values.y, 0.001));
         s.emissive += parameters().edge_color * edge;
     }
 };

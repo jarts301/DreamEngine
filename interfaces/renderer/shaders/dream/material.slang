@@ -38,8 +38,10 @@ struct MaterialVertex {
     // Turns a direction in the world into the model's space: mul(to_model, direction). Its length
     // changes with the entity's scale.
     float3x3 to_model;
-    // The two numbers the game gives this entity, MeshRenderer::entity_values.
+    // The two numbers the game gives this entity, MeshRenderer::entity_values, and two more, its
+    // more_entity_values.
     float2 entity_values;
+    float2 more_entity_values;
 };
 
 // A pixel of the surface.
@@ -56,6 +58,10 @@ struct MaterialPixel {
     float3 to_camera;
     float4 color;
     float2 entity_values;
+    float2 more_entity_values;
+    // Where the pixel is on the model as it was made, in the model's units, before its skeleton and
+    // move_vertex move it, so that a pattern stays in place on it (ADR 0156).
+    float3 model_position;
 };
 
 // How the pixel looks, as the model's textures and factors say, for `surface` to change.

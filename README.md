@@ -466,7 +466,8 @@ that look right, and [ADR 0033](docs/adr/0033-pbr-materials-and-normal-maps.md) 
 A game can write **material shaders**: small Slang files that move vertices, change the surface or
 finish the lit color, while the engine keeps doing the lighting, shadows and skinning. A file beside
 the model gives them to materials by their names in Blender, with parameters that scenes and code can
-change. See [Material shaders](docs/guides/material-shaders.md) and
+change, and each entity can have four numbers of its own while all are still drawn together. See
+[Material shaders](docs/guides/material-shaders.md) and
 [ADR 0143](docs/adr/0143-material-shaders.md).
 
 A scene's `wind` has a direction, a strength and gusts, which every material shader can read, so

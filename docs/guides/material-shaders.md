@@ -2,7 +2,8 @@
 
 This guide explains how a game gives its models leaves that sway, crates that dissolve, water, a toon
 look or anything else the engine's standard surface doesn't do, without copying the engine's
-renderer. [ADR 0143](../adr/0143-material-shaders.md) records why it works this way, and
+renderer. [ADR 0143](../adr/0143-material-shaders.md) records why it works this way,
+[ADR 0156](../adr/0156-four-numbers-for-each-entity.md) the numbers of each entity, and
 [samples/material_shaders](../../samples/material_shaders) has every example here running.
 
 ## Summary
@@ -84,7 +85,7 @@ position, rotation and scale.
 | `origin` | Where the entity is in the world, for making copies differ |
 | `world_position` | Where the vertex is in the world, before it is moved |
 | `to_model` | Turns a direction in the world into the model's space: `mul(v.to_model, direction)` |
-| `entity_values` | The entity's own two numbers |
+| `entity_values`, `more_entity_values` | The entity's own four numbers, two in each |
 
 **`surface(MaterialPixel p, inout Surface s)`** gets the surface as the model's textures and factors
 say, and changes it.
@@ -97,8 +98,10 @@ say, and changes it.
 | `normal` | In the world. `from_tangent_space(p, direction)` turns a normal map's direction into it |
 | `unlit` | `true` shows `base_color` plus `emissive` with no light at all, which is also the cheapest |
 
-`MaterialPixel` has `uv`, `position`, `normal`, `tangent`, `bitangent`, `to_camera`, `color` and
-`entity_values`, with positions and directions in the world.
+`MaterialPixel` has `uv`, `position`, `normal`, `tangent`, `bitangent`, `to_camera`, `color`,
+`entity_values` and `more_entity_values`, with positions and directions in the world. Its `model_position` is where the pixel
+is on the model as it was made, in the model's units. Use it for patterns that stay in place on the
+model as it moves, such as cracks, noise or snow on its top.
 
 **`finish(MaterialPixel p, Surface s, inout float3 color)`** changes the lit color, which is linear
 and may be above 1.
@@ -147,15 +150,22 @@ The log warns about a name the shader doesn't have, or a wrong count of numbers.
 
 Entities that share a model and material are drawn together, in one draw. One with parameters of its
 own gets a draw of its own, which is fine for a few and slow for hundreds. For many, use
-**`entity_values`**: two numbers for each entity, which the shader reads as it likes, at no cost.
+**`entity_values`** and **`more_entity_values`**: two numbers each for every entity, which the shader
+reads as it likes, at no cost.
 
 ```cpp
-registry.get<runtime::MeshRenderer>(box).entity_values = {how_far_dissolved, seed};
+auto& mesh = registry.get<runtime::MeshRenderer>(box);
+mesh.entity_values = {how_far_dissolved, seed};
+mesh.more_entity_values = {frost, damage};
 ```
 
 ```slang
 const float gone = p.entity_values.x;
+const float frost = p.more_entity_values.x;
 ```
+
+In a scene, they are `entity_values = [0.5, 1.0]` and `more_entity_values = [0.2, 0.0]` under
+`[entities.<name>.mesh]`. What is left out is 0.
 
 ## The material file
 

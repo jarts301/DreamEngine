@@ -71,7 +71,11 @@ void register_components(SceneLoader& scenes) {
          FieldInfo{.name = "entity_values",
                    .kind = FieldKind::Vec2,
                    .fallback = std::vector<double>{0.0, 0.0},
-                   .help = "Two numbers for the game's material shaders to read"}});
+                   .help = "Two numbers for the game's material shaders to read"},
+         FieldInfo{.name = "more_entity_values",
+                   .kind = FieldKind::Vec2,
+                   .fallback = std::vector<double>{0.0, 0.0},
+                   .help = "Two more numbers for the game's material shaders to read"}});
     scenes.register_component(
         "camera", &read_camera,
         {FieldInfo{.name = "vertical_fov",
@@ -255,6 +259,11 @@ core::Result<void> read_mesh(ComponentContext& context) {
     if (!entity_values.has_value()) {
         return entity_values.error();
     }
+    const core::Result<core::Vec2> more_entity_values =
+        context.data.vec2("more_entity_values", core::Vec2{});
+    if (!more_entity_values.has_value()) {
+        return more_entity_values.error();
+    }
     MaterialParameters parameters;
     const ComponentData own = context.data.child("parameters");
     for (const std::string& name : own.keys()) {
@@ -274,7 +283,7 @@ core::Result<void> read_mesh(ComponentContext& context) {
     warn_about_parameters(*model.value(), parameters, path.value());
     context.world.registry().emplace<MeshRenderer>(
         context.entity, std::move(model).value(), extend(tint.value(), 1.0f), casts_shadows.value(),
-        std::move(parameters), entity_values.value());
+        std::move(parameters), entity_values.value(), more_entity_values.value());
     return {};
 }
 
@@ -1293,6 +1302,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                 renderer::MeshDraw& draw = m_meshes.back();
                 draw.shader = shaded.shader->info.id;
                 draw.entity_values = mesh.entity_values;
+                draw.more_entity_values = mesh.more_entity_values;
                 if (shaded.moves > 0.0f) {
                     draw.shader_moves = true;
                     if (!draw.bounds.empty()) {

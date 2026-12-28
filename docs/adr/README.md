@@ -160,6 +160,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0153](0153-full-checks-before-a-stable.md) | CI builds the samples' GPU checks, which no runner can run, every night instead of for each change; Promote refuses a beta that hasn't passed those full checks |
 | [0154](0154-compiler-cache.md) | CI's Windows build reuses what `main` last compiled, with ccache; only `main` writes it, and the full checks and releases compile everything |
 | [0155](0155-vibration-and-system-bars.md) | `vibration` shakes the phone a game runs on, through SDL on Android and Core Haptics on iPhones; `[app] hide_system_bars` hides a phone's status and navigation bars |
+| [0156](0156-four-numbers-for-each-entity.md) | `more_entity_values` gives material shaders two more numbers for each entity, four in all, and `model_position` tells it where a pixel is on the model |
 
 ## Template
 

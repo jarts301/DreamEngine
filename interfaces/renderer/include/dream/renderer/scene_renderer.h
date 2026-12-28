@@ -135,8 +135,10 @@ struct MeshDraw {
     // Whether the shader moves the part's vertices, or cuts holes that change with time, so that
     // its shadow is drawn with the shader too, every frame. `bounds` then has room for the moves.
     bool shader_moves = false;
-    // Two numbers for the shader to read that may differ between parts drawn together.
+    // Two numbers for the shader to read that may differ between parts drawn together, and two
+    // more.
     core::Vec2 entity_values{};
+    core::Vec2 more_entity_values{};
 };
 
 // How a material that uses one of the game's shaders is drawn, for prepare_material_shader.

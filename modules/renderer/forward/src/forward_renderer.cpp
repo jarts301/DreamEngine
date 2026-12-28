@@ -2717,10 +2717,12 @@ void ForwardRenderer::prepare_meshes(const Frame& frame, bool boxes) {
             .emissive = extend(mesh.material.emissive, material_features(mesh.material)),
         };
 
-        // The entity's own numbers for the game's shader ride in the other two columns' w.
+        // The entity's own numbers for the game's shader ride in columns' w that nothing else uses.
         if (mesh.shader != 0) {
             m_instances[index].normals[1].w = mesh.entity_values.x;
             m_instances[index].normals[2].w = mesh.entity_values.y;
+            m_instances[index].model[1].w = mesh.more_entity_values.x;
+            m_instances[index].model[2].w = mesh.more_entity_values.y;
         }
 
         // The simplest version whose error stays under the limit on screen, at the part's nearest
@@ -2785,6 +2787,8 @@ std::optional<std::uint64_t> ForwardRenderer::caster_signature(std::span<const M
             }
             mix_float(mesh.entity_values.x);
             mix_float(mesh.entity_values.y);
+            mix_float(mesh.more_entity_values.x);
+            mix_float(mesh.more_entity_values.y);
         }
         mix(static_cast<std::uint32_t>(index));
         mix(mesh.vertices.index);

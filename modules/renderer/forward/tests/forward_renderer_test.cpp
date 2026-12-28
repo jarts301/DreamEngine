@@ -2032,12 +2032,13 @@ TEST_CASE_FIXTURE(Fixture,
         meshes[index].shader = 1;
         meshes[index].shader_parameters = index < 4 ? same : other;
         meshes[index].entity_values = core::Vec2{static_cast<float>(index), 7.0f};
+        meshes[index].more_entity_values = core::Vec2{8.0f, 9.0f};
     }
     const Calls calls = draw(Frame{
         .size = k_size, .view = view_from({0, 0, 5}), .meshes = meshes, .material_time = 12.5f});
     CHECK(state.pipelines.size() == standard + 1);
 
-    // The standard part; the three that share parameters, together though their own two numbers
+    // The standard part; the three that share parameters, together though their own numbers
     // differ; and the one with others. The clock is 16 bytes and the parameters 20, in whole vec4s.
     CHECK(std::ranges::count(calls, "draw 0+3 x1") == 2);
     CHECK(std::ranges::count(calls, "draw 0+3 x3") == 1);
@@ -2046,7 +2047,8 @@ TEST_CASE_FIXTURE(Fixture,
     CHECK(first(calls, "draw 0+3 x1") < first(calls, binding(standard)));
     CHECK(read_float(state.last_draw_uniforms, 0) == 12.5f);
 
-    // Their own numbers are in the instances' normals, which standard parts leave at 0.
+    // Their own numbers are in the w of two columns of the normals and two of the model
+    // matrix, which standard parts leave at 0.
     draw(Frame{
         .size = k_size, .view = view_from({0, 0, 5}), .meshes = std::span(meshes).subspan(1, 3)});
     REQUIRE(state.last_instances.size() == 3 * 160);
@@ -2054,10 +2056,14 @@ TEST_CASE_FIXTURE(Fixture,
     for (std::size_t index = 0; index < 3; ++index) {
         values.insert(read_float(state.last_instances, index * 160 + 92));
         CHECK(read_float(state.last_instances, index * 160 + 108) == 7.0f);
+        CHECK(read_float(state.last_instances, index * 160 + 28) == 8.0f);
+        CHECK(read_float(state.last_instances, index * 160 + 44) == 9.0f);
+        CHECK(read_float(state.last_instances, index * 160 + 60) == 1.0f);
     }
     CHECK(values == std::multiset<float>{1.0f, 2.0f, 3.0f});
     draw(Frame{.size = k_size, .view = view_from({0, 0, 5}), .meshes = std::span(meshes).first(1)});
     CHECK(read_float(state.last_instances, 92) == 0.0f);
+    CHECK(read_float(state.last_instances, 28) == 0.0f);
 
     // A number no shader has is the standard surface.
     meshes[1].shader = 9;
@@ -2200,9 +2206,12 @@ TEST_CASE_FIXTURE(Fixture, "A light's shadow isn't kept over a part that a mater
         return stats.shadow_views_kept;
     };
     CHECK(once() == 1);
-    meshes[0].entity_values.x = 0.3f;
-    CHECK(once() == 0);
-    CHECK(once() == 1);
+    for (float* const number : {&meshes[0].entity_values.x, &meshes[0].entity_values.y,
+                                &meshes[0].more_entity_values.x, &meshes[0].more_entity_values.y}) {
+        *number = 0.3f;
+        CHECK(once() == 0);
+        CHECK(once() == 1);
+    }
     parameters = parameters_of(0.6f);
     CHECK(once() == 0);
 }
