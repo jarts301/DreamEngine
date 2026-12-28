@@ -18,6 +18,9 @@
 # --platform linux/amd64 or linux/arm64 picks one.
 # Running it, with settings after the image's name, as on the server's command line:
 #     docker run -d --name server -p 27015:27015/udp arcade-duo-server duo.port=27015
+# Its crash reports go to /server/data/crash_reports, and the same build command with
+#     --target symbols --output symbols
+# in place of -t and the image's name writes symbols/server.debug, which reads them (ADR 0157).
 
 ARG UBUNTU=ubuntu:24.04
 
@@ -48,7 +51,8 @@ FROM toolchain AS build
 COPY --from=engine . /engine
 COPY . /project
 
-# The server and its assets, packed into assets.pak beside it. vcpkg's built libraries are kept
+# The server and its assets, packed into assets.pak beside it, and apart, in /symbols, the debug
+# information that names the functions and lines in its crash reports. vcpkg's built libraries are kept
 # between builds on this machine, so a change to the game doesn't build them again. TARGETARCH,
 # which Docker gives, is the image's architecture, and picks vcpkg's triplet for it.
 ARG TARGET
@@ -75,10 +79,15 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg \
         -DDREAM_INSTALL_SDK=OFF \
     && cmake --build /build --target "${TARGET}_package" \
     && package="$(find /build -type d -name "${TARGET}_package" | head -n 1)" \
-    && mkdir -p /out/data \
+    && mkdir -p /out/data /symbols \
     && cp "$package/assets.pak" /out/ \
     && cp "$package/$TARGET" /out/server \
+    && objcopy --only-keep-debug /out/server /symbols/server.debug \
     && strip /out/server
+
+# Only the symbols, for --target symbols. The image players' matches run on doesn't have them.
+FROM scratch AS symbols
+COPY --from=build /symbols/ /
 
 FROM ${UBUNTU}
 
@@ -101,7 +110,9 @@ EXPOSE ${PORT}/udp
 STOPSIGNAL SIGTERM
 # Healthy while its main loop runs (ADR 0130): the headless platform writes the health file every
 # 5 seconds, so a server that stopped or hangs is unhealthy within half a minute, and a container
-# platform can replace it. Settings given after the image's name come after this one.
+# platform can replace it. Crash reports go to the data folder, the only one the server can write
+# to and the one kept in a volume (ADR 0157). Settings given after the image's name come after these.
 HEALTHCHECK --interval=5s --timeout=3s --start-period=30s --retries=3 \
     CMD ["/bin/sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/dream-health) )) -lt 30"]
-ENTRYPOINT ["/server/server", "platform.headless.health_file=/tmp/dream-health"]
+ENTRYPOINT ["/server/server", "platform.headless.health_file=/tmp/dream-health", \
+    "crash_report.directory=/server/data/crash_reports"]

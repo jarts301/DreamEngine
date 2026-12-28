@@ -167,6 +167,11 @@ service for each match the machine plays at once.
 - **Logs.** `docker compose -f <file> logs <service>` shows them. Each service keeps up to 50 MB.
   The relay logs its rooms, players, refused players and connections each minute:
   `connecting=`, `turned_away=` and `timed_out=` show floods of connections.
+- **Crashes.** A server or relay that crashed leaves a report in its volume, under
+  `/server/data/crash_reports`, and starts again. Copy the reports with
+  `docker compose -f servers.yml cp server-1:/server/data/crash_reports .`, and read them with the
+  symbols kept from the image's build
+  ([Dedicated servers](dedicated-servers.md#when-it-crashes)).
 - **Alerts.** `check.sh` checks every container of the files given, Nakama over HTTPS, and that
   its certificate is good for a week more. With `ALERT_WEBHOOK` in `.env`, it posts what is wrong
   there; Slack and Discord webhooks take it. Run it from cron on each machine:
