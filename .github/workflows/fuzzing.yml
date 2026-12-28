@@ -32,6 +32,8 @@ jobs:
           persist-credentials: false
 
       - name: Install Clang, Ninja and autotools
+        # Takes under a minute, but has hung, which without a limit can last hours.
+        timeout-minutes: 5
         run: |
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y clang llvm libclang-rt-18-dev ninja-build autoconf autoconf-archive automake libtool
