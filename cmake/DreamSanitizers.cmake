@@ -72,7 +72,7 @@ endfunction()
 # whose libraries tools/sanitize/vcpkg.json doesn't list. A new module is built unless it is here.
 set(DREAM_MODULES_LEFT_OUT
     audio/portaudio input_device/sdl3_gamepad platform/sdl3 rhi/directx rhi/directx12 rhi/metal
-    rhi/opengl rhi/opengles rhi/vulkan)
+    rhi/opengl rhi/opengles rhi/vulkan vibration/core_haptics vibration/sdl3_haptic)
 
 function(dream_add_all_modules)
     file(GLOB files RELATIVE "${DreamEngine_SOURCE_DIR}/modules" CONFIGURE_DEPENDS

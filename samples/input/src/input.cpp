@@ -2,6 +2,8 @@
 // code takes a keyboard, a gamepad, the mouse or a finger. Sticks and triggers are analog: value()
 // says how far they are pushed, so the ball rolls slowly with a stick pushed a little, and boosts
 // as far as the trigger is pulled. A panel, made with the `ui` module, shows each action's state.
+// Bumping into the edge of the ground, or landing, shakes what the player holds: the gamepad, or the
+// phone.
 //
 // Escape, or a gamepad's back button, quits.
 
@@ -140,14 +142,34 @@ private:
         // Analog: half speed with the brake fully held, twice with the boost.
         const float speed = k_speed * (1.0f + input.value("boost")) * (1.0f - 0.5f * input.value("brake"));
         Vec3& position = m_world->registry().get<runtime::Transform>(m_ball).position;
+        const bool was_in_the_air = position.y > k_radius;
         position.x = std::clamp(position.x + move.x * speed * seconds, -k_arena, k_arena);
         position.z = std::clamp(position.z - move.y * speed * seconds, -k_arena, k_arena);
+        const bool at_edge = std::abs(position.x) >= k_arena || std::abs(position.z) >= k_arena;
+        if (at_edge && !m_at_edge) {
+            shake(app, 0.6f, 40);
+        }
+        m_at_edge = at_edge;
 
         if (input.was_pressed("jump") && position.y <= k_radius) {
             m_rising = 7.0f;
         }
         m_rising -= k_gravity * seconds;
         position.y = std::max(position.y + m_rising * seconds, k_radius);
+        if (was_in_the_air && position.y <= k_radius) {
+            shake(app, 1.0f, 60);
+        }
+    }
+
+    // What the player is holding: the gamepads, or a phone played with fingers.
+    static void shake(runtime::App& app, float strength, std::uint32_t milliseconds) {
+        if (app.input().last_source() == runtime::InputActions::Source::Gamepad) {
+            for (const input_device::GamepadState& gamepad : app.gamepads()) {
+                app.rumble(gamepad.id, strength, strength, milliseconds);
+            }
+        } else {
+            app.vibrate(strength, milliseconds);
+        }
     }
 
     // Each action's strength on its slider, and a highlight while it is down.
@@ -181,6 +203,7 @@ private:
     std::unique_ptr<runtime::World> m_world;
     runtime::Entity m_ball = runtime::k_no_entity;
     float m_rising = 0.0f;
+    bool m_at_edge = false;
     std::array<float, k_actions.size()> m_shown{};
     runtime::InputActions::Source m_shown_source = runtime::InputActions::Source::None;
     Vec2 m_shown_pointer{-1.0f, -1.0f};
