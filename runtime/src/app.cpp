@@ -340,6 +340,11 @@ core::Result<void> App::run(Game& game) {
                                "\"portrait\""};
         }
     }
+    const std::optional<bool> hide_system_bars = m_config.get_bool("app.hide_system_bars");
+    if (!hide_system_bars.has_value() && m_config.contains("app.hide_system_bars")) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "Setting 'app.hide_system_bars' must be true or false"};
+    }
     const platform::WindowSettings window{
         .title = std::string(m_config.get_string("app.title").value_or("Dream Engine")),
         .width = width.value(),
@@ -351,6 +356,7 @@ core::Result<void> App::run(Game& game) {
         .high_pixel_density = k_iphone || !screenshot.value().has_value() ||
                               screenshot.value()->reference.empty(),
         .orientation = orientation,
+        .hide_system_bars = hide_system_bars.value_or(false),
     };
     {
         // Creating the window and the game's on_start, where most loading happens.
@@ -377,6 +383,16 @@ core::Result<void> App::run(Game& game) {
                 m_gamepads = std::move(gamepads).value();
             } else {
                 DREAM_LOG_WARNING("No gamepads: {}", gamepads.error().message);
+            }
+        }
+        // So is vibration.
+        if (has_module<vibration::Vibration>()) {
+            core::Result<std::unique_ptr<vibration::Vibration>> vibration =
+                create_module<vibration::Vibration>();
+            if (vibration.has_value()) {
+                m_vibration = std::move(vibration).value();
+            } else {
+                DREAM_LOG_WARNING("No vibration: {}", vibration.error().message);
             }
         }
 

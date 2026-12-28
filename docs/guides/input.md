@@ -1,10 +1,11 @@
 # Input: actions, keyboards, touch and gamepads
 
 This guide explains how a game reads its player, with the keyboard, mouse, touch screen and
-gamepads, and how to use gamepads well, menus included. The design is in
+gamepads, how to use gamepads well, menus included, and how to make a phone vibrate. The design is in
 [ADR 0035](../adr/0035-gamepads.md); for menus, [ADR 0073](../adr/0073-menu-focus-navigation.md);
 for rebinding, [ADR 0074](../adr/0074-rebinding-actions.md); and for aiming with a stick,
-[ADR 0075](../adr/0075-aiming-cursor.md).
+[ADR 0075](../adr/0075-aiming-cursor.md); and for vibration and a phone's bars,
+[ADR 0155](../adr/0155-vibration-and-system-bars.md).
 
 ## In short
 
@@ -20,6 +21,7 @@ for rebinding, [ADR 0074](../adr/0074-rebinding-actions.md); and for aiming with
   clicks, and `ui_back` (east) is the game's to go back a screen with. Nothing to set up.
 - Games that aim with the pointer turn on the **aiming cursor**, which either stick moves, and
   bind a gamepad button to the action that aims.
+- `app.vibrate` shakes a **phone**, and `hide_system_bars` clears its bars out of the way.
 
 ## Setting up
 
@@ -172,12 +174,65 @@ These values are raw: no deadzone is applied, so apply one before moving anythin
 (high-frequency) motors from 0 to 1, replacing any rumble before. It returns false for a gamepad
 without motors. Keep rumbles short and occasional: a hit, a landing, an explosion.
 
+A phone vibrates with another call: see [Phones](#phones-vibration-and-the-systems-bars).
+
 **Button prompts:** `pad.kind` says `Xbox`, `PlayStation`, `NintendoSwitch` or `Other`, and
 `input.last_source()` whether the player last used a gamepad, so a game can show "Press A",
 "Press ✕" or "Press Space" to match.
 
 **Focus:** while another program has the focus on a PC, the game ignores gamepads, so playing
 something else doesn't move it.
+
+## Phones: vibration, and the system's bars
+
+List a `vibration` module for each kind of phone:
+
+```toml
+[modules.android]
+vibration = ["sdl3_haptic", "null"]
+
+[modules.ios]
+vibration = ["core_haptics", "null"]
+```
+
+| `vibration` | What it does |
+|---|---|
+| `sdl3_haptic` | An Android phone's vibrator. The game's APK asks for the `VIBRATE` permission, which Android grants without asking the player. |
+| `core_haptics` | An iPhone's Taptic Engine. iPads have none. |
+| `null` | Nothing. |
+| *(not listed)* | The same as `null`. |
+
+```cpp
+app.vibrate(0.6f, 40);   // Strength from 0 to 1, and milliseconds, replacing any before.
+```
+
+To shake whatever the player is holding, choose by what they last used:
+
+```cpp
+if (app.input().last_source() == runtime::InputActions::Source::Gamepad) {
+    for (const input_device::GamepadState& pad : app.gamepads()) {
+        app.rumble(pad.id, 0.6f, 0.6f, 40);
+    }
+} else {
+    app.vibrate(0.6f, 40);
+}
+```
+
+- **Keep it short and rare:** 20 to 80 ms for a hit or a landing. Constant buzzing annoys, and uses
+  the battery.
+- **Some phones have a single strength** and use it for any, so make weak hits shorter as well. Many
+  can't show less than about 20 ms.
+- **Let players turn it off.** `app.can_vibrate()` says whether to show the choice. The system's own
+  settings win over the game's: with vibration off there, nothing is felt.
+
+**The bars:** `hide_system_bars` hides Android's status and navigation bars, and an iPhone's status
+bar, for the whole game. Swiping from the screen's edge shows them for a moment. `app.safe_area()`
+still keeps the interface clear of the camera.
+
+```toml
+[app]
+hide_system_bars = true   # false is the default. Ignored on PC and Mac.
+```
 
 ## Designing for gamepads
 
@@ -385,3 +440,5 @@ says was last used. Push a stick part way, or pull a trigger slowly, to see the 
 
 - Menus step with a gamepad only with the `rmlui` module, and so does typing with one.
 - No gyroscopes, touchpads, lights or adaptive triggers.
+- A phone vibrates at one strength for a length: no patterns.
+- The bars are hidden for the whole game or not at all.

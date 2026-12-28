@@ -89,6 +89,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_net_replication
     dream::interface_net_rollback
     dream::interface_anti_cheat
+    dream::interface_vibration
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -107,6 +108,7 @@ if(DREAM_BUILD_TESTS)
             tests/environment_test.cpp
             tests/event_bus_test.cpp
             tests/gamepad_test.cpp
+            tests/vibration_test.cpp
             tests/heap_counting_test.cpp
             tests/input_actions_test.cpp
             tests/particles_test.cpp

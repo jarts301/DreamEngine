@@ -166,6 +166,12 @@ public:
             SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
             break;
         }
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+        // The window covers the screen either way: on phones SDL's full screen is about the bars.
+        if (settings.hide_system_bars) {
+            flags |= SDL_WINDOW_FULLSCREEN;
+        }
+#endif
         switch (settings.mode) {
         case WindowMode::Normal:
             break;

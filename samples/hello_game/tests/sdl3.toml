@@ -14,6 +14,8 @@ quit = ["key:escape"]
 
 [modules.windows]
 platform = ["sdl3"]
+# Finds no phone here, so null takes its place.
+vibration = ["sdl3_haptic", "null"]
 input_device = ["null"]
 
 [modules.android]

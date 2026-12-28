@@ -17,6 +17,7 @@
 #include "dream/runtime/memory_budget.h"
 #include "dream/runtime/scene_loader.h"
 #include "dream/runtime/virtual_file_system.h"
+#include "dream/vibration/vibration.h"
 
 #include <cstdint>
 #include <format>
@@ -72,7 +73,8 @@ struct AppStarting {};
 // (see CrashReportConfig).
 //
 // When the project lists an `input_device` module, such as `input_device = ["sdl3_gamepad",
-// "null"]`, it reads the gamepads every frame and feeds them to the input actions (ADR 0035).
+// "null"]`, it reads the gamepads every frame and feeds them to the input actions (ADR 0035). When
+// it lists a `vibration` module, App::vibrate shakes the phone (ADR 0155).
 class App {
 public:
     // `config` must outlive this object. `device` is null for a program that draws nothing.
@@ -128,6 +130,16 @@ public:
     // See input_device::InputDevice::rumble. False without an input_device module.
     bool rumble(std::uint32_t gamepad, float low, float high, std::uint32_t milliseconds) {
         return m_gamepads != nullptr && m_gamepads->rumble(gamepad, low, high, milliseconds);
+    }
+
+    // Vibrates the phone the game runs on: see vibration::Vibration::vibrate. False without a
+    // `vibration` module, and where the device can't.
+    bool vibrate(float strength, std::uint32_t milliseconds) {
+        return m_vibration != nullptr && m_vibration->vibrate(strength, milliseconds);
+    }
+    // Whether vibrate does anything here, for showing the player's choice to turn it off.
+    [[nodiscard]] bool can_vibrate() const {
+        return m_vibration != nullptr && m_vibration->available();
     }
 
     // The build's asset database (ADR 0047): every asset, what it needs, and its bundle. Empty for
@@ -301,6 +313,7 @@ private:
     InputActions m_input;
     // After the platform, so it goes first: it may use the platform's library.
     std::unique_ptr<input_device::InputDevice> m_gamepads;
+    std::unique_ptr<vibration::Vibration> m_vibration;
     platform::SurfaceSize m_surface_size;
     core::FixedTimestep m_fixed_steps;
     double m_running_seconds = 0.0;

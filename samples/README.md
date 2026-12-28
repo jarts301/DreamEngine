@@ -24,7 +24,7 @@ ones that show each feature.
 | [characters](characters) | Walkers lapping an oval, carried on by their clips' root motion with their feet planted, kicking up dust at each footstep event, and one idling; `[demo] crowd = N` adds N walkers in rows | [Animation](../docs/guides/animation.md) |
 | [forest](forest) | 6,600 trees and rocks in a few dozen draws: instancing, culling, and levels of detail made at build time | [ADR 0032](../docs/adr/0032-instancing-and-lods.md) |
 | [physics](physics) | Dominoes, a Newton's cradle on distance joints, a hinged gate, bouncy balls in a sensor, a laser of ray casts, and balls thrown where you click | [ADR 0011](../docs/adr/0011-physics.md) |
-| [input](input) | A ball moved by keys, sticks, triggers or a finger, and a panel showing each action's state and strength | [Input](../docs/guides/input.md) |
+| [input](input) | A ball moved by keys, sticks, triggers or a finger, which shakes the gamepad or the phone as it bumps into the edge, and a panel showing each action's state and strength | [Input](../docs/guides/input.md) |
 | [display](display) | Frame rates with vsync on and off and, on desktops, the window borderless, full screen and windowed; run by hand, as it takes the screen for a few seconds | [ADR 0099](../docs/adr/0099-display-modes.md) |
 | [localization](localization) | Text in English, Spanish and Polish from gettext's `.po` files, starting in the system's language; printed, not drawn | [ADR 0098](../docs/adr/0098-localization.md) |
 | [saves](saves) | A save upgraded from an old format, read from its older copy when the latest is damaged, and downloaded from the `local` cloud; printed, not drawn | [ADR 0097](../docs/adr/0097-saves.md) |

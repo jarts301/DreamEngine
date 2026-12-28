@@ -9,6 +9,8 @@ width = 1280
 height = 720
 # Which ways up a phone or tablet shows the game: "any", "landscape" or "portrait".
 orientation = "landscape"
+# Hides a phone's status and navigation bars. Swiping from the screen's edge shows them for a moment.
+hide_system_bars = true
 
 [input.actions]
 toggle_spin = ["key:space", "mouse:left", "touch", "gamepad:south"]
