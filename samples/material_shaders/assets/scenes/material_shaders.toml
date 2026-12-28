@@ -99,8 +99,8 @@ scale = [1.1, 1.1, 1.1]
 [entities.canopy_3.mesh]
 model = "assets:/models/canopy.glb"
 
-# The first number is how much of the crate is gone, which the game changes as it runs. The second
-# makes its holes fall elsewhere than the others'.
+# How much of the crate is gone, which the game changes as it runs; a number that makes its holes
+# fall elsewhere than the others'; how many holes fit across it; and how wide their edge glows.
 [entities.crate_0.transform]
 position = [-3.3, 0.35, 2.3]
 scale = [0.35, 0.35, 0.35]
@@ -108,6 +108,7 @@ scale = [0.35, 0.35, 0.35]
 [entities.crate_0.mesh]
 model = "assets:/models/crate.glb"
 entity_values = [0.0, 0.0]
+more_entity_values = [1.8, 0.07]
 
 [entities.crate_1.transform]
 position = [-2.35, 0.35, 2.3]
@@ -116,6 +117,7 @@ scale = [0.35, 0.35, 0.35]
 [entities.crate_1.mesh]
 model = "assets:/models/crate.glb"
 entity_values = [0.2, 1.0]
+more_entity_values = [1.8, 0.07]
 
 [entities.crate_2.transform]
 position = [-1.4, 0.35, 2.3]
@@ -124,6 +126,7 @@ scale = [0.35, 0.35, 0.35]
 [entities.crate_2.mesh]
 model = "assets:/models/crate.glb"
 entity_values = [0.35, 2.0]
+more_entity_values = [1.8, 0.07]
 
 [entities.crate_3.transform]
 position = [-0.45, 0.35, 2.3]
@@ -132,6 +135,7 @@ scale = [0.35, 0.35, 0.35]
 [entities.crate_3.mesh]
 model = "assets:/models/crate.glb"
 entity_values = [0.5, 3.0]
+more_entity_values = [1.8, 0.07]
 
 [entities.walker.transform]
 position = [0.0, 0.0, 0.3]

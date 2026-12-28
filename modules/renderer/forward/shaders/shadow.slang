@@ -44,9 +44,11 @@ float4 vertex_main(VertexInput input) : SV_Position {
 #else
     const float3 p = input.position;
 #endif
-    // The first column's w is 0, or for a skinned part where its joints start.
-    const float4 world = float4(input.model_x.xyz, 0.0) * p.x + input.model_y * p.y +
-                         input.model_z * p.z + input.model_w;
+    // The first three columns' w hold other things: where a skinned part's joints start, and two of
+    // the entity's own numbers (ADR 0156).
+    const float4 world = float4(input.model_x.xyz * p.x + input.model_y.xyz * p.y +
+                                    input.model_z.xyz * p.z + input.model_w.xyz,
+                                1.0);
     return mul(frame.light_view_projection, world);
 }
 

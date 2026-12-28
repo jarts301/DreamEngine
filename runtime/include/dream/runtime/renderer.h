@@ -63,9 +63,10 @@ struct MeshRenderer {
     // Values in place of its materials' own, for the game's shaders that have them (ADR 0143).
     // Entities with any get draws of their own, so for many, prefer entity_values.
     MaterialParameters parameters{};
-    // Two numbers that the game's shaders read as they like, such as how far a box has dissolved.
-    // Entities that differ in these alone are still drawn together.
+    // Two numbers that the game's shaders read as they like, such as how far a box has dissolved,
+    // and two more (ADR 0156). Entities that differ in these alone are still drawn together.
     core::Vec2 entity_values{};
+    core::Vec2 more_entity_values{};
 };
 
 // Sunlight. Only the first one in a world is used.
@@ -207,6 +208,7 @@ struct RendererShaders {};
 //     tint = [1.0, 0.8, 0.6]            # Optional.
 //     casts_shadows = true              # Optional.
 //     entity_values = [0.5, 0.0]        # Optional, for the game's material shaders (ADR 0143).
+//     more_entity_values = [1.0, 0.0]   # Optional, two more for them.
 //
 //     [entities.lamp.mesh.parameters]   # Optional, in place of the model's material file's.
 //     strength = 0.4

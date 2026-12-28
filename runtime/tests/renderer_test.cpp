@@ -756,6 +756,8 @@ model = "assets:/models/tree.glb"
 entity_values = [0.25, 4.0]
 [entities.b.mesh]
 model = "assets:/models/tree.glb"
+entity_values = [0.5, 1.0]
+more_entity_values = [2.0, 3.0]
 [entities.c.mesh]
 model = "assets:/models/tree.glb"
 [entities.c.mesh.parameters]
@@ -790,10 +792,17 @@ tip = [7.0, 8.0, 9.0]
             CHECK(parameter_at(frame, index, 20) == 2.0f);
             shared.push_back(mesh.shader_parameters.data());
         }
-        with_values += mesh.entity_values == core::Vec2{0.25f, 4.0f} ? 1 : 0;
+        with_values +=
+            mesh.entity_values == core::Vec2{0.25f, 4.0f} && mesh.more_entity_values == core::Vec2{}
+                ? 1
+                : 0;
+        with_values += mesh.entity_values == core::Vec2{0.5f, 1.0f} &&
+                               mesh.more_entity_values == core::Vec2{2.0f, 3.0f}
+                           ? 1
+                           : 0;
     }
     CHECK(own == 1);
-    CHECK(with_values == 1);
+    CHECK(with_values == 2);
     // The other two share their bytes, which is how they are drawn together.
     REQUIRE(shared.size() == 2);
     CHECK(shared[0] == shared[1]);

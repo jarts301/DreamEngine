@@ -107,7 +107,7 @@ strength = 0.4
 From code, the same through `MeshRenderer::parameters`. Entities with their own parameters get
 draws of their own. For many copies that each differ, such as the boxes of a level,
 `MeshRenderer::entity_values` gives each two numbers that the shader reads, and they stay in one
-instanced draw.
+instanced draw. [ADR 0156](0156-four-numbers-for-each-entity.md) added two more.
 
 ### When a shader is missing
 

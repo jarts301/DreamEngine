@@ -144,7 +144,8 @@ struct VertexOutput {
     nointerpolation float alpha_cutoff : CUTOFF0;
 #if defined(DREAM_MATERIAL)
     float4 vertex_color : COLOR1;
-    nointerpolation float2 entity_values : ENTITY0;
+    nointerpolation float4 entity_values : ENTITY0;
+    float3 model_position : POSITION1;
 #endif
 };
 
@@ -173,16 +174,19 @@ VertexOutput vertex_main(VertexInput input) {
                             input.model_z.xyz * p.z + input.model_w.xyz;
     // The normals' matrix is the model's inverse, transposed, so its columns are the inverse's rows.
     vertex.to_model = float3x3(input.normal_x.xyz, input.normal_y.xyz, input.normal_z.xyz);
-    // The normals' other two columns carry the entity's own numbers, as the first its cutoff.
+    // The entity's own numbers ride in the columns' otherwise unused w (ADR 0156).
     vertex.entity_values = float2(input.normal_y.w, input.normal_z.w);
+    vertex.more_entity_values = float2(input.model_y.w, input.model_z.w);
     game::Material.move_vertex(vertex);
     p = vertex.position;
     n = vertex.normal;
     t = vertex.tangent;
 #endif
-    // The first column's w is 0, or for a skinned part where its joints start.
-    const float4 world = float4(input.model_x.xyz, 0.0) * p.x + input.model_y * p.y +
-                         input.model_z * p.z + input.model_w;
+    // The first three columns' w hold other things: where a skinned part's joints start, and two of
+    // the entity's own numbers (ADR 0156).
+    const float4 world = float4(input.model_x.xyz * p.x + input.model_y.xyz * p.y +
+                                    input.model_z.xyz * p.z + input.model_w.xyz,
+                                1.0);
 
     VertexOutput output;
 #if defined(DREAM_MATERIAL_SHADOW)
@@ -212,7 +216,8 @@ VertexOutput vertex_main(VertexInput input) {
     output.alpha_cutoff = input.normal_x.w;
 #if defined(DREAM_MATERIAL)
     output.vertex_color = vertex.color;
-    output.entity_values = vertex.entity_values;
+    output.entity_values = float4(vertex.entity_values, vertex.more_entity_values);
+    output.model_position = input.position;
 #endif
     return output;
 }
@@ -570,7 +575,9 @@ game::MaterialPixel material_pixel(VertexOutput input, float3 geometric, float3 
     }
     pixel.to_camera = to_camera;
     pixel.color = input.vertex_color;
-    pixel.entity_values = input.entity_values;
+    pixel.entity_values = input.entity_values.xy;
+    pixel.more_entity_values = input.entity_values.zw;
+    pixel.model_position = input.model_position;
     return pixel;
 }
 #endif
