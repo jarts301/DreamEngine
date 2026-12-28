@@ -16,7 +16,9 @@ Visual Studio opens at the crash. Every game gets this without any code. The des
 The folder is relative to where the game was started, and is set with `[crash_report] directory`.
 A packaged Mac app, which Finder starts in `/`, keeps it in the player's data folder instead,
 `~/Library/Application Support/<organization>/<name>/`, and iPhone and Android apps in their own
-data folders (ADR [0109](../adr/0109-privacy-on-each-platform.md)). The log says where, at the
+data folders (ADR [0109](../adr/0109-privacy-on-each-platform.md)). A dedicated server in a
+container keeps it in its data folder, `/server/data`
+([Dedicated servers](../guides/dedicated-servers.md#when-it-crashes)). The log says where, at the
 start.
 
 ## 1. Trying it
@@ -133,8 +135,10 @@ dream::runtime::App::run(dream::runtime::Game&)       runtime/src/app.cpp:244
 dream::runtime::run_program()                         runtime/src/program.cpp:92
 ```
 
-Use the binary that crashed, from the same build. Lines for libraries such as `libc.so.6` can be
-ignored unless the crash is inside one.
+Use the binary that crashed, from the same build. For a server in a container, whose program has no
+debug information, use the `server.debug` kept when its image was built
+([Dedicated servers](../guides/dedicated-servers.md#when-it-crashes)). Lines for libraries such as
+`libc.so.6` can be ignored unless the crash is inside one.
 
 ### Android
 

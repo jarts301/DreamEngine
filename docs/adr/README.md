@@ -161,6 +161,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0154](0154-compiler-cache.md) | CI's Windows build reuses what `main` last compiled, with ccache; only `main` writes it, and the full checks and releases compile everything |
 | [0155](0155-vibration-and-system-bars.md) | `vibration` shakes the phone a game runs on, through SDL on Android and Core Haptics on iPhones; `[app] hide_system_bars` hides a phone's status and navigation bars |
 | [0156](0156-four-numbers-for-each-entity.md) | `more_entity_values` gives material shaders two more numbers for each entity, four in all, and `model_position` tells it where a pixel is on the model |
+| [0157](0157-server-crash-reports.md) | Servers in containers keep crash reports in their volume, and the image's build gives, apart, the symbols that name their functions and lines |
 
 ## Template
 

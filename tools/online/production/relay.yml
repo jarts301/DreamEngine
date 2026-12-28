@@ -27,9 +27,15 @@ services:
       - relay.code_prefix=${RELAY_CODE_PREFIX:?Set RELAY_CODE_PREFIX in .env}
     secrets:
       - relay.toml
+    # Its crash reports (ADR 0157).
+    volumes:
+      - relay:/server/data
     ports:
       - "27100:27100/udp"
 
 secrets:
   relay.toml:
     file: ./secrets/relay.toml
+
+volumes:
+  relay:

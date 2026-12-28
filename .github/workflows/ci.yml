@@ -579,6 +579,25 @@ jobs:
           docker logs server
           test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
 
+      # A server that crashes leaves a report in its volume, which outlives its container, and the
+      # symbols from the same build name the line it crashed on (ADR 0157).
+      - name: Read a crashed server's report
+        run: |
+          docker run --name crashed -v crashed:/server/data arcade-duo-server:ci \
+            crash_report.simulate=null_pointer crash_report.simulate_after_frames=30 || true
+          test "$(docker inspect -f '{{.State.ExitCode}}' crashed)" = 139
+          docker logs crashed 2>&1 | grep "Crash report: /server/data/crash_reports/crash-"
+          docker rm crashed
+          docker run --rm -v crashed:/server/data --entrypoint sh arcade-duo-server:ci \
+            -c 'cat /server/data/crash_reports/crash-*.txt' | tee "$RUNNER_TEMP/crash.txt"
+          docker build -f tools/server/Dockerfile --build-context engine=. \
+            --build-arg TARGET=dream_arcade_duo_server \
+            --target symbols --output "$RUNNER_TEMP/symbols" .
+          sed -nE 's/^\/server\/server\(\+(0x[0-9a-f]+)\).*/\1/p' "$RUNNER_TEMP/crash.txt" \
+            | addr2line -i -f -C -p -e "$RUNNER_TEMP/symbols/server.debug" | tee "$RUNNER_TEMP/stack.txt"
+          grep -E "simulate_crash.* at .*core/src/crash_report\.cpp:[0-9]+" "$RUNNER_TEMP/stack.txt"
+          grep -E "App::run.* at .*runtime/src/app\.cpp:[0-9]+" "$RUNNER_TEMP/stack.txt"
+
       # Nakama and the relay first, from tools/online, with no server yet: the module's own tests,
       # then players through the relay (ADR 0123). A host opens a room and a guest joins it by its
       # code, under a bad network; and a lobby with no free server starts on its owner's room. The

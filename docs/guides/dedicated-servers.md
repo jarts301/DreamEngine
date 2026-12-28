@@ -185,6 +185,51 @@ main loop runs. The image sets it to `/tmp/dream-health`, and its `HEALTHCHECK` 
 is 30 seconds old, so a server that hangs or stops is unhealthy in `docker ps` within half a minute,
 and a container service can replace it.
 
+### When it crashes
+
+A server that crashes writes a [crash report](../reports/crash-reports.md) to
+`/server/data/crash_reports`: why, the last log lines and the stack (ADR
+[0157](../adr/0157-server-crash-reports.md)). With a volume mounted at `/server/data`, reports stay
+when the container is replaced. `docker logs` shows the reason and the report's name. Copy the
+reports out, also from a stopped container, with:
+
+```sh
+docker cp my-game:/server/data/crash_reports .
+```
+
+The stack is offsets in the program, such as `/server/server(+0x1a2b3c)`, and the program's symbols
+turn them into functions and lines. The image doesn't have them, so **keep them each time you build
+an image for players**: run the same build command, on the same files, with `--target symbols
+--output` and a folder in place of `-t` and the image's name. It takes them from the build just
+made:
+
+```sh
+docker build -f "$DREAM_ENGINE_SDK/tools/server/Dockerfile" \
+    --build-context engine="$DREAM_ENGINE_SDK" \
+    --build-arg TARGET=my_game_server --build-arg PORT=27015 \
+    --target symbols --output symbols/1.4.0 .
+```
+
+Then, with the offsets from the lines that start with `/server/server`:
+
+```sh
+addr2line -i -f -C -p -e symbols/1.4.0/server.debug 0x1a2b3c 0x1a2f00
+```
+
+On Windows, the Android NDK's `llvm-addr2line` reads the same file. The first lines are the crash
+handler's own; the crash is just after them. "Inlined by" names functions that the compiler merged
+into one, and a caller's line can be a little after its call. An image and its symbols have the same
+build ID, which `readelf -n` shows for both.
+
+To try it, make a server crash on purpose, a few seconds after it starts:
+
+```sh
+docker run --name crash-test my-game-server crash_report.simulate=null_pointer
+```
+
+Without a container, reports go to `crash_reports` in the folder the server is started from, or
+where `[server.crash_report] directory` says.
+
 ## Hosting
 
 [Hosting the online services](hosting.md) runs servers beside Nakama and the relay in several

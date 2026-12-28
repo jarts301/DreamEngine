@@ -1149,6 +1149,9 @@ simulate = "null_pointer"    # Or "stack_overflow", "abort", "assert", ... "none
 simulate_after_frames = 300
 ```
 
+A dedicated server in a container keeps its reports in its volume, and its image's build gives the
+symbols that read them ([ADR 0157](docs/adr/0157-server-crash-reports.md)).
+
 [Crash reports](docs/reports/crash-reports.md) explains how to read them. See
 [ADR 0019](docs/adr/0019-crash-reports.md).
 
