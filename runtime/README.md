@@ -33,6 +33,8 @@ away ([ADR 0032](../docs/adr/0032-instancing-and-lods.md)). Listing a `tangent_g
 right. Input comes as named actions from `app.input()`, which `[input.actions]` binds to keys,
 pointers and, with `input_device = ["sdl3_gamepad", "null"]` listed, gamepads
 ([ADR 0035](../docs/adr/0035-gamepads.md), and the [input guide](../docs/guides/input.md)).
+`app.vibrate()` shakes a phone, with a `vibration` module listed
+([ADR 0155](../docs/adr/0155-vibration-and-system-bars.md)).
 `runtime::Animation` plays skeletal animation on entities with an `Animator`, which needs
 `animation` listed ([ADR 0036](../docs/adr/0036-skeletal-animation.md), and the
 [animation guide](../docs/guides/animation.md)). The `point_light` and `spot_light` components light

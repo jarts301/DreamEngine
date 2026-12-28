@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-21. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-27. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -157,7 +157,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts. 2D (Box2D or Chipmunk). |
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
 | Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi, which also draws box shadows; Dear ImGui for debug tools. |
-| Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept. |
+| Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept; gamepads that rumble and phones that vibrate. |
 | Players' settings | Text in several languages, also those written right to left; a settings menu with display modes, graphics quality, volumes and language; text size, subtitles and filters for color-blind players; on-screen keyboards for text fields; the player's consent, asked before analytics, crash reports or personalized ads are sent. |
 | Data | Scenes as TOML; levels from the Tiled map editor; saves with checksums, upgraded from old formats, and settings, in the user folder. |
 | Networking | Players on one local network or a dedicated server: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with; worlds kept in sync, with interpolation and prediction; servers in a Linux container; every message encrypted, and a server's identity checked. |
@@ -534,6 +534,7 @@ Android, macOS and iOS.
 | Text size and subtitles | `UserInterface::set_text_scale`, which grows text sized in em; documents that scroll what doesn't fit, by wheel, finger or focus; the runtime's `Subtitles`; their rows in the settings menu | ADR [0102](adr/0102-text-size-and-subtitles.md) | `accessibility` |
 | Color-blind filters | `Renderer::set_color_filter`, over the scene and the interface, for protanopia, deuteranopia and tritanopia, with a strength; a view of the game as these players see it; their row in the settings menu | ADR [0103](adr/0103-color-filters.md) | `color_vision` |
 | On-screen keyboards | The system's on phones and tablets, with the keys each text field needs, the picture slid to keep the field in sight, and the field left once it is put away; the engine's own `OnScreenKeyboard` for gamepads where the system has none, or for every field, as a document a game can replace | ADR [0104](adr/0104-on-screen-keyboards.md), [Input](guides/input.md) | `text_fields` |
+| Phones | `vibration` with `sdl3_haptic` for Android, `core_haptics` for iPhones, not yet tried on one, and `null`; `App::vibrate`; `[app] hide_system_bars`, without the status and navigation bars | ADR [0155](adr/0155-vibration-and-system-bars.md), [Input](guides/input.md) | `input` |
 | Graphics quality | Low, Medium and High presets that change while the game runs, with the 3D scene drawn smaller than the window, smaller shadows and no bloom; the engine's own choice for a first run, from a measurement of the GPU in the background with the `benchmark` modules `shading` and `null`; a limit on frames a second; their rows in the settings menu | ADR [0105](adr/0105-graphics-quality.md) | `quality` |
 | Game modules on Apple platforms | `APPLE_FRAMEWORKS` in `dream_add_module`; Objective-C++ in `.mm` sources and Swift in `.swift` ones, built for the game's platform; Info.plist keys and entitlements from a module's `ios` and `macos` folders, merged into packages, an iPhone's checked against its provisioning profile; checked with the hello game's module and Toppler Valley's on a Mac, an iPhone 11 and the Simulator | ADR [0106](adr/0106-apple-game-modules.md) | `hello_game` |
 | Right-to-left text and Apple displays | Arabic, Hebrew, Persian and Urdu in `rmlui`, in Unicode's order and with letters joined, and the engine's own menus mirrored for them; vsync on Metal; the Mac's own full screen followed and saved; 120 Hz allowed on ProMotion iPhones, not yet tried on one | ADR [0107](adr/0107-right-to-left-text-and-mac-displays.md) | `display`, `settings_menu` |
@@ -691,7 +692,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 12 | [compute](../samples/compute) | Compute shaders and storage buffers | |
 | 12 | [animation](../samples/animation) | Skeletal animation and fades between clips | |
 | 12 | [characters](../samples/characters) | Root motion, animation events and crowds | |
-| 12 | [input](../samples/input) | Gamepads, analog values and actions | |
+| 12 | [input](../samples/input) | Gamepads, analog values and actions | A phone that vibrates, without the system's bars (15) |
 | 12 | [physics](../samples/physics) | 3D physics (7), as a feature sample | |
 | 12 | [ui](../samples/ui) | Menus and a HUD (8), stepped through with a gamepad, and rebinding; panels with shadows; crates that spin under a finger | Translated documents (15) |
 | 13 | [template](../samples/template) | The project `dream new` makes | |

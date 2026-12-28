@@ -52,6 +52,11 @@ struct WindowSettings {
     bool high_pixel_density = true;
 
     Orientation orientation = Orientation::Any;
+
+    // Whether a phone's status and navigation bars are hidden while the game is shown (ADR 0155).
+    // The player brings them back for a moment by swiping from the screen's edge. Ignored on
+    // desktops.
+    bool hide_system_bars = false;
 };
 
 // A resolution the screen offers for Fullscreen, in pixels.

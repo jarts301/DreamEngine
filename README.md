@@ -135,6 +135,7 @@ none ([ADR 0089](docs/adr/0089-orientation-and-the-ios-lifecycle.md)):
 ```toml
 [app]
 orientation = "landscape"   # "any" (the default), "landscape" or "portrait".
+hide_system_bars = true     # Without the status and navigation bars. false is the default.
 ```
 
 On desktops, the runtime's `Display` puts the game in a window, a borderless window covering the
@@ -653,7 +654,9 @@ the `ui` interface step with the d-pad or left stick and click with the south bu
 sheets mark the focus with `:focus-visible` ([ADR 0073](docs/adr/0073-menu-focus-navigation.md)).
 Players can rebind actions in a controls screen, kept for the next run
 ([ADR 0074](docs/adr/0074-rebinding-actions.md)), and games that aim with the pointer can be aimed
-with a stick, through an on-screen cursor ([ADR 0075](docs/adr/0075-aiming-cursor.md)).
+with a stick, through an on-screen cursor ([ADR 0075](docs/adr/0075-aiming-cursor.md)). Phones
+vibrate with `app.vibrate`, once a `vibration` module is listed
+([ADR 0155](docs/adr/0155-vibration-and-system-bars.md)).
 
 ## Online play
 
@@ -1036,6 +1039,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
 | `texture_decoder` | `ktx`, `null` | all | all | Reads the textures the build cooked. Needed, first in the list, by every game whose textures are cooked; the build says so. |
 | `input_device` | `sdl3_gamepad`, `null` | all | all | Gamepads, bound to the same actions as keys. Optional. |
+| `vibration` | `sdl3_haptic`, `core_haptics`, `null` | `null` | `sdl3_haptic`, `null` | Shakes the phone the game runs on: `sdl3_haptic` on Android, `core_haptics` on iPhones. Optional. |
 | `animation` | `ozz`, `null` | all | all | Plays skeletal animation; `null` leaves models at rest. Optional. |
 | `physics3d` | `jolt`, `impulse`, `null` | all | all | `impulse` is the engine's own library. |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |
