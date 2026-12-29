@@ -273,6 +273,8 @@ struct ModelHit {
 // of their files changes.
 struct RendererShaders {};
 
+class Sight;
+
 // Draws a World with the project's renderer module, chosen by its `renderer` list in dream.toml,
 // such as `renderer = ["forward", "null"]` (ADR 0030). This class is the runtime's side: it gathers
 // the camera, the light, the models, the debug lines and the interface layers from the world each
@@ -371,6 +373,18 @@ public:
     // Without one again, the App's.
     void set_material_time(std::optional<double> seconds) {
         m_material_time = seconds;
+    }
+
+    // Leaves out what `sight` says the camera can't see, such as rooms behind closed doors
+    // (ADR 0172); a Level gives its own with Level::sight. It must outlive this, or be replaced
+    // with nullptr, for drawing everything in view, as at first.
+    void set_sight(Sight* sight) noexcept {
+        m_sight = sight;
+    }
+
+    // How many parts, lights and decals the last frame left out for being out of sight.
+    [[nodiscard]] std::uint32_t last_hidden_count() const noexcept {
+        return m_hidden;
     }
 
     // Lines to draw over the next frame, such as Physics3D::debug_draw adds.
@@ -472,6 +486,8 @@ private:
 
     App* m_app = nullptr;
     std::optional<double> m_material_time;
+    Sight* m_sight = nullptr;
+    std::uint32_t m_hidden = 0;
     // Before the backend, which draws with it, so it goes last.
     std::unique_ptr<upscaler::Upscaler> m_upscaler;
     std::unique_ptr<renderer::SceneRenderer> m_backend;

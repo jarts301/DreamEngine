@@ -146,6 +146,9 @@ struct MeshDraw {
     std::uint64_t id = 0;
     // Whether decals show on it (ADR 0165). Skinned parts never have them.
     bool takes_decals = true;
+    // False for a part known to be out of the camera's sight, such as behind a wall (ADR 0172). It
+    // still casts its shadow.
+    bool in_sight = true;
 };
 
 // How a material that uses one of the game's shaders is drawn, for prepare_material_shader.

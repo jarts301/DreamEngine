@@ -7,9 +7,10 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/environment.h"
 #include "dream/runtime/particles.h"
+#include "dream/runtime/sight.h"
 #include "dream/runtime/sprites.h"
-#include "dream/runtime/tile_map_files.h"
 #include "dream/runtime/texture.h"
+#include "dream/runtime/tile_map_files.h"
 
 #include <algorithm>
 #include <array>
@@ -1459,6 +1460,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                       rhi::ClearColor clear_color) {
     DREAM_PROFILE_ZONE("Draw scene");
     m_last_stats = {};
+    m_hidden = 0;
     if (m_backend == nullptr) {
         m_debug_lines.clear();
         return;
@@ -1475,6 +1477,19 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                                     .eye = camera->eye,
                                     .z_near = camera->z_near,
                                     .z_far = camera->z_far};
+        if (m_sight != nullptr) {
+            m_sight->look({.view_projection = camera->view_projection, .eye = camera->eye});
+        }
+        const auto hidden = [&](const core::Aabb& box) {
+            const bool out = m_sight != nullptr && !m_sight->sees(box);
+            m_hidden += out ? 1 : 0;
+            return out;
+        };
+        // The box a light reaches.
+        const auto reach = [](Vec3 position, float range) {
+            const Vec3 half{range, range, range};
+            return core::Aabb{position - half, position + half};
+        };
 
         // The first environment lights the scene from its surroundings (ADR 0040).
         const auto environments = world.registry().view<const EnvironmentLight>();
@@ -1589,14 +1604,27 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                     .id = id,
                     .takes_decals = mesh.takes_decals,
                 });
-                if (part.material >= model.material_shaders.size()) {
+                renderer::MeshDraw& draw = m_meshes.back();
+                const bool has_shader = part.material < model.material_shaders.size();
+                if (m_sight != nullptr) {
+                    // Still given to the renderer, even without a shadow: its kept shadows
+                    // (ADR 0061) tell casters by their place in the list. With room for the moves
+                    // of its shader, which is set below.
+                    const float moves =
+                        has_shader ? model.material_shaders[part.material].moves : 0.0f;
+                    const Vec3 room{moves, moves, moves};
+                    draw.in_sight =
+                        bounds.empty() ||
+                        !hidden(core::transformed(
+                            transform.matrix, core::Aabb{bounds.min - room, bounds.max + room}));
+                }
+                if (!has_shader) {
                     continue;
                 }
                 const ModelMaterialShader& shaded = model.material_shaders[part.material];
                 if (!shaded.shader || shaded.shader->info.id == 0) {
                     continue;
                 }
-                renderer::MeshDraw& draw = m_meshes.back();
                 draw.shader = shaded.shader->info.id;
                 draw.entity_values = mesh.entity_values;
                 draw.more_entity_values = mesh.more_entity_values;
@@ -1620,6 +1648,9 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         m_lights.clear();
         for (const auto [entity, transform, light] :
              world.registry().view<const WorldTransform, const PointLight>().each()) {
+            if (hidden(reach(core::transform_point(transform.matrix, Vec3{}), light.range))) {
+                continue;
+            }
             m_lights.push_back(renderer::Light{
                 .type = renderer::LightType::Point,
                 .position = core::transform_point(transform.matrix, Vec3{}),
@@ -1630,6 +1661,9 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         }
         for (const auto [entity, transform, light] :
              world.registry().view<const WorldTransform, const SpotLight>().each()) {
+            if (hidden(reach(core::transform_point(transform.matrix, Vec3{}), light.range))) {
+                continue;
+            }
             const Vec3 forward =
                 core::transform_direction(transform.matrix, Vec3{0.0f, 0.0f, -1.0f});
             m_lights.push_back(renderer::Light{
@@ -1653,10 +1687,15 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         m_ordered_decals.clear();
         for (const auto [entity, transform, decal] :
              world.registry().view<const WorldTransform, const Decal>().each()) {
+            const Mat4 box = transform.matrix * core::scaling(decal.size);
+            if (hidden(core::transformed(box,
+                                         core::Aabb{{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}}))) {
+                continue;
+            }
             m_ordered_decals.emplace_back(
                 decal.order,
                 renderer::Decal{
-                    .box = transform.matrix * core::scaling(decal.size),
+                    .box = box,
                     .color = decal.color,
                     .texture = decal.texture ? decal.texture->texture.get() : rhi::TextureHandle{},
                     .normal_texture = decal.normal_texture ? decal.normal_texture->texture.get()
@@ -1762,6 +1801,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
     DREAM_PROFILE_VALUE("Draw calls", m_last_stats.draws);
     DREAM_PROFILE_VALUE("Shadow casters", m_last_stats.shadow_casters);
     DREAM_PROFILE_VALUE("Culled parts", m_last_stats.culled);
+    DREAM_PROFILE_VALUE("Out of sight", m_hidden);
     DREAM_PROFILE_VALUE("Debug lines", m_last_stats.lines);
     DREAM_PROFILE_VALUE("Particles", m_last_stats.particles);
     DREAM_PROFILE_VALUE("Sprites", m_last_stats.sprites);

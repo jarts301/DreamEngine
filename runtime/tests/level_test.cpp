@@ -4,13 +4,16 @@
 #include "dream/runtime/game.h"
 #include "dream/runtime/scene_loader.h"
 #include "dream/runtime/world.h"
+#include "dream/runtime/world_memory.h"
 #include "fake_platform.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string.
 #include <span>
 #include <string>
@@ -278,5 +281,187 @@ TEST_CASE("Level says what is wrong with its file") {
         refuses("[areas.a]\nscene = \"s\"\nmin = [0, 0, 0]\nmax = [1, 1, 1]\nfloor = 1\n",
                 "unknown setting 'floor'");
         CHECK_FALSE(game.level.open("assets:/none.toml", game.world).has_value());
+    });
+}
+
+namespace {
+
+// Keeps values as the saved module does, without its text.
+class FakeWorldState final : public world_state::WorldState {
+public:
+    void set(std::string_view key, world_state::Value value) override {
+        m_values.insert_or_assign(std::string(key), std::move(value));
+    }
+    std::optional<world_state::Value> get(std::string_view key) const override {
+        const auto found = m_values.find(std::string(key));
+        return found == m_values.end() ? std::nullopt : std::optional(found->second);
+    }
+    void erase(std::string_view key) override {
+        m_values.erase(std::string(key));
+    }
+    void clear() override {
+        m_values.clear();
+    }
+    std::string write() const override {
+        return std::to_string(m_values.size());
+    }
+    core::Result<void> read(std::string_view) override {
+        return {};
+    }
+
+private:
+    std::map<std::string, world_state::Value> m_values;
+};
+
+constexpr std::string_view k_store = R"(
+[entities.yard_table]
+[entities.crate.transform]
+position = [1, 0, 0]
+[entities.crate.remembered]
+[entities.clock.transform]
+position = [2, 0, 0]
+[entities.clock.remembered]
+place = false
+[entities.key.remembered]
+[entities.key_ring]
+parent = "key"
+[entities.string.tied]
+to = "key"
+[entities.string.remembered]
+)";
+
+struct Tied {
+    Entity to = k_no_entity;
+};
+
+} // namespace
+
+TEST_CASE("Level brings an area back as the player left it") {
+    FakeState state;
+    run(state, [&](App& app, LevelGame& game) {
+        add(state, "yard.toml", k_store);
+        WorldMemory memory;
+        REQUIRE(memory.initialize(app, std::make_unique<FakeWorldState>()).has_value());
+        app.scenes().register_component("tied", [](ComponentContext& context) {
+            const Entity to = context.find(context.data.text("to").value());
+            if (to == k_no_entity) {
+                return core::Result<void>(scene_error("tied to nothing"));
+            }
+            context.world.registry().emplace<Tied>(context.entity, to);
+            return core::Result<void>{};
+        });
+        game.level.remember_in(&memory);
+        REQUIRE(game.level.open("assets:/level.toml", game.world).has_value());
+        Registry& registry = game.world.registry();
+        const auto come_back = [&] {
+            game.wish(k_yard, Wish::Unload);
+            game.settle(app);
+            REQUIRE(game.level.state("yard") == AreaState::Unloaded);
+            game.wish(k_yard, Wish::Load);
+            game.settle(app);
+            REQUIRE(game.level.is_ready("yard"));
+        };
+        game.wish(k_yard, Wish::Load);
+        game.settle(app);
+        REQUIRE(game.level.is_ready("yard"));
+
+        const Entity crate = game.world.find("crate");
+        registry.get<Transform>(crate).position = Vec3{7.0f, 8.0f, 9.0f};
+        registry.get<Transform>(crate).rotation = core::Quat{0.0f, 1.0f, 0.0f, 0.0f};
+        registry.get<Transform>(game.world.find("clock")).position = Vec3{7.0f, 8.0f, 9.0f};
+        memory.set(game.world, crate, "open", true);
+        // Not remembered, so nothing is kept.
+        memory.set(game.world, game.world.find("yard_table"), "open", true);
+        come_back();
+        const Entity again = game.world.find("crate");
+        CHECK(again != crate);
+        CHECK(registry.get<Transform>(again).position == Vec3{7.0f, 8.0f, 9.0f});
+        CHECK(registry.get<Transform>(again).rotation == core::Quat{0.0f, 1.0f, 0.0f, 0.0f});
+        CHECK(registry.get<WorldTransform>(again).matrix.columns[3].x == 7.0f);
+        CHECK(registry.get<Transform>(game.world.find("clock")).position == Vec3{2.0f, 0.0f, 0.0f});
+        CHECK(memory.is_set(game.world, again, "open"));
+        CHECK_FALSE(memory.is_set(game.world, again, "locked"));
+        CHECK_FALSE(memory.is_set(game.world, game.world.find("yard_table"), "open"));
+        CHECK(game.world.find("key_ring") != k_no_entity);
+        CHECK(registry.all_of<Tied>(game.world.find("string")));
+
+        // Taken: it is gone with its child, and what was tied to it is there without.
+        game.world.destroy_entity(game.world.find("key"));
+        come_back();
+        CHECK(game.world.find("key") == k_no_entity);
+        CHECK(game.world.find("key_ring") == k_no_entity);
+        REQUIRE(game.world.find("string") != k_no_entity);
+        CHECK_FALSE(registry.all_of<Tied>(game.world.find("string")));
+
+        // Carried away: it stays with the player, and doesn't come back.
+        const Entity carried = game.world.find("crate");
+        registry.remove<InArea>(carried);
+        game.level.note_places();
+        come_back();
+        CHECK(registry.valid(carried));
+        CHECK(game.world.find("crate") == carried);
+        game.world.destroy_entity(carried);
+
+        // A new game.
+        game.level.close();
+        memory.clear();
+        REQUIRE(game.level.open("assets:/level.toml", game.world).has_value());
+        game.wish(k_yard, Wish::Load);
+        game.settle(app);
+        CHECK(game.world.find("key") != k_no_entity);
+        CHECK(registry.get<Transform>(game.world.find("crate")).position == Vec3{1.0f, 0.0f, 0.0f});
+        // The game's own values have no entity.
+        memory.set("chapter", std::int64_t{2});
+        CHECK((memory.get("chapter") == world_state::Value{std::int64_t{2}}));
+        game.level.close();
+        game.level.remember_in(nullptr);
+    });
+}
+
+TEST_CASE("Level forgets the entities of a world that is gone, not what it remembers") {
+    FakeState state;
+    run(state, [&](App& app, LevelGame& game) {
+        add(state, "yard.toml", "[entities.yard_table]\n[entities.yard_table.remembered]\n");
+        WorldMemory memory;
+        REQUIRE(memory.initialize(app, std::make_unique<FakeWorldState>()).has_value());
+        game.level.remember_in(&memory);
+        const auto load = [&](World& world) {
+            REQUIRE(game.level.open("assets:/level.toml", world).has_value());
+            game.wish(k_yard, Wish::Load);
+            game.settle(app);
+            REQUIRE(game.level.is_ready("yard"));
+        };
+        auto first = std::make_unique<World>();
+        load(*first);
+        first.reset();
+        load(game.world);
+        game.level.note_places();
+        game.level.close();
+        load(game.world);
+        CHECK(game.world.find("yard_table") != k_no_entity);
+        game.level.close();
+        game.level.remember_in(nullptr);
+    });
+}
+
+TEST_CASE("Level says what is wrong with its openings") {
+    FakeState state;
+    run(state, [&](App& app, LevelGame& game) {
+        const auto opens = [&](std::string_view opening) {
+            add(state, "other.toml", std::string(k_level) + std::string(opening));
+            return game.level.open("assets:/other.toml", game.world).has_value();
+        };
+        CHECK(opens(
+            "[openings.a]\nbetween = [\"hall\", \"yard\"]\nmin = [10, 0, 1]\nmax = [10, 2, 2]"));
+        CHECK_FALSE(
+            opens("[openings.a]\nbetween = [\"hall\"]\nmin = [10, 0, 1]\nmax = [10, 2, 2]"));
+        CHECK_FALSE(opens(
+            "[openings.a]\nbetween = [\"hall\", \"attic\"]\nmin = [10, 0, 1]\nmax = [10, 2, 2]"));
+        CHECK_FALSE(opens(
+            "[openings.a]\nbetween = [\"hall\", \"yard\"]\nmin = [10, 3, 1]\nmax = [10, 2, 2]"));
+        CHECK_FALSE(opens("[openings.a]\nbetween = [\"hall\", \"yard\"]\nmin = [10, 0, 1]"));
+        CHECK_FALSE(opens("[openings.a]\nbetween = [\"hall\", \"yard\"]\nmin = [10, 0, 1]\nmax = "
+                          "[10, 2, 2]\nopen = true"));
+        app.request_quit();
     });
 }

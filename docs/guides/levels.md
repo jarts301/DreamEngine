@@ -3,7 +3,9 @@
 A large place can be made of areas, each a scene of its own, that load and unload while the player
 walks from one to the next, without a loading screen. The [places](../../samples/places) sample has
 four rooms in a row. The design is in [ADR 0170](../adr/0170-loading-in-the-background.md) and
-[ADR 0171](../adr/0171-level-streaming.md).
+[ADR 0171](../adr/0171-level-streaming.md), and that of the later sections in ADRs
+[0172](../adr/0172-visibility.md), [0173](../adr/0173-world-state.md) and
+[0174](../adr/0174-interaction.md).
 
 ## A level
 
@@ -75,7 +77,8 @@ between two large rooms gives the second time to load.
 it stays when its area goes. Give it to something made while playing, and it goes with the area.
 
 **Events.** `AreaLoaded` comes once an area is there, and `AreaUnloading` while its entities still
-are, to write down what the game wants to remember. An area that comes back is as its scene has it.
+are. An area that comes back is as its scene has it, unless the game
+[remembers](#rooms-that-remember) it.
 
 **Jumping elsewhere,** such as after dying: move the player behind a black screen, then call
 `update` and `finish_loading`. `keep("vault")` loads an area ahead, wherever the player is, until
@@ -88,6 +91,99 @@ before its area loads, and closed after it unloads. A bundle also takes the mode
 needs, and a model that two bundles need stays in the base. A scene that is always there isn't
 counted unless it is in a bundle too, so give it one, as the sample does, and mount that one in
 `on_start`.
+
+## Not drawing what is behind walls
+
+List `visibility = ["portals"]`, and say in the level file what one can see through:
+
+```toml
+[openings.hall_door]
+between = ["hall", "corridor"]
+min = [-1.0, 0.0, 0.0]      # Around the hole in the wall. It may be flat, as here.
+max = [1.0, 2.4, 0.0]
+```
+
+```cpp
+m_renderer.set_sight(&m_level.sight());                   // Once, in on_start.
+m_level.set_open("hall_door", door_opens_at_all);         // As the door moves.
+```
+
+A room is then drawn only where an open door or a window shows it. `Renderer::last_hidden_count`
+says how much was left out.
+
+- An area's `min` and `max` must hold everything in it. What sticks out disappears with the area.
+- Give an opening to every window too. Areas joined by `doors` without one see all of each other.
+- What is out of sight still casts shadows, so set `casts_shadows = false` on small things that
+  don't need any.
+
+## Rooms that remember
+
+List `world_state = ["saved"]`, and mark what should stay as the player left it:
+
+```toml
+[entities.key.remembered]       # Gone once it is taken, and else where it was left.
+
+[entities.chest.remembered]
+place = false                   # Always where the scene has it, for what doesn't move.
+```
+
+```cpp
+m_memory.initialize(app);                    // Before loading scenes.
+m_level.remember_in(&m_memory);              // Before opening the level.
+
+m_world->destroy_entity(key);                // Taken. That is all.
+m_memory.set(*m_world, chest, "open", true); // Whatever else the game wants to know.
+```
+
+When an area is back, at `AreaLoaded`, show what the game kept:
+`if (m_memory.is_set(*m_world, chest, "open"))`. Values of the whole game need no entity:
+`m_memory.set("chapter", std::int64_t{2})`.
+
+**In saves.** With a `Saves` ([ADR 0097](../adr/0097-saves.md)):
+
+```cpp
+m_level.note_places();                       // How the loaded areas are now.
+m_saves.save("slot1", m_memory.write());
+
+m_level.close();                             // Loading a save, or beginning anew with clear().
+m_memory.read(loaded.data);
+m_level.open("assets:/levels/house.toml", *m_world);
+```
+
+Things are known by their level, area and name, so renaming one makes saves forget it. A crate that
+was pushed into the next room still belongs to its own, and goes with it.
+
+## Things to use
+
+List `interaction = ["nearest"]`, with its settings if the defaults don't suit:
+
+```toml
+[interaction.nearest]
+angle = 70.0    # How far to either side of where the player looks, in degrees.
+keep = 0.15     # How much better another must be to be chosen instead, from 0 to 1.
+```
+
+```toml
+[entities.lever.interactable]
+action = "pull"          # A word for the game to tell it by. All of these are optional.
+reach = 1.5              # Meters from the player's chest.
+offset = [0.0, 0.2, 0.0] # Where the hand goes, in the entity's own space.
+hold_seconds = 0.0       # More than 0 to hold the button.
+priority = 0             # Higher ones are chosen before nearer ones.
+```
+
+```cpp
+m_interactions.initialize(app);              // Before loading scenes.
+m_interactions.stop_at_walls(&m_physics, m_physics.layers({"level"}).value());
+
+// Each frame, after World::update_transforms:
+m_interactions.update(*m_world, {.position = chest_height, .forward = camera_way}, m_hero,
+                      app.input().is_down("use"), seconds);
+```
+
+`current()` is what the player would use, to show a button or an outline, and `progress()` how much
+of the hold is done. The App publishes `Interacted`, with the entity and its `action`, and the game
+does the rest.
 
 ## Loading in the background without a level
 
@@ -121,6 +217,8 @@ the scene's own first, as another area may have one of the same name.
 | What you see | Why |
 |---|---|
 | A door never opens | The area failed to load, and the log says why; or the box doesn't hold the place where the player stands |
+| A room is missing through a door or a window | It has no opening in the level file, or one that is too small or never set open. Leave out `set_sight` to see whether that is it |
+| A thing isn't where it was left, or is back after it was taken | It has no `remembered`, or the area's scene names it differently now |
 | A short stop as an area loads | A component's reader that loads something at once, a very large texture, or a shader compiled for the first time. [A profile](../reports/reading-profiles.md) names them: look for "Load asset" on the main thread |
 | Stops every half second during development | Hot reloading looks for changed files. Packaged games don't, and `[hot_reload] enabled = false` turns it off |
 | Something falls through the floor | It is in an area that is there while its floor isn't. Put it in the same area as the floor |

@@ -23,7 +23,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
 | [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, blending them with animation graphs, root motion, events, and making animated models |
 | [Characters and cameras](docs/guides/characters.md) | A person who walks through a level in 3D, on stairs, slopes and lifts, levels to collide with, and a camera over the shoulder or turning around them |
-| [Levels](docs/guides/levels.md) | Large places made of areas that load and unload around the player behind doors, without a loading screen, and loading anything else in the background |
+| [Levels](docs/guides/levels.md) | Large places made of areas that load around the player behind doors, aren't drawn while out of sight and remember what happened in them; things to use; and loading anything else in the background |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
@@ -685,14 +685,17 @@ the walls: over the shoulder, closer to aim, or turning around it with an enemy 
 
 With `level_streaming = ["areas"]` listed, a level is made of areas, each a scene with doors to
 others. `runtime::Level` loads those near the player while the game runs and takes away those left
-behind, so connected places need no loading screen. Assets and scenes can also load in the background
+behind, so connected places need no loading screen. Rooms behind walls and closed doors aren't drawn
+(`visibility`), what the player took, moved or opened stays so (`world_state`), and `interaction`
+finds what they would use, such as a lever or a key. Assets and scenes can also load in the background
 on their own, with `load_in_background`: threads read and decode them, and each frame spends a set
 time, `[loading] milliseconds`, on the rest.
 
 `samples/places` is four rooms in a row behind doors.
 [Levels](docs/guides/levels.md) explains how to make one, and
-[ADR 0170](docs/adr/0170-loading-in-the-background.md) and
-[ADR 0171](docs/adr/0171-level-streaming.md) record the design.
+ADRs [0170](docs/adr/0170-loading-in-the-background.md),
+[0171](docs/adr/0171-level-streaming.md), [0172](docs/adr/0172-visibility.md),
+[0173](docs/adr/0173-world-state.md) and [0174](docs/adr/0174-interaction.md) record the design.
 
 ## Fighting
 
@@ -1120,6 +1123,9 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `physics3d` | `jolt`, `impulse`, `null` | all | all | `impulse` is the engine's own library, without characters, layers or models' shapes ([ADR 0158](docs/adr/0158-characters-and-level-collision.md)). |
 | `camera_rig` | `third_person`, `null` | all | all | Moves the camera behind a character: `third_person` over its shoulder or turning around it, `null` leaves the scene's camera alone. Optional; see [Characters and cameras](docs/guides/characters.md). |
 | `level_streaming` | `areas`, `null` | all | all | Decides which areas of a level are loaded: `areas` those near the player, by doors or distance; `null` all of them. Optional; see [Levels](docs/guides/levels.md). |
+| `visibility` | `portals`, `null` | all | all | Decides which places the camera sees: `portals` looks through the openings between them; `null` sees all. Optional; see [Levels](docs/guides/levels.md#not-drawing-what-is-behind-walls). |
+| `world_state` | `saved`, `null` | all | all | Keeps what happened in the world, for areas that come back and for saves; `null` forgets. Optional; see [Levels](docs/guides/levels.md#rooms-that-remember). |
+| `interaction` | `nearest`, `null` | all | all | Chooses what the player would use: `nearest` by distance and where they look; `null` nothing. Optional; see [Levels](docs/guides/levels.md#things-to-use). |
 | `hit_detection` | `sweep`, `null` | all | all | Finds what weapons hit as they swing, along the whole way between two frames; `null` finds nothing. Optional; see [Fighting](docs/guides/fighting.md). |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output. |

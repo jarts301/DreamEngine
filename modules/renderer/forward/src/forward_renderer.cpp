@@ -4099,6 +4099,10 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         if (!in_pass(meshes[index], pass)) {
             continue;
         }
+        if (!casters && !meshes[index].in_sight) {
+            ++stats.culled;
+            continue;
+        }
         // A skinned part whose joints found no room is left out.
         if (!meshes[index].joint_matrices.empty() && m_joint_start[index] < 0.0f) {
             continue;
