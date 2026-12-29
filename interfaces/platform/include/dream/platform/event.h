@@ -84,6 +84,10 @@ struct PointerButtonChanged {
 struct PointerMoved {
     float x = 0.0f;
     float y = 0.0f;
+    // How far the mouse itself moved, right and down, while it is captured, when x and y stay as
+    // they were (ADR 0159). In the mouse's own counts, which don't depend on the screen.
+    float moved_x = 0.0f;
+    float moved_y = 0.0f;
 };
 
 // A scroll wheel or trackpad, in lines. Positive `y` scrolls up, and positive `x` to the right.

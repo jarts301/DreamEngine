@@ -21,6 +21,7 @@ for rebinding, [ADR 0074](../adr/0074-rebinding-actions.md); and for aiming with
   clicks, and `ui_back` (east) is the game's to go back a screen with. Nothing to set up.
 - Games that aim with the pointer turn on the **aiming cursor**, which either stick moves, and
   bind a gamepad button to the action that aims.
+- `app.set_mouse_captured` takes the **mouse** to [turn a camera](#a-mouse-that-turns-the-camera).
 - `app.vibrate` shakes a **phone**, and `hide_system_bars` clears its bars out of the way.
 
 ## Setting up
@@ -112,6 +113,21 @@ if (app.input().was_pressed("touch") && !m_interface.wants_pointer()) {
 the model, so it suits cards, crates and pieces. For the exact shape of something with a physics
 body, pass the same ray to `Physics3D::cast_ray`. An animated model counts as it is at rest
 ([ADR 0149](../adr/0149-picking-models.md)).
+
+### A mouse that turns the camera
+
+```cpp
+app.set_mouse_captured(true);                        // Hides the pointer and keeps it in the window.
+const core::Vec2 moved = app.input().mouse_moved();  // Since the last frame: right, and down.
+```
+
+`mouse_moved` is in the mouse's own counts, so multiply it by a sensitivity the player can set, and
+not by time: a frame twice as long already has twice the movement. It is 0 while the mouse isn't
+captured. Let go of it with `set_mouse_captured(false)` when a menu opens. Phones have no mouse, and
+there `app.mouse_captured()` stays false.
+
+`FollowCamera` does this for a camera behind a character: see
+[Characters and cameras](characters.md) ([ADR 0159](../adr/0159-mouse-capture.md)).
 
 ## Bindings
 

@@ -253,6 +253,17 @@ public:
     // lets the display choose again. Does nothing where the platform can't, which is the default.
     virtual void set_frame_rate_hint(float /*frames_per_second*/) {}
 
+    // An optional capability: whether set_mouse_captured works. False where there is no mouse to
+    // capture, which is the default, as on phones.
+    [[nodiscard]] virtual bool supports_mouse_capture() const {
+        return false;
+    }
+
+    // An optional capability, for looking around with the mouse (ADR 0159): while on, its pointer
+    // is hidden and held, and PointerMoved events say how far the mouse moved. The system lets go
+    // of it while another window is in front, and takes it again after.
+    virtual void set_mouse_captured(bool /*captured*/) {}
+
     // An optional capability: sends a POST request and waits for the answer, from any thread.
     // Fails where the platform can't, which is the default, and when the network does. An Android
     // game needs its modules to ask for the INTERNET permission (dream_add_module).

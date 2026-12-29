@@ -162,6 +162,9 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0155](0155-vibration-and-system-bars.md) | `vibration` shakes the phone a game runs on, through SDL on Android and Core Haptics on iPhones; `[app] hide_system_bars` hides a phone's status and navigation bars |
 | [0156](0156-four-numbers-for-each-entity.md) | `more_entity_values` gives material shaders two more numbers for each entity, four in all, and `model_position` tells it where a pixel is on the model |
 | [0157](0157-server-crash-reports.md) | Servers in containers keep crash reports in their volume, and the image's build gives, apart, the symbols that name their functions and lines |
+| [0158](0158-characters-and-level-collision.md) | `physics3d` gains characters, shapes from models, layers and shape casts, optional for a backend, and `Character3D` walks through a level |
+| [0159](0159-mouse-capture.md) | `App::set_mouse_captured` takes the mouse, and `InputActions::mouse_moved` tells how far it went, to turn a camera |
+| [0160](0160-camera-rigs.md) | `camera_rig` keeps a camera behind a character, over the shoulder or turning around it, and `FollowCamera` joins it to the input, the walls and the scene |
 
 ## Template
 

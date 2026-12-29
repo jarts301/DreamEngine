@@ -34,7 +34,8 @@ right. Input comes as named actions from `app.input()`, which `[input.actions]` 
 pointers and, with `input_device = ["sdl3_gamepad", "null"]` listed, gamepads
 ([ADR 0035](../docs/adr/0035-gamepads.md), and the [input guide](../docs/guides/input.md)).
 `app.vibrate()` shakes a phone, with a `vibration` module listed
-([ADR 0155](../docs/adr/0155-vibration-and-system-bars.md)).
+([ADR 0155](../docs/adr/0155-vibration-and-system-bars.md)), and `app.set_mouse_captured()` takes the
+mouse to turn a camera ([ADR 0159](../docs/adr/0159-mouse-capture.md)).
 `runtime::Animation` plays skeletal animation on entities with an `Animator`, which needs
 `animation` listed ([ADR 0036](../docs/adr/0036-skeletal-animation.md), and the
 [animation guide](../docs/guides/animation.md)). The `point_light` and `spot_light` components light
@@ -51,7 +52,10 @@ and the [2D games guide](../docs/guides/sprites.md)). An `environment` component
 [environment guide](../docs/guides/environment.md)).
 [samples/physics_demo](../samples/physics_demo/src/physics_demo.cpp) adds 3D and 2D physics with
 `runtime::Physics3D` and `runtime::Physics2D`, which need `physics3d` or `physics2d` listed under
-`[modules.<platform>]`.
+`[modules.<platform>]`. A `Character3D` walks through the level
+([ADR 0158](../docs/adr/0158-characters-and-level-collision.md)), and `runtime::FollowCamera`, which
+needs `camera_rig` listed, follows it ([ADR 0160](../docs/adr/0160-camera-rigs.md)); both are in the
+[characters guide](../docs/guides/characters.md).
 [samples/arcade_demo](../samples/arcade_demo/src/arcade_demo.cpp) adds `runtime::Audio`,
 `runtime::UserInterface` and `runtime::DebugOverlay`, which need `audio`, `ui` and `debug_ui`
 listed the same way.

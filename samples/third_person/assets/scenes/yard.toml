@@ -1,0 +1,473 @@
+# Characters and their cameras (docs/guides/characters.md): a yard made of plain shapes, with stairs,
+# a ramp, a doorway, a lift, crates to push and posts to lock on to. The hero is an entity with a
+# `character`, and what it looks like hangs under it. Box and ball models are 2 m across, so each
+# one's scale is its half size.
+
+[entities.camera.transform]
+position = [0.0, 1.6, 9.0]
+
+[entities.camera.camera]
+vertical_fov = 60.0
+target = [0.0, 1.3, 0.0]
+
+[entities.sun.directional_light]
+direction = [-0.5, -1.0, -0.6]
+color = [1.0, 0.95, 0.85]
+intensity = 1.3
+ambient = 0.3
+
+# The floor's top is at y = 0.
+[entities.ground.transform]
+position = [0.0, -0.5, 0.0]
+
+[entities.ground.rigid_body]
+motion = "static"
+half_extents = [12.0, 0.5, 12.0]
+layers = ["level"]
+
+[entities.ground_surface]
+parent = "ground"
+
+[entities.ground_surface.transform]
+position = [0.0, 0.5, 0.0]
+scale = [12.0, 1.0, 12.0]
+
+[entities.ground_surface.mesh]
+model = "assets:/models/ground.glb"
+
+# The walls around it, and one across it with a doorway.
+[entities.wall_north.transform]
+position = [0.0, 1.5, -12.0]
+scale = [12.0, 1.5, 0.2]
+
+[entities.wall_north.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_north.rigid_body]
+motion = "static"
+half_extents = [12.0, 1.5, 0.2]
+layers = ["level"]
+
+[entities.wall_south.transform]
+position = [0.0, 1.5, 12.0]
+scale = [12.0, 1.5, 0.2]
+
+[entities.wall_south.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_south.rigid_body]
+motion = "static"
+half_extents = [12.0, 1.5, 0.2]
+layers = ["level"]
+
+[entities.wall_west.transform]
+position = [-12.0, 1.5, 0.0]
+scale = [0.2, 1.5, 12.0]
+
+[entities.wall_west.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_west.rigid_body]
+motion = "static"
+half_extents = [0.2, 1.5, 12.0]
+layers = ["level"]
+
+[entities.wall_east.transform]
+position = [12.0, 1.5, 0.0]
+scale = [0.2, 1.5, 12.0]
+
+[entities.wall_east.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_east.rigid_body]
+motion = "static"
+half_extents = [0.2, 1.5, 12.0]
+layers = ["level"]
+
+[entities.door_left.transform]
+position = [-6.5, 1.5, 5.0]
+scale = [5.5, 1.5, 0.2]
+
+[entities.door_left.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.door_left.rigid_body]
+motion = "static"
+half_extents = [5.5, 1.5, 0.2]
+layers = ["level"]
+
+[entities.door_right.transform]
+position = [6.5, 1.5, 5.0]
+scale = [5.5, 1.5, 0.2]
+
+[entities.door_right.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.door_right.rigid_body]
+motion = "static"
+half_extents = [5.5, 1.5, 0.2]
+layers = ["level"]
+
+[entities.door_top.transform]
+position = [0.0, 2.7, 5.0]
+scale = [1.0, 0.3, 0.2]
+
+[entities.door_top.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.door_top.rigid_body]
+motion = "static"
+half_extents = [1.0, 0.3, 0.2]
+layers = ["level"]
+
+# Stairs, each step 25 cm high.
+[entities.step_0.transform]
+position = [0.0, 0.125, -3.2]
+scale = [1.5, 0.125, 0.175]
+
+[entities.step_0.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.step_0.rigid_body]
+motion = "static"
+half_extents = [1.5, 0.125, 0.175]
+layers = ["level"]
+
+[entities.step_1.transform]
+position = [0.0, 0.25, -3.55]
+scale = [1.5, 0.25, 0.175]
+
+[entities.step_1.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.step_1.rigid_body]
+motion = "static"
+half_extents = [1.5, 0.25, 0.175]
+layers = ["level"]
+
+[entities.step_2.transform]
+position = [0.0, 0.375, -3.9]
+scale = [1.5, 0.375, 0.175]
+
+[entities.step_2.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.step_2.rigid_body]
+motion = "static"
+half_extents = [1.5, 0.375, 0.175]
+layers = ["level"]
+
+[entities.step_3.transform]
+position = [0.0, 0.5, -4.25]
+scale = [1.5, 0.5, 0.175]
+
+[entities.step_3.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.step_3.rigid_body]
+motion = "static"
+half_extents = [1.5, 0.5, 0.175]
+layers = ["level"]
+
+[entities.step_4.transform]
+position = [0.0, 0.625, -4.6]
+scale = [1.5, 0.625, 0.175]
+
+[entities.step_4.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.step_4.rigid_body]
+motion = "static"
+half_extents = [1.5, 0.625, 0.175]
+layers = ["level"]
+
+[entities.step_5.transform]
+position = [0.0, 0.75, -4.95]
+scale = [1.5, 0.75, 0.175]
+
+[entities.step_5.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.step_5.rigid_body]
+motion = "static"
+half_extents = [1.5, 0.75, 0.175]
+layers = ["level"]
+
+[entities.step_6.transform]
+position = [0.0, 0.875, -5.3]
+scale = [1.5, 0.875, 0.175]
+
+[entities.step_6.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.step_6.rigid_body]
+motion = "static"
+half_extents = [1.5, 0.875, 0.175]
+layers = ["level"]
+
+[entities.step_7.transform]
+position = [0.0, 1.0, -5.65]
+scale = [1.5, 1.0, 0.175]
+
+[entities.step_7.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.step_7.rigid_body]
+motion = "static"
+half_extents = [1.5, 1.0, 0.175]
+layers = ["level"]
+
+# What they lead to. A mesh takes the model's own triangles, at the model's own size, as a level
+# made in a 3D program does.
+[entities.platform_0.transform]
+position = [-2.0, 1.0, -6.8]
+
+[entities.platform_0.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.platform_0.rigid_body]
+motion = "static"
+shape = "mesh"
+model = "assets:/models/block.glb"
+layers = ["level"]
+
+[entities.platform_1.transform]
+position = [0.0, 1.0, -6.8]
+
+[entities.platform_1.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.platform_1.rigid_body]
+motion = "static"
+shape = "mesh"
+model = "assets:/models/block.glb"
+layers = ["level"]
+
+[entities.platform_2.transform]
+position = [2.0, 1.0, -6.8]
+
+[entities.platform_2.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.platform_2.rigid_body]
+motion = "static"
+shape = "mesh"
+model = "assets:/models/block.glb"
+layers = ["level"]
+
+[entities.platform_3.transform]
+position = [-2.0, 1.0, -8.8]
+
+[entities.platform_3.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.platform_3.rigid_body]
+motion = "static"
+shape = "mesh"
+model = "assets:/models/block.glb"
+layers = ["level"]
+
+[entities.platform_4.transform]
+position = [0.0, 1.0, -8.8]
+
+[entities.platform_4.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.platform_4.rigid_body]
+motion = "static"
+shape = "mesh"
+model = "assets:/models/block.glb"
+layers = ["level"]
+
+[entities.platform_5.transform]
+position = [2.0, 1.0, -8.8]
+
+[entities.platform_5.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.platform_5.rigid_body]
+motion = "static"
+shape = "mesh"
+model = "assets:/models/block.glb"
+layers = ["level"]
+
+# A ramp down from its side.
+[entities.ramp.transform]
+position = [5.46286, 0.907152, -7.8]
+rotation = [0.0, 0.0, -21.8]
+scale = [2.693, 0.1, 1.0]
+
+[entities.ramp.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.62, 0.66]
+
+[entities.ramp.rigid_body]
+motion = "static"
+half_extents = [2.693, 0.1, 1.0]
+layers = ["level"]
+
+# A convex shape is the model's points with a skin pulled tight around them. Its sides are too
+# steep to walk up.
+[entities.boulder.transform]
+position = [8.0, -0.2, 0.0]
+
+[entities.boulder.mesh]
+model = "assets:/models/ball.glb"
+tint = [0.55, 0.5, 0.42]
+
+[entities.boulder.rigid_body]
+motion = "static"
+shape = "convex"
+model = "assets:/models/ball.glb"
+layers = ["level"]
+
+# Up to the platform and down again. The game moves it.
+[entities.lift.transform]
+position = [-4.2, 0.1, -7.8]
+scale = [1.1, 0.1, 1.1]
+
+[entities.lift.mesh]
+model = "assets:/models/block.glb"
+tint = [0.85, 0.7, 0.3]
+
+[entities.lift.rigid_body]
+motion = "kinematic"
+half_extents = [1.1, 0.1, 1.1]
+layers = ["level"]
+
+# To push about.
+[entities.crate_0.transform]
+position = [4.0, 0.4, 1.0]
+scale = [0.4, 0.4, 0.4]
+
+[entities.crate_0.mesh]
+model = "assets:/models/block.glb"
+tint = [0.7, 0.5, 0.3]
+
+[entities.crate_0.rigid_body]
+half_extents = [0.4, 0.4, 0.4]
+mass = 15.0
+friction = 0.6
+layers = ["props"]
+
+[entities.crate_1.transform]
+position = [4.9, 0.4, 1.1]
+scale = [0.4, 0.4, 0.4]
+
+[entities.crate_1.mesh]
+model = "assets:/models/block.glb"
+tint = [0.7, 0.5, 0.3]
+
+[entities.crate_1.rigid_body]
+half_extents = [0.4, 0.4, 0.4]
+mass = 15.0
+friction = 0.6
+layers = ["props"]
+
+[entities.crate_2.transform]
+position = [4.4, 1.2, 1.0]
+scale = [0.4, 0.4, 0.4]
+
+[entities.crate_2.mesh]
+model = "assets:/models/block.glb"
+tint = [0.7, 0.5, 0.3]
+
+[entities.crate_2.rigid_body]
+half_extents = [0.4, 0.4, 0.4]
+mass = 15.0
+friction = 0.6
+layers = ["props"]
+
+# To lock on to.
+[entities.target_0.transform]
+position = [-1.9, 2.7, -9.0]
+scale = [0.2, 0.7, 0.2]
+
+[entities.target_0.mesh]
+model = "assets:/models/block.glb"
+tint = [0.8, 0.25, 0.2]
+
+[entities.target_0.rigid_body]
+motion = "static"
+half_extents = [0.2, 0.7, 0.2]
+layers = ["props"]
+
+[entities.target_1.transform]
+position = [1.9, 2.7, -9.0]
+scale = [0.2, 0.7, 0.2]
+
+[entities.target_1.mesh]
+model = "assets:/models/block.glb"
+tint = [0.8, 0.25, 0.2]
+
+[entities.target_1.rigid_body]
+motion = "static"
+half_extents = [0.2, 0.7, 0.2]
+layers = ["props"]
+
+[entities.target_2.transform]
+position = [-6.0, 0.7, 0.0]
+scale = [0.2, 0.7, 0.2]
+
+[entities.target_2.mesh]
+model = "assets:/models/block.glb"
+tint = [0.8, 0.25, 0.2]
+
+[entities.target_2.rigid_body]
+motion = "static"
+half_extents = [0.2, 0.7, 0.2]
+layers = ["props"]
+
+# What the player moves. Its position is where its feet are.
+[entities.hero.transform]
+position = [0.0, 0.0, 9.0]
+
+[entities.hero.character]
+radius = 0.3
+height = 1.8
+step_height = 0.4
+layers = ["people"]
+
+[entities.hero_body]
+parent = "hero"
+
+[entities.hero_body.transform]
+position = [0.0, 0.9, 0.0]
+scale = [0.3, 0.9, 0.3]
+
+[entities.hero_body.mesh]
+model = "assets:/models/ball.glb"
+tint = [0.25, 0.5, 0.85]
+
+# Which way it faces.
+[entities.hero_front]
+parent = "hero_body"
+
+[entities.hero_front.transform]
+position = [0.0, 0.5, -0.9]
+scale = [0.5, 0.08, 0.4]
+
+[entities.hero_front.mesh]
+model = "assets:/models/block.glb"
+tint = [0.95, 0.9, 0.8]

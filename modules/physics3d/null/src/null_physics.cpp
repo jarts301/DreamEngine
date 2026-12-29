@@ -21,6 +21,12 @@ struct Body {
     std::optional<Quat> target_rotation;
 };
 
+struct Character {
+    CharacterDesc desc;
+    Vec3 velocity;
+    BodyHandle body;
+};
+
 struct Joint {
     BodyHandle body_a;
     BodyHandle body_b;
@@ -59,7 +65,7 @@ public:
     }
 
     void destroy_body(BodyHandle body) override {
-        if (!m_bodies.destroy(handle_cast<Body>(body))) {
+        if (is_character(body) || !m_bodies.destroy(handle_cast<Body>(body))) {
             return;
         }
         m_joints.for_each([&](core::Handle<Joint> handle, const Joint& joint) {
@@ -179,9 +185,92 @@ public:
         return m_bodies.size();
     }
 
+    // Bodies of any shape in any layer, as nothing collides, and queries find nothing.
+    Features features() const override {
+        return Features{
+            .level_shapes = true, .layers = true, .shape_casts = true, .characters = true};
+    }
+
+    // A character goes where it is told, always as if it stood on something, so that games that
+    // make it fall otherwise don't lose it.
+    core::Result<CharacterHandle> create_character(const CharacterDesc& desc) override {
+        if (core::Result<void> valid = validate(desc); !valid.has_value()) {
+            return valid.error();
+        }
+        const core::Result<BodyHandle> body = create_body(BodyDesc{
+            .shape = desc.shape,
+            .motion = MotionType::Kinematic,
+            .position = desc.position,
+            .user_data = desc.user_data,
+        });
+        if (!body.has_value()) {
+            return body.error();
+        }
+        return handle_cast<CharacterTag>(m_characters.create(Character{desc, {}, body.value()}));
+    }
+
+    void destroy_character(CharacterHandle character) override {
+        if (const Character* const found = m_characters.get(handle_cast<Character>(character))) {
+            m_bodies.destroy(handle_cast<Body>(found->body));
+            m_characters.destroy(handle_cast<Character>(character));
+        }
+    }
+
+    std::optional<CharacterState> character_state(CharacterHandle character) const override {
+        const Character* const found = m_characters.get(handle_cast<Character>(character));
+        if (found == nullptr) {
+            return std::nullopt;
+        }
+        return CharacterState{
+            .position = found->desc.position,
+            .velocity = found->velocity,
+            .ground = CharacterState::Ground::Standing,
+            .body = found->body,
+        };
+    }
+
+    void move_character(CharacterHandle character, Vec3 velocity, float step_seconds) override {
+        Character* const found = m_characters.get(handle_cast<Character>(character));
+        if (found != nullptr && step_seconds > 0.0f && detail::is_finite(velocity)) {
+            found->velocity = velocity;
+            place(*found, found->desc.position + velocity * step_seconds);
+        }
+    }
+
+    void set_character_position(CharacterHandle character, Vec3 position) override {
+        Character* const found = m_characters.get(handle_cast<Character>(character));
+        if (found != nullptr && detail::is_finite(position)) {
+            found->velocity = Vec3{};
+            place(*found, position);
+        }
+    }
+
+    bool set_character_shape(CharacterHandle character, const CapsuleShape& shape) override {
+        Character* const found = m_characters.get(handle_cast<Character>(character));
+        if (found == nullptr || !detail::is_valid_shape(shape)) {
+            return false;
+        }
+        found->desc.shape = shape;
+        return true;
+    }
+
 private:
+    void place(Character& character, Vec3 position) {
+        character.desc.position = position;
+        m_bodies.get(handle_cast<Body>(character.body))->state.position = position;
+    }
+
+    bool is_character(BodyHandle body) {
+        bool found = false;
+        m_characters.for_each([&](core::Handle<Character>, const Character& character) {
+            found = found || character.body == body;
+        });
+        return found;
+    }
+
+    // A body that the functions that change bodies may change, which a character's isn't.
     Body* find(BodyHandle body) {
-        return m_bodies.get(handle_cast<Body>(body));
+        return is_character(body) ? nullptr : m_bodies.get(handle_cast<Body>(body));
     }
 
     Body* find_moving(BodyHandle body) {
@@ -196,6 +285,7 @@ private:
 
     core::HandlePool<Body> m_bodies;
     core::HandlePool<Joint> m_joints;
+    core::HandlePool<Character> m_characters;
     Vec3 m_gravity{0.0f, -9.81f, 0.0f};
 };
 

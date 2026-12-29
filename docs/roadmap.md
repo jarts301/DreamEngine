@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-27. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-28. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -154,10 +154,11 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Platforms | Windows, Android phones (arm64, Android 10 and up), Macs with Apple silicon, and iPhones (iOS 16.3 and up), tried on an iPhone 11. On Linux, what needs no window is tested in CI, under sanitizers; a game with a window builds but is untested. |
 | Graphics | Six graphics APIs: Vulkan, Direct3D 11 and 12, OpenGL, OpenGL ES and Metal; the same picture on each. glTF models, static or skinned and animated (with root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, opaque, cut-out, blended and double-sided surfaces, and games' own shaders for their materials, which can share the scene's wind; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; lighting from an HDR environment, which shiny surfaces reflect; fog, over what is far or lying low; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
 | Textures | PNG files, and the images inside Blender's `.glb` exports, cooked at build time by a cooker chosen per platform: KTX2 with UASTC, or the smaller ETC1S, sent to the GPU as BC7 on PC and ASTC on phones; or kept as they are, as for pixel art. |
-| Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts. 2D (Box2D or Chipmunk). |
+| Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts; with Jolt, levels from models, layers, and characters that walk, climb stairs, crouch and ride lifts. 2D (Box2D or Chipmunk). |
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
 | Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi, which also draws box shadows; Dear ImGui for debug tools. |
-| Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept; gamepads that rumble and phones that vibrate. |
+| Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept; gamepads that rumble and phones that vibrate; a mouse that turns the camera. |
+| Cameras | One that follows a character, over the shoulder or turning around it, out of the walls, aiming or locked on to an enemy. |
 | Players' settings | Text in several languages, also those written right to left; a settings menu with display modes, graphics quality, volumes and language; text size, subtitles and filters for color-blind players; on-screen keyboards for text fields; the player's consent, asked before analytics, crash reports or personalized ads are sent. |
 | Data | Scenes as TOML; levels from the Tiled map editor; saves with checksums, upgraded from old formats, and settings, in the user folder. |
 | Networking | Players on one local network or a dedicated server: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with; worlds kept in sync, with interpolation and prediction; servers in a Linux container; every message encrypted, and a server's identity checked. |
@@ -259,7 +260,8 @@ What is already done is in [section 4](#4-the-plan), phase by phase, with the sa
 ## 4. The plan
 
 The original roadmap had Phases 0 to 13. This plan keeps them up to Phase 12, and splits what
-follows into tools, Apple platforms, store readiness, online play, and the remaining platforms.
+follows into tools, Apple platforms, store readiness, online play, the remaining platforms, and
+third-person games in rich 3D places.
 
 ### How each phase is written
 
@@ -289,7 +291,12 @@ GitHub's Releases page ([the plan](release-plan.md), ADR [0110](adr/0110-sdk-rel
 `engine-v0.3.0` is the first stable release with an SDK. Only the plan's last step is left, with
 Phases 14 and 15.
 
-**Current priority:** online play (Phase 16). Steps 1 to 4, players on one local network, their
+**Current priority:** third-person games in rich 3D places, for PC first
+([Phase 18](#phase-18-third-person-games-in-rich-places)). Its first step is under way: characters
+that walk through a level and the cameras that follow them are done, and animation blending and
+hits are next.
+
+**Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
 Nakama, are done, and so are step 5's rollback, step 6, security: encrypted traffic, limits on what
 players send, inputs checked by the host, and `anti_cheat`, which warns and disconnects cheaters,
@@ -329,6 +336,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look and cameras | Animation blending and hits, next; a renderer for PC graphics cards, streaming, enemies, lighting, cinematics, ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -662,6 +670,48 @@ a Mac each against an Android phone and a PC.
 
 **Pass condition:** none yet; the phase gets one when it starts.
 
+### Phase 18: third-person games in rich places
+
+**State:** In progress. The first half of step 1 is done.
+
+**Goal:** single-player games seen from behind a character, in detailed places joined by doors and
+corridors, on PC first, then Macs and consoles. They run on graphics cards of 2016 with 4 GB of
+memory, and use what new ones have.
+
+**Done**
+
+| Area | What works | Decisions and guide | Samples |
+|---|---|---|---|
+| Characters and levels | `physics3d` with mesh and convex shapes from models, layers, rays that leave bodies out, shapes cast through the level, and characters that climb stairs and slopes, ride lifts, crouch and push, all in `jolt`; `Character3D` in the runtime and `character` in scenes | ADR [0158](adr/0158-characters-and-level-collision.md), [Characters and cameras](guides/characters.md) | `third_person` |
+| Mouse look | `App::set_mouse_captured` and `InputActions::mouse_moved` | ADR [0159](adr/0159-mouse-capture.md), [Input](guides/input.md) | `third_person` |
+| Cameras | `camera_rig` with `third_person`, over the shoulder or turning around the character, with a smooth change between them, aiming, locking on and staying out of walls, and `null`; `FollowCamera` in the runtime | ADR [0160](adr/0160-camera-rigs.md), [Characters and cameras](guides/characters.md) | `third_person` |
+
+**Missing, in the order planned**
+
+| # | Area | What is missing | Builds or waits on |
+|---|---|---|---|
+| 1 | Moving and hitting | `animation_graph` with `graph`: clips blended by speed and direction, layers for the upper body, and states with changes between them; `hit_detection` with `sweep`: weapons swept through the frames of a clip against parts of a body | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0158](adr/0158-characters-and-level-collision.md) |
+| 2 | A renderer for PC | `rhi` with several color targets, 3D and array textures, storage textures and a pipeline cache; a renderer `forward_hd` for Vulkan, Direct3D 12 and Metal, with temporal anti-aliasing, ambient occlusion, volumetric fog, decals, patterns in spot lights and color grading; motion vectors; checks of what the graphics card can do; `upscaler` with `fsr` | ADR [0030](adr/0030-renderer-module.md), [0105](adr/0105-graphics-quality.md) |
+| 3 | Connected places | Loading in the background, `level_streaming` with `areas`, `visibility` with `portals`, `world_state` with `saved`, `interaction` with `nearest`; handles, snapping, copying and prefabs in the editor | ADR [0047](adr/0047-asset-database-and-bundles.md), [0097](adr/0097-saves.md) |
+| 4 | Enemies and sound | `navigation` with `recast`, `perception` with `senses`, `behavior` with `tree`, `acoustics` with `rooms`; groups, filters and layers of music in audio; ragdolls and inverse kinematics | Steps 1 and 3 |
+| 5 | Light and nature | `light_baker` with `path_traced`, reflection probes and reflections from the screen, `sky` with `atmosphere`, water, `vegetation` with `instanced`, drawing decided on the GPU, `texture_streaming` with `mips`, and mesh shaders where the card has them | Step 2 |
+| 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
+| 7 | New graphics cards | Ray-traced shadows, reflections and indirect light, and `frame_generation` with `fsr`, each only where the card has it. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
+| 8 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
+| 9 | Consoles | One at a time, as private modules | Each maker's approval and hardware (Phase 17) |
+
+**Notes**
+
+- Each feature is a module, with `null`, so games that list none of them stay as they are. Phones
+  keep `forward` and `forward_plus`.
+- A feature that a card lacks is left out of the settings and skipped, and the game plays without it.
+- Models, animations, textures, music and sounds come from people
+  (ADR [0137](adr/0137-human-made-art.md)). The samples use plain shapes until they have some.
+
+**Pass condition:** a character fights and explores through several connected areas without a loading
+screen, at 30 frames a second on a card of 2016 with 4 GB, and with ray tracing and frame generation
+on a new one.
+
 ### Samples by phase
 
 Every sample, under the phase whose features it was made to show or, for those made later, the
@@ -707,6 +757,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 15 | [text_fields](../samples/text_fields) | Text fields with the system's keyboard or the engine's | |
 | 15 | [quality](../samples/quality) | Quality presets, the choice made for the GPU, and a frame limit | Lights, shadows and bloom (12) |
 | 16 | [arcade_duo](../samples/arcade_duo) | Two players on one network, their worlds kept in sync, and a simulated worse network | The arcade's physics, sounds and screens (8) |
+| 18 | [third_person](../samples/third_person) | Characters, level collision, mouse look and the cameras that follow | Physics (7) and gamepads (12) |
 
 ## 5. Decisions to make before these phases
 
@@ -727,7 +778,8 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 5. **Order after Phase 12:** decided: tools (Phase 13), then Apple platforms (Phase 14), then
    stores (Phase 15), then online play (Phase 16), then the remaining platforms (Phase 17).
    Phases wait on things outside the code, such as Apple's paid account and the stores' SDKs, so
-   online play started while Phases 14 and 15 wait.
+   online play started while Phases 14 and 15 wait, and third-person games (Phase 18) while what is
+   left of online play waits on accounts too.
 6. **License:** decided: the MIT License, with no contributor agreement
    ([ADR 0112](adr/0112-back-to-mit.md)). The Apache License 2.0 with a CLA was tried for
    0.3.0-beta.2 and dropped ([ADR 0111](adr/0111-apache-license-and-a-cla.md)). Paid add-ons, if
@@ -755,6 +807,10 @@ their own game version, and each is sent only what they may see. Matches between
 Android phones and PCs stay in sync. Before a versus game ships on every platform it still needs
 services run for real players
 (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)); physics in rollback and Steam networking come later.
+
+Third-person games in rich 3D places have their first pieces: characters that walk through a level
+and cameras that follow them. Blended animation, enemies, streaming and a renderer for PC graphics
+cards come next (Phase 18).
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

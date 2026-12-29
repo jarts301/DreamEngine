@@ -52,6 +52,9 @@ struct FakeState {
     // What on_battery reports, and the refresh rates asked of the display, in order.
     std::optional<bool> on_battery;
     std::vector<float> frame_rate_hints;
+    // Whether there is a mouse to capture, and each time it was captured or let go of.
+    bool has_mouse = true;
+    std::vector<bool> mouse_captures;
     // What post_http answers, and the URLs it was sent, in order.
     int http_status = 200;
     bool http_offline = false;
@@ -122,6 +125,14 @@ public:
             return core::Error{core::ErrorCode::NotFound, std::format("Not found: {}", path)};
         }
         return file->second;
+    }
+
+    bool supports_mouse_capture() const override {
+        return m_state.has_mouse;
+    }
+
+    void set_mouse_captured(bool captured) override {
+        m_state.mouse_captures.push_back(captured);
     }
 
     bool supports_display_modes() const override {

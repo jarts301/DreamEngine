@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,9 +25,11 @@ namespace dream::physics3d {
 
 struct BodyTag;
 struct JointTag;
+struct CharacterTag;
 
 using BodyHandle = core::Handle<BodyTag>;
 using JointHandle = core::Handle<JointTag>;
+using CharacterHandle = core::Handle<CharacterTag>;
 
 // For backends, which keep their own types in a core::HandlePool.
 template <typename To, typename From>
@@ -48,7 +51,35 @@ struct CapsuleShape {
     float radius = 0.5f;
 };
 
-using Shape = std::variant<BoxShape, SphereShape, CapsuleShape>;
+// The smallest shape without hollows that holds every point, such as a rock or a wedge. At least
+// four points, not all in one plane. Backends may leave out points that hardly change it. Only for
+// backends with Features::level_shapes.
+struct ConvexShape {
+    // Shared, as bodies' descriptions are copied. The points are around the body's position.
+    std::shared_ptr<const std::vector<core::Vec3>> points;
+};
+
+struct TriangleMesh {
+    std::vector<core::Vec3> vertices;
+    // Three per triangle, counterclockwise as seen from its front.
+    std::vector<std::uint32_t> indices;
+};
+
+// Any surface, such as a level's floors and walls, for bodies that aren't dynamic. It has no
+// inside, so give it thickness where something fast could pass through. Only for backends with
+// Features::level_shapes.
+struct MeshShape {
+    // The vertices are around the body's position.
+    std::shared_ptr<const TriangleMesh> mesh;
+};
+
+using Shape = std::variant<BoxShape, SphereShape, CapsuleShape, ConvexShape, MeshShape>;
+
+// Layers say what collides with what, as bits: up to 32 of them, which the game names. A body is in
+// one or more, and collides with some. Two bodies collide if each collides with a layer the other
+// is in.
+inline constexpr std::uint32_t k_default_layer = 1;
+inline constexpr std::uint32_t k_all_layers = 0xFFFF'FFFF;
 
 // Static bodies never move. Kinematic bodies move only as told, and push dynamic bodies without
 // being pushed back. Dynamic bodies are simulated.
@@ -75,6 +106,10 @@ struct BodyDesc {
 
     // Stops fast, small bodies from passing through thin ones, at some cost.
     bool continuous_collision = false;
+
+    // Only for backends with Features::layers.
+    std::uint32_t layers = k_default_layer;
+    std::uint32_t collides_with = k_all_layers;
 
     // Returned with contacts and queries. The runtime stores the entity here.
     std::uint64_t user_data = 0;
@@ -135,6 +170,71 @@ struct RayHit {
     float distance = 0.0f;
 };
 
+// What a query leaves out.
+struct QueryFilter {
+    // Only bodies in one of these layers are found.
+    std::uint32_t layers = k_all_layers;
+
+    // A body not to find, such as the one that the query starts inside.
+    BodyHandle ignore;
+};
+
+// What a backend can do beyond the basics that all of them have.
+struct Features {
+    bool level_shapes = false; // ConvexShape and MeshShape.
+    bool layers = false;       // BodyDesc::layers and collides_with, and QueryFilter::layers.
+    bool shape_casts = false;  // cast_shape, and QueryFilter in cast_ray_filtered.
+    bool characters = false;   // create_character and the functions after it.
+};
+
+// A person or a creature that walks: an upright capsule that goes where it is told, slides along
+// walls, and climbs steps and slopes. It isn't simulated like a body, so it never tips over or
+// bounces, but it pushes dynamic bodies, and they rest against it.
+struct CharacterDesc {
+    CapsuleShape shape{.half_height = 0.6f, .radius = 0.3f};
+
+    // The lowest point of the capsule: where its feet are, unlike a body's position.
+    core::Vec3 position;
+
+    // It can stand on slopes up to this steep, and slides down steeper ones.
+    float max_slope_radians = 0.87f;
+
+    // The highest step it walks up, and down, without a jump.
+    float step_height = 0.4f;
+
+    // How heavy it is on what it stands on, and how hard it pushes, in newtons.
+    float mass = 70.0f;
+    float push_force = 200.0f;
+
+    std::uint32_t layers = k_default_layer;
+    std::uint32_t collides_with = k_all_layers;
+
+    // As a body's.
+    std::uint64_t user_data = 0;
+};
+
+struct CharacterState {
+    enum class Ground : std::uint8_t {
+        InAir,
+        Standing,
+        Sliding, // On something steeper than it can stand on.
+    };
+
+    core::Vec3 position;
+    // How it really moved in the last move, which walls and steps change.
+    core::Vec3 velocity;
+
+    Ground ground = Ground::InAir;
+    // Of what it stands on or slides down.
+    core::Vec3 ground_normal{0.0f, 1.0f, 0.0f};
+    core::Vec3 ground_velocity;
+
+    // The kinematic body that stands for it, which contacts and queries report. Its position is the
+    // character's, so its lowest point. It goes where the character does, and goes away with it;
+    // the functions that change bodies ignore it.
+    BodyHandle body;
+};
+
 struct ContactEvent {
     enum class Kind : std::uint8_t { Began, Ended };
 
@@ -156,6 +256,19 @@ namespace detail {
     return value > 0.0f && std::isfinite(value);
 }
 
+[[nodiscard]] inline bool is_finite(core::Vec3 v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+[[nodiscard]] inline bool all_finite(const std::vector<core::Vec3>& points) noexcept {
+    for (const core::Vec3 point : points) {
+        if (!is_finite(point)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] inline bool is_valid_shape(const Shape& shape) noexcept {
     if (const auto* box = std::get_if<BoxShape>(&shape)) {
         const core::Vec3 size = box->half_extents;
@@ -164,9 +277,25 @@ namespace detail {
     if (const auto* sphere = std::get_if<SphereShape>(&shape)) {
         return is_positive(sphere->radius);
     }
-    const auto& capsule = std::get<CapsuleShape>(shape);
-    return is_positive(capsule.radius) && capsule.half_height >= 0.0f &&
-           std::isfinite(capsule.half_height);
+    if (const auto* capsule = std::get_if<CapsuleShape>(&shape)) {
+        return is_positive(capsule->radius) && capsule->half_height >= 0.0f &&
+               std::isfinite(capsule->half_height);
+    }
+    if (const auto* convex = std::get_if<ConvexShape>(&shape)) {
+        return convex->points != nullptr && convex->points->size() >= 4 &&
+               all_finite(*convex->points);
+    }
+    const auto& triangles = std::get<MeshShape>(shape).mesh;
+    if (triangles == nullptr || triangles->indices.empty() || triangles->indices.size() % 3 != 0 ||
+        !all_finite(triangles->vertices)) {
+        return false;
+    }
+    for (const std::uint32_t index : triangles->indices) {
+        if (index >= triangles->vertices.size()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace detail
@@ -176,7 +305,10 @@ namespace detail {
         return core::Error{core::ErrorCode::InvalidArgument, std::string(message)};
     };
     if (!detail::is_valid_shape(desc.shape)) {
-        return invalid("A body's shape needs positive, finite sizes");
+        return invalid("A body's shape needs positive, finite sizes, or points and triangles");
+    }
+    if (desc.motion == MotionType::Dynamic && std::holds_alternative<MeshShape>(desc.shape)) {
+        return invalid("A dynamic body can't be a mesh: use a convex shape, or make it static");
     }
     if (!(std::isfinite(desc.position.x) && std::isfinite(desc.position.y) &&
                             std::isfinite(desc.position.z))) {
@@ -188,6 +320,27 @@ namespace detail {
     if (!(desc.friction >= 0.0f) || !(desc.restitution >= 0.0f && desc.restitution <= 1.0f) ||
         !(desc.linear_damping >= 0.0f) || !(desc.angular_damping >= 0.0f)) {
         return invalid("Friction and damping can't be negative, and restitution must be 0 to 1");
+    }
+    return {};
+}
+
+[[nodiscard]] inline core::Result<void> validate(const CharacterDesc& desc) {
+    const auto invalid = [](const char* message) {
+        return core::Error{core::ErrorCode::InvalidArgument, std::string(message)};
+    };
+    if (!detail::is_valid_shape(desc.shape)) {
+        return invalid("A character needs a positive, finite radius and height");
+    }
+    if (!detail::is_finite(desc.position)) {
+        return invalid("A character's position must be finite");
+    }
+    if (!(desc.max_slope_radians >= 0.0f && desc.max_slope_radians < core::k_pi / 2.0f)) {
+        return invalid("A character's steepest slope must be from 0 to less than 90 degrees");
+    }
+    if (!(desc.step_height >= 0.0f) || !std::isfinite(desc.step_height) ||
+        !detail::is_positive(desc.mass) || !(desc.push_force >= 0.0f)) {
+        return invalid("A character needs a positive mass, and a step height and push force of 0 "
+                       "or more");
     }
     return {};
 }
@@ -241,11 +394,65 @@ public:
     [[nodiscard]] virtual std::optional<RayHit> cast_ray(core::Vec3 origin, core::Vec3 direction,
                                                          float max_distance) const = 0;
 
-    // Replaces `bodies` with every body whose shape overlaps `shape` placed at the given position.
+    // Replaces `bodies` with every body whose shape overlaps `shape`, which is any but a
+    // mesh, placed at the given position.
     virtual void overlap(const Shape& shape, core::Vec3 position, core::Quat rotation,
                          std::vector<BodyHandle>& bodies) const = 0;
 
+    // Characters' bodies count too.
     [[nodiscard]] virtual std::size_t body_count() const = 0;
+
+    // --- Optional, for backends whose features() say so (ADR 0158) ---
+
+    [[nodiscard]] virtual Features features() const {
+        return {};
+    }
+
+    // As cast_ray, leaving out what `filter` does. Without the feature, it finds nothing.
+    [[nodiscard]] virtual std::optional<RayHit>
+    cast_ray_filtered(core::Vec3 /*origin*/, core::Vec3 /*direction*/, float /*max_distance*/,
+                      const QueryFilter& /*filter*/) const {
+        return std::nullopt;
+    }
+
+    // Moves `shape` from `position` along `direction` (which needn't be normalized), up to
+    // `max_distance`, and returns the first body it meets: where they touch, the surface's normal
+    // there, and how far the shape got, which is 0 if they overlap at the start. Any shape but a
+    // mesh. Sensors are not hit.
+    [[nodiscard]] virtual std::optional<RayHit>
+    cast_shape(const Shape& /*shape*/, core::Vec3 /*position*/, core::Quat /*rotation*/,
+               core::Vec3 /*direction*/, float /*max_distance*/,
+               const QueryFilter& /*filter*/) const {
+        return std::nullopt;
+    }
+
+    [[nodiscard]] virtual core::Result<CharacterHandle>
+    create_character(const CharacterDesc& /*desc*/) {
+        return core::Error{core::ErrorCode::Unknown, "This physics module has no characters"};
+    }
+    virtual void destroy_character(CharacterHandle /*character*/) {}
+
+    [[nodiscard]] virtual std::optional<CharacterState>
+    character_state(CharacterHandle /*character*/) const {
+        return std::nullopt;
+    }
+
+    // Moves a character for one step at `velocity`, in the world, against the bodies as they are
+    // now: call it before step, after moving kinematic bodies. The velocity is all there is: the
+    // caller adds gravity's pull while it is in the air, and the ground's velocity while it isn't.
+    // It stays on the ground down steps and slopes unless the velocity takes it up.
+    virtual void move_character(CharacterHandle /*character*/, core::Vec3 /*velocity*/,
+                                float /*step_seconds*/) {}
+
+    // Puts it somewhere at once.
+    virtual void set_character_position(CharacterHandle /*character*/, core::Vec3 /*position*/) {}
+
+    // Changes its size, such as to crouch, leaving its feet where they are. False, changing
+    // nothing, if it doesn't fit, such as under a low ceiling.
+    [[nodiscard]] virtual bool set_character_shape(CharacterHandle /*character*/,
+                                                   const CapsuleShape& /*shape*/) {
+        return false;
+    }
 };
 
 } // namespace dream::physics3d

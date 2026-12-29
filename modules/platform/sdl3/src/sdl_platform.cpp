@@ -302,6 +302,24 @@ public:
         }
     }
 
+    bool supports_mouse_capture() const override {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+        return false;
+#else
+        return true;
+#endif
+    }
+
+    void set_mouse_captured(bool captured) override {
+        if (m_window == nullptr || !supports_mouse_capture()) {
+            return;
+        }
+        if (!SDL_SetWindowRelativeMouseMode(m_window, captured)) {
+            DREAM_LOG_WARNING("SDL could not {} the mouse: {}", captured ? "capture" : "let go of",
+                              SDL_GetError());
+        }
+    }
+
     // On desktops SDL may still show the system's own, as Windows does on a tablet without keys.
     bool has_screen_keyboard() const override {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
@@ -866,7 +884,12 @@ private:
         case SDL_EVENT_MOUSE_MOTION: {
             // SDL reports the mouse in window units, which differ from pixels on high-DPI screens.
             const float density = m_window != nullptr ? SDL_GetWindowPixelDensity(m_window) : 1.0f;
-            return PointerMoved{event.motion.x * density, event.motion.y * density};
+            PointerMoved moved{event.motion.x * density, event.motion.y * density};
+            if (m_window != nullptr && SDL_GetWindowRelativeMouseMode(m_window)) {
+                moved.moved_x = event.motion.xrel;
+                moved.moved_y = event.motion.yrel;
+            }
+            return moved;
         }
 
         case SDL_EVENT_MOUSE_WHEEL: {

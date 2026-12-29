@@ -9,8 +9,11 @@
 #include "dream/runtime/world.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -64,6 +67,44 @@ struct Joint3D {
     bool failed = false;
 };
 
+// Lets an entity walk (ADR 0158): Physics3D moves it against the level, up and down steps and
+// slopes, and along walls. Its Transform's position is where its feet are, and must be relative to
+// the world, as a body's. The game sets `walk` and `jump`, and turns the entity as it likes, which
+// the physics doesn't look at. An entity has this or a RigidBody3D, not both.
+//
+// Contacts, rays and overlaps find it by its entity, as if it had a body.
+struct Character3D {
+    // How big it is and what it can climb. As with RigidBody3D, `desc` is read as the character is
+    // made, and position and user_data are filled in. Physics3D::resize_character changes its size.
+    physics3d::CharacterDesc desc;
+
+    // Where it wants to go along the ground, in meters per second. Its y is ignored.
+    core::Vec3 walk;
+
+    // The speed to jump up with at the next step, if it stands on something then. Physics3D sets it
+    // back to 0 either way. A jump rises jump * jump / (2 * gravity) meters.
+    float jump = 0.0f;
+
+    // How quickly it reaches the speed it wants, in meters per second, each second. Less in the
+    // air, where it can hardly change its way.
+    float acceleration = 40.0f;
+    float air_acceleration = 8.0f;
+    float gravity_scale = 1.0f;
+
+    // Set by Physics3D each step. `velocity` is how it really moved, for its animations.
+    core::Vec3 velocity;
+    physics3d::CharacterState::Ground ground = physics3d::CharacterState::Ground::InAir;
+    core::Vec3 ground_normal{0.0f, 1.0f, 0.0f};
+
+    // Set by Physics3D once it exists, or if it couldn't be made, after logging why.
+    physics3d::CharacterHandle character;
+    bool failed = false;
+
+    [[nodiscard]] bool stands() const noexcept {
+        return ground == physics3d::CharacterState::Ground::Standing;
+    }
+};
+
 // Published on the App's event bus from Physics3D::step. For a contact that ended because an
 // entity was destroyed, that entity no longer exists.
 struct Contact3D {
@@ -83,6 +124,14 @@ struct RayHit3D {
     float distance = 0.0f;
 };
 
+// What Physics3D's queries leave out.
+struct QueryFilter3D {
+    // Only bodies in one of these layers are found. See Physics3D::layers.
+    std::uint32_t layers = physics3d::k_all_layers;
+    // An entity not to find, such as the one that looks or shoots.
+    Entity ignore = k_no_entity;
+};
+
 // The interpolation state Physics3D keeps on each moving entity.
 struct PhysicsPose3D {
     core::Vec3 previous_position;
@@ -95,17 +144,21 @@ struct PhysicsPose3D {
 //
 //     on_start:          physics.initialize(app); world = load scene; physics.attach(world.get());
 //     on_fixed_update:   physics.step(step_seconds);
-//     on_update:         physics.update_transforms(app.fixed_step_alpha()); world->update_transforms();
-//     on_render:         physics.debug_draw(renderer.debug_lines());   // Optional.
+//     on_update:         physics.update_transforms(app.fixed_step_alpha());
+//     world->update_transforms(); on_render:         physics.debug_draw(renderer.debug_lines()); //
+//     Optional.
 //
 // initialize also lets scene files use the components "rigid_body" and "joint":
 //
 //     [entities.crate.rigid_body]
 //     motion = "dynamic"            # "static", "kinematic" or "dynamic" (the default).
-//     shape = "box"                 # "box" (the default), "sphere" or "capsule".
+//     shape = "box"                 # "box" (the default), "sphere", "capsule", "convex" or "mesh".
 //     half_extents = [0.5, 0.5, 0.5]  # Box.
 //     radius = 0.5                  # Sphere and capsule.
 //     half_height = 0.5             # Capsule.
+//     model = "assets:/models/level.glb"  # Convex and mesh: all of the model's triangles, or the
+//                                   # smallest shape without hollows around them. A mesh can't be
+//                                   # dynamic.
 //     mass = 1.0                    # These are all optional. See physics3d::BodyDesc.
 //     friction = 0.5
 //     restitution = 0.0
@@ -116,6 +169,21 @@ struct PhysicsPose3D {
 //     angular_velocity = [0.0, 0.0, 0.0]
 //     sensor = false
 //     continuous = false
+//     layers = ["default"]          # What it is in, from the layers below.
+//     collides_with = ["default"]   # What it collides with: everything, if absent.
+//
+//     [entities.hero.character]     # Lets it walk: see Character3D. All optional.
+//     radius = 0.3
+//     height = 1.8
+//     step_height = 0.4
+//     max_slope = 50.0              # Degrees.
+//     mass = 70.0
+//     push_force = 200.0            # Newtons.
+//     acceleration = 40.0
+//     air_acceleration = 8.0
+//     gravity_scale = 1.0
+//     layers = ["default"]
+//     collides_with = ["default"]
 //
 //     [entities.door.joint]
 //     type = "hinge"                # "fixed", "point" (the default), "hinge" or "distance".
@@ -132,6 +200,11 @@ struct PhysicsPose3D {
 //
 //     [physics3d]
 //     gravity = [0.0, -9.81, 0.0]
+//     layers = ["default", "characters", "debris"]  # Optional, up to 32. What names no layer is in
+//                                                   # the first.
+//
+// Characters, convex and mesh shapes, and layers need a backend that has them, as `jolt` does: see
+// features().
 class Physics3D {
 public:
     Physics3D() = default;
@@ -176,8 +249,30 @@ public:
     // Moves a body and its Transform at once, without interpolating from where it was.
     void teleport(Entity entity, core::Vec3 position, core::Quat rotation);
 
+    // Changes a character's height and radius, such as to crouch, leaving its feet where they are.
+    // False, changing nothing, if it doesn't fit there, or the entity isn't a character.
+    [[nodiscard]] bool resize_character(Entity entity, float radius, float height);
+
     [[nodiscard]] std::optional<RayHit3D> cast_ray(core::Vec3 origin, core::Vec3 direction,
                                                    float max_distance) const;
+    [[nodiscard]] std::optional<RayHit3D> cast_ray(core::Vec3 origin, core::Vec3 direction,
+                                                   float max_distance,
+                                                   const QueryFilter3D& filter) const;
+
+    // The first body that `shape` meets as it moves from `position` along `direction`, up to
+    // `max_distance`, and how far it got. See physics3d::PhysicsWorld::cast_shape.
+    [[nodiscard]] std::optional<RayHit3D> cast_shape(const physics3d::Shape& shape,
+                                                     core::Vec3 position, core::Quat rotation,
+                                                     core::Vec3 direction, float max_distance,
+                                                     const QueryFilter3D& filter = {}) const;
+
+    // The named layers' bits, for QueryFilter3D and the descriptions of bodies. Fails for a name
+    // that isn't in the configuration's physics3d.layers.
+    [[nodiscard]] core::Result<std::uint32_t>
+    layers(std::initializer_list<std::string_view> names) const;
+
+    // What the backend can do beyond the basics. Nothing before initialize.
+    [[nodiscard]] physics3d::Features features() const;
 
     // Replaces `entities` with those whose bodies overlap `shape` at the given place.
     void overlap(const physics3d::Shape& shape, core::Vec3 position, core::Quat rotation,
@@ -194,7 +289,10 @@ private:
     void remove_stale();
     void create_bodies();
     void create_joints();
+    void create_characters();
+    void move_characters(float step_seconds);
     [[nodiscard]] physics3d::BodyHandle body_of(Entity entity) const;
+    [[nodiscard]] physics3d::BodyHandle body_to_ignore(Entity entity) const;
     [[nodiscard]] Entity entity_of(physics3d::BodyHandle body) const;
     void clear();
 
@@ -211,6 +309,19 @@ private:
     };
 
     std::unordered_map<Entity, TrackedJoint> m_joints;
+
+    struct TrackedCharacter {
+        physics3d::CharacterHandle character;
+        physics3d::BodyHandle body;
+        // What it was last told, which walls don't change, so it keeps its pace past them.
+        core::Vec3 velocity;
+        // For update_transforms, as a body's pose.
+        core::Vec3 previous_position;
+        core::Vec3 position;
+    };
+
+    std::unordered_map<Entity, TrackedCharacter> m_characters;
+    std::vector<std::string> m_layers{"default"};
     std::vector<core::Vec3> m_contact_points;
     // Reused by each step, so contacts allocate nothing once it has grown.
     std::vector<Contact3D> m_contacts;

@@ -12,13 +12,19 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
@@ -37,6 +43,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -105,6 +112,34 @@ public:
 
 // --- Collision layers ---------------------------------------------------------------------------
 
+// The interface's layers, kept in each body's collision group: its layers as the group, and those
+// it collides with as the subgroup. Only bodies that aren't in the default layer alone, colliding
+// with everything, have one, so the others are tested as quickly as Jolt can.
+struct LayerBits {
+    std::uint32_t layers = k_default_layer;
+    std::uint32_t collides_with = k_all_layers;
+
+    [[nodiscard]] bool is_default() const {
+        return layers == k_default_layer && collides_with == k_all_layers;
+    }
+};
+
+LayerBits layers_of(const JPH::CollisionGroup& group) {
+    return group.GetGroupFilter() == nullptr ? LayerBits{}
+                                             : LayerBits{group.GetGroupID(), group.GetSubGroupID()};
+}
+
+bool layers_collide(LayerBits a, LayerBits b) {
+    return (a.layers & b.collides_with) != 0 && (b.layers & a.collides_with) != 0;
+}
+
+class LayerFilter final : public JPH::GroupFilter {
+public:
+    bool CanCollide(const JPH::CollisionGroup& a, const JPH::CollisionGroup& b) const override {
+        return layers_collide(layers_of(a), layers_of(b));
+    }
+};
+
 // Bodies that never move don't need testing against each other.
 namespace layers {
 constexpr JPH::ObjectLayer k_still = 0;
@@ -151,6 +186,40 @@ public:
     bool ShouldCollideLocked(const JPH::Body& body) const override {
         return !body.IsSensor();
     }
+};
+
+// Leaves out sensors, and what a query's filter does.
+class FilteredBodies final : public JPH::BodyFilter {
+public:
+    FilteredBodies(std::uint32_t layers, JPH::BodyID ignore) : m_layers(layers), m_ignore(ignore) {}
+
+    bool ShouldCollide(const JPH::BodyID& body) const override {
+        return body != m_ignore;
+    }
+    bool ShouldCollideLocked(const JPH::Body& body) const override {
+        return !body.IsSensor() && (layers_of(body.GetCollisionGroup()).layers & m_layers) != 0;
+    }
+
+private:
+    std::uint32_t m_layers;
+    JPH::BodyID m_ignore;
+};
+
+// What a character bumps into, which isn't its own body.
+class CharacterObstacles final : public JPH::BodyFilter {
+public:
+    CharacterObstacles(LayerBits layers, JPH::BodyID own) : m_layers(layers), m_own(own) {}
+
+    bool ShouldCollide(const JPH::BodyID& body) const override {
+        return body != m_own;
+    }
+    bool ShouldCollideLocked(const JPH::Body& body) const override {
+        return !body.IsSensor() && layers_collide(m_layers, layers_of(body.GetCollisionGroup()));
+    }
+
+private:
+    LayerBits m_layers;
+    JPH::BodyID m_own;
 };
 
 // --- Conversions --------------------------------------------------------------------------------
@@ -202,17 +271,55 @@ core::Result<JPH::RefConst<JPH::Shape>> make_shape(const Shape& shape) {
         result = JPH::BoxShapeSettings(to_jolt(half), rounding).Create();
     } else if (const auto* sphere = std::get_if<SphereShape>(&shape)) {
         result = JPH::SphereShapeSettings(sphere->radius).Create();
+    } else if (const auto* capsule = std::get_if<CapsuleShape>(&shape)) {
+        result = capsule->half_height > 0.0f
+                     ? JPH::CapsuleShapeSettings(capsule->half_height, capsule->radius).Create()
+                     : JPH::SphereShapeSettings(capsule->radius).Create();
+    } else if (const auto* convex = std::get_if<ConvexShape>(&shape)) {
+        JPH::Array<JPH::Vec3> points;
+        points.reserve(convex->points->size());
+        for (const core::Vec3 point : *convex->points) {
+            points.push_back(to_jolt(point));
+        }
+        // Jolt makes the rounding smaller by itself where the shape is thin.
+        result = JPH::ConvexHullShapeSettings(points).Create();
     } else {
-        const auto& capsule = std::get<CapsuleShape>(shape);
-        result = capsule.half_height > 0.0f
-                     ? JPH::CapsuleShapeSettings(capsule.half_height, capsule.radius).Create()
-                     : JPH::SphereShapeSettings(capsule.radius).Create();
+        const TriangleMesh& mesh = *std::get<MeshShape>(shape).mesh;
+        JPH::VertexList vertices;
+        vertices.reserve(mesh.vertices.size());
+        for (const core::Vec3 vertex : mesh.vertices) {
+            vertices.push_back(JPH::Float3(vertex.x, vertex.y, vertex.z));
+        }
+        JPH::IndexedTriangleList triangles;
+        triangles.reserve(mesh.indices.size() / 3);
+        for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+            triangles.push_back(
+                JPH::IndexedTriangle(mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]));
+        }
+        // It leaves out triangles without an area, and those that repeat.
+        JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+        if (settings.mIndexedTriangles.empty()) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "The mesh has no triangle with an area"};
+        }
+        result = settings.Create();
     }
     if (result.HasError()) {
         return core::Error{core::ErrorCode::InvalidArgument,
                            std::string("Jolt rejected the shape: ") + result.GetError().c_str()};
     }
     return JPH::RefConst<JPH::Shape>(result.Get());
+}
+
+// A character's capsule, with its lowest point at the origin.
+core::Result<JPH::RefConst<JPH::Shape>> make_character_shape(const CapsuleShape& capsule) {
+    const core::Result<JPH::RefConst<JPH::Shape>> centered = make_shape(capsule);
+    if (!centered.has_value()) {
+        return centered.error();
+    }
+    return JPH::RefConst<JPH::Shape>(
+        new JPH::RotatedTranslatedShape(JPH::Vec3(0.0f, capsule.half_height + capsule.radius, 0.0f),
+                                        JPH::Quat::sIdentity(), centered.value()));
 }
 
 // Any unit vector at right angles to `axis`.
@@ -269,6 +376,16 @@ private:
 struct BodyRecord {
     JPH::BodyID id;
     MotionType motion = MotionType::Dynamic;
+    // Whether it stands for a character, which alone moves and destroys it.
+    bool is_character = false;
+};
+
+struct CharacterRecord {
+    JPH::Ref<JPH::CharacterVirtual> character;
+    BodyHandle body;
+    LayerBits layers;
+    float step_height = 0.0f;
+    core::Vec3 velocity;
 };
 
 struct JointRecord {
@@ -282,6 +399,9 @@ struct JointRecord {
 struct BodyIdentity {
     BodyHandle handle;
     std::uint64_t user_data = 0;
+    // Jolt reports contacts with each triangle of a mesh, so those of a mesh's bodies are counted,
+    // to report one contact for each pair of bodies.
+    bool is_mesh = false;
 };
 
 struct Limits {
@@ -304,12 +424,18 @@ public:
 
     ~JoltPhysics() override {
         JPH::BodyInterface& bodies = m_system.GetBodyInterface();
+        // They take their bodies with them.
+        m_characters.for_each([](core::Handle<CharacterRecord>, CharacterRecord& character) {
+            character.character = nullptr;
+        });
         m_joints.for_each([&](core::Handle<JointRecord>, JointRecord& joint) {
             m_system.RemoveConstraint(joint.constraint);
         });
         m_bodies.for_each([&](core::Handle<BodyRecord>, BodyRecord& body) {
-            bodies.RemoveBody(body.id);
-            bodies.DestroyBody(body.id);
+            if (!body.is_character) {
+                bodies.RemoveBody(body.id);
+                bodies.DestroyBody(body.id);
+            }
         });
     }
 
@@ -355,6 +481,10 @@ public:
         }
         // A kinematic sensor still has to notice static bodies, such as a trigger on a moving door.
         settings.mCollideKinematicVsNonDynamic = desc.is_sensor;
+        const bool is_mesh = std::holds_alternative<MeshShape>(desc.shape);
+        // Lets bodies slide over the seams between a mesh's triangles without catching on them.
+        settings.mEnhancedInternalEdgeRemoval = is_mesh;
+        settings.mCollisionGroup = make_group(LayerBits{desc.layers, desc.collides_with});
 
         const core::Handle<BodyRecord> handle = m_bodies.create(BodyRecord{});
         settings.mUserData = pack(handle_cast<BodyTag>(handle));
@@ -373,13 +503,13 @@ public:
         record.id = body->GetID();
         record.motion = desc.motion;
         m_identities[body->GetID().GetIndexAndSequenceNumber()] =
-            BodyIdentity{handle_cast<BodyTag>(handle), desc.user_data};
+            BodyIdentity{handle_cast<BodyTag>(handle), desc.user_data, is_mesh};
         return handle_cast<BodyTag>(handle);
     }
 
     void destroy_body(BodyHandle body) override {
         const BodyRecord* const record = m_bodies.get(handle_cast<BodyRecord>(body));
-        if (record == nullptr) {
+        if (record == nullptr || record->is_character) {
             return;
         }
         m_joints.for_each([&](core::Handle<JointRecord> handle, JointRecord& joint) {
@@ -415,7 +545,8 @@ public:
     }
 
     void set_transform(BodyHandle body, core::Vec3 position, core::Quat rotation) override {
-        if (const BodyRecord* const record = find(body)) {
+        if (const BodyRecord* const record = find(body);
+            record != nullptr && !record->is_character) {
             m_system.GetBodyInterface().SetPositionAndRotation(
                 record->id, JPH::RVec3(to_jolt(position)), to_jolt(rotation),
                 record->motion == MotionType::Static ? JPH::EActivation::DontActivate
@@ -426,7 +557,8 @@ public:
     void move_kinematic(BodyHandle body, core::Vec3 position, core::Quat rotation,
                         float step_seconds) override {
         const BodyRecord* const record = find(body);
-        if (record != nullptr && record->motion == MotionType::Kinematic && step_seconds > 0.0f) {
+        if (record != nullptr && record->motion == MotionType::Kinematic && !record->is_character &&
+            step_seconds > 0.0f) {
             m_system.GetBodyInterface().MoveKinematic(record->id, JPH::RVec3(to_jolt(position)),
                                                       to_jolt(rotation), step_seconds);
         }
@@ -517,10 +649,11 @@ public:
 
         m_events.clear();
         m_contacts.take(m_taken_contacts);
+        count_mesh_contacts();
         for (const RawContact& contact : m_taken_contacts) {
             const BodyIdentity* const a = identity(contact.body_a);
             const BodyIdentity* const b = identity(contact.body_b);
-            if (a == nullptr || b == nullptr) {
+            if (a == nullptr || b == nullptr || ((a->is_mesh || b->is_mesh) && !reports(contact))) {
                 continue;
             }
             m_events.push_back(ContactEvent{
@@ -546,39 +679,199 @@ public:
 
     std::optional<RayHit> cast_ray(core::Vec3 origin, core::Vec3 direction,
                                    float max_distance) const override {
+        return cast_ray_with(origin, direction, max_distance, SolidBodies{});
+    }
+
+    std::optional<RayHit> cast_ray_filtered(core::Vec3 origin, core::Vec3 direction,
+                                            float max_distance,
+                                            const QueryFilter& filter) const override {
+        return cast_ray_with(origin, direction, max_distance,
+                             FilteredBodies(filter.layers, id_of(filter.ignore)));
+    }
+
+    std::optional<RayHit> cast_shape(const Shape& shape, core::Vec3 position, core::Quat rotation,
+                                     core::Vec3 direction, float max_distance,
+                                     const QueryFilter& filter) const override {
         const float length = core::length(direction);
-        if (length <= 0.0f || !(max_distance > 0.0f)) {
+        if (!(length > 0.0f) || !(max_distance > 0.0f) || !detail::is_valid_shape(shape) ||
+            std::holds_alternative<MeshShape>(shape)) {
             return std::nullopt;
         }
-        const JPH::RRayCast ray{JPH::RVec3(to_jolt(origin)),
-                                to_jolt(direction / length * max_distance)};
-        JPH::RayCastResult hit;
-        const SolidBodies solid;
-        if (!m_system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, solid)) {
+        const core::Result<JPH::RefConst<JPH::Shape>> moving = make_shape(shape);
+        if (!moving.has_value()) {
             return std::nullopt;
         }
 
-        const JPH::RVec3 point = ray.GetPointOnRay(hit.mFraction);
-        RayHit result{
-            .point = from_jolt(JPH::Vec3(point)),
+        const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
+            moving.value(), JPH::Vec3::sReplicate(1.0f),
+            JPH::RMat44::sRotationTranslation(to_jolt(rotation), JPH::RVec3(to_jolt(position))),
+            to_jolt(direction / length * max_distance));
+        JPH::ShapeCastSettings settings;
+        // A camera inside a wall's thickness must still find the wall.
+        settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
+        settings.mReturnDeepestPoint = true;
+        const JPH::RVec3 base = cast.mCenterOfMassStart.GetTranslation();
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+        m_system.GetNarrowPhaseQuery().CastShape(
+            cast, settings, base, collector, {}, {},
+            FilteredBodies(filter.layers, id_of(filter.ignore)));
+        if (!collector.HadHit()) {
+            return std::nullopt;
+        }
+
+        const JPH::ShapeCastResult& hit = collector.mHit;
+        const BodyIdentity* const found = identity(hit.mBodyID2);
+        return RayHit{
+            .body = found != nullptr ? found->handle : BodyHandle{},
+            .user_data = found != nullptr ? found->user_data : 0,
+            .point = from_jolt(JPH::Vec3(base + hit.mContactPointOn2)),
+            .normal = from_jolt(-hit.mPenetrationAxis.NormalizedOr(cast.mDirection.Normalized())),
             .distance = hit.mFraction * max_distance,
         };
-        const JPH::BodyLockRead lock(m_system.GetBodyLockInterface(), hit.mBodyID);
-        if (lock.Succeeded()) {
-            const JPH::Body& body = lock.GetBody();
-            result.normal = from_jolt(body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point));
-            result.body = unpack(body.GetUserData());
+    }
+
+    Features features() const override {
+        return Features{
+            .level_shapes = true, .layers = true, .shape_casts = true, .characters = true};
+    }
+
+    core::Result<CharacterHandle> create_character(const CharacterDesc& desc) override {
+        if (core::Result<void> valid = validate(desc); !valid.has_value()) {
+            return valid.error();
         }
-        if (const BodyIdentity* const found = identity(hit.mBodyID)) {
-            result.user_data = found->user_data;
+        const core::Result<JPH::RefConst<JPH::Shape>> shape = make_character_shape(desc.shape);
+        if (!shape.has_value()) {
+            return shape.error();
         }
-        return result;
+
+        JPH::CharacterVirtualSettings settings;
+        settings.mShape = shape.value();
+        settings.mInnerBodyShape = shape.value();
+        settings.mInnerBodyLayer = layers::k_moving;
+        settings.mMaxSlopeAngle = desc.max_slope_radians;
+        settings.mMass = desc.mass;
+        settings.mMaxStrength = desc.push_force;
+        settings.mEnhancedInternalEdgeRemoval = true;
+        // Only what touches the capsule's lower half holds it up.
+        settings.mSupportingVolume =
+            JPH::Plane(JPH::Vec3::sAxisY(), -(desc.shape.half_height + desc.shape.radius));
+
+        const core::Handle<BodyRecord> body = m_bodies.create(BodyRecord{});
+        JPH::Ref<JPH::CharacterVirtual> character = new JPH::CharacterVirtual(
+            &settings, JPH::RVec3(to_jolt(desc.position)), JPH::Quat::sIdentity(),
+            pack(handle_cast<BodyTag>(body)), &m_system);
+        const JPH::BodyID id = character->GetInnerBodyID();
+        if (id.IsInvalid()) {
+            m_bodies.destroy(body);
+            return core::Error{core::ErrorCode::OutOfMemory,
+                               "The physics world has reached its body limit"};
+        }
+        const LayerBits layers{desc.layers, desc.collides_with};
+        m_system.GetBodyInterface().SetCollisionGroup(id, make_group(layers));
+
+        *m_bodies.get(body) = BodyRecord{id, MotionType::Kinematic, true};
+        m_identities[id.GetIndexAndSequenceNumber()] =
+            BodyIdentity{handle_cast<BodyTag>(body), desc.user_data, false};
+        CharacterRecord record{std::move(character), handle_cast<BodyTag>(body), layers,
+                               desc.step_height, core::Vec3{}};
+        refresh(record);
+        return handle_cast<CharacterTag>(m_characters.create(std::move(record)));
+    }
+
+    void destroy_character(CharacterHandle character) override {
+        const CharacterRecord* const record = find(character);
+        if (record == nullptr) {
+            return;
+        }
+        m_forgotten.push_back(record->character->GetInnerBodyID().GetIndexAndSequenceNumber());
+        m_bodies.destroy(handle_cast<BodyRecord>(record->body));
+        m_characters.destroy(handle_cast<CharacterRecord>(character));
+    }
+
+    std::optional<CharacterState> character_state(CharacterHandle character) const override {
+        const CharacterRecord* const record = find(character);
+        if (record == nullptr) {
+            return std::nullopt;
+        }
+        JPH::CharacterVirtual& walker = *record->character;
+        CharacterState state{
+            .position = from_jolt(JPH::Vec3(walker.GetPosition())),
+            .velocity = record->velocity,
+            .body = record->body,
+        };
+        switch (walker.GetGroundState()) {
+        case JPH::CharacterBase::EGroundState::OnGround:
+            state.ground = CharacterState::Ground::Standing;
+            break;
+        case JPH::CharacterBase::EGroundState::OnSteepGround:
+            state.ground = CharacterState::Ground::Sliding;
+            break;
+        case JPH::CharacterBase::EGroundState::NotSupported:
+        case JPH::CharacterBase::EGroundState::InAir:
+            return state;
+        }
+        // The ground may have changed its speed since the last move, as a lift that starts does.
+        walker.UpdateGroundVelocity();
+        state.ground_normal = from_jolt(walker.GetGroundNormal());
+        state.ground_velocity = from_jolt(walker.GetGroundVelocity());
+        return state;
+    }
+
+    void move_character(CharacterHandle character, core::Vec3 velocity,
+                        float step_seconds) override {
+        CharacterRecord* const record = m_characters.get(handle_cast<CharacterRecord>(character));
+        if (record == nullptr || !(step_seconds > 0.0f) || !detail::is_finite(velocity)) {
+            return;
+        }
+        JPH::CharacterVirtual& walker = *record->character;
+        JPH::CharacterVirtual::ExtendedUpdateSettings settings;
+        settings.mWalkStairsStepUp = JPH::Vec3(0.0f, record->step_height, 0.0f);
+        // A little more than a step, so it also stays on slopes that fall away.
+        settings.mStickToFloorStepDown = JPH::Vec3(0.0f, -(record->step_height + 0.1f), 0.0f);
+
+        const CharacterObstacles obstacles = obstacles_of(*record);
+        const JPH::RVec3 before = walker.GetPosition();
+        const bool stood = walker.IsSupported();
+        const JPH::Vec3 wanted = to_jolt(velocity);
+        walker.SetLinearVelocity(wanted);
+        walker.ExtendedUpdate(step_seconds, m_system.GetGravity(), settings, {}, {}, obstacles, {},
+                              m_temp_allocator);
+        if (stood && walker.IsSupported() && record->step_height > 0.0f) {
+            keep_pace(*record, wanted, JPH::Vec3(walker.GetPosition() - before), step_seconds);
+        }
+        record->velocity = from_jolt(JPH::Vec3(walker.GetPosition() - before) / step_seconds);
+    }
+
+    void set_character_position(CharacterHandle character, core::Vec3 position) override {
+        CharacterRecord* const record = m_characters.get(handle_cast<CharacterRecord>(character));
+        if (record != nullptr && detail::is_finite(position)) {
+            record->character->SetPosition(JPH::RVec3(to_jolt(position)));
+            record->velocity = core::Vec3{};
+            refresh(*record);
+        }
+    }
+
+    bool set_character_shape(CharacterHandle character, const CapsuleShape& shape) override {
+        CharacterRecord* const record = m_characters.get(handle_cast<CharacterRecord>(character));
+        if (record == nullptr || !detail::is_valid_shape(shape)) {
+            return false;
+        }
+        const core::Result<JPH::RefConst<JPH::Shape>> made = make_character_shape(shape);
+        // It may sink in by a hair where it already touches something.
+        constexpr float k_allowed_depth = 0.01f;
+        if (!made.has_value() ||
+            !record->character->SetShape(made.value(), k_allowed_depth, {}, {},
+                                         obstacles_of(*record), {}, m_temp_allocator)) {
+            return false;
+        }
+        record->character->SetInnerBodyShape(made.value());
+        return true;
     }
 
     void overlap(const Shape& shape, core::Vec3 position, core::Quat rotation,
                  std::vector<BodyHandle>& bodies) const override {
         bodies.clear();
-        if (!detail::is_valid_shape(shape)) {
+        if (!detail::is_valid_shape(shape) || std::holds_alternative<MeshShape>(shape)) {
             return;
         }
         const core::Result<JPH::RefConst<JPH::Shape>> query = make_shape(shape);
@@ -606,6 +899,177 @@ public:
     }
 
 private:
+    template <typename Filter>
+    std::optional<RayHit> cast_ray_with(core::Vec3 origin, core::Vec3 direction, float max_distance,
+                                        const Filter& bodies) const {
+        const float length = core::length(direction);
+        if (length <= 0.0f || !(max_distance > 0.0f)) {
+            return std::nullopt;
+        }
+        const JPH::RRayCast ray{JPH::RVec3(to_jolt(origin)),
+                                to_jolt(direction / length * max_distance)};
+        JPH::RayCastResult hit;
+        if (!m_system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, bodies)) {
+            return std::nullopt;
+        }
+
+        const JPH::RVec3 point = ray.GetPointOnRay(hit.mFraction);
+        RayHit result{
+            .point = from_jolt(JPH::Vec3(point)),
+            .distance = hit.mFraction * max_distance,
+        };
+        const JPH::BodyLockRead lock(m_system.GetBodyLockInterface(), hit.mBodyID);
+        if (lock.Succeeded()) {
+            const JPH::Body& body = lock.GetBody();
+            result.normal = from_jolt(body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point));
+            result.body = unpack(body.GetUserData());
+        }
+        if (const BodyIdentity* const found = identity(hit.mBodyID)) {
+            result.user_data = found->user_data;
+        }
+        return result;
+    }
+
+    JPH::CollisionGroup make_group(LayerBits bits) const {
+        return bits.is_default()
+                   ? JPH::CollisionGroup()
+                   : JPH::CollisionGroup(m_layer_filter, bits.layers, bits.collides_with);
+    }
+
+    JPH::BodyID id_of(BodyHandle body) const {
+        const BodyRecord* const record = find(body);
+        return record != nullptr ? record->id : JPH::BodyID();
+    }
+
+    static CharacterObstacles obstacles_of(const CharacterRecord& record) {
+        return CharacterObstacles(record.layers, record.character->GetInnerBodyID());
+    }
+
+    // Finds out what a character stands on, without moving it.
+    void refresh(CharacterRecord& record) {
+        record.character->RefreshContacts({}, {}, obstacles_of(record), {}, m_temp_allocator);
+    }
+
+    // How far a character's shape goes from its center at `from` before it meets something, as a
+    // fraction of `by`, and how much what it meets faces up.
+    struct Reach {
+        float fraction = 1.0f;
+        float up = 0.0f;
+        bool hit = false;
+    };
+
+    Reach reach(const CharacterRecord& record, JPH::RVec3 from, JPH::Vec3 by) const {
+        const JPH::RShapeCast cast(record.character->GetShape(), JPH::Vec3::sReplicate(1.0f),
+                                   JPH::RMat44::sTranslation(from), by);
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+        m_system.GetNarrowPhaseQuery().CastShape(cast, JPH::ShapeCastSettings(), from, collector,
+                                                 {}, {}, obstacles_of(record));
+        if (!collector.HadHit()) {
+            return {};
+        }
+        const JPH::ShapeCastResult& hit = collector.mHit;
+        Reach result{hit.mFraction, 0.0f, true};
+        // At an edge, the way from the edge to the capsule; else the surface's own normal.
+        result.up = -hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero()).GetY();
+        const JPH::BodyLockRead lock(m_system.GetBodyLockInterface(), hit.mBodyID2);
+        if (lock.Succeeded()) {
+            const JPH::Vec3 normal = lock.GetBody().GetWorldSpaceSurfaceNormal(
+                hit.mSubShapeID2, from + hit.mContactPointOn2);
+            result.up = std::max(result.up, normal.GetY());
+        }
+        return result;
+    }
+
+    // The capsule's round end takes the edge of a step for a slope, and climbs it slowly, which
+    // shows as a stutter on stairs. So what the slope held it back by, it goes above the ground
+    // instead: up, forward, and down again, if it can stand there. Jolt does the same by itself
+    // where the edge is too steep to stand on. It keeps its pace up slopes too.
+    void keep_pace(CharacterRecord& record, JPH::Vec3 wanted, JPH::Vec3 moved, float step_seconds) {
+        JPH::CharacterVirtual& walker = *record.character;
+        const JPH::Vec3 across(wanted.GetX(), 0.0f, wanted.GetZ());
+        const float speed = across.Length();
+        if (speed < 0.01f || walker.CanWalkStairs(wanted)) {
+            return;
+        }
+        const JPH::Vec3 direction = across / speed;
+        const float held_back = speed * step_seconds - std::max(moved.Dot(direction), 0.0f);
+        if (held_back < 0.02f * speed * step_seconds) {
+            return;
+        }
+
+        const JPH::RVec3 start = walker.GetCenterOfMassPosition();
+        const JPH::Vec3 up(0.0f, record.step_height, 0.0f);
+        const JPH::Vec3 lift = up * reach(record, start, up).fraction;
+        // Not up to a ceiling or a wall itself, but as near as a character keeps to one.
+        const float gap = walker.GetCharacterPadding();
+        const JPH::Vec3 forward = direction * held_back;
+        if (lift.GetY() <= gap || reach(record, start + lift, direction * (held_back + gap)).hit) {
+            return;
+        }
+        const JPH::RVec3 above = start + lift + forward;
+        const Reach floor = reach(record, above, -lift - up);
+        const float steepest = walker.GetCosMaxSlopeAngle();
+        if (!floor.hit) {
+            return;
+        }
+        if (floor.up < steepest) {
+            // On the edge itself: what lies past it must be something to stand on.
+            constexpr float k_past_edge = 0.15f;
+            const JPH::Vec3 further = direction * k_past_edge;
+            const Reach past = reach(record, above + further, -lift - up);
+            if (!past.hit || past.up < steepest || reach(record, above, further).hit) {
+                return;
+            }
+        }
+        const float down = (lift + up).GetY() * floor.fraction - gap / std::max(floor.up, 0.3f);
+        const float rise = lift.GetY() - down;
+        // A step down is for the next move, which stays on the ground by itself.
+        if (rise < 0.0f) {
+            return;
+        }
+        walker.SetPosition(walker.GetPosition() + forward + JPH::Vec3(0.0f, rise, 0.0f));
+        refresh(record);
+    }
+
+    static std::uint64_t pair_key(const RawContact& contact) {
+        const std::uint32_t a = contact.body_a.GetIndexAndSequenceNumber();
+        const std::uint32_t b = contact.body_b.GetIndexAndSequenceNumber();
+        return (std::uint64_t{std::min(a, b)} << 32) | std::max(a, b);
+    }
+
+    // How many triangles each body touches of each mesh's body, before and after a step.
+    struct Touching {
+        int before = 0;
+        int now = 0;
+        // Whether this step's began or ended is reported already.
+        bool reported = false;
+    };
+
+    void count_mesh_contacts() {
+        for (auto it = m_mesh_contacts.begin(); it != m_mesh_contacts.end();) {
+            it->second.before = it->second.now;
+            it->second.reported = false;
+            it = it->second.now <= 0 ? m_mesh_contacts.erase(it) : std::next(it);
+        }
+        for (const RawContact& contact : m_taken_contacts) {
+            const BodyIdentity* const a = identity(contact.body_a);
+            const BodyIdentity* const b = identity(contact.body_b);
+            if ((a != nullptr && a->is_mesh) || (b != nullptr && b->is_mesh)) {
+                m_mesh_contacts[pair_key(contact)].now +=
+                    contact.kind == ContactEvent::Kind::Began ? 1 : -1;
+            }
+        }
+    }
+
+    // Whether a contact with a mesh's triangle is the first of its bodies' or the last.
+    bool reports(const RawContact& contact) {
+        Touching& touching = m_mesh_contacts[pair_key(contact)];
+        const bool began = contact.kind == ContactEvent::Kind::Began;
+        const bool changes = began ? touching.before <= 0 && touching.now > 0
+                                   : touching.before > 0 && touching.now <= 0;
+        return changes && !std::exchange(touching.reported, true);
+    }
+
     static core::Error invalid(const char* message) {
         return core::Error{core::ErrorCode::InvalidArgument, std::string(message)};
     }
@@ -662,9 +1126,15 @@ private:
         return m_bodies.get(handle_cast<BodyRecord>(body));
     }
 
+    const CharacterRecord* find(CharacterHandle character) const {
+        return m_characters.get(handle_cast<CharacterRecord>(character));
+    }
+
     const BodyRecord* find_moving(BodyHandle body) const {
         const BodyRecord* const record = find(body);
-        return record != nullptr && record->motion != MotionType::Static ? record : nullptr;
+        return record != nullptr && record->motion != MotionType::Static && !record->is_character
+                   ? record
+                   : nullptr;
     }
 
     const BodyRecord* find_dynamic(BodyHandle body) const {
@@ -675,6 +1145,7 @@ private:
     BroadPhaseLayers m_broad_phase_layers;
     ObjectVsBroadPhase m_object_vs_broad_phase;
     ObjectPairs m_object_pairs;
+    JPH::Ref<LayerFilter> m_layer_filter = new LayerFilter();
     JPH::TempAllocatorImpl m_temp_allocator;
     JPH::JobSystemThreadPool m_job_system;
     ContactCollector m_contacts;
@@ -683,6 +1154,8 @@ private:
 
     core::HandlePool<BodyRecord> m_bodies;
     core::HandlePool<JointRecord> m_joints;
+    core::HandlePool<CharacterRecord> m_characters;
+    std::unordered_map<std::uint64_t, Touching> m_mesh_contacts;
     std::unordered_map<std::uint32_t, BodyIdentity> m_identities;
     std::vector<std::uint32_t> m_forgotten;
     std::vector<ContactEvent> m_events;
