@@ -3,7 +3,7 @@
 // renderer draws the scene from a camera of the editor's own.
 //
 //     dream_editor <project folder>       Opens the project's first scene.
-//     dream_editor <scene file>           Opens that scene of the project it is in.
+//     dream_editor <scene file>           Opens that scene, or prefab, of the project it is in.
 //
 // A project's dream.toml may say what the editor opens and how Play builds and starts the game:
 //
@@ -25,10 +25,12 @@
 #include "dream/core/math/matrix.h"
 #include "dream/core/math/quaternion.h"
 #include "dream/editor_panel/editor_panel.h"
+#include "dream/editor_tool/editor_tool.h"
 #include "dream/platform/event.h"
 #include "dream/runtime/animation.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/game.h"
+#include "dream/runtime/model.h"
 #include "dream/runtime/particles.h"
 #include "dream/runtime/program.h"
 #include "dream/runtime/renderer.h"
@@ -44,10 +46,13 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -60,10 +65,11 @@ using core::Vec4;
 namespace {
 
 constexpr float k_panel_width = 380.0f;
-constexpr float k_toolbar_height = 96.0f;
+constexpr float k_toolbar_height = 124.0f;
 constexpr float k_margin = 8.0f;
 // Above any camera a scene would give, so the editor's draws the view.
 constexpr std::int32_t k_editor_camera_priority = 1 << 30;
+constexpr float k_editor_fov_degrees = 50.0f;
 
 #ifdef _WIN32
 constexpr std::string_view k_program_suffix = ".exe";
@@ -94,7 +100,7 @@ std::optional<std::string> read_text(const fs::path& file) {
 // The project from the command line: its folder, or a scene file inside one.
 core::Result<Project> find_project(std::string_view argument) {
     std::error_code error;
-    fs::path given = fs::absolute(fs::path(std::string(argument)), error);
+    fs::path given = fs::absolute(fs::path(std::string(argument)), error).lexically_normal();
     std::optional<fs::path> scene;
     if (fs::is_regular_file(given, error) && given.extension() == ".toml" &&
         given.filename() != "dream.toml") {
@@ -194,6 +200,75 @@ std::vector<core::Aabb> boxes_of(const runtime::World& world, runtime::Entity en
     return boxes;
 }
 
+// A model's triangles, to find what the pointer is on.
+struct PickMesh {
+    struct Part {
+        core::Aabb bounds;
+        std::uint32_t first_index = 0;
+        std::uint32_t index_count = 0;
+        // Moved by a skeleton, so its triangles aren't where the file has them.
+        bool skinned = false;
+    };
+    std::vector<Vec3> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<Part> parts;
+};
+
+core::Result<runtime::AssetFinisher<PickMesh>>
+prepare_pick_mesh(runtime::AssetPrepareContext& context) {
+    const auto file = context.files.read(context.path);
+    if (!file.has_value()) {
+        return file.error();
+    }
+    const std::string folder(context.path.substr(0, context.path.rfind('/') + 1));
+    core::Result<runtime::ModelData> model = runtime::parse_glb(
+        file.value(), [&](std::string_view relative) -> core::Result<std::vector<std::byte>> {
+            return context.files.read(folder + std::string(relative));
+        });
+    if (!model.has_value()) {
+        return model.error();
+    }
+    auto mesh = std::make_shared<PickMesh>();
+    for (const runtime::ModelVertex& vertex : model.value().vertices) {
+        mesh->vertices.push_back(vertex.position);
+    }
+    mesh->indices.assign(model.value().indices.begin(), model.value().indices.end());
+    for (const runtime::ModelPart& part : model.value().parts) {
+        PickMesh::Part kept{.bounds = {},
+                            .first_index = part.first_index,
+                            .index_count = part.index_count,
+                            .skinned = part.skin >= 0};
+        for (std::uint32_t index = 0; index < part.index_count; ++index) {
+            kept.bounds.add(mesh->vertices[mesh->indices[part.first_index + index]]);
+        }
+        mesh->parts.push_back(kept);
+    }
+    return runtime::AssetFinisher<PickMesh>(
+        [mesh](runtime::AssetLoadContext&) -> core::Result<std::optional<PickMesh>> {
+            return std::optional<PickMesh>(std::move(*mesh));
+        });
+}
+
+// How far along a line a triangle is, from either side. The line's direction can have any length.
+std::optional<float> triangle_hit(Vec3 origin, Vec3 direction, Vec3 a, Vec3 b, Vec3 c) {
+    const Vec3 ab = b - a;
+    const Vec3 ac = c - a;
+    const Vec3 p = core::cross(direction, ac);
+    const float size = core::dot(ab, p);
+    if (std::abs(size) < 1.0e-12f) {
+        return std::nullopt;
+    }
+    const Vec3 from = origin - a;
+    const float u = core::dot(from, p) / size;
+    const Vec3 q = core::cross(from, ab);
+    const float v = core::dot(direction, q) / size;
+    const float distance = core::dot(ac, q) / size;
+    if (u < 0.0f || v < 0.0f || u + v > 1.0f || distance <= 0.0f) {
+        return std::nullopt;
+    }
+    return distance;
+}
+
 class Editor final : public runtime::Game {
 public:
     core::Result<void> on_start(runtime::App& app) override {
@@ -215,6 +290,14 @@ public:
             return ready;
         }
         m_panels = app.create_modules<editor_panel::EditorPanel>();
+        if (app.has_module<editor_tool::EditorTool>()) {
+            auto tool = app.create_module<editor_tool::EditorTool>();
+            if (!tool.has_value()) {
+                return tool.error();
+            }
+            m_tool = std::move(tool).value();
+        }
+        app.assets().register_background_loader<PickMesh>(&prepare_pick_mesh);
         // For checks that run the editor and end by themselves.
         m_quit_after_frames = app.config().get_int("editor.quit_after_frames").value_or(0);
         // A game's own components can't be built here, but they stay in the scene, editable.
@@ -241,6 +324,7 @@ public:
         for (const fs::path& assets : m_project->assets) {
             app.files().add_asset_folder(assets);
         }
+        m_scene->set_asset_folders(m_project->assets);
         if (const core::Result<void> opened = m_scene->open(m_project->scene);
             !opened.has_value()) {
             m_status = opened.error().message;
@@ -253,6 +337,8 @@ public:
             }
             // For a check of Play: it plays, moves the selected entity up and saves while the
             // game runs, then quits.
+            // For a check of the tools, by the pointer and the keys: see check_tools.
+            m_check_tools = app.config().get_bool("editor.check_tools").value_or(false);
             if (app.config().get_bool("editor.check_play").value_or(false)) {
                 m_check_play = true;
                 play();
@@ -266,6 +352,12 @@ public:
         if (++m_frames == m_quit_after_frames) {
             app.request_quit();
         }
+        if (m_check_tools) {
+            check_tools(app);
+        }
+        // Clicks in the view and in the entity tree add to the selection while Ctrl is down.
+        m_scene->set_select_adds(app.input().is_down("control"));
+        m_scene->set_place_for_new(m_target);
         debug_ui::DebugUi& ui = m_overlay.begin_frame(app, seconds);
         draw_toolbar(ui, app);
         draw_panels(ui, app);
@@ -276,28 +368,24 @@ public:
         }
         if (!m_overlay.wants_pointer()) {
             move_camera(app);
-            if (app.input().was_pressed("select")) {
-                pick(app);
-            }
         }
         m_wheel = 0.0f;
         m_last_pointer = Vec2{app.input().pointer_position().x, app.input().pointer_position().y};
 
-        watch_file(seconds);
+        watch_file(app, seconds);
         watch_play();
         if (m_check_play) {
             check_play(app, seconds);
         }
 
-        runtime::World* world = m_scene->world();
+        keep_views();
+        runtime::World* world = prepare_world();
         if (world == nullptr) {
             return;
         }
-        if (m_camera_version != m_scene->world_version() || m_camera == runtime::k_no_entity) {
-            add_camera(*world);
-        }
-        place_camera(*world);
-        world->update_transforms();
+        use_pointer(app);
+        // A change may have built another.
+        world = prepare_world();
         if (m_particles.system() != nullptr) {
             m_particles.update(*world, time.delta_seconds);
         }
@@ -319,7 +407,7 @@ public:
         const std::string report = std::format(
             "editor frames={} entities={} problem={}{}", m_frames, m_scene->entities().size(),
             m_scene->problem().empty() ? std::string("none") : m_scene->problem(),
-            m_check_report.empty() ? std::string() : " play: " + m_check_report);
+            m_check_report.empty() ? std::string() : " " + m_check_report);
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         // Unsaved changes aren't lost with the window: they are kept beside the scene.
@@ -337,6 +425,244 @@ public:
     }
 
 private:
+    // The scene as the tool sees it.
+    class ToolView final : public editor_tool::ToolScene {
+    public:
+        ToolView(Editor& editor, runtime::App& app) : m_editor(editor), m_app(app) {}
+
+        std::vector<editor_tool::Item> selected() const override {
+            std::vector<editor_tool::Item> items;
+            const runtime::World& world = *m_editor.m_scene->world();
+            const runtime::Registry& registry = world.registry();
+            for (const std::string& name : m_editor.m_scene->selected_roots()) {
+                const runtime::Entity entity = m_editor.m_scene->entity_in_world(name);
+                if (entity == runtime::k_no_entity) {
+                    continue;
+                }
+                const auto& transform = registry.get<runtime::Transform>(entity);
+                editor_tool::Item item{.name = name,
+                                       .position = transform.position,
+                                       .rotation = transform.rotation,
+                                       .scale = transform.scale,
+                                       .parent = {}};
+                if (const auto* parent = registry.try_get<runtime::Parent>(entity)) {
+                    item.parent = registry.get<runtime::WorldTransform>(parent->entity).matrix;
+                }
+                items.push_back(std::move(item));
+            }
+            return items;
+        }
+        void place(std::span<const editor_tool::Item> items) override {
+            std::vector<std::pair<std::string, runtime::Transform>> places;
+            for (const editor_tool::Item& item : items) {
+                places.emplace_back(item.name, runtime::Transform{.position = item.position,
+                                                                  .rotation = item.rotation,
+                                                                  .scale = item.scale});
+            }
+            m_editor.m_scene->place(places);
+            m_editor.m_scene->world()->update_transforms();
+        }
+        void begin_step() override {
+            m_editor.m_scene->begin_step();
+        }
+        void end_step() override {
+            m_editor.m_scene->end_step();
+        }
+        core::Aabb bounds() const override {
+            core::Aabb all;
+            const runtime::World& world = *m_editor.m_scene->world();
+            const std::set<runtime::Entity> chosen = m_editor.selected_entities();
+            for (const auto [entity, mesh] :
+                 world.registry().view<const runtime::MeshRenderer>().each()) {
+                if (is_inside(world, entity, chosen)) {
+                    for (const core::Aabb& box : boxes_of(world, entity)) {
+                        all.add(box.min);
+                        all.add(box.max);
+                    }
+                }
+            }
+            return all;
+        }
+        std::optional<editor_tool::Surface> surface(Vec3 origin, Vec3 direction) const override {
+            const auto hit = m_editor.surface_under(m_app, runtime::CameraRay{origin, direction},
+                                                    m_editor.selected_entities());
+            return hit.has_value() ? std::optional(hit->surface) : std::nullopt;
+        }
+        void line(Vec3 from, Vec3 to, Vec4 color) override {
+            m_editor.m_renderer.debug_lines().line(from, to, color);
+        }
+
+    private:
+        Editor& m_editor;
+        runtime::App& m_app;
+    };
+
+    struct SurfaceHit {
+        runtime::Entity entity = runtime::k_no_entity;
+        editor_tool::Surface surface;
+        float distance = 0.0f;
+    };
+
+    // Whether an entity is one of these, or inside one.
+    static bool is_inside(const runtime::World& world, runtime::Entity entity,
+                          const std::set<runtime::Entity>& chosen) {
+        while (entity != runtime::k_no_entity) {
+            if (chosen.contains(entity)) {
+                return true;
+            }
+            const auto* parent = world.registry().try_get<runtime::Parent>(entity);
+            entity = parent == nullptr ? runtime::k_no_entity : parent->entity;
+        }
+        return false;
+    }
+
+    [[nodiscard]] std::set<runtime::Entity> selected_entities() const {
+        std::set<runtime::Entity> chosen;
+        for (const std::string& name : m_scene->selection()) {
+            if (const runtime::Entity entity = m_scene->entity_in_world(name);
+                entity != runtime::k_no_entity) {
+                chosen.insert(entity);
+            }
+        }
+        return chosen;
+    }
+
+    // The nearest triangle of a model that a line meets, leaving out those inside `without`.
+    [[nodiscard]] std::optional<SurfaceHit>
+    surface_under(runtime::App& app, const runtime::CameraRay& ray,
+                  const std::set<runtime::Entity>& without) const {
+        const runtime::World& world = *m_scene->world();
+        std::optional<SurfaceHit> nearest;
+        const auto consider = [&](runtime::Entity entity, float distance, Vec3 normal) {
+            if (!nearest.has_value() || distance < nearest->distance) {
+                // Toward where it is looked at from.
+                normal = core::normalized(normal);
+                nearest =
+                    SurfaceHit{entity,
+                               {ray.origin + ray.direction * distance,
+                                core::dot(normal, ray.direction) > 0.0f ? normal * -1.0f : normal},
+                               distance};
+            }
+        };
+        for (const auto [entity, name, mesh, transform] :
+             world.registry()
+                 .view<const runtime::Name, const runtime::MeshRenderer,
+                       const runtime::WorldTransform>()
+                 .each()) {
+            if (is_inside(world, entity, without)) {
+                continue;
+            }
+            const auto setting = m_scene->setting(name.value, "mesh", "model");
+            const auto* path = setting.has_value() ? std::get_if<std::string>(&*setting) : nullptr;
+            const auto back = core::inverse(transform.matrix);
+            if (path == nullptr || path->empty() || !back.has_value()) {
+                continue;
+            }
+            const auto model = app.assets().load<PickMesh>(*path);
+            if (!model.has_value()) {
+                continue;
+            }
+            const PickMesh& triangles = *model.value();
+            // The line in the model's own space, where one step is as far along as in the world.
+            const Vec3 origin = core::transform_point(*back, ray.origin);
+            const Vec3 direction = core::transform_direction(*back, ray.direction);
+            for (const PickMesh::Part& part : triangles.parts) {
+                const std::optional<float> box =
+                    ray_hits(ray, core::transformed(transform.matrix, part.bounds));
+                if (!box.has_value() || (nearest.has_value() && *box > nearest->distance)) {
+                    continue;
+                }
+                if (part.skinned) {
+                    consider(entity, *box, ray.direction * -1.0f);
+                    continue;
+                }
+                for (std::uint32_t index = part.first_index;
+                     index + 2 < part.first_index + part.index_count; index += 3) {
+                    const Vec3 a = triangles.vertices[triangles.indices[index]];
+                    const Vec3 b = triangles.vertices[triangles.indices[index + 1]];
+                    const Vec3 c = triangles.vertices[triangles.indices[index + 2]];
+                    const std::optional<float> hit = triangle_hit(origin, direction, a, b, c);
+                    if (hit.has_value()) {
+                        const Vec3 at = core::transform_point(transform.matrix, a);
+                        consider(entity, *hit,
+                                 core::cross(core::transform_point(transform.matrix, b) - at,
+                                             core::transform_point(transform.matrix, c) - at));
+                    }
+                }
+            }
+        }
+        return nearest;
+    }
+
+    // The world as it is now, with the editor's camera in it, or null without one.
+    runtime::World* prepare_world() {
+        runtime::World* world = m_scene->world();
+        if (world == nullptr) {
+            return nullptr;
+        }
+        if (m_camera_version != m_scene->world_version() || m_camera == runtime::k_no_entity) {
+            add_camera(*world);
+        }
+        place_camera(*world);
+        world->update_transforms();
+        return world;
+    }
+
+    // The tool first, then selecting what is under the pointer.
+    void use_pointer(runtime::App& app) {
+        const Vec2 pointer{app.input().pointer_position().x, app.input().pointer_position().y};
+        const platform::SurfaceSize size = app.surface_size();
+        const std::optional<runtime::CameraRay> ray =
+            runtime::camera_ray(*m_scene->world(), size, pointer);
+        if (!ray.has_value() || size.height == 0) {
+            return;
+        }
+        const bool pressed = app.input().was_pressed("select") && !m_overlay.wants_pointer();
+        ToolView view(*this, app);
+        if (m_tool != nullptr &&
+            m_tool->update(
+                editor_tool::Frame{.eye = ray->origin,
+                                   .direction = ray->direction,
+                                   .pixel = 2.0f *
+                                            std::tan(core::radians(k_editor_fov_degrees) * 0.5f) /
+                                            static_cast<float>(size.height),
+                                   .pressed = pressed,
+                                   .held = app.input().is_down("select"),
+                                   .flip_snap = app.input().is_down("control")},
+                view)) {
+            return;
+        }
+        if (pressed) {
+            pick(app, *ray);
+        }
+    }
+
+    // Each file keeps its own view, so opening a prefab and going back finds the scene as it was.
+    void keep_views() {
+        if (m_scene->file() == m_viewed) {
+            return;
+        }
+        if (!m_viewed.empty()) {
+            m_views[m_viewed] = View{m_target, m_distance, m_yaw, m_pitch};
+        }
+        m_viewed = m_scene->file();
+        if (const auto found = m_views.find(m_viewed); found != m_views.end()) {
+            m_target = found->second.target;
+            m_distance = found->second.distance;
+            m_yaw = found->second.yaw;
+            m_pitch = found->second.pitch;
+        } else if (m_scene->can_go_back()) {
+            // A prefab is around the middle.
+            m_target = {};
+            m_distance = 5.0f;
+        }
+    }
+
+    // A key of the editor's own project file. An editor whose file is older may not have it.
+    static bool pressed(const runtime::App& app, const std::string& action) {
+        return app.config().contains("input.actions." + action) && app.input().was_pressed(action);
+    }
+
     void draw_toolbar(debug_ui::DebugUi& ui, runtime::App& app) {
         const auto width = static_cast<float>(app.surface_size().width);
         ui.next_window_placement(Vec2{k_margin, k_margin},
@@ -368,6 +694,20 @@ private:
                 ui.tooltip("Reads the scene file again, dropping unsaved changes");
                 ui.same_line();
                 draw_play(ui);
+                if (m_scene->can_go_back()) {
+                    ui.same_line();
+                    if (ui.button("Back")) {
+                        if (const core::Result<void> back = m_scene->go_back(); !back.has_value()) {
+                            m_status = back.error().message;
+                        } else {
+                            m_status = std::format("Opened {}", m_scene->file().string());
+                        }
+                    }
+                    ui.tooltip("Goes back to the scene this prefab was opened from");
+                }
+                if (m_tool != nullptr) {
+                    m_tool->draw_options(ui);
+                }
             }
             ui.text_disabled(m_status);
             // Shown here too, as with nothing selected the inspector doesn't say it.
@@ -432,10 +772,24 @@ private:
             m_scene->undo();
         } else if (control && input.was_pressed("redo") && m_scene->can_redo()) {
             m_scene->redo();
+        } else if (control && pressed(app, "copy")) {
+            m_scene->copy_selected();
+        } else if (control && pressed(app, "paste")) {
+            m_scene->paste();
+        } else if (control && pressed(app, "duplicate")) {
+            m_scene->duplicate_selected();
         } else if (input.was_pressed("delete") && !m_scene->selected().empty()) {
-            m_scene->remove_entity(m_scene->selected());
+            m_scene->remove_selected();
         } else if (input.was_pressed("focus")) {
             focus_selected();
+        } else if (!control && m_tool != nullptr && m_scene->world() != nullptr) {
+            ToolView view(*this, app);
+            for (const char* const command :
+                 {"move", "turn", "scale", "own_axes", "snap", "drop", "cancel"}) {
+                if (pressed(app, std::string("tool_") + command)) {
+                    static_cast<void>(m_tool->command(command, view));
+                }
+            }
         }
     }
 
@@ -461,7 +815,7 @@ private:
 
     // Another program, such as a text editor or git, changed the file: it is read again, unless
     // there are changes here, which win until saved or reverted.
-    void watch_file(float seconds) {
+    void watch_file(runtime::App& app, float seconds) {
         m_file_check -= seconds;
         if (m_file_check > 0.0f || !m_scene->is_open()) {
             return;
@@ -473,6 +827,19 @@ private:
             } else {
                 revert();
             }
+        }
+        // The prefabs it uses may change too.
+        std::map<std::string, std::int64_t> versions;
+        for (const std::string& prefab : m_scene->used_prefabs()) {
+            versions[prefab] = app.files().version(prefab).value_or(0);
+        }
+        const bool changed = std::ranges::any_of(versions, [this](const auto& prefab) {
+            const auto before = m_prefab_versions.find(prefab.first);
+            return before != m_prefab_versions.end() && before->second != prefab.second;
+        });
+        m_prefab_versions = std::move(versions);
+        if (changed) {
+            m_scene->refresh();
         }
     }
 
@@ -554,7 +921,8 @@ private:
     void check_play(runtime::App& app, float seconds) {
         m_check_time += seconds;
         if (m_play == Play::Idle || m_check_time > 900.0f) {
-            m_check_report = m_check_saved ? "ended after saving" : "ended before saving";
+            m_check_report =
+                m_check_saved ? "play: ended after saving" : "play: ended before saving";
             app.request_quit();
             m_check_play = false;
             return;
@@ -571,10 +939,110 @@ private:
             m_check_saved = true;
             m_check_time = 0.0f;
         } else if (m_check_saved && !m_restage && !m_build.running() && m_check_time > 6.0f) {
-            m_check_report = std::format("saved while running, assets build exit={}",
-                                         m_build.exit_code());
+            m_check_report =
+                std::format("play: saved while running, assets build exit={}", m_build.exit_code());
             app.request_quit();
             m_check_play = false;
+        }
+    }
+
+    // What a person does with the pointer and the keys to the template's crate: click it, drag it a
+    // meter along X, copy it, lift the copy and drop it on the crate, and undo that. Nothing is
+    // saved.
+    void check_tools(runtime::App& app) {
+        runtime::World* world = m_scene->world();
+        const std::int64_t step = m_frames - 3;
+        if (world == nullptr || step < 0) {
+            return;
+        }
+        const auto place = [&](std::string_view name) {
+            const runtime::Entity entity = m_scene->entity_in_world(name);
+            // Undoing builds another world.
+            return entity == runtime::k_no_entity ? Vec3{} : position_of(*m_scene->world(), entity);
+        };
+        // As the App hands them on.
+        const auto send = [&](const auto& event) {
+            app.input().apply(event);
+            app.events().publish(event);
+        };
+        const auto point = [&](Vec3 at) {
+            const platform::SurfaceSize size = app.surface_size();
+            const auto camera = runtime::camera_view(*world, size);
+            if (!camera.has_value()) {
+                return;
+            }
+            const Vec4 on_screen = camera->view_projection * Vec4{at.x, at.y, at.z, 1.0f};
+            send(platform::PointerMoved{
+                .x = (on_screen.x / on_screen.w * 0.5f + 0.5f) * static_cast<float>(size.width),
+                .y = (0.5f - on_screen.y / on_screen.w * 0.5f) * static_cast<float>(size.height)});
+        };
+        const auto button = [&](bool down) {
+            send(platform::PointerButtonChanged{platform::PointerButton::Left, down});
+        };
+        const auto key = [&](platform::Key which, bool down) {
+            send(platform::KeyChanged{which, down});
+        };
+        // On the red arrow of what is at `at`: the handles are 110 pixels long.
+        const auto arrow = [&](Vec3 at, Vec3 axis) {
+            const float pixel = 2.0f * std::tan(core::radians(k_editor_fov_degrees) * 0.5f) /
+                                static_cast<float>(app.surface_size().height);
+            const Vec3 eye = position_of(*world, m_camera);
+            return at + axis * (core::length(at - eye) * pixel * 110.0f * 0.6f);
+        };
+        const Vec3 x{1.0f, 0.0f, 0.0f};
+        const Vec3 y{0.0f, 1.0f, 0.0f};
+        switch (step) {
+        case 0:
+            point(place("crate") - Vec3{0.0f, 0.4f, 0.0f});
+            button(true);
+            break;
+        case 1:
+            button(false);
+            m_check_report = std::format("tools: selected={}", m_scene->selected());
+            break;
+        case 2:
+            m_check_from = place("crate");
+            point(arrow(m_check_from, x));
+            button(true);
+            break;
+        case 3:
+            point(arrow(m_check_from, x) + x);
+            break;
+        case 4:
+            button(false);
+            m_check_report += std::format(" moved={:.2f}", place("crate").x - m_check_from.x);
+            key(platform::Key::LeftControl, true);
+            key(platform::Key::D, true);
+            break;
+        case 5:
+            key(platform::Key::D, false);
+            key(platform::Key::LeftControl, false);
+            m_check_report += std::format(" copy={}", m_scene->selected());
+            m_check_from = place("crate_2");
+            point(arrow(m_check_from, y));
+            button(true);
+            break;
+        case 6:
+            point(arrow(m_check_from, y) + y * 3.0f);
+            break;
+        case 7:
+            button(false);
+            m_check_report += std::format(" lifted={:.2f}", place("crate_2").y - m_check_from.y);
+            break;
+        case 8:
+            key(platform::Key::End, true);
+            break;
+        case 9:
+            key(platform::Key::End, false);
+            m_check_report += std::format(" dropped={:.2f}", place("crate_2").y - place("crate").y);
+            m_scene->undo();
+            m_scene->undo();
+            m_scene->undo();
+            m_check_report += std::format(" undone={:.2f}", place("crate").x);
+            revert();
+            break;
+        default:
+            break;
         }
     }
 
@@ -601,11 +1069,18 @@ private:
     void add_camera(runtime::World& world) {
         m_camera = world.create_entity();
         world.registry().emplace<runtime::Camera>(
-            m_camera, runtime::Camera{.vertical_fov_degrees = 50.0f,
+            m_camera, runtime::Camera{.vertical_fov_degrees = k_editor_fov_degrees,
                                       .z_near = 0.05f,
                                       .z_far = 1000.0f,
                                       .target = m_target,
                                       .priority = k_editor_camera_priority});
+        // A scene without a light, as a prefab often is, would be black.
+        const runtime::Registry& registry = world.registry();
+        if (registry.view<const runtime::DirectionalLight>().empty() &&
+            registry.view<const runtime::PointLight>().empty() &&
+            registry.view<const runtime::SpotLight>().empty()) {
+            world.registry().emplace<runtime::DirectionalLight>(m_camera);
+        }
         m_camera_version = m_scene->world_version();
     }
 
@@ -639,35 +1114,40 @@ private:
 
     // Selects what is under the pointer: the nearest model, or the marker of an entity without
     // one, such as a light.
-    void pick(runtime::App& app) {
-        runtime::World* world = m_scene->world();
-        if (world == nullptr) {
-            return;
-        }
-        const std::optional<runtime::CameraRay> ray = runtime::camera_ray(
-            *world, app.surface_size(),
-            Vec2{app.input().pointer_position().x, app.input().pointer_position().y});
-        if (!ray.has_value()) {
-            return;
-        }
+    void pick(runtime::App& app, const runtime::CameraRay& ray) {
+        const runtime::World& world = *m_scene->world();
         std::string nearest;
         float nearest_distance = std::numeric_limits<float>::max();
-        for (const auto [entity, name] : world->registry().view<const runtime::Name>().each()) {
-            std::vector<core::Aabb> boxes = boxes_of(*world, entity);
-            if (boxes.empty()) {
-                const Vec3 at = position_of(*world, entity);
-                boxes.push_back(core::Aabb{at - Vec3{0.25f, 0.25f, 0.25f},
-                                           at + Vec3{0.25f, 0.25f, 0.25f}});
+        if (const auto hit = surface_under(app, ray, {})) {
+            nearest = world.registry().get<runtime::Name>(hit->entity).value;
+            nearest_distance = hit->distance;
+        }
+        for (const auto [entity, name] : world.registry().view<const runtime::Name>().each()) {
+            if (!boxes_of(world, entity).empty()) {
+                continue;
             }
-            for (const core::Aabb& box : boxes) {
-                if (const std::optional<float> hit = ray_hits(*ray, box);
-                    hit.has_value() && *hit < nearest_distance) {
-                    nearest_distance = *hit;
-                    nearest = name.value;
-                }
+            const Vec3 at = position_of(world, entity);
+            const core::Aabb box{at - Vec3{0.25f, 0.25f, 0.25f}, at + Vec3{0.25f, 0.25f, 0.25f}};
+            // Not one the view is inside of, as it starts in the scene's own camera's.
+            if (const std::optional<float> hit = ray_hits(ray, box);
+                hit.has_value() && *hit > 0.0f && *hit < nearest_distance) {
+                nearest_distance = *hit;
+                nearest = name.value;
             }
         }
-        m_scene->select(nearest);
+        m_scene->select(whole_or_part(nearest));
+    }
+
+    // A prefab's copy is selected whole first. A click on one that already is selects the part.
+    [[nodiscard]] std::string whole_or_part(const std::string& entity) const {
+        if (!editor_panel::in_prefab(entity)) {
+            return entity;
+        }
+        const std::string copy = entity.substr(0, entity.find('/'));
+        const std::vector<std::string> selection = m_scene->selection();
+        const bool chosen = selection.size() == 1 && (selection.front() == copy ||
+                                                      selection.front().starts_with(copy + "/"));
+        return chosen ? entity : copy;
     }
 
     void focus_selected() {
@@ -677,12 +1157,16 @@ private:
         if (entity == runtime::k_no_entity) {
             return;
         }
+        // With what is inside it, such as a prefab's.
         core::Aabb all;
-        for (const core::Aabb& box : boxes_of(*world, entity)) {
-            all.min = Vec3{std::min(all.min.x, box.min.x), std::min(all.min.y, box.min.y),
-                           std::min(all.min.z, box.min.z)};
-            all.max = Vec3{std::max(all.max.x, box.max.x), std::max(all.max.y, box.max.y),
-                           std::max(all.max.z, box.max.z)};
+        for (const auto [other, mesh] :
+             world->registry().view<const runtime::MeshRenderer>().each()) {
+            if (is_inside(*world, other, {entity})) {
+                for (const core::Aabb& box : boxes_of(*world, other)) {
+                    all.add(box.min);
+                    all.add(box.max);
+                }
+            }
         }
         if (all.empty()) {
             m_target = position_of(*world, entity);
@@ -697,10 +1181,10 @@ private:
     // selected one.
     void draw_markers(const runtime::World& world) {
         runtime::DebugLines& lines = m_renderer.debug_lines();
-        const runtime::Entity selected = m_scene->entity_in_world(m_scene->selected());
+        const std::set<runtime::Entity> selected = selected_entities();
         for (const auto [entity, name] : world.registry().view<const runtime::Name>().each()) {
             const std::vector<core::Aabb> boxes = boxes_of(world, entity);
-            const bool is_selected = entity == selected;
+            const bool is_selected = is_inside(world, entity, selected);
             const Vec4 color = is_selected ? Vec4{1.0f, 0.75f, 0.1f, 1.0f}
                                            : Vec4{0.6f, 0.8f, 1.0f, 1.0f};
             if (boxes.empty()) {
@@ -714,6 +1198,13 @@ private:
         }
     }
 
+    struct View {
+        Vec3 target;
+        float distance = 10.0f;
+        float yaw = 0.0f;
+        float pitch = 0.5f;
+    };
+
     enum class Play { Idle, Building, Running };
 
     runtime::Renderer m_renderer;
@@ -721,7 +1212,12 @@ private:
     runtime::Animation m_animation;
     runtime::DebugOverlay m_overlay;
     std::vector<std::unique_ptr<editor_panel::EditorPanel>> m_panels;
+    // Null without an editor_tool in the configuration.
+    std::unique_ptr<editor_tool::EditorTool> m_tool;
     std::unique_ptr<editor::EditorScene> m_scene;
+    fs::path m_viewed;
+    std::map<fs::path, View> m_views;
+    std::map<std::string, std::int64_t> m_prefab_versions;
     std::optional<Project> m_project;
     std::vector<runtime::Subscription> m_subscriptions;
     runtime::World m_empty;
@@ -744,6 +1240,8 @@ private:
     Play m_play = Play::Idle;
     bool m_restage = false;
     bool m_check_play = false;
+    bool m_check_tools = false;
+    Vec3 m_check_from;
     bool m_check_saved = false;
     float m_check_time = 0.0f;
     std::string m_check_report;

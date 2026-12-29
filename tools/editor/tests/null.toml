@@ -3,7 +3,9 @@ window = "hidden"
 max_fps = 0
 
 [editor]
-quit_after_frames = 5
+quit_after_frames = 14
+# By the pointer and the keys, on the template's crate.
+check_tools = true
 
 [input.actions]
 select = ["mouse:left"]
@@ -15,6 +17,16 @@ undo = ["key:z"]
 redo = ["key:y"]
 delete = ["key:delete"]
 focus = ["key:f"]
+copy = ["key:c"]
+paste = ["key:v"]
+duplicate = ["key:d"]
+tool_move = ["key:w"]
+tool_turn = ["key:e"]
+tool_scale = ["key:r"]
+tool_own_axes = ["key:x"]
+tool_snap = ["key:g"]
+tool_drop = ["key:end"]
+tool_cancel = ["key:escape"]
 
 [modules.windows]
 platform = ["sdl3"]
@@ -23,7 +35,8 @@ rhi = ["null"]
 renderer = ["forward"]
 texture_decoder = ["ktx", "null"]
 debug_ui = ["imgui"]
-editor_panel = ["hierarchy", "inspector"]
+editor_panel = ["hierarchy", "prefabs", "inspector"]
+editor_tool = ["handles", "null"]
 
 [modules.linux]
 platform = ["sdl3"]
@@ -32,7 +45,8 @@ rhi = ["null"]
 renderer = ["forward"]
 texture_decoder = ["ktx", "null"]
 debug_ui = ["imgui"]
-editor_panel = ["hierarchy", "inspector"]
+editor_panel = ["hierarchy", "prefabs", "inspector"]
+editor_tool = ["handles", "null"]
 
 [modules.macos]
 platform = ["sdl3"]
@@ -41,7 +55,8 @@ rhi = ["null"]
 renderer = ["forward"]
 texture_decoder = ["ktx", "null"]
 debug_ui = ["imgui"]
-editor_panel = ["hierarchy", "inspector"]
+editor_panel = ["hierarchy", "prefabs", "inspector"]
+editor_tool = ["handles", "null"]
 
 [modules.ios]
 platform = ["sdl3"]
@@ -50,7 +65,8 @@ rhi = ["null"]
 renderer = ["forward"]
 texture_decoder = ["ktx", "null"]
 debug_ui = ["imgui"]
-editor_panel = ["hierarchy", "inspector"]
+editor_panel = ["hierarchy", "prefabs", "inspector"]
+editor_tool = ["handles", "null"]
 
 [audio]
 muted = true

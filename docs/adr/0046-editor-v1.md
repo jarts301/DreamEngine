@@ -146,6 +146,7 @@ game's log then shows it loaded the scene again.
 - Play needs CMake on the PATH, and a game built in debug, where hot reload is on.
 - Components describe their fields beside their readers, which can drift apart: a field the reader
   stops reading still shows.
-- Still to do: an asset browser, moving entities with handles in the view, editing 2D scenes from
-  a 2D camera, multi-selection and copying, field descriptions for the remaining built-in
-  components, and applying edits to the world without building it again.
+- Still to do: an asset browser, editing 2D scenes from a 2D camera, field descriptions for the
+  remaining built-in components, and applying edits other than places to the world without building
+  it again. Handles, multi-selection, copying and prefabs came with
+  [ADR 0176](0176-editor-tools.md).

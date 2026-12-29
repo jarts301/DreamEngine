@@ -63,6 +63,7 @@ add_library(dream_runtime STATIC
     src/renderer.cpp
     src/saves.cpp
     src/resource_monitor.cpp
+    src/prefab.cpp
     src/scene_document.cpp
     src/scene_loader.cpp
     src/screenshot.cpp
@@ -153,6 +154,7 @@ if(DREAM_BUILD_TESTS)
             tests/sight_test.cpp
             tests/profiling_test.cpp
             tests/renderer_test.cpp
+            tests/prefab_test.cpp
             tests/scene_document_test.cpp
             tests/scene_loader_test.cpp
             tests/screenshot_test.cpp

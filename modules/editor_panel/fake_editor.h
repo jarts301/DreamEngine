@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -162,6 +163,38 @@ public:
         selection = entity;
     }
     std::string problem() const override {
+        return {};
+    }
+
+    // The prefab of each copy, the project's prefabs, and what was asked of them.
+    std::map<std::string, std::string, std::less<>> copies;
+    std::vector<std::string> files;
+    std::vector<std::string> asked;
+    std::set<std::string> overrides;
+
+    std::vector<std::string> prefabs() const override {
+        return files;
+    }
+    std::string prefab(std::string_view entity) const override {
+        const auto found = copies.find(entity);
+        return found == copies.end() ? std::string() : found->second;
+    }
+    bool overridden(std::string_view entity, std::string_view component,
+                    std::string_view key) const override {
+        return overrides.contains(std::format("{}.{}.{}", entity, component, key));
+    }
+    core::Result<void> add_prefab(std::string_view path) override {
+        asked.push_back(std::format("add {}", path));
+        return {};
+    }
+    core::Result<void> make_prefab(std::string_view name) override {
+        asked.push_back(std::format("make {}", name));
+        return name == "taken" ? core::Result<void>(core::Error{core::ErrorCode::InvalidArgument,
+                                                                "There is already one"})
+                               : core::Result<void>{};
+    }
+    core::Result<void> edit_prefab(std::string_view path) override {
+        asked.push_back(std::format("edit {}", path));
         return {};
     }
 

@@ -136,3 +136,29 @@ TEST_CASE("The inspector renames, reparents, and adds and removes components") {
     panel->draw(nothing, scene);
     CHECK(nothing.showed("Select an entity to see its components"));
 }
+
+TEST_CASE("The inspector changes a prefab's entity for its copy, and takes the change back") {
+    const std::unique_ptr<EditorPanel> panel = make_panel();
+    FakeScene scene;
+    scene.scene = {{"lamp", "", {}},
+                   {"lamp/bulb", "lamp", {{"glow", {{"power", 5.0}, {"warm", true}}}}}};
+    scene.copies = {{"lamp", "assets:/prefabs/lamp.toml"}};
+    scene.overrides = {"lamp/bulb.glow.power"};
+    scene.select("lamp/bulb");
+    FakeUi ui;
+    ui.clicks.insert("x##remove.glow.power");
+    panel->draw(ui, scene);
+    // It has no name or parent of its own.
+    CHECK_FALSE(ui.showed("Name"));
+    CHECK_FALSE(ui.showed("Parent"));
+    CHECK(ui.showed("In lamp, from assets:/prefabs/lamp.toml"));
+    CHECK(ui.showed("Reset glow##remove.glow"));
+    // Only what was changed can be taken back.
+    CHECK_FALSE(ui.showed("x##remove.glow.warm"));
+    CHECK_FALSE(scene.setting("lamp/bulb", "glow", "power").has_value());
+
+    scene.select("lamp");
+    FakeUi copy;
+    panel->draw(copy, scene);
+    CHECK(copy.showed("A copy of assets:/prefabs/lamp.toml"));
+}

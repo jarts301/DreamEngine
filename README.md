@@ -23,6 +23,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
 | [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, blending them with animation graphs, root motion, events, and making animated models |
 | [Characters and cameras](docs/guides/characters.md) | A person who walks through a level in 3D, on stairs, slopes and lifts, levels to collide with, and a camera over the shoulder or turning around them |
+| [The editor](docs/guides/editor.md) | Filling a scene: handles, snapping, copying, and prefabs, which are groups of entities used many times |
 | [Levels](docs/guides/levels.md) | Large places made of areas that load around the player behind doors, aren't drawn while out of sight and remember what happened in them; things to use; and loading anything else in the background |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
@@ -324,16 +325,21 @@ components', get a control by their values' types. Every change shows at once in
 
 | Do | How |
 |---|---|
-| Select | Click a model, or a light's or camera's cross, or a name in Entities |
+| Select | Click a model, or a light's or camera's cross, or a name in Entities; Ctrl and click for more |
+| Move, turn, scale | W, E, R, then drag a handle; G snaps to round numbers, End puts down on what is below |
+| Copy, paste, duplicate | Ctrl+C, Ctrl+V, Ctrl+D |
+| Use a group many times | Make a prefab of it in the Prefabs panel: changing the prefab changes every copy |
 | Look around | Right drag turns, middle drag moves, the wheel goes nearer, F frames the selection |
 | Save, undo, redo | Ctrl+S, Ctrl+Z, Ctrl+Y |
-| Remove the selected entity | Delete |
+| Remove the selected | Delete |
 | Play | Saves, builds the game with CMake, and starts it. While it runs, each save reaches it through hot reload |
 
 Play needs CMake on the PATH and a debug build, as `[editor] build` names (`build/windows-debug` by
-default). What the game prints goes to `editor_game.log` in that folder. The editor's panels are `editor_panel` modules, so a project can add its own. Comments in
+default). What the game prints goes to `editor_game.log` in that folder. The editor's panels are `editor_panel` modules and its handles an `editor_tool`
+module, so a project can add its own. Comments in
 a scene, other than those at its top, aren't kept when the editor saves it. See
-[ADR 0046](docs/adr/0046-editor-v1.md).
+[The editor](docs/guides/editor.md), and ADRs [0046](docs/adr/0046-editor-v1.md),
+[0175](docs/adr/0175-prefabs.md) and [0176](docs/adr/0176-editor-tools.md).
 
 ## Run the cube
 
@@ -1131,7 +1137,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output. |
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library, without `box-shadow` ([ADR 0148](docs/adr/0148-box-shadows.md)). |
 | `debug_ui` | `imgui`, `null` | all | all | |
-| `editor_panel` | `hierarchy`, `inspector` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
+| `editor_panel` | `hierarchy`, `prefabs`, `inspector` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
+| `editor_tool` | `handles`, `null` | all | — | What the pointer does in the editor's scene view: `handles` moves, turns and scales, with snapping; `null` only selects. Only the editor lists it; see [The editor](docs/guides/editor.md). |
 | `platform` | `sdl3`, `headless`, `null` | all | all | `headless` is for dedicated servers: no window, real files, HTTP requests through the system's client, and it runs until stopped; see [Dedicated servers](docs/guides/dedicated-servers.md). |
 | `profiler` | `timeline`, `null` | all | all | `timeline` saves a trace to open in Perfetto; see [Profiling](#profiling). |
 | `asset_source` | `bundles`, `files` | all | all | Where assets are read from: `bundles` ships a project's bundles apart and reads them while mounted. Optional; without it the platform reads them. See [Asset database and bundles](#asset-database-and-bundles). |

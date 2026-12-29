@@ -41,12 +41,13 @@ if(DREAM_BUILD_TESTS)
     dream_add_game(dream_editor_play_check SOURCES ${editor_sources} CONFIG tests/play.toml)
     target_include_directories(dream_editor_play_check PRIVATE src)
 
-    # Opens the project template's scene, on the null backends, and quits after a few frames.
+    # Opens the project template's scene, on the null backends, moves and copies its crate with the
+    # pointer and the keys, and quits after a few frames.
     dream_add_game(dream_editor_null SOURCES ${editor_sources} CONFIG tests/null.toml)
     target_include_directories(dream_editor_null PRIVATE src)
     add_test(NAME dream_editor_null
         COMMAND dream_editor_null "${DreamEngine_SOURCE_DIR}/templates/game")
     set_tests_properties(dream_editor_null PROPERTIES
-        PASS_REGULAR_EXPRESSION "editor frames=5 entities=4 problem=none"
+        PASS_REGULAR_EXPRESSION "editor frames=14 entities=4 problem=none tools: selected=crate moved=1.00 copy=crate_2 lifted=3.00 dropped=2.00 undone=0.00"
         ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
 endif()

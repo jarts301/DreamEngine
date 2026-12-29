@@ -149,16 +149,41 @@ void Config::merge(const Config& other, std::string_view from_table) {
          entry != other.m_values.end() && entry->first.starts_with(prefix); ++entry) {
         const std::string key = entry->first.substr(prefix.size());
         m_values.insert_or_assign(key, entry->second);
-        // The tables it is inside exist too, so tables_in finds them.
-        for (std::size_t dot = key.find('.'); dot != std::string::npos;
-             dot = key.find('.', dot + 1)) {
-            m_tables.insert(key.substr(0, dot));
-        }
+        add_tables_of(key);
     }
     for (auto table = other.m_tables.lower_bound(prefix);
          table != other.m_tables.end() && table->starts_with(prefix); ++table) {
         m_tables.insert(table->substr(prefix.size()));
     }
+}
+
+// So that tables_in finds them.
+void Config::add_tables_of(std::string_view key) {
+    for (std::size_t dot = key.find('.'); dot != std::string_view::npos;
+         dot = key.find('.', dot + 1)) {
+        m_tables.emplace(key.substr(0, dot));
+    }
+}
+
+void Config::merge_into(std::string_view table, const Config& other, std::string_view from_table) {
+    add_tables_of(table);
+    m_tables.emplace(table);
+    const std::string prefix = std::format("{}.", from_table);
+    for (auto entry = other.m_values.lower_bound(prefix);
+         entry != other.m_values.end() && entry->first.starts_with(prefix); ++entry) {
+        set(std::format("{}.{}", table, std::string_view(entry->first).substr(prefix.size())),
+            entry->second);
+    }
+    for (auto inside = other.m_tables.lower_bound(prefix);
+         inside != other.m_tables.end() && inside->starts_with(prefix); ++inside) {
+        m_tables.insert(
+            std::format("{}.{}", table, std::string_view(*inside).substr(prefix.size())));
+    }
+}
+
+void Config::set(std::string_view key, ConfigValue value) {
+    add_tables_of(key);
+    m_values.insert_or_assign(std::string(key), std::move(value));
 }
 
 const ConfigValue* Config::find(std::string_view key) const {

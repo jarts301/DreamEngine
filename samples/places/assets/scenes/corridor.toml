@@ -39,10 +39,12 @@ motion = "static"
 half_extents = [0.1, 1.5, 4.0]
 layers = ["level"]
 
+[entities.lamp]
+prefab = "assets:/prefabs/lamp.toml"
+
 [entities.lamp.transform]
 position = [0, 2.6, -4.0]
 
-[entities.lamp.point_light]
+[entities.lamp.overrides.light.point_light]
 color = [0.6, 0.75, 1.0]
 intensity = 3.0
-range = 9.0

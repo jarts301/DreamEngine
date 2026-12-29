@@ -1,0 +1,6 @@
+# The light of a room. Each room's scene has a copy, with its own color (docs/guides/levels.md).
+
+[entities.light.point_light]
+color = [1.0, 0.8, 0.5]
+intensity = 6.0
+range = 9.0
