@@ -23,3 +23,20 @@ doors = ["yard"]
 scene = "assets:/scenes/yard.toml"
 min = [-6.2, -1.0, -30.2]
 max = [6.2, 4.0, -18.0]
+
+# What one can see through: the doorways, each open to view while its door isn't shut.
+
+[openings.door_0]
+between = ["hall", "corridor"]
+min = [-1.0, 0.0, 0.0]
+max = [1.0, 2.4, 0.0]
+
+[openings.door_1]
+between = ["corridor", "store"]
+min = [-1.0, 0.0, -8.0]
+max = [1.0, 2.4, -8.0]
+
+[openings.door_2]
+between = ["store", "yard"]
+min = [-1.0, 0.0, -18.0]
+max = [1.0, 2.4, -18.0]

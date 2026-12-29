@@ -68,7 +68,10 @@ finds what a `Weapon` hits ([ADR 0162](../docs/adr/0162-hit-detection.md), and t
 `AssetManager::load_in_background` and `SceneLoader::load_in_background` load while the game runs
 ([ADR 0170](../docs/adr/0170-loading-in-the-background.md)), and `runtime::Level`, which needs
 `level_streaming` listed, loads and unloads a level's areas around the player
-([ADR 0171](../docs/adr/0171-level-streaming.md), and the [levels guide](../docs/guides/levels.md)).
+([ADR 0171](../docs/adr/0171-level-streaming.md), and the [levels guide](../docs/guides/levels.md)). `runtime::Sight` tells the renderer
+which areas are out of sight ([ADR 0172](../docs/adr/0172-visibility.md)), `WorldMemory` keeps what
+happened in them ([ADR 0173](../docs/adr/0173-world-state.md)), and `Interactions` finds what the
+player would use ([ADR 0174](../docs/adr/0174-interaction.md)).
 [samples/arcade_demo](../samples/arcade_demo/src/arcade_demo.cpp) adds `runtime::Audio`,
 `runtime::UserInterface` and `runtime::DebugOverlay`, which need `audio`, `ui` and `debug_ui`
 listed the same way.

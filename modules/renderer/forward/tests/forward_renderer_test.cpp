@@ -607,6 +607,27 @@ TEST_CASE_FIXTURE(Fixture, "The forward renderer skips parts out of the camera's
     CHECK(contains(std::string(renderer->describe()), "parts out of view are skipped"));
 }
 
+TEST_CASE_FIXTURE(Fixture, "The forward renderer draws only the shadows of parts out of sight") {
+    state.render_target_formats = {rhi::TextureFormat::Depth32Float};
+    start("[renderer.shadows]\nmode = \"on\"\ncascades = 1\nresolution = 1024");
+    std::array meshes{box_part(Vec3{0.0f, 0.0f, 0.0f}), box_part(Vec3{1.0f, 0.0f, 0.0f})};
+    const auto drawn = [&] {
+        FrameStats stats;
+        draw(
+            Frame{
+                .size = k_size, .view = view_from({0, 3, 8}), .sun = Sunlight{}, .meshes = meshes},
+            &stats);
+        return stats;
+    };
+    const FrameStats both = drawn();
+    CHECK(both.draws == 2);
+    meshes[1].in_sight = false;
+    const FrameStats one = drawn();
+    CHECK(one.draws == 1);
+    CHECK(one.culled == 1);
+    CHECK(one.shadow_casters == both.shadow_casters);
+}
+
 TEST_CASE_FIXTURE(Fixture, "The forward renderer draws everything with culling off") {
     start("[renderer]\nculling = false");
     const std::array meshes{box_part(Vec3{0.0f, 0.0f, 0.0f}), box_part(Vec3{0.0f, 0.0f, 20.0f})};

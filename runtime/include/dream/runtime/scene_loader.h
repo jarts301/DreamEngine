@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -179,6 +180,16 @@ using ComponentReader = std::function<core::Result<void>(ComponentContext&)>;
 
 class SceneLoader;
 
+// What a game changes of a scene as it loads, such as what its player did there before (ADR 0173).
+// Both are optional.
+struct SceneEdits {
+    // Whether to leave an entity out, by its name. Its children go with it, and so do the
+    // components of others that name it with ComponentContext::find, such as a joint to it.
+    std::function<bool(std::string_view name)> leave_out;
+    // Called with each entity once its components are read, before the game sees it.
+    std::function<void(Entity entity, std::string_view name)> finish;
+};
+
 // A scene on its way into a world, from SceneLoader::load_in_background (ADR 0170). It reads the
 // file and the assets it names on loading threads, then builds its entities, a few each frame.
 // Letting go of it before it is done takes away those it has built.
@@ -220,16 +231,20 @@ private:
     // One component of the file.
     struct Part {
         std::string entity;
+        // Empty at the end of an entity's.
         std::string component;
     };
     struct File;
 
-    SceneLoad(SceneLoader& scenes, std::string path, World* into);
+    SceneLoad(SceneLoader& scenes, std::string path, World* into, SceneEdits edits);
 
     void read_file();
-    // Creates the scene's entities, and lists its components.
+    // Finds the entities to leave out.
+    void find_left_out();
+    // Creates the scene's entities, and lists its components. With `edited`, without those left
+    // out.
     [[nodiscard]] core::Result<void> begin(World& world, SceneNames& names,
-                                           std::vector<Part>& parts) const;
+                                           std::vector<Part>& parts, bool edited) const;
     void find_assets(const std::function<bool()>& time_left);
     // Puts each entity's parts together, after those of the entities it needs.
     [[nodiscard]] std::vector<Part> in_order(std::vector<Part> parts) const;
@@ -249,6 +264,10 @@ private:
     std::vector<Part> m_again;
     // By entity, the others it needs whole before it.
     std::unordered_map<std::string, std::vector<std::string>> m_needs;
+    SceneEdits m_edits;
+    std::unordered_set<std::string> m_left_out;
+    // The components that name one left out: the entity's name, a space and the component's.
+    std::unordered_set<std::string> m_parts_left_out;
     std::size_t m_next = 0;
     AssetCollection m_assets;
 
@@ -307,8 +326,8 @@ public:
 
     // Loads it without holding up the game, into `into`, which other scenes may be in, or into a
     // world of its own (ADR 0170). A game calls the result's update() each frame.
-    [[nodiscard]] std::unique_ptr<SceneLoad> load_in_background(std::string_view path,
-                                                                World* into = nullptr);
+    [[nodiscard]] std::unique_ptr<SceneLoad>
+    load_in_background(std::string_view path, World* into = nullptr, SceneEdits edits = {});
 
     // The same from scene text already in memory.
     [[nodiscard]] core::Result<std::unique_ptr<World>> parse(std::string_view text);

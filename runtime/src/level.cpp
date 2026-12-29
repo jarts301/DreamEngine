@@ -7,6 +7,7 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/scene_loader.h"
 #include "dream/runtime/world.h"
+#include "dream/runtime/world_memory.h"
 
 #include <algorithm>
 #include <chrono>
@@ -51,6 +52,11 @@ core::Result<void> Level::initialize(App& app) {
         app.create_module<level_streaming::LevelStreaming>();
     if (!streaming.has_value()) {
         return streaming.error();
+    }
+    if (app.has_module<visibility::Visibility>()) {
+        if (auto ready = m_sight.initialize(app); !ready.has_value()) {
+            return ready;
+        }
     }
     return initialize(app, std::move(streaming).value());
 }
@@ -152,6 +158,64 @@ core::Result<void> Level::open(std::string_view path, World& world) {
         }
     }
 
+    std::vector<visibility::Opening> openings;
+    std::vector<std::string> opening_names;
+    for (const std::string_view name : config.tables_in("openings")) {
+        const std::string prefix = std::format("openings.{}", name);
+        const auto invalid = [&](std::string_view message) {
+            return level_error(path, std::format("opening '{}': {}", name, message));
+        };
+        for (const std::string_view key : config.keys_in(prefix)) {
+            if (key != "between" && key != "min" && key != "max") {
+                return invalid(std::format("unknown setting '{}'", key));
+            }
+        }
+        const auto between = config.get_string_list(prefix + ".between");
+        if (!between.has_value() || between->size() != 2 || (*between)[0] == (*between)[1]) {
+            return invalid("'between' must be two areas");
+        }
+        const auto from = std::ranges::find(areas, (*between)[0], &Area::name);
+        const auto to = std::ranges::find(areas, (*between)[1], &Area::name);
+        if (from == areas.end() || to == areas.end()) {
+            return invalid(
+                std::format("the level has no area '{}'", (*between)[from == areas.end() ? 0 : 1]));
+        }
+        const auto min = read_corner(config, prefix + ".min");
+        const auto max = read_corner(config, prefix + ".max");
+        if (!min.has_value() || !max.has_value() || min->x > max->x || min->y > max->y ||
+            min->z > max->z) {
+            return invalid("'min' and 'max' must be three numbers each, with min not above max");
+        }
+        openings.push_back({.from = static_cast<std::uint32_t>(from - areas.begin()),
+                            .to = static_cast<std::uint32_t>(to - areas.begin()),
+                            .bounds = {*min, *max}});
+        opening_names.emplace_back(name);
+    }
+    if (!openings.empty()) {
+        // Doors without one: nobody said what they show, so all of it.
+        const std::size_t given = openings.size();
+        for (std::uint32_t from = 0; from < areas.size(); ++from) {
+            for (const std::uint32_t to : areas[from].doors) {
+                const bool known = std::any_of(
+                    openings.begin(), openings.begin() + static_cast<std::ptrdiff_t>(given),
+                    [&](const visibility::Opening& opening) {
+                        return (opening.from == from && opening.to == to) ||
+                               (opening.from == to && opening.to == from);
+                    });
+                if (!known) {
+                    openings.push_back({.from = from, .to = to, .bounds = {}});
+                }
+            }
+        }
+    }
+
+    std::vector<core::Aabb> places;
+    for (const Area& area : areas) {
+        places.push_back(area.bounds);
+    }
+    m_sight.set_places(std::move(places), std::move(openings));
+    m_openings = std::move(opening_names);
+    m_path = path;
     m_areas = std::move(areas);
     m_status = std::move(status);
     m_wishes.assign(m_areas.size(), AreaWish{});
@@ -174,6 +238,8 @@ void Level::close() {
     m_load.reset();
     m_loading.reset();
     m_world = nullptr;
+    m_sight.set_places({}, {});
+    m_openings.clear();
     m_areas.clear();
     m_status.clear();
     m_wishes.clear();
@@ -194,6 +260,31 @@ AreaState Level::state(std::string_view name) const {
 void Level::keep(std::string_view name, bool keep) {
     if (const std::optional<std::uint32_t> area = find(name)) {
         m_status[*area].keep = keep;
+    }
+}
+
+void Level::set_open(std::string_view opening, bool open) {
+    if (const auto found = std::ranges::find(m_openings, opening); found != m_openings.end()) {
+        m_sight.set_open(static_cast<std::uint32_t>(found - m_openings.begin()), open);
+    }
+}
+
+void Level::remember_in(WorldMemory* memory) {
+    m_memory = memory;
+}
+
+std::string Level::memory_key(std::uint32_t area) const {
+    return std::format("{}/{}", m_path, m_areas[area].name);
+}
+
+void Level::note_places() {
+    if (m_memory == nullptr || m_world == nullptr || m_world_lifetime.expired()) {
+        return;
+    }
+    for (std::uint32_t area = 0; area < m_status.size(); ++area) {
+        if (m_status[area].state == AreaState::Ready) {
+            m_memory->note(*m_world, memory_key(area), false);
+        }
     }
 }
 
@@ -278,7 +369,20 @@ void Level::load_some(double seconds) {
         }
         status.state = AreaState::Loading;
         m_loading = next;
-        m_load = m_app->scenes().load_in_background(status.scene, m_world);
+        SceneEdits edits;
+        if (m_memory != nullptr) {
+            const std::string key = memory_key(*next);
+            // Those of a world that was destroyed before the level closed.
+            m_memory->forget_loading(key);
+            edits.leave_out = [memory = m_memory, key](std::string_view name) {
+                return memory->is_gone(key, name);
+            };
+            edits.finish = [memory = m_memory, key, world = m_world](Entity entity,
+                                                                     std::string_view name) {
+                memory->restore(*world, entity, key, name);
+            };
+        }
+        m_load = m_app->scenes().load_in_background(status.scene, m_world, std::move(edits));
     }
     if (!m_load->update(seconds)) {
         return;
@@ -288,6 +392,9 @@ void Level::load_some(double seconds) {
     const std::unique_ptr<SceneLoad> load = std::exchange(m_load, nullptr);
     m_loading.reset();
     if (load->error().has_value()) {
+        if (m_memory != nullptr) {
+            m_memory->forget_loading(memory_key(area));
+        }
         DREAM_LOG_ERROR("Level: area '{}': {}", m_areas[area].name, load->error()->message);
         set_unloaded(area, AreaState::Failed);
         return;
@@ -308,10 +415,16 @@ void Level::cancel_load() {
         return;
     }
     m_load.reset();
+    if (m_memory != nullptr) {
+        m_memory->forget_loading(memory_key(*m_loading));
+    }
     set_unloaded(*std::exchange(m_loading, std::nullopt), AreaState::Unloaded);
 }
 
 void Level::unload(std::uint32_t area) {
+    if (m_memory != nullptr) {
+        m_memory->note(*m_world, memory_key(area), true);
+    }
     m_status[area].state = AreaState::Unloading;
     for (const auto [entity, in] : m_world->registry().view<const InArea>().each()) {
         if (in.area == area) {
@@ -379,6 +492,10 @@ void Level::reload(const ScenesChanged& changed) {
         if (m_loading == area) {
             cancel_load();
         } else if (m_status[area].state == AreaState::Ready) {
+            // Whoever changed it wants to see it as it now is.
+            if (m_memory != nullptr) {
+                m_memory->forget_loading(memory_key(area));
+            }
             unload(area);
         } else if (m_status[area].state == AreaState::Failed) {
             m_status[area].state = AreaState::Unloaded;

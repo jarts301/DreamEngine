@@ -399,15 +399,18 @@ core::Result<std::unique_ptr<World>> SceneLoader::parse(std::string_view text) {
     return world;
 }
 
-std::unique_ptr<SceneLoad> SceneLoader::load_in_background(std::string_view path, World* into) {
+std::unique_ptr<SceneLoad> SceneLoader::load_in_background(std::string_view path, World* into,
+                                                           SceneEdits edits) {
     // Before reading, so a change while it loads is still seen.
     m_loaded.insert_or_assign(std::string(path), m_files.version(path).value_or(0));
-    return std::unique_ptr<SceneLoad>(new SceneLoad(*this, std::string(path), into));
+    return std::unique_ptr<SceneLoad>(
+        new SceneLoad(*this, std::string(path), into, std::move(edits)));
 }
 
-SceneLoad::SceneLoad(SceneLoader& scenes, std::string path, World* into)
+SceneLoad::SceneLoad(SceneLoader& scenes, std::string path, World* into, SceneEdits edits)
     : m_scenes(scenes), m_path(std::move(path)),
-      m_file(scenes.m_assets.load_in_background<File>(m_path)), m_world(into) {
+      m_file(scenes.m_assets.load_in_background<File>(m_path)), m_edits(std::move(edits)),
+      m_world(into) {
     if (m_world == nullptr) {
         m_own_world = std::make_unique<World>();
         m_world = m_own_world.get();
@@ -491,18 +494,48 @@ void SceneLoad::read_file() {
         fail(file.error());
         return;
     }
+    find_left_out();
     m_trial = std::make_unique<World>();
-    if (core::Result<void> begun = begin(*m_trial, m_names, m_parts); !begun.has_value()) {
+    if (core::Result<void> begun = begin(*m_trial, m_names, m_parts, false); !begun.has_value()) {
         fail(begun.error());
         return;
     }
     m_step = Step::Finding;
 }
 
-core::Result<void> SceneLoad::begin(World& world, SceneNames& names,
-                                    std::vector<Part>& parts) const {
+void SceneLoad::find_left_out() {
+    if (!m_edits.leave_out) {
+        return;
+    }
     const core::Config& config = *m_file.result().value()->config;
-    const std::vector<std::string_view> entity_names = config.tables_in("entities");
+    std::unordered_map<std::string, std::vector<std::string>> children;
+    std::vector<std::string> out;
+    for (const std::string_view name : config.tables_in("entities")) {
+        if (const auto parent = config.get_string(std::format("entities.{}.parent", name))) {
+            children[std::string(*parent)].emplace_back(name);
+        }
+        if (m_edits.leave_out(name)) {
+            out.emplace_back(name);
+        }
+    }
+    while (!out.empty()) {
+        std::string name = std::move(out.back());
+        out.pop_back();
+        if (m_left_out.insert(name).second) {
+            std::ranges::copy(children[name], std::back_inserter(out));
+        }
+    }
+}
+
+core::Result<void> SceneLoad::begin(World& world, SceneNames& names, std::vector<Part>& parts,
+                                    bool edited) const {
+    const core::Config& config = *m_file.result().value()->config;
+    std::vector<std::string_view> entity_names = config.tables_in("entities");
+    if (edited) {
+        std::erase_if(entity_names, [this](std::string_view name) {
+            return m_left_out.contains(std::string(name));
+        });
+    }
     names.clear();
     parts.clear();
     for (const std::string_view name : entity_names) {
@@ -516,7 +549,9 @@ core::Result<void> SceneLoad::begin(World& world, SceneNames& names,
         }
         for (const std::string_view component :
              config.tables_in(std::format("entities.{}", name))) {
-            parts.push_back(Part{std::string(name), std::string(component)});
+            if (!edited || !m_parts_left_out.contains(std::format("{} {}", name, component))) {
+                parts.push_back(Part{std::string(name), std::string(component)});
+            }
         }
     }
     return {};
@@ -529,9 +564,10 @@ void SceneLoad::find_assets(const std::function<bool()>& time_left) {
         const Part& part = m_parts[m_next];
         const std::size_t missed = m_assets.missed();
         assets.set_collecting(&m_assets);
+        std::vector<std::string> needs;
         const core::Result<void> read =
             m_scenes.read_component(config, part.entity, part.component, *m_trial,
-                                    m_names.at(part.entity), m_names, &m_needs[part.entity]);
+                                    m_names.at(part.entity), m_names, &needs);
         assets.set_collecting(nullptr);
         if (m_assets.missed() != missed) {
             // Whether it failed or made do without, it runs again with the asset.
@@ -539,6 +575,12 @@ void SceneLoad::find_assets(const std::function<bool()>& time_left) {
         } else if (!read.has_value()) {
             fail(read.error());
             return;
+        }
+        for (std::string& needed : needs) {
+            if (m_left_out.contains(needed)) {
+                m_parts_left_out.insert(std::format("{} {}", part.entity, part.component));
+            }
+            m_needs[part.entity].push_back(std::move(needed));
         }
         ++m_next;
         if (!time_left()) {
@@ -551,7 +593,7 @@ void SceneLoad::find_assets(const std::function<bool()>& time_left) {
         m_parts = std::exchange(m_again, {});
         std::vector<Part> all;
         m_trial = std::make_unique<World>();
-        if (core::Result<void> begun = begin(*m_trial, m_names, all); !begun.has_value()) {
+        if (core::Result<void> begun = begin(*m_trial, m_names, all, false); !begun.has_value()) {
             fail(begun.error());
             return;
         }
@@ -559,7 +601,7 @@ void SceneLoad::find_assets(const std::function<bool()>& time_left) {
         return;
     }
     m_trial.reset();
-    if (core::Result<void> begun = begin(*m_world, m_names, m_parts); !begun.has_value()) {
+    if (core::Result<void> begun = begin(*m_world, m_names, m_parts, true); !begun.has_value()) {
         fail(begun.error());
         return;
     }
@@ -589,7 +631,10 @@ std::vector<SceneLoad::Part> SceneLoad::in_order(std::vector<Part> parts) const 
             auto [name, ready] = std::move(stack.back());
             stack.pop_back();
             if (ready) {
-                std::ranges::move(by_entity[name], std::back_inserter(ordered));
+                if (m_names.contains(name)) {
+                    std::ranges::move(by_entity[name], std::back_inserter(ordered));
+                    ordered.push_back(Part{name, {}});
+                }
                 continue;
             }
             // Two that need each other come in any order.
@@ -616,7 +661,15 @@ void SceneLoad::build(const std::function<bool()>& time_left) {
         const Part& part = m_parts[m_next];
         const Entity entity = m_names.at(part.entity);
         // The game may have destroyed it since, such as with all it can see.
-        if (m_world->registry().valid(entity)) {
+        if (!m_world->registry().valid(entity)) {
+            ++m_next;
+            continue;
+        }
+        if (part.component.empty()) {
+            if (m_edits.finish) {
+                m_edits.finish(entity, part.entity);
+            }
+        } else {
             if (const core::Result<void> read = m_scenes.read_component(
                     config, part.entity, part.component, *m_world, entity, m_names);
                 !read.has_value()) {

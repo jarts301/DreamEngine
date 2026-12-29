@@ -189,3 +189,6 @@ Changing a decision means adding a new record that supersedes the old one, not r
 ## Decision
 ## Consequences
 ```
+| [0172](0172-visibility.md) | A `visibility` interface with `portals`: rooms behind walls and closed doors aren't drawn, but still cast their shadows |
+| [0173](0173-world-state.md) | A `world_state` interface with `saved`: what was taken, moved or opened in an area stays so when it unloads, and in saves |
+| [0174](0174-interaction.md) | An `interaction` interface with `nearest`, which chooses what the player would use, and `Interactions` in the runtime |

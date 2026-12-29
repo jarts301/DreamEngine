@@ -5,6 +5,7 @@
 #include "dream/level_streaming/level_streaming.h"
 #include "dream/runtime/ecs.h"
 #include "dream/runtime/event_bus.h"
+#include "dream/runtime/sight.h"
 
 #include <cstdint>
 #include <memory>
@@ -19,6 +20,7 @@ namespace dream::runtime {
 class App;
 class SceneLoad;
 class World;
+class WorldMemory;
 struct ScenesChanged;
 
 // On every entity of an area's scene, for a game to tell where one belongs. Give it to an entity
@@ -59,6 +61,14 @@ struct AreaUnloading {
 //     max = [6.0, 4.0, 12.0]
 //     doors = ["corridor"]        # The areas one can walk to from here, named on either side.
 //     always = false              # Whether it stays loaded whatever the module says.
+//
+//     [openings.hall_door]        # Optional: what one can see through, for the project's
+//     between = ["hall", "corridor"]      # visibility module (ADR 0172).
+//     min = [-1.0, 0.0, 0.0]      # Around the hole. It may be flat.
+//     max = [1.0, 2.4, 0.0]
+//
+// Without openings nothing is hidden. With some, an area is seen only through them; areas joined by
+// a door that has none are taken to see all of each other.
 //
 // All of the scenes share the world's coordinates and one World, which also holds what belongs to
 // no area, such as the player, the camera and the sun. A scene in a bundle (ADR 0047) has its
@@ -110,6 +120,23 @@ public:
     // until told not to. Does nothing for a name the level doesn't have.
     void keep(std::string_view name, bool keep = true);
 
+    // What the camera sees of the areas, for Renderer::set_sight. Does nothing if the project lists
+    // no visibility module.
+    [[nodiscard]] Sight& sight() noexcept {
+        return m_sight;
+    }
+    // Whether one can see through an opening, such as while its door isn't shut. They start open.
+    // Does nothing for a name the level doesn't have.
+    void set_open(std::string_view opening, bool open);
+
+    // Brings areas back as the player left them, with what `memory` keeps (ADR 0173). Call it
+    // before open. It must outlive the level, or be replaced with nullptr, for areas that are
+    // always new.
+    void remember_in(WorldMemory* memory);
+    // Notes how the areas that are loaded are now, to call before saving. One that unloads is noted
+    // anyway.
+    void note_places();
+
 private:
     struct Status {
         std::string scene;
@@ -130,6 +157,8 @@ private:
     void load_some(double seconds);
     void cancel_load();
     void set_unloaded(std::uint32_t area, AreaState state);
+    // What the area's things are remembered under.
+    [[nodiscard]] std::string memory_key(std::uint32_t area) const;
 
     App* m_app = nullptr;
     std::unique_ptr<level_streaming::LevelStreaming> m_streaming;
@@ -140,6 +169,10 @@ private:
     std::vector<level_streaming::Area> m_areas;
     std::vector<Status> m_status;
     std::vector<level_streaming::AreaWish> m_wishes;
+    Sight m_sight;
+    std::vector<std::string> m_openings;
+    WorldMemory* m_memory = nullptr;
+    std::string m_path;
     // The bundles to unmount with their last area.
     std::vector<std::string> m_mounted;
     // The area whose scene is on its way.

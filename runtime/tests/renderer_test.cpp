@@ -5,6 +5,7 @@
 
 #include "dream/runtime/app.h"
 #include "dream/runtime/screenshot.h"
+#include "dream/runtime/sight.h"
 #include "fake_device.h"
 #include "fake_platform.h"
 #include "fake_renderer.h"
@@ -353,6 +354,77 @@ TEST_CASE_FIXTURE(RenderFixture, "Renderer gives each part of each model") {
           }) == 2);
     CHECK(tinted->bounds.empty());
     CHECK(tinted->indices.is_valid());
+}
+
+TEST_CASE_FIXTURE(RenderFixture,
+                  "Renderer leaves out what its sight doesn't see, but for shadows") {
+    // Sees the place behind z = 0 or not, as its opening is.
+    class Doorway final : public visibility::Visibility {
+    public:
+        void set_places(std::vector<core::Aabb>, std::vector<visibility::Opening>) override {}
+        void set_open(std::uint32_t, bool open) override {
+            m_open = open;
+        }
+        void find(const visibility::View& view, std::span<visibility::SeenPlace> seen) override {
+            const core::Frustum all = core::frustum_from(view.view_projection);
+            seen[0] = {true, all};
+            seen[1] = {m_open, all};
+        }
+
+    private:
+        bool m_open = true;
+    };
+    World world;
+    Sight sight;
+    REQUIRE(sight.initialize(std::make_unique<Doorway>()).has_value());
+    sight.set_places({{{-50, -50, 0}, {50, 50, 50}}, {{-50, -50, -50}, {50, 50, 0}}},
+                     {visibility::Opening{0, 1, {}}});
+    std::uint32_t hidden_open = 99;
+    std::uint32_t hidden_shut = 0;
+
+    in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
+        const Entity camera = add_camera(world);
+        world.registry().get<Transform>(camera).position = Vec3{0.0f, 0.0f, 10.0f};
+        const auto place = [&](Entity entity, float z) {
+            world.registry().get<Transform>(entity).position = Vec3{0.0f, 0.0f, z};
+            return entity;
+        };
+        place(add_model(app, world, 1, false), 5.0f);
+        place(add_model(app, world, 1, false), -5.0f);
+        world.registry()
+            .get<MeshRenderer>(place(add_model(app, world, 1, false), -6.0f))
+            .casts_shadows = false;
+        const Entity lamp = place(world.create_entity(), -5.0f);
+        world.registry().emplace<PointLight>(lamp).range = 2.0f;
+        const Entity near_lamp = place(world.create_entity(), -5.0f);
+        world.registry().emplace<PointLight>(near_lamp).range = 6.0f;
+        world.registry().emplace<Decal>(place(world.create_entity(), -5.0f));
+        world.update_transforms();
+        renderer.set_sight(&sight);
+        renderer.render(world, commands, k_size);
+        hidden_open = renderer.last_hidden_count();
+        sight.set_open(0, false);
+        renderer.render(world, commands, k_size);
+        hidden_shut = renderer.last_hidden_count();
+        renderer.set_sight(nullptr);
+        world.registry().clear();
+    });
+
+    CHECK(hidden_open == 0);
+    CHECK(hidden_shut == 4);
+    REQUIRE(renderer_state.frames.size() >= 2);
+    const FakeFrame& open = renderer_state.frames[renderer_state.frames.size() - 2];
+    CHECK(open.meshes.size() == 3);
+    CHECK(std::ranges::all_of(open.meshes, &renderer::MeshDraw::in_sight));
+    CHECK(open.lights.size() == 2);
+    CHECK(open.decals.size() == 1);
+    const FakeFrame& shut = last_frame();
+    // Still given, for the shadows.
+    CHECK(shut.meshes.size() == 3);
+    CHECK(std::ranges::count(shut.meshes, true, &renderer::MeshDraw::in_sight) == 1);
+    // The light that reaches through the wall stays.
+    CHECK(shut.lights.size() == 1);
+    CHECK(shut.decals.empty());
 }
 
 TEST_CASE_FIXTURE(RenderFixture, "Renderer gives no view on a surface with no size") {

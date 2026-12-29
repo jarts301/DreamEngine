@@ -37,12 +37,13 @@ sun, comes from a scene of its own.
 - **A world for each area.** Physics, light and enemies would stop at each door.
 - **Cells of a grid,** as open worlds have. The places here are rooms joined by doors, and a wall
   hides more than distance does. A module for a grid fits the same interface.
-- **Doors as entities of the engine.** `interaction`, later in this step, is where a player opens
-  things.
+- **Doors as entities of the engine.** They differ too much. `interaction`
+  ([ADR 0174](0174-interaction.md)) helps a player open them.
 
 ## Consequences
 
-- Areas forget what happened in them when they unload. `world_state`, next in this step, will keep
-  it; `AreaUnloading` comes while the entities are still there.
+- Areas forget what happened in them when they unload, unless `world_state` keeps it
+  ([ADR 0173](0173-world-state.md)); `AreaUnloading` comes while the entities are still there.
 - Coordinates are 32-bit, so a level can be some kilometers across.
-- What is loaded is drawn when it is in view, also behind a wall. `visibility` comes next.
+- What is loaded is drawn when it is in view, also behind a wall, unless `visibility` leaves it out
+  ([ADR 0172](0172-visibility.md)).
