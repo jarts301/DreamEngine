@@ -23,6 +23,7 @@ and how surfaces answer light is in the
 
 | Renderer | Point and spot lights | Cost | For |
 |---|---|---|---|
+| `forward_hd` | Up to 256 in view | As `forward_plus`, and more passes for ambient occlusion and smooth edges ([Graphics for PCs](pc-graphics.md)) | PCs, Macs and consoles |
 | `forward_plus` | Up to 256 in view | Sorting lights into 16 x 9 x 24 clusters on the CPU each frame; each pixel loops over its cluster's lights only | Night scenes, interiors, many lamps and effects |
 | `forward` | The 16 nearest in view | Each pixel loops over all of them | Daylight scenes with a few lights, the cheapest on phones |
 
@@ -222,7 +223,7 @@ reach 60 m.
 ## Limits
 
 - At most 8 spot lights and 4 point lights cast shadows at once.
-- At most 256 lights in view with `forward_plus`, and 16 with `forward`.
+- At most 256 lights in view with `forward_plus` and `forward_hd`, and 16 with `forward`.
 - Lights are sorted into clusters on the CPU: with 245 lights in view, 0.3 ms a frame on a
   Snapdragon 778G phone and 1.2 ms on a Helio G95 one. Sorting them on the GPU is set aside until a
   game needs more lights (ADR 0065).

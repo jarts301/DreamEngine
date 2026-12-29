@@ -38,12 +38,11 @@ using Microsoft::WRL::ComPtr;
 // both load the same DXBC files. The root signature puts the uniform block in a root constant
 // buffer view, the push constants in root constants, as Vulkan's push constants are, and the
 // texture of each slot in a one-descriptor table, with the samplers fixed in the root signature.
-// Slot n reads register tn with sampler sn (ADR 0027).
+// Slot n reads register t(texture_register(n)) with sampler sn (ADR 0027).
 constexpr UINT k_uniform_register = 0;
 constexpr UINT k_push_constant_register = 1;
 // The block of set_draw_uniforms (ADR 0036).
 constexpr UINT k_draw_uniform_register = 2;
-constexpr UINT k_texture_register = 0;
 constexpr UINT k_sampler_register = 0;
 
 constexpr UINT k_root_uniforms = 0;
@@ -57,7 +56,15 @@ constexpr UINT k_storage_write_register = 0;
 constexpr UINT k_root_storage_read = k_root_draw_uniforms + 1;
 constexpr UINT k_root_storage_write = k_root_storage_read + k_storage_slots;
 constexpr UINT k_root_parameters = k_root_storage_write + k_storage_slots;
-static_assert(k_texture_register + k_texture_slots <= k_storage_read_register);
+// No texture is at a storage buffer's register.
+static_assert([] {
+    for (UINT slot = 0; slot < k_storage_slots; ++slot) {
+        if (texture_slot_at_register(k_storage_read_register + slot).has_value()) {
+            return false;
+        }
+    }
+    return true;
+}());
 
 // Textures not being drawn into wait in this state, ready for any shader to read.
 constexpr D3D12_RESOURCE_STATES k_shader_read =
@@ -1125,12 +1132,12 @@ private:
     core::Result<void> create_root_signature() {
         std::array<D3D12_DESCRIPTOR_RANGE, k_texture_slots> texture_ranges{};
         for (UINT slot = 0; slot < k_texture_slots; ++slot) {
-            texture_ranges[slot] = D3D12_DESCRIPTOR_RANGE{
-                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = 1,
-                .BaseShaderRegister = k_texture_register + slot,
-                .RegisterSpace = 0,
-                .OffsetInDescriptorsFromTableStart = 0};
+            texture_ranges[slot] =
+                D3D12_DESCRIPTOR_RANGE{.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                                       .NumDescriptors = 1,
+                                       .BaseShaderRegister = texture_register(slot),
+                                       .RegisterSpace = 0,
+                                       .OffsetInDescriptorsFromTableStart = 0};
         }
 
         std::array<D3D12_ROOT_PARAMETER, k_root_parameters> parameters{};
@@ -1406,11 +1413,12 @@ private:
                 break;
             }
             case D3D_SIT_TEXTURE:
-                if (binding.BindPoint >= k_texture_register + k_texture_slots ||
+                if (!texture_slot_at_register(binding.BindPoint).has_value() ||
                     binding.BindCount != 1) {
                     return invalid(std::format("Texture '{}' is at register t{}; textures go at "
-                                               "t0 to t{}, see ADR 0027",
-                                               name, binding.BindPoint, k_texture_slots - 1));
+                                               "t0 to t7 and t{}, see ADR 0027 and 0163",
+                                               name, binding.BindPoint,
+                                               texture_register(k_texture_slots - 1)));
                 }
                 break;
             case D3D_SIT_STRUCTURED:

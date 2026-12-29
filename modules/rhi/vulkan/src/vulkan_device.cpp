@@ -1557,8 +1557,8 @@ private:
                 return vulkan_error("Creating the samplers", result);
             }
         }
-        // One layout for every pipeline: a uniform block, a texture per slot at bindings 1 to 7 and
-        // 9 (ADR 0027, 0033, 0040), the per-draw block at binding 8 (ADR 0036), and push
+        // One layout for every pipeline: a uniform block, a texture per slot at bindings 1 to 7, 9
+        // and 14 (ADR 0027, 0033, 0040, 0163), the per-draw block at binding 8 (ADR 0036), and push
         // constants.
         // Compute shaders see them too, and storage buffers are at bindings 10 to 13 (ADR 0064).
         constexpr VkShaderStageFlags k_all_stages =
@@ -1592,7 +1592,8 @@ private:
             };
         }
         static_assert(texture_binding(6) + 1 == k_draw_uniform_binding &&
-                      texture_binding(7) == k_draw_uniform_binding + 1);
+                      texture_binding(7) == k_draw_uniform_binding + 1 &&
+                      texture_binding(8) == storage_binding(k_storage_slots));
         bindings[1 + k_texture_slots] = VkDescriptorSetLayoutBinding{
             .binding = k_draw_uniform_binding,
             .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,

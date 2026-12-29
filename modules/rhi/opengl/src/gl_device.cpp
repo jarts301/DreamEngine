@@ -1532,12 +1532,12 @@ private:
             const bool placed = count == 1 && on_a_slot &&
                                 (static_cast<GLuint>(unit) == shadow_unit) == shadow;
             if (!placed) {
-                return invalid(std::format("Texture '{}' is at binding {}; textures go at bindings "
-                                           "{} to {} and {}, and shadow samplers at {} alone, see "
-                                           "ADR 0027",
-                                           name.data(), unit, texture_binding(0),
-                                           texture_binding(k_texture_slots - 2),
-                                           texture_binding(k_texture_slots - 1), shadow_unit));
+                return invalid(
+                    std::format("Texture '{}' is at binding {}; textures go at bindings "
+                                "{} to {}, {} and {}, and shadow samplers at {} alone, see "
+                                "ADR 0027",
+                                name.data(), unit, texture_binding(0), texture_binding(6),
+                                texture_binding(7), texture_binding(8), shadow_unit));
             }
         }
 
