@@ -1,5 +1,6 @@
 # Graphics for PCs: the forward_hd renderer's ambient occlusion, temporal anti-aliasing, light in fog,
-# decals, a lamp that shines through a picture and color grading, each turned on and off with a key. See docs/guides/pc-graphics.md.
+# decals, a lamp that shines through a picture and color grading, each turned on and off with a key.
+# See docs/guides/pc-graphics.md.
 dream_add_feature_sample(graphics_hd
     SOURCES src/graphics_hd.cpp
     ASSETS assets ../assets ../assets_3d

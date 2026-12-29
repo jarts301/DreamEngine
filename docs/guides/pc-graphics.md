@@ -178,15 +178,20 @@ Measured in the sample at 3840 x 2160 with Vulkan, on an NVIDIA RTX 5080:
 
 | Drawn with | GPU time a frame |
 |---|---|
-| `forward_plus` | 0.39 ms |
-| `forward_hd`, with both effects turned off by the quality | 0.41 ms |
-| and temporal anti-aliasing | 0.65 ms |
-| and ambient occlusion instead | 0.91 ms |
-| and both | 1.15 ms |
+| `forward_hd`, with every effect off | 0.65 ms |
+| and temporal anti-aliasing | 0.87 ms |
+| and ambient occlusion instead | 1.11 ms |
+| and both | 1.35 ms |
+| and both, with light in the fog | 1.47 ms |
+| and the lamp's picture too | 1.50 ms |
+| and both, with the three decals | 1.44 ms |
+| and both, with color grading, without a table | 1.37 ms |
+| and all of them | 1.62 ms |
 
-These are from before the sample had fog, decals, a light's picture and color grading, whose cost
-hasn't been measured yet. Ambient occlusion and anti-aliasing cost by the pixel, so about a quarter
-of that at 1920 x 1080, whatever the scene holds.
+With its effects off, it costs about what `forward_plus` does: 0.41 ms to 0.39 ms, in the sample as it
+was before it had fog and shadowed lamps. Ambient occlusion and anti-aliasing cost by the pixel, so
+about a quarter of that at 1920 x 1080, whatever the scene holds. Light in the fog costs about the
+same at any size, and more with more shadowed lamps. Decals cost by the pixels their boxes cover.
 Older cards take many times longer, and none has been measured yet: run the sample there, whose log
 says how long the card takes with each effect. A lower `render_scale` makes them cheaper. The first
 pass draws every opaque part a second time, so it costs more in scenes with many parts.
