@@ -19,7 +19,8 @@ if(DREAM_BUILD_TESTS)
     )
     target_include_directories(dream_ui_rmlui_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    # The tests load a real font, read from the source tree.
+    # The tests load a real font and the engine's settings menu, read from the source tree.
     target_compile_definitions(dream_ui_rmlui_tests PRIVATE
-        DREAM_TEST_FONT="${DreamEngine_SOURCE_DIR}/samples/assets/fonts/LatoLatin-Regular.ttf")
+        DREAM_TEST_FONT="${DreamEngine_SOURCE_DIR}/samples/assets/fonts/LatoLatin-Regular.ttf"
+        DREAM_TEST_MENU="${DreamEngine_SOURCE_DIR}/runtime/assets/settings_menu/dream")
 endif()

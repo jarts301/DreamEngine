@@ -356,7 +356,11 @@ void SettingsMenu::on_event(const ui::UiEvent& event) {
             next_resolution();
         } else if (event.element_id == "dream_language") {
             next_language();
-        } else if (event.element_id == "dream_text_size") {
+        } else if (event.element_id == "dream_text_size" ||
+                   event.element_id == "dream_text_size_row") {
+            // Each size lays the menu out anew, and the row stays under the finger that pressed
+            // it. The whole row counts, as the button moves within it.
+            (void)m_interface->ui().hold_in_place(m_document, "dream_text_size_row");
             next_text_size();
         } else if (event.element_id == "dream_subtitle_size") {
             next_subtitle_size();
@@ -553,7 +557,7 @@ void SettingsMenu::next_display_mode() {
         break;
     case platform::DisplayMode::Borderless:
         settings.mode = platform::DisplayMode::Fullscreen;
-        // The screen's largest resolution, rather than the window's size.
+        // The first resolution the screen offers, rather than the window's size.
         settings.width = 0;
         settings.height = 0;
         settings.refresh_rate = 0.0f;
@@ -588,8 +592,8 @@ void SettingsMenu::next_resolution() {
             sizes.push_back(resolution);
         }
     }
-    // Largest first, so the next is smaller, wrapping round to the largest. An unset size is
-    // the largest.
+    // Largest first, so the next is smaller, wrapping round. An unset size is the first, which on a
+    // dense screen may not be the largest.
     const auto current = std::ranges::find_if(sizes, [&](const platform::Resolution& size) {
         return size.width == settings.width && size.height == settings.height;
     });

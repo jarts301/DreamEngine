@@ -149,6 +149,9 @@ mode = "windowed"           # "windowed" (the default), "borderless" or "fullscr
 vsync = true
 ```
 
+Without a `width` and `height`, full screen takes the screen's largest resolution, or on a Retina
+Mac the desktop's own, where the interface has the same size as in the other modes.
+
 A mode the player chooses with the system's own controls, such as a Mac's green button, is kept
 too ([ADR 0107](docs/adr/0107-right-to-left-text-and-mac-displays.md)).
 

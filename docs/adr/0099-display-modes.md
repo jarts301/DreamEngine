@@ -22,7 +22,8 @@ localization ([ADR 0098](0098-localization.md)).
   `set_display_mode(mode, size)`. The defaults have none, as phones do. `sdl3` has them on
   desktops through SDL's full screen modes, though not with its dummy and offscreen drivers. It
   waits for the window system before returning, and the new size arrives as `SurfaceResized`, as
-  for any resize.
+  for any resize. *Since changed:* the first of `fullscreen_resolutions` is the one an unset size
+  takes, which on a dense screen is the desktop's own (see below).
 - **`rhi::Device::set_vsync(enabled)`**, an optional capability that returns whether the device
   does what was asked:
   - **Vulkan** rebuilds its swapchain with mailbox, else immediate, where the surface offers them,
@@ -56,3 +57,9 @@ localization ([ADR 0098](0098-localization.md)).
   behaves as for other windows.
 - The Mac's own full screen, a space of its own, and ProMotion pacing wait for Apple hardware
   (Phase 14).
+- *Since fixed:* full screen on a Retina Mac drew the interface at half its size. SDL lists such a
+  screen's sizes in window units, so 3024x1964 at 1 pixel each came before 1512x982 at 2, which is
+  as sharp and has a display scale of 2. `sdl3` now orders the modes by their pixels, and takes the
+  densest of those with the same ones. An unset size takes the desktop's own mode there, so full
+  screen looks as borderless does, because Macs also list sizes larger than the screen has pixels.
+  Other screens still take their largest.
