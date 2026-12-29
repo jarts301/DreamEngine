@@ -60,16 +60,6 @@ void SettingReader::fail(std::string message) {
 
 namespace {
 
-core::Quat quat_from_euler_degrees(core::Vec3 degrees) {
-    const core::Quat x =
-        core::quat_from_axis_angle(core::Vec3{1.0f, 0.0f, 0.0f}, core::radians(degrees.x));
-    const core::Quat y =
-        core::quat_from_axis_angle(core::Vec3{0.0f, 1.0f, 0.0f}, core::radians(degrees.y));
-    const core::Quat z =
-        core::quat_from_axis_angle(core::Vec3{0.0f, 0.0f, 1.0f}, core::radians(degrees.z));
-    return core::normalized(y * x * z);
-}
-
 core::Result<void> read_transform(ComponentContext& context) {
     const core::Result<core::Vec3> position = context.data.vec3("position", core::Vec3{});
     if (!position.has_value()) {
@@ -92,6 +82,16 @@ core::Result<void> read_transform(ComponentContext& context) {
 }
 
 } // namespace
+
+core::Quat quat_from_euler_degrees(core::Vec3 degrees) {
+    const core::Quat x =
+        core::quat_from_axis_angle(core::Vec3{1.0f, 0.0f, 0.0f}, core::radians(degrees.x));
+    const core::Quat y =
+        core::quat_from_axis_angle(core::Vec3{0.0f, 1.0f, 0.0f}, core::radians(degrees.y));
+    const core::Quat z =
+        core::quat_from_axis_angle(core::Vec3{0.0f, 0.0f, 1.0f}, core::radians(degrees.z));
+    return core::normalized(y * x * z);
+}
 
 std::string ComponentData::full_key(std::string_view key) const {
     return std::format("{}.{}", m_prefix, key);

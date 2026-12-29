@@ -20,6 +20,7 @@ add_library(dream_runtime STATIC
     src/environment.cpp
     src/event_bus.cpp
     src/follow_camera.cpp
+    src/hits.cpp
     src/hot_reload.cpp
     src/input_actions.cpp
     src/leaderboards.cpp
@@ -92,6 +93,8 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_anti_cheat
     dream::interface_vibration
     dream::interface_camera_rig
+    dream::interface_animation_graph
+    dream::interface_hit_detection
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -133,6 +136,7 @@ if(DREAM_BUILD_TESTS)
             tests/anti_cheat_test.cpp
             tests/physics_test.cpp
             tests/follow_camera_test.cpp
+            tests/hits_test.cpp
             tests/profiling_test.cpp
             tests/renderer_test.cpp
             tests/scene_document_test.cpp

@@ -108,6 +108,8 @@ struct Player {
     // One sampling context and pose per layer, kept so each layer's clip samples incrementally.
     std::vector<std::unique_ptr<ozz::animation::SamplingJob::Context>> contexts;
     std::vector<std::vector<ozz::math::SoaTransform>> layer_poses;
+    // Each layer's joint weights in ozz's order, empty for one without.
+    std::vector<std::vector<ozz::math::SimdFloat4>> layer_weights;
     std::vector<ozz::math::SoaTransform> blended;
     std::vector<ozz::math::Float4x4> model;
     std::vector<ozz::animation::BlendingJob::Layer> blend_layers;
@@ -322,6 +324,10 @@ public:
         return clip != nullptr ? clip->animation->duration() : 0.0f;
     }
 
+    bool supports_joint_weights() const override {
+        return true;
+    }
+
     void pose(PlayerHandle player_handle, std::span<const Layer> layers,
               std::span<core::Mat4> model_space) override {
         Player* const player = m_players.get(retag<Player>(player_handle));
@@ -345,6 +351,7 @@ public:
                 player->contexts.push_back(std::make_unique<ozz::animation::SamplingJob::Context>(
                     ozz_skeleton.num_joints()));
                 player->layer_poses.emplace_back(soa_joints);
+                player->layer_weights.emplace_back();
             }
             ozz::animation::SamplingJob sampling;
             sampling.animation = clip->animation.get();
@@ -358,6 +365,20 @@ public:
             ozz::animation::BlendingJob::Layer blend;
             blend.weight = layer.weight;
             blend.transform = ozz::make_span(player->layer_poses[index]);
+            if (layer.joints.size() == skeleton->ozz_index.size()) {
+                std::vector<ozz::math::SimdFloat4>& weights = player->layer_weights[index];
+                weights.resize(soa_joints);
+                // Four joints in each.
+                m_weights.assign(soa_joints * 4, 0.0f);
+                for (std::size_t joint = 0; joint < layer.joints.size(); ++joint) {
+                    m_weights[static_cast<std::size_t>(skeleton->ozz_index[joint])] =
+                        layer.joints[joint];
+                }
+                for (std::size_t four = 0; four < soa_joints; ++four) {
+                    weights[four] = ozz::math::simd_float4::LoadPtrU(&m_weights[four * 4]);
+                }
+                blend.joint_weights = ozz::make_span(weights);
+            }
             player->blend_layers.push_back(blend);
         }
 
@@ -440,6 +461,7 @@ private:
     core::HandlePool<Skeleton> m_skeletons;
     core::HandlePool<Clip> m_clips;
     core::HandlePool<Player> m_players;
+    std::vector<float> m_weights;
 };
 
 core::Result<std::unique_ptr<AnimationSystem>> create(const core::Config& /*config*/) {

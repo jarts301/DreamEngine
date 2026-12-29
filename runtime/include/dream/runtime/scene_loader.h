@@ -2,6 +2,7 @@
 
 #include "dream/core/config.h"
 #include "dream/core/fields.h"
+#include "dream/core/math/quaternion.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
 #include "dream/runtime/asset_manager.h"
@@ -72,6 +73,9 @@ private:
 
 // A mistake in a scene file, such as a setting out of range.
 [[nodiscard]] core::Error scene_error(std::string message);
+
+// A rotation as scene files write it: degrees around X, Y and Z, applied Y, then X, then Z.
+[[nodiscard]] core::Quat quat_from_euler_degrees(core::Vec3 degrees);
 
 // Reads a component's settings in turn, keeping the first error, so a component reader can list
 // them all and check once. Each value keeps what it holds when its setting is absent.

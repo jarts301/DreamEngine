@@ -21,8 +21,9 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Particles](docs/guides/particles.md) | Emitters and their settings, flipbooks, trails and effect files, on the CPU or the GPU, and how to make common effects |
 | [Compute shaders](docs/guides/compute.md) | Work on the GPU that isn't drawing: storage buffers, dispatches, reading results in a draw |
 | [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
-| [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, root motion, events, and making animated models |
+| [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, blending them with animation graphs, root motion, events, and making animated models |
 | [Characters and cameras](docs/guides/characters.md) | A person who walks through a level in 3D, on stairs, slopes and lifts, levels to collide with, and a camera over the shoulder or turning around them |
+| [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, limits on new connections, and testing under a bad network |
 | [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker with its secrets and health check, and hosting it |
@@ -631,11 +632,15 @@ file beside the model and listed by `Animation::events()` as clips pass them; th
 dust at each step. Every pose is sent to the GPU once a frame, and characters sharing a mesh share
 their draws, so crowds stay cheap; `[demo] crowd = 100` adds a hundred walkers to the sample. The
 build builds every model's clips, so games read them rather than building them as models load.
+With `animation_graph = ["graph"]` listed too, a small file chooses the clips: blended by speed or
+direction, changing with what happens, and with the arms doing one thing while the legs do another.
+Things can hang on a character's joints, such as a sword in its hand.
 [Animation](docs/guides/animation.md) explains how to export animated models from Blender and play
 them, and [ADR 0036](docs/adr/0036-skeletal-animation.md),
 [ADR 0068](docs/adr/0068-root-motion.md), [ADR 0069](docs/adr/0069-animation-events.md),
-[ADR 0071](docs/adr/0071-joints-once-per-frame.md) and
-[ADR 0072](docs/adr/0072-clips-built-at-build-time.md) record the design.
+[ADR 0071](docs/adr/0071-joints-once-per-frame.md),
+[ADR 0072](docs/adr/0072-clips-built-at-build-time.md) and
+[ADR 0161](docs/adr/0161-animation-graphs.md) record the design.
 
 ## Characters and cameras
 
@@ -649,6 +654,16 @@ the walls: over the shoulder, closer to aim, or turning around it with an enemy 
 [Characters and cameras](docs/guides/characters.md) explains each part, and
 [ADR 0158](docs/adr/0158-characters-and-level-collision.md) and
 [ADR 0160](docs/adr/0160-camera-rigs.md) record the design.
+
+## Fighting
+
+With `hit_detection = ["sweep"]` listed, a weapon hits the parts of others that it passes through as
+it swings. The whole way it went between two frames counts, so a fast one skips nobody, and walls
+stop it. The game decides what a hit does.
+
+`samples/combat` has a walker with a sword and three dummies to hit.
+[Fighting](docs/guides/fighting.md) explains how, and
+[ADR 0162](docs/adr/0162-hit-detection.md) records the design.
 
 ## Input and gamepads
 
@@ -1060,8 +1075,10 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `input_device` | `sdl3_gamepad`, `null` | all | all | Gamepads, bound to the same actions as keys. Optional. |
 | `vibration` | `sdl3_haptic`, `core_haptics`, `null` | `null` | `sdl3_haptic`, `null` | Shakes the phone the game runs on: `sdl3_haptic` on Android, `core_haptics` on iPhones. Optional. |
 | `animation` | `ozz`, `null` | all | all | Plays skeletal animation; `null` leaves models at rest. Optional. |
+| `animation_graph` | `graph`, `null` | all | all | Chooses and blends a character's clips from a graph file; `null` plays none. Optional; see [Animation](docs/guides/animation.md#animation-graphs). |
 | `physics3d` | `jolt`, `impulse`, `null` | all | all | `impulse` is the engine's own library, without characters, layers or models' shapes ([ADR 0158](docs/adr/0158-characters-and-level-collision.md)). |
 | `camera_rig` | `third_person`, `null` | all | all | Moves the camera behind a character: `third_person` over its shoulder or turning around it, `null` leaves the scene's camera alone. Optional; see [Characters and cameras](docs/guides/characters.md). |
+| `hit_detection` | `sweep`, `null` | all | all | Finds what weapons hit as they swing, along the whole way between two frames; `null` finds nothing. Optional; see [Fighting](docs/guides/fighting.md). |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output. |
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library, without `box-shadow` ([ADR 0148](docs/adr/0148-box-shadows.md)). |

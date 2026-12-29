@@ -91,6 +91,29 @@ struct Mat4 {
     return translation(offset) * rotation(orientation) * scaling(factors);
 }
 
+// How a matrix made of moves, turns and scales turns things, without its scale. Expects none of its
+// scales to be 0 or mirrored.
+[[nodiscard]] inline Quat rotation_of(const Mat4& m) noexcept {
+    const Vec3 x = normalized(Vec3{m.columns[0].x, m.columns[0].y, m.columns[0].z});
+    const Vec3 y = normalized(Vec3{m.columns[1].x, m.columns[1].y, m.columns[1].z});
+    const Vec3 z = normalized(Vec3{m.columns[2].x, m.columns[2].y, m.columns[2].z});
+    // From its largest part, so that nothing is divided by a number near 0.
+    if (const float trace = x.x + y.y + z.z; trace > 0.0f) {
+        const float s = 0.5f / std::sqrt(trace + 1.0f);
+        return normalized(Quat{(y.z - z.y) * s, (z.x - x.z) * s, (x.y - y.x) * s, 0.25f / s});
+    }
+    if (x.x > y.y && x.x > z.z) {
+        const float s = 0.5f / std::sqrt(1.0f + x.x - y.y - z.z);
+        return normalized(Quat{0.25f / s, (y.x + x.y) * s, (z.x + x.z) * s, (y.z - z.y) * s});
+    }
+    if (y.y > z.z) {
+        const float s = 0.5f / std::sqrt(1.0f + y.y - x.x - z.z);
+        return normalized(Quat{(y.x + x.y) * s, 0.25f / s, (z.y + y.z) * s, (z.x - x.z) * s});
+    }
+    const float s = 0.5f / std::sqrt(1.0f + z.z - x.x - y.y);
+    return normalized(Quat{(z.x + x.z) * s, (z.y + y.z) * s, 0.25f / s, (x.y - y.x) * s});
+}
+
 [[nodiscard]] inline Mat4 look_at(Vec3 eye, Vec3 target, Vec3 up) noexcept {
     const Vec3 forward = normalized(target - eye);
     const Vec3 right = normalized(cross(forward, up));

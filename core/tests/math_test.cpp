@@ -230,3 +230,15 @@ TEST_CASE("Frustum keeps boxes in view and drops those outside each side") {
     CHECK_FALSE(intersects(box_view, box_at(Vec3{3.0f, 0.0f, -5.0f})));
     CHECK_FALSE(intersects(box_view, box_at(Vec3{0.0f, 0.0f, 2.0f})));
 }
+
+TEST_CASE("rotation_of reads back how a matrix turns, whatever its scale") {
+    using namespace dream::core;
+    for (const Vec3 axis : {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, 1.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f},
+                            normalized(Vec3{1.0f, -2.0f, 0.5f})}) {
+        for (const float angle : {0.0f, 0.4f, 1.6f, 3.1f, -2.9f}) {
+            const Quat turn = quat_from_axis_angle(axis, angle);
+            const Quat read = rotation_of(transform({1.0f, 2.0f, 3.0f}, turn, {0.01f, 2.0f, 1.0f}));
+            CHECK(std::abs(dot(turn, read)) == doctest::Approx(1.0f).epsilon(0.0001));
+        }
+    }
+}

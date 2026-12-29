@@ -14,6 +14,8 @@ from scene files and code, and what to check when they look wrong. The design is
   with a smooth fade.
 - A clip that moves the character over the ground, such as a walk, carries the entity on with it:
   **root motion**. Its feet stay where they were put down.
+- An **animation graph**, a small file, can choose and blend the clips instead: by speed, by
+  direction, and with the arms doing one thing while the legs do another.
 - Moments in a clip, such as footsteps, are **events**, written in a small file beside the model,
   `<model>.events.toml`. `Animation::events()` lists those each update passed.
 - At most **4 joints per vertex** and **256 joints per skinned mesh**.
@@ -210,6 +212,101 @@ for (const runtime::AnimationEvent& event : m_animation.events()) {
 The characters sample kicks up dust and plays a step at each `footstep_left` and `footstep_right`
 of `samples/assets/models/walker.events.toml`.
 
+## Animation graphs
+
+A graph chooses which clips play, so the game only says how fast its character walks and what
+happens to it ([ADR 0161](../adr/0161-animation-graphs.md)). List the module, and give an entity with
+an `animator` the graph's file:
+
+```toml
+[modules.windows]
+animation = ["ozz"]
+animation_graph = ["graph"]    # `null` plays nothing.
+```
+
+```toml
+[entities.hero.animator]
+root_motion = "delta"          # The game moves the hero, such as with a `character`.
+
+[entities.hero.animator_graph]
+graph = "assets:/graphs/hero.graph.toml"
+```
+
+```cpp
+auto& graph = registry.get<runtime::AnimatorGraph>(hero);
+graph.set("speed", core::length(character.velocity));
+if (input.was_pressed("attack")) {
+    graph.trigger("attack");
+}
+m_animation.update(*m_world, seconds);
+if (graph.is_in("swing", 1)) { ... }   // Of layer 1, the second.
+```
+
+The file, whole:
+
+```toml
+[parameters]                   # What the game sets.
+speed = 0.0                    # A number and its first value,
+armed = false                  # a flag,
+falling = false
+attack = "trigger"             # or something that happens once.
+
+[graph]
+layers = ["body", "arms"]      # The first moves every joint.
+remember = 0.2                 # Seconds a trigger waits for a state that takes it.
+
+[body]
+start = "move"
+
+[body.states.move]
+blend = "speed"                # Clips blended by a number: here half of each at 0.75.
+clips = ["idle", "walk", "run"]
+at = [0.0, 1.5, 4.0]
+
+[body.states.fall]
+clip = "fall"
+
+[body.states.fall.to.move]     # From fall to move,
+when = ["!falling"]            # when all of these hold.
+fade = 0.15                    # Seconds.
+
+[body.any.fall]                # From any state to fall.
+when = ["falling"]
+
+[arms]
+start = "free"
+joints = ["spine"]             # Moves these joints and all under them, over the body.
+
+[arms.states.free]             # Without a clip, the layer under it shows.
+
+[arms.states.free.to.swing]
+when = ["attack", "armed"]
+fade = 0.1
+
+[arms.states.swing]
+clip = "swing"
+loop = false
+
+[arms.states.swing.to.free]
+after = 0.9                    # Once this part of the clip has played.
+```
+
+- **Conditions** are a flag or trigger, `"armed"`; a flag that is off, `"!armed"`; or a number
+  compared with `<`, `<=`, `>` or `>=`, `"speed > 2.5"`. Of several changes that could happen, `any`
+  goes first, then the highest `priority`, 0 unless given, then the first by name.
+- **By direction:** `blend = ["right", "forward"]`, with two numbers for each clip in `at`:
+  `at = [0.0, 0.0,  0.0, 1.5,  1.5, 0.0]`.
+- **Clips blended together play in step.** Make each cycle, such as a walk and a run, begin on the
+  same foot.
+- **`rate`** plays a state faster or slower: a number, or the name of one the game sets.
+- **Feet that slide** mean that `at` isn't the speed each clip was made for.
+- **Events** come from the heaviest clip of the state each layer is in, and **root motion** from the
+  first layer.
+- A mistake in the file is logged, with where it is, and the model stays at rest. The file is loaded
+  again when it is saved while the game runs, and starts over.
+
+The [combat](../../samples/combat) sample has a graph with two layers.
+
 ## Making animated models
 
 ### In Blender
@@ -248,6 +345,19 @@ are supported too, turned into linear keys as the model loads.
 
 A mesh that isn't skinned but is parented to a bone, such as a sword parented to the hand, follows
 that bone. In Blender, parent the object to the bone (*Parent → Bone*) rather than skinning it.
+
+For things that change hands or are separate models, make an entity a child of the character's in the
+scene, and give it an `attached`:
+
+```toml
+[entities.sword]
+parent = "hero"
+
+[entities.sword.attached]
+joint = "hand_r"
+position = [0.0, 0.0, 0.0]     # From the joint, in its own space. Optional, as is rotation.
+rotation = [90.0, 0.0, 0.0]
+```
 
 ### Checking a model
 
@@ -330,7 +440,7 @@ many there are (ADR 0071). For crowds:
 
 Each of these is a later step on the roadmap:
 
-- Inverse kinematics, blend trees and state machines, and additive layers.
+- Inverse kinematics, and layers that add to those under them.
 - Morph targets (shape keys), for faces.
 - Ragdolls.
 

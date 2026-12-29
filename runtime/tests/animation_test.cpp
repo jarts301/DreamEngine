@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <functional>
 #include <memory>
 #include <span>
@@ -160,6 +161,14 @@ std::shared_ptr<const ModelAsset> moving_model(rhi::Device& device) {
     return std::make_shared<const ModelAsset>(create_model_asset(device, data).value());
 }
 
+struct FakeGraphsState {
+    std::vector<animation_graph::GraphLayer> layers{{"body", {}}};
+    std::vector<animation_graph::Play> plays;
+    std::vector<std::string> calls;
+    int graphs = 0;
+    int instances = 0;
+};
+
 struct Fixture {
     FakeState platform;
     FakeDeviceState device_state;
@@ -167,6 +176,8 @@ struct Fixture {
     App app{std::make_unique<FakePlatform>(platform), config,
             std::make_unique<FakeDevice>(device_state)};
     FakeAnimationState state;
+    // Before the animation, whose graphs use it until it is gone.
+    FakeGraphsState graphs;
     Animation animation;
     World world;
     Entity entity = world.create_entity();
@@ -209,7 +220,158 @@ struct Fixture {
     }
 };
 
+// Knows "speed" and "attack", and plays what the test says.
+class FakeGraphs final : public animation_graph::AnimationGraphs {
+public:
+    explicit FakeGraphs(FakeGraphsState& state) : m_state(state) {}
+
+    core::Result<animation_graph::GraphHandle>
+    create_graph(std::string_view text,
+                 std::span<const animation_graph::GraphClip> clips) override {
+        ++m_state.graphs;
+        if (text == "broken") {
+            return core::Error{core::ErrorCode::InvalidArgument, "broken"};
+        }
+        m_state.calls.push_back(std::format("create {} {}", text, clips.size()));
+        return animation_graph::GraphHandle{.index = 0, .generation = 1};
+    }
+    std::span<const animation_graph::GraphLayer>
+    layers(animation_graph::GraphHandle) const override {
+        return m_state.layers;
+    }
+    core::Result<animation_graph::InstanceHandle>
+    create_instance(animation_graph::GraphHandle) override {
+        ++m_state.instances;
+        return animation_graph::InstanceHandle{.index = 0, .generation = 1};
+    }
+    void destroy_graph(animation_graph::GraphHandle) override {}
+    void destroy_instance(animation_graph::InstanceHandle) override {
+        --m_state.instances;
+    }
+    bool set(animation_graph::InstanceHandle, std::string_view name, float value) override {
+        m_state.calls.push_back(std::format("{} {}", name, value));
+        return name == "speed";
+    }
+    bool trigger(animation_graph::InstanceHandle, std::string_view name) override {
+        m_state.calls.emplace_back(name);
+        return name == "attack";
+    }
+    void update(animation_graph::InstanceHandle, float seconds,
+                std::vector<animation_graph::Play>& plays) override {
+        m_state.calls.push_back(std::format("update {}", seconds));
+        plays = m_state.plays;
+    }
+    std::optional<animation_graph::LayerState> state(animation_graph::InstanceHandle,
+                                                     std::uint32_t layer) const override {
+        return animation_graph::LayerState{
+            .name = m_state.layers[layer].name, .progress = 0.25f, .changing = layer == 1};
+    }
+
+private:
+    FakeGraphsState& m_state;
+};
+
+AssetRef<AnimationGraphAsset> graph_asset(std::string text) {
+    return std::make_shared<const AnimationGraphAsset>(AnimationGraphAsset{std::move(text)});
+}
+
 } // namespace
+
+TEST_CASE_FIXTURE(Fixture, "Animation plays what an entity's graph chooses") {
+    animation.set_graphs(std::make_unique<FakeGraphs>(graphs));
+    use_events();
+    world.registry().emplace<Animator>(entity, Animator{.clip = "jump", .speed = 2.0f});
+    AnimatorGraph& graph = world.registry().emplace<AnimatorGraph>(entity);
+    graph.graph = graph_asset("hero");
+    graph.set("speed", 3.0f);
+    graph.trigger("attack");
+    graphs.plays = {
+        {.clip = 0, .from = 0.9f, .step = 0.2f, .time = 1.1f, .weight = 0.75f, .leads = true},
+        {.clip = 1, .from = 0.4f, .step = 0.2f, .time = 0.6f, .weight = 0.25f}};
+    animation.update(world, 0.1);
+    CHECK(graphs.calls ==
+          std::vector<std::string>{"create hero 2", "speed 3", "attack", "update 0.2"});
+    REQUIRE(state.last_layers.size() == 2);
+    CHECK(state.last_layers[0].time == Approx(1.1f));
+    CHECK(state.last_layers[0].weight == Approx(0.75f));
+    CHECK(state.last_layers[0].joints.empty());
+    // Only the clip that leads fires its events.
+    CHECK(fired() == std::vector<std::string>{"step_right"});
+    CHECK(graph.is_in("body"));
+    CHECK(graph.states[0].progress == Approx(0.25f));
+
+    // Values stay, and what happened doesn't happen again.
+    graphs.calls.clear();
+    animation.update(world, 0.1);
+    CHECK(graphs.calls == std::vector<std::string>{"speed 3", "update 0.2"});
+
+    // Without the component, the Animator's own clip again.
+    world.registry().remove<AnimatorGraph>(entity);
+    animation.update(world, 0.1);
+    REQUIRE(state.last_layers.size() == 1);
+    CHECK(state.last_layers[0].weight == Approx(1.0f));
+    world.destroy_entity(entity);
+    animation.update(world, 0.1);
+    CHECK(graphs.instances == 0);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation keeps a model at rest when its graph is broken") {
+    animation.set_graphs(std::make_unique<FakeGraphs>(graphs));
+    world.registry().emplace<Animator>(entity, Animator{.clip = "walk"});
+    world.registry().emplace<AnimatorGraph>(entity).graph = graph_asset("broken");
+    animation.update(world, 0.1);
+    animation.update(world, 0.1);
+    CHECK(graphs.graphs == 1);
+    CHECK(state.last_layers.empty());
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation gives a graph's upper layer its joints") {
+    graphs.layers.push_back({"arms", {"root"}});
+    graphs.plays = {{.clip = 0, .layer = 0}, {.clip = 1, .layer = 1, .weight = 0.25f}};
+    animation.set_graphs(std::make_unique<FakeGraphs>(graphs));
+    world.registry().emplace<Animator>(entity);
+    world.registry().emplace<AnimatorGraph>(entity).graph = graph_asset("hero");
+    animation.update(world, 0.1);
+    REQUIRE(state.last_layers.size() == 2);
+    // The body keeps what the arms, a quarter in, leave.
+    REQUIRE(state.last_layers[0].joints.size() == 1);
+    CHECK(state.last_layers[0].joints[0] == Approx(0.75f));
+    CHECK(state.last_layers[1].joints[0] == Approx(1.0f));
+    CHECK(world.registry().get<AnimatorGraph>(entity).states[1].changing);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation blends the root motion a graph's clips make") {
+    use_moving_model();
+    // Half of "stride", at 1 m a second, and half standing where "rise" has no way to go.
+    graphs.plays = {
+        {.clip = 0, .from = 0.0f, .step = 0.5f, .time = 0.5f, .weight = 0.5f, .leads = true},
+        {.clip = 2, .from = 0.0f, .step = 0.0f, .time = 0.0f, .weight = 0.5f}};
+    animation.set_graphs(std::make_unique<FakeGraphs>(graphs));
+    world.registry().emplace<Animator>(entity, Animator{.root_motion = RootMotion::Transform});
+    world.registry().emplace<AnimatorGraph>(entity).graph = graph_asset("hero");
+    animation.update(world, 0.5);
+    CHECK(transform().position.z == Approx(0.25f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "Animation keeps attached entities on their joint") {
+    world.registry().emplace<Animator>(entity, Animator{.clip = "walk"});
+    const Entity sword = world.create_entity();
+    REQUIRE(world.set_parent(sword, entity).has_value());
+    world.registry().emplace<AttachedToJoint>(
+        sword, AttachedToJoint{.joint = "root", .position = {0.0f, 2.0f, 0.0f}});
+    world.registry().get<Transform>(sword).scale = {3.0f, 3.0f, 3.0f};
+    const Entity lost = world.create_entity();
+    REQUIRE(world.set_parent(lost, entity).has_value());
+    world.registry().emplace<AttachedToJoint>(lost, AttachedToJoint{.joint = "tail"});
+
+    animation.update(world, 0.5);
+    const Transform& held = world.registry().get<Transform>(sword);
+    CHECK(held.position.x == Approx(0.5f));
+    CHECK(held.position.y == Approx(2.0f));
+    CHECK(held.scale.x == Approx(3.0f));
+    CHECK(world.registry().get<AttachedToJoint>(lost).failed);
+    CHECK_FALSE(world.registry().get<AttachedToJoint>(sword).failed);
+}
 
 TEST_CASE_FIXTURE(Fixture, "Animation moves a clip on, loops it, and poses the model") {
     world.registry().emplace<Animator>(entity, Animator{.clip = "walk"});

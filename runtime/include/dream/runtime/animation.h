@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dream/animation/animation.h"
+#include "dream/animation_graph/animation_graph.h"
 #include "dream/core/math/matrix.h"
 #include "dream/core/result.h"
 #include "dream/runtime/asset_manager.h"
@@ -8,7 +9,9 @@
 #include "dream/runtime/model.h"
 #include "dream/runtime/world.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
@@ -72,6 +75,66 @@ struct Animator {
     std::vector<std::vector<core::Mat4>> skinning;
 };
 
+// A graph file's text, for AnimatorGraph.
+struct AnimationGraphAsset {
+    std::string text;
+};
+
+// Lets a graph choose an entity's clips instead of its Animator's `clip` (ADR 0161): blended by
+// numbers the game sets, such as its speed, changing state on what happens to it, and with layers
+// of their own for some joints, such as an attack over walking legs. The entity needs an Animator
+// too, whose speed, playing and root motion settings still count.
+//
+//     auto& graph = registry.get<AnimatorGraph>(hero);
+//     graph.set("speed", core::length(character.velocity));
+//     if (attacks) {
+//         graph.trigger("attack");
+//     }
+struct AnimatorGraph {
+    AssetRef<AnimationGraphAsset> graph;
+
+    // Numbers, and flags as 0 or 1, by name, kept until set again.
+    std::map<std::string, float, std::less<>> values;
+    // What has happened since the last update.
+    std::vector<std::string> triggers;
+
+    void set(std::string_view name, float value) {
+        if (const auto found = values.find(name); found != values.end()) {
+            found->second = value;
+        } else {
+            values.emplace(std::string(name), value);
+        }
+    }
+    void trigger(std::string_view name) {
+        triggers.emplace_back(name);
+    }
+
+    // Set by Animation::update: what each of the graph's layers is doing.
+    struct State {
+        std::string name;
+        // How much of it has played, from 0 to 1.
+        float progress = 0.0f;
+        // Whether the state before still shows.
+        bool changing = false;
+    };
+    std::vector<State> states;
+
+    [[nodiscard]] bool is_in(std::string_view state, std::size_t layer = 0) const {
+        return layer < states.size() && states[layer].name == state;
+    }
+};
+
+// Keeps an entity on a joint of its parent, such as a sword in a hand: Animation::update moves its
+// Transform there. The parent needs an Animator. The entity keeps its own scale.
+struct AttachedToJoint {
+    std::string joint;
+    // From the joint, in its own space.
+    core::Vec3 position;
+    core::Quat rotation;
+    // Set by Animation::update if the parent has no such joint, after logging it.
+    bool failed = false;
+};
+
 // Plays animators with the project's animation module, chosen by its `animation` list in
 // dream.toml, such as `animation = ["ozz", "null"]` (ADR 0036). Games call update once per frame,
 // before rendering:
@@ -91,6 +154,18 @@ struct Animator {
 //     time = 0.0
 //     root_motion = "transform"   # Or "delta" or "off".
 //     root_joint = ""             # Empty: the topmost joint each clip moves.
+//
+// and, if the project lists an `animation_graph` module too, a graph to choose the clips:
+//
+//     [entities.hero.animator_graph]
+//     graph = "assets:/graphs/hero.graph.toml"
+//
+// and things held by a joint of the entity they hang under:
+//
+//     [entities.sword.attached]
+//     joint = "hand_r"
+//     position = [0.0, 0.1, 0.0]   # Optional, from the joint.
+//     rotation = [0.0, 90.0, 0.0]
 //
 // docs/guides/animation.md explains how to make and use animated models.
 // A clip's named moment, such as a footstep, that an animator passed (ADR 0069).
@@ -116,6 +191,10 @@ public:
     // The same with a given module, for tests or a game that makes its own.
     [[nodiscard]] core::Result<void> initialize(App& app,
                                                 std::unique_ptr<animation::AnimationSystem> system);
+
+    // Plays AnimatorGraphs with a given module. initialize(app) does it by itself with the one the
+    // project lists.
+    void set_graphs(std::unique_ptr<animation_graph::AnimationGraphs> graphs);
 
     // Moves every animator of the world on by `seconds`, and poses its model.
     void update(World& world, double seconds);
@@ -170,14 +249,44 @@ private:
         float turned = 0.0f;
     };
     // One animated entity's player, kept while it is seen each update.
+    struct BuiltGraph;
     struct Live {
         animation::PlayerHandle player;
         const ModelAsset* model = nullptr;
         std::uint64_t seen = 0;
+        // With an AnimatorGraph: what it plays, and the file's version it was made from.
+        animation_graph::InstanceHandle instance;
+        const AnimationGraphAsset* graph = nullptr;
+        std::uint32_t graph_version = 0;
+        // Null if the graph can't be played.
+        const BuiltGraph* built_graph = nullptr;
+        // Whether a wrong name was logged already.
+        bool warned = false;
+    };
+    // A graph made for one model's clips.
+    struct BuiltGraph {
+        animation_graph::GraphHandle graph;
+        // For each layer, 1 for each joint it moves and 0 for the others.
+        std::vector<std::vector<float>> joints;
+    };
+    // What an entity's clips do this frame, besides the layers to pose.
+    struct Playing {
+        std::int32_t root = -1;
+        Motion motion;
     };
 
     [[nodiscard]] Built* build(const AssetRef<ModelAsset>& model);
     void release(Live& live);
+    void release_instance(Live& live);
+    [[nodiscard]] const BuiltGraph* build_graph(const Built& built,
+                                                const AnimationGraphAsset& graph);
+    // Moves an entity's graph on, and adds what it plays to m_layers.
+    [[nodiscard]] Playing play_graph(const Built& built, Live& live, Entity entity,
+                                     Animator& animator, AnimatorGraph& graph, float step);
+    [[nodiscard]] static std::int32_t root_of(const Built& built, const Animator& animator,
+                                              std::size_t clip);
+    // Moves what hangs on joints to where they are.
+    void move_attached(Registry& registry);
     // The root's motion while a clip plays on from `time` by `step` seconds of its own.
     [[nodiscard]] static Motion clip_motion(const Built& built, const ModelClip& clip,
                                             std::int32_t joint, float time, float step, bool loop);
@@ -190,6 +299,19 @@ private:
     std::map<std::pair<std::uint64_t, std::uint32_t>, Live> m_live;
     WorldLifetimes m_worlds;
     std::uint64_t m_update = 0;
+    std::unique_ptr<animation_graph::AnimationGraphs> m_graphs;
+    // By model and by the graph file's text.
+    std::map<std::pair<const ModelAsset*, std::string>, BuiltGraph> m_built_graphs;
+    std::vector<animation_graph::Play> m_plays;
+    // For the entity being posed: how much of each graph layer each joint takes.
+    std::vector<std::vector<float>> m_joint_weights;
+    std::vector<float> m_weight_left;
+    // The poses of entities that hold others by a joint.
+    struct Held {
+        const ModelAsset* model = nullptr;
+        std::vector<core::Mat4> model_space;
+    };
+    std::map<Entity, Held> m_held;
     std::vector<animation::Layer> m_layers;
     std::vector<core::Mat4> m_model_space;
     std::vector<AnimationEvent> m_events;

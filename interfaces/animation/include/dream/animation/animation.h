@@ -78,6 +78,10 @@ struct Layer {
     // In seconds, from 0 to the clip's duration.
     float time = 0.0f;
     float weight = 1.0f;
+    // How much of the weight each joint takes, from 0 to 1, one for each in the skeleton's order,
+    // so a layer can move only some of them (ADR 0161). Empty gives each all of it. Only where
+    // supports_joint_weights.
+    std::span<const float> joints{};
 };
 
 class AnimationSystem {
@@ -112,6 +116,12 @@ public:
     virtual void destroy_player(PlayerHandle player) = 0;
 
     [[nodiscard]] virtual float duration(ClipHandle clip) const = 0;
+
+    // An optional capability: whether pose looks at Layer::joints. False by default, when each
+    // layer moves every joint.
+    [[nodiscard]] virtual bool supports_joint_weights() const {
+        return false;
+    }
 
     // Samples each layer's clip at its time, blends them by weight, and writes every joint's
     // transform from its space to the skeleton's, `model_space` having one per joint. With no

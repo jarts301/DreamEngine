@@ -66,6 +66,52 @@ core::Result<void> read_animator(ComponentContext& context) {
     return {};
 }
 
+core::Result<AnimationGraphAsset> load_graph(AssetLoadContext& context) {
+    const auto file = context.files.read(context.path);
+    if (!file.has_value()) {
+        return file.error();
+    }
+    const auto* const text = reinterpret_cast<const char*>(file.value().data());
+    return AnimationGraphAsset{std::string(text, file.value().size())};
+}
+
+core::Result<void> read_animator_graph(ComponentContext& context) {
+    if (core::Result<void> known = context.data.check_keys({"graph"}); !known.has_value()) {
+        return known;
+    }
+    const core::Result<std::string> path = context.data.text("graph");
+    if (!path.has_value()) {
+        return path.error();
+    }
+    auto graph = context.assets.load<AnimationGraphAsset>(path.value());
+    if (!graph.has_value()) {
+        return graph.error();
+    }
+    context.world.registry().emplace_or_replace<AnimatorGraph>(
+        context.entity, AnimatorGraph{.graph = std::move(graph).value()});
+    return {};
+}
+
+core::Result<void> read_attached(ComponentContext& context) {
+    if (core::Result<void> known = context.data.check_keys({"joint", "position", "rotation"});
+        !known.has_value()) {
+        return known;
+    }
+    AttachedToJoint attached;
+    core::Vec3 rotation;
+    SettingReader read(context.data);
+    read.take([&] { return context.data.text("joint"); }, attached.joint);
+    read.vec3("position", attached.position);
+    read.vec3("rotation", rotation);
+    if (core::Result<void> done = read.result(); !done.has_value()) {
+        return done;
+    }
+    attached.rotation = quat_from_euler_degrees(rotation);
+    context.world.registry().emplace_or_replace<AttachedToJoint>(context.entity,
+                                                                 std::move(attached));
+    return {};
+}
+
 std::optional<std::size_t> clip_index(const ModelAsset& model, std::string_view name) {
     const auto found = std::ranges::find(model.clips, name, &ModelClip::name);
     if (found == model.clips.end()) {
@@ -212,6 +258,11 @@ Animation::~Animation() {
         release(live);
     }
     if (m_system != nullptr) {
+        for (auto& [key, built] : m_built_graphs) {
+            if (built.graph.is_valid()) {
+                m_graphs->destroy_graph(built.graph);
+            }
+        }
         for (auto& [model, built] : m_built) {
             for (const animation::ClipHandle clip : built.clips) {
                 m_system->destroy_clip(clip);
@@ -227,6 +278,14 @@ core::Result<void> Animation::initialize(App& app) {
     if (!system.has_value()) {
         return system.error();
     }
+    if (app.has_module<animation_graph::AnimationGraphs>()) {
+        core::Result<std::unique_ptr<animation_graph::AnimationGraphs>> graphs =
+            app.create_module<animation_graph::AnimationGraphs>();
+        if (!graphs.has_value()) {
+            return graphs.error();
+        }
+        set_graphs(std::move(graphs).value());
+    }
     return initialize(app, std::move(system).value());
 }
 
@@ -236,8 +295,24 @@ core::Result<void> Animation::initialize(App& app,
         return core::Error{core::ErrorCode::InvalidArgument, "Animation needs a module"};
     }
     m_system = std::move(system);
+    app.assets().register_loader<AnimationGraphAsset>(&load_graph);
     app.scenes().register_component("animator", &read_animator);
+    app.scenes().register_component("animator_graph", &read_animator_graph);
+    app.scenes().register_component("attached", &read_attached);
     return {};
+}
+
+void Animation::set_graphs(std::unique_ptr<animation_graph::AnimationGraphs> graphs) {
+    for (auto& [key, live] : m_live) {
+        release_instance(live);
+    }
+    for (auto& [key, built] : m_built_graphs) {
+        if (built.graph.is_valid()) {
+            m_graphs->destroy_graph(built.graph);
+        }
+    }
+    m_built_graphs.clear();
+    m_graphs = std::move(graphs);
 }
 
 Animation::Built* Animation::build(const AssetRef<ModelAsset>& model) {
@@ -456,6 +531,192 @@ void Animation::release(Live& live) {
         m_system->destroy_player(live.player);
     }
     live.player = {};
+    release_instance(live);
+}
+
+void Animation::release_instance(Live& live) {
+    if (m_graphs != nullptr && live.instance.is_valid()) {
+        m_graphs->destroy_instance(live.instance);
+    }
+    live.instance = {};
+    live.graph = nullptr;
+    live.built_graph = nullptr;
+}
+
+std::int32_t Animation::root_of(const Built& built, const Animator& animator, std::size_t clip) {
+    return animator.root_joint.empty() ? built.clip_root[clip]
+                                       : joint_named(built.model->skeleton, animator.root_joint);
+}
+
+const Animation::BuiltGraph* Animation::build_graph(const Built& built,
+                                                    const AnimationGraphAsset& graph) {
+    const ModelAsset* const model = built.model.get();
+    const auto [found, made] = m_built_graphs.try_emplace({model, graph.text});
+    BuiltGraph& result = found->second;
+    if (made) {
+        std::vector<animation_graph::GraphClip> clips;
+        for (const ModelClip& clip : model->clips) {
+            clips.push_back({clip.name, clip.duration});
+        }
+        const auto handle = m_graphs->create_graph(graph.text, clips);
+        if (!handle.has_value()) {
+            // Kept without a graph, so it is logged once.
+            DREAM_LOG_ERROR("An animation graph can't be played: {}", handle.error().message);
+            return nullptr;
+        }
+        result.graph = handle.value();
+        const ModelSkeleton& skeleton = model->skeleton;
+        const std::size_t count = skeleton.parents.size();
+        for (const animation_graph::GraphLayer& layer : m_graphs->layers(result.graph)) {
+            std::vector<float> joints(count, layer.joints.empty() ? 1.0f : 0.0f);
+            for (const std::string& name : layer.joints) {
+                const std::int32_t top = joint_named(skeleton, name);
+                if (top < 0) {
+                    DREAM_LOG_ERROR("An animation graph's layer '{}' moves the joint '{}', which "
+                                    "the model doesn't have",
+                                    layer.name, name);
+                    continue;
+                }
+                for (std::size_t joint = 0; joint < count; ++joint) {
+                    auto at = static_cast<std::int32_t>(joint);
+                    for (std::size_t steps = 0; at >= 0 && at != top && steps < count; ++steps) {
+                        at = skeleton.parents[static_cast<std::size_t>(at)];
+                    }
+                    if (at == top) {
+                        joints[joint] = 1.0f;
+                    }
+                }
+            }
+            result.joints.push_back(std::move(joints));
+        }
+        if (result.joints.size() > 1 && !m_system->supports_joint_weights()) {
+            DREAM_LOG_WARNING("The animation module can't move some joints alone, so an animation "
+                              "graph's layers move all of them");
+        }
+    }
+    return result.graph.is_valid() ? &result : nullptr;
+}
+
+Animation::Playing Animation::play_graph(const Built& built, Live& live, Entity entity,
+                                         Animator& animator, AnimatorGraph& graph, float step) {
+    Playing playing;
+    const std::vector<std::string> triggers = std::exchange(graph.triggers, {});
+    if (m_graphs == nullptr || graph.graph == nullptr) {
+        return playing;
+    }
+    // Started again when the file changes.
+    if (live.graph != graph.graph.get() || live.graph_version != graph.graph.version()) {
+        release_instance(live);
+        live.built_graph = build_graph(built, *graph.graph);
+        if (live.built_graph != nullptr) {
+            live.instance = m_graphs->create_instance(live.built_graph->graph)
+                                .value_or(animation_graph::InstanceHandle{});
+        }
+        live.graph = graph.graph.get();
+        live.graph_version = graph.graph.version();
+        live.warned = false;
+    }
+    const BuiltGraph* const made = live.built_graph;
+    if (made == nullptr) {
+        graph.states.clear();
+        return playing;
+    }
+
+    const auto check = [&](bool known, std::string_view name) {
+        if (!known && !live.warned) {
+            DREAM_LOG_WARNING("Entity {}'s animation graph has no '{}' to set so",
+                              entt::to_integral(entity), name);
+            live.warned = true;
+        }
+    };
+    for (const auto& [name, value] : graph.values) {
+        check(m_graphs->set(live.instance, name, value), name);
+    }
+    for (const std::string& name : triggers) {
+        check(m_graphs->trigger(live.instance, name), name);
+    }
+    m_graphs->update(live.instance, animator.playing ? step * animator.speed : 0.0f, m_plays);
+
+    graph.states.resize(made->joints.size());
+    for (std::size_t layer = 0; layer < graph.states.size(); ++layer) {
+        if (const auto state = m_graphs->state(live.instance, static_cast<std::uint32_t>(layer))) {
+            graph.states[layer].name = state->name;
+            graph.states[layer].progress = state->progress;
+            graph.states[layer].changing = state->changing;
+        }
+    }
+
+    // Each layer takes its joints from those before it as far as it weighs, so from the last back,
+    // each has what those after it leave.
+    const std::size_t layers = made->joints.size();
+    const std::size_t joints = built.model->skeleton.parents.size();
+    m_joint_weights.resize(std::max(m_joint_weights.size(), layers));
+    m_weight_left.assign(joints, 1.0f);
+    for (std::size_t layer = layers; layer-- > 0;) {
+        float weight = 0.0f;
+        for (const animation_graph::Play& play : m_plays) {
+            weight += play.layer == layer ? play.weight : 0.0f;
+        }
+        weight = std::min(weight, 1.0f);
+        std::vector<float>& taken = m_joint_weights[layer];
+        taken.resize(joints);
+        for (std::size_t joint = 0; joint < joints; ++joint) {
+            taken[joint] = made->joints[layer][joint] * m_weight_left[joint];
+            m_weight_left[joint] *= 1.0f - made->joints[layer][joint] * weight;
+        }
+    }
+
+    const ModelAsset& model = *built.model;
+    for (const animation_graph::Play& play : m_plays) {
+        const ModelClip& clip = model.clips[play.clip];
+        m_layers.push_back(animation::Layer{
+            .clip = built.clips[play.clip],
+            .time = play.time,
+            .weight = play.weight,
+            .joints = layers > 1 ? std::span<const float>(m_joint_weights[play.layer])
+                                 : std::span<const float>{},
+        });
+        if (play.leads) {
+            pass_events(clip, entity, play.from, play.step, play.loop, m_events);
+        }
+        // The first layer walks; those over it only gesture.
+        if (play.layer == 0) {
+            const std::int32_t root = root_of(built, animator, play.clip);
+            if (playing.root < 0 || play.leads) {
+                playing.root = root >= 0 ? root : playing.root;
+            }
+            if (animator.root_motion != RootMotion::Off) {
+                const Motion motion =
+                    clip_motion(built, clip, root, play.from, play.step, play.loop);
+                playing.motion.moved += motion.moved * play.weight;
+                playing.motion.turned += motion.turned * play.weight;
+            }
+        }
+    }
+    return playing;
+}
+
+void Animation::move_attached(Registry& registry) {
+    for (const auto [entity, attached, parent, transform] :
+         registry.view<AttachedToJoint, const Parent, Transform>().each()) {
+        const auto held = m_held.find(parent.entity);
+        if (attached.failed || held == m_held.end() || held->second.model == nullptr) {
+            continue;
+        }
+        const std::int32_t joint = joint_named(held->second.model->skeleton, attached.joint);
+        if (joint < 0) {
+            DREAM_LOG_ERROR("Entity {} is attached to the joint '{}', which its parent's model "
+                            "doesn't have",
+                            entt::to_integral(entity), attached.joint);
+            attached.failed = true;
+            continue;
+        }
+        const core::Mat4& at = held->second.model_space[static_cast<std::size_t>(joint)];
+        // Without the joint's scale, which is often a unit's, such as centimeters.
+        const core::Quat turn = core::rotation_of(at);
+        transform.position = position_of(at) + core::rotate(turn, attached.position);
+        transform.rotation = core::normalized(turn * attached.rotation);
+    }
 }
 
 void Animation::update(World& world, double seconds) {
@@ -467,6 +728,11 @@ void Animation::update(World& world, double seconds) {
     ++m_update;
     const auto step = static_cast<float>(seconds);
     Registry& registry = world.registry();
+    m_held.clear();
+    for (const auto [entity, attached, parent] :
+         registry.view<const AttachedToJoint, const Parent>().each()) {
+        m_held.try_emplace(parent.entity);
+    }
 
     for (const auto [entity, animator, mesh] : registry.view<Animator, const MeshRenderer>().each()) {
         if (mesh.model == nullptr || mesh.model->skeleton.parents.empty()) {
@@ -492,15 +758,18 @@ void Animation::update(World& world, double seconds) {
         // Time moves on, for the clip and for the one fading out, and with it each one's root.
         m_layers.clear();
         const bool moves = animator.root_motion != RootMotion::Off;
-        const auto root_of = [&](std::size_t clip) {
-            return animator.root_joint.empty() ? built->clip_root[clip]
-                                               : joint_named(model.skeleton, animator.root_joint);
-        };
         std::int32_t root = -1;
         Motion motion;
-        const std::optional<std::size_t> current = clip_index(model, animator.clip);
+        AnimatorGraph* const graph = registry.try_get<AnimatorGraph>(entity);
+        if (graph != nullptr) {
+            const Playing playing = play_graph(*built, live, entity, animator, *graph, step);
+            root = playing.root;
+            motion = playing.motion;
+        }
+        const std::optional<std::size_t> current =
+            graph != nullptr ? std::nullopt : clip_index(model, animator.clip);
         if (current.has_value()) {
-            root = root_of(*current);
+            root = root_of(*built, animator, *current);
             if (animator.playing) {
                 pass_events(model.clips[*current], entity, animator.time, step * animator.speed,
                             animator.loop, m_events);
@@ -514,7 +783,7 @@ void Animation::update(World& world, double seconds) {
             }
         }
         float weight = 1.0f;
-        if (animator.fade_left > 0.0f && animator.fade_length > 0.0f) {
+        if (graph == nullptr && animator.fade_left > 0.0f && animator.fade_length > 0.0f) {
             animator.fade_left = std::max(animator.fade_left - step, 0.0f);
             const float fading_weight = animator.fade_left / animator.fade_length;
             // A finished fade drops the last clip the same frame.
@@ -522,7 +791,7 @@ void Animation::update(World& world, double seconds) {
                 animator.fading_clip.clear();
             } else if (const std::optional<std::size_t> fading =
                            clip_index(model, animator.fading_clip)) {
-                const std::int32_t fading_root = root_of(*fading);
+                const std::int32_t fading_root = root_of(*built, animator, *fading);
                 if (root < 0) {
                     root = fading_root;
                 }
@@ -570,11 +839,17 @@ void Animation::update(World& world, double seconds) {
                 }
             }
         }
+        if (const auto held = m_held.find(entity); held != m_held.end()) {
+            held->second.model = &model;
+            held->second.model_space = m_model_space;
+        }
         animator.skinning.resize(model.skins.size());
         for (std::size_t skin = 0; skin < model.skins.size(); ++skin) {
             skinning_matrices(model.skins[skin], m_model_space, animator.skinning[skin]);
         }
     }
+
+    move_attached(registry);
 
     // Players of entities no longer animated in this world go, and those of destroyed worlds.
     m_worlds.note(world);
