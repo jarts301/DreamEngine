@@ -66,7 +66,12 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float3 toward = normalize(direction);
     const float below = 1.0 - saturate(toward.y);
     const float cover = lerp(fog_sky().y, 1.0, below * below * below * below);
-    const float4 fog = float4(fog_light(toward), fog_amount(toward * fog_sky().x) * cover);
+    float4 fog = float4(fog_light(toward), fog_amount(toward * fog_sky().x) * cover);
+#if defined(DREAM_HD)
+    if (fog_sky().z > 0.0) {
+        fog = fog_in_volume(toward * fog_sky().x, cover);
+    }
+#endif
     return float4(fogged(half3(light), 1.0, fog), 1.0);
 #else
     return float4(light, 1.0);

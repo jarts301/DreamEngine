@@ -48,6 +48,8 @@ struct FakeFrame {
     std::optional<renderer::Fog> fog;
     std::optional<renderer::Wind> wind;
     std::vector<renderer::Light> lights;
+    std::vector<renderer::Decal> decals;
+    std::optional<renderer::ColorGrading> grading;
     std::vector<FakeParticleBatch> particles;
     std::vector<FakeTrailBatch> trails;
     std::optional<core::Mat4> sprite_view;
@@ -129,6 +131,8 @@ public:
                        .fog = frame.fog,
                        .wind = frame.wind,
                        .lights = {frame.lights.begin(), frame.lights.end()},
+                       .decals = {frame.decals.begin(), frame.decals.end()},
+                       .grading = frame.grading,
                        .particles = {},
                        .sprite_view = frame.sprite_view,
                        .sprites = {},

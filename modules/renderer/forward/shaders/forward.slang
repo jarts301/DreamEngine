@@ -10,8 +10,9 @@
 // files define DREAM_SKINNED, for parts that a skeleton moves (ADR 0036), and the _light_shadows
 // files DREAM_LIGHT_SHADOWS, to read spot and point lights' shadows (ADR 0063). The _fog files define
 // DREAM_FOG, for scenes with fog (ADR 0146), whose code slows every pixel even where there is none.
-// The 'forward_hd' renderer's hd_ files define DREAM_HD, to read how much of the surroundings' light
-// reaches each pixel, drawn before this pass (ADR 0163).
+// The 'forward_hd' renderer's hd_ files define DREAM_HD, to read what is drawn before this pass: how
+// much of the surroundings' light reaches each pixel (ADR 0163), the decals on it and the patterns
+// lights shine through (ADR 0165), and fog that lights shine into (ADR 0164).
 //
 // The build also compiles these files once for each of the game's material shaders (ADR 0143), with
 // DREAM_MATERIAL defined: material_surface.slang then includes the game's file, and its functions
@@ -80,11 +81,20 @@ static const int k_light_texture_width = 256;
 // How much of the light from all around reaches each pixel, the scene's size. Texture slot 8.
 [[vk::binding(14, 0)]]
 Texture2D<float4> ambient_occlusion : register(t12);
+// What decals leave on the scene's surfaces (ADR 0165), the scene's size: their color, multiplied
+// by how much of the surface they cover, which is in w; and how they tilt its normal, along the
+// axes of decal_axes, and their roughness, multiplied by the same. Texture slots 9 and 10.
+[[vk::binding(15, 0)]]
+Texture2D<float4> decal_color : register(t13);
+[[vk::binding(16, 0)]]
+Texture2D<float4> decal_surface : register(t14);
+#include "decal_axes.slang"
 #endif
 
 static const float k_pi = 3.14159265;
 
 #include "environment.slang"
+#include "shadows.slang"
 
 #if defined(DREAM_FOG)
 #include "fog.slang"
@@ -237,139 +247,6 @@ VertexOutput vertex_main(VertexInput input) {
     return output;
 }
 
-// Whether the shadow sampler compares only the nearest texel, for the shader to filter (ADR 0081):
-// a specialization constant the Vulkan device sets where the GPU filters no depth format, as
-// Xclipse GPUs don't, fixed when the pipeline is made, so GPUs that filter compile the gather
-// away; on a Mali GPU, merely carrying it cost about half again a frame's time. OpenGL and OpenGL
-// ES, cross-compiled from SPIR-V, keep its default, as do Direct3D and Metal.
-#if DREAM_SPIRV
-[[vk::constant_id(0)]]
-const bool k_shadows_unfiltered = false;
-#else
-static const bool k_shadows_unfiltered = false;
-#endif
-
-// One filtered comparison of the shadow map at `at`: the four texels around it compared and blended
-// by how near each is. Where the device compares only the nearest texel, the four are gathered and
-// blended here (ADR 0081).
-float compare_shadow(float2 at, float reference) {
-    if (!k_shadows_unfiltered) {
-        return shadow_map.SampleCmpLevelZero(at, reference);
-    }
-    const float2 texels = at / frame.shadow_settings.yw - 0.5;
-    const float2 base = floor(texels);
-    const float2 along = texels - base;
-    // At the corner the four texels share: x and y are the lower row, left and right; z and w
-    // the upper, right and left.
-    const float4 lit = shadow_map.GatherCmp((base + 1.0) * frame.shadow_settings.yw, reference);
-    return lerp(lerp(lit.w, lit.z, along.x), lerp(lit.x, lit.y, along.x), along.y);
-}
-
-// How much light reaches a point by one square of the shadow map, whose top left is `corner`
-// texels in and which is `size` texels across, from `samples` filtered comparisons around `uv`,
-// staying inside the square: 9, a texel apart; 4, half a texel apart, each a 2x2 comparison of its
-// own, so they cover as much; or 1 (ADR 0062). 1 lit, 0 in shadow, and between at the edges.
-float filtered_shadow(float2 uv, float reference, float2 corner, float size, int samples) {
-    const float2 texel = frame.shadow_settings.yw;
-    const float2 low = corner * texel + texel * 1.5;
-    const float2 high = (corner + size) * texel - texel * 1.5;
-    if (samples >= 9) {
-        float lit = 0.0;
-        for (int y = -1; y <= 1; ++y) {
-            for (int x = -1; x <= 1; ++x) {
-                const float2 at = clamp(uv + float2(x, y) * texel, low, high);
-                lit += compare_shadow(at, reference);
-            }
-        }
-        return lit / 9.0;
-    }
-    if (samples >= 4) {
-        float lit = 0.0;
-        for (int y = 0; y < 2; ++y) {
-            for (int x = 0; x < 2; ++x) {
-                const float2 at = clamp(uv + (float2(x, y) - 0.5) * texel, low, high);
-                lit += compare_shadow(at, reference);
-            }
-        }
-        return lit * 0.25;
-    }
-    return compare_shadow(clamp(uv, low, high), reference);
-}
-
-// How many filtered samples a pixel takes of the sun's shadow or of a spot or point light's: 9, 4
-// or 1, kept in the sun's direction's spare component, the lights' count and 16 times the sun's
-// (ADR 0062, 0077).
-int shadow_samples(bool lights) {
-    const int both = int(frame.direction_to_light.w + 0.5);
-#if defined(DREAM_HD)
-    // Above both is whether there is ambient occlusion to read.
-    return lights ? both % 16 : (both / 16) % 16;
-#else
-    return lights ? both % 16 : both / 16;
-#endif
-}
-
-// How much of the sun reaches a point by one cascade's part of the shadow map. The cascades lie
-// side by side at its top left, two across and then two down.
-float cascade_light(int cascade, float3 world_position, float3 normal) {
-    // Moved a little along the normal, which keeps lit surfaces from shadowing themselves.
-    const float3 moved = world_position + normal * frame.cascade_normal_offset[cascade];
-    const int column = cascade * 4;
-    const float4 clip = frame.cascade_columns[column] * moved.x +
-                        frame.cascade_columns[column + 1] * moved.y +
-                        frame.cascade_columns[column + 2] * moved.z + frame.cascade_columns[column + 3];
-    // Clip space has +Y up and depth from 0 to 1, and a texture's first row is its top.
-    const float3 position = clip.xyz / clip.w;
-    const float2 uv = float2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
-    if (position.z > 1.0) {
-        return 1.0;
-    }
-    const float size = frame.shadow_settings.z;
-    const float2 corner = float2(float(cascade % 2), float(cascade / 2)) * size;
-    return filtered_shadow(uv, position.z - 0.0005, corner, size, shadow_samples(false));
-}
-
-// How much of the sun reaches a point: 1 lit, 0 in shadow, and between at the edges, in the nearest
-// cascade that covers it, giving way to the next near the cascade's end. Past the last cascade, and
-// without shadows, everything is lit. `pixel` is the point's on screen.
-float sunlight(float3 world_position, float3 normal, float2 pixel) {
-    const int count = int(frame.shadow_settings.x + 0.5);
-    if (count == 0) {
-        return 1.0;
-    }
-    const float depth = dot(world_position - frame.camera_position.xyz, frame.camera_forward.xyz);
-    int cascade = -1;
-    for (int index = 3; index >= 0; --index) {
-        if (index < count && depth < frame.cascade_far[index]) {
-            cascade = index;
-        }
-    }
-    if (cascade < 0) {
-        return 1.0;
-    }
-    // Over the last part of its range, each cascade gives way to the next, and the last to full
-    // sunlight, so no line shows where one ends. camera_forward.w is how much of the range that is.
-    // A pixel there reads one or the other, more often the next the further in it is, by a fixed
-    // pattern across the screen: on a Mali GPU, reading both, and blending, cost every pixel more
-    // than the step it smooths shows (ADR 0077).
-    const float far = frame.cascade_far[cascade];
-    const float near = cascade > 0 ? frame.cascade_far[cascade - 1] : 0.0;
-    const float band = (far - near) * frame.camera_forward.w;
-    int chosen = cascade;
-    if (band > 0.0 && depth >= far - band) {
-        // Interleaved gradient noise: thresholds that differ from each pixel to its neighbors.
-        const float threshold =
-            frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
-        if (threshold < saturate((depth - (far - band)) / band)) {
-            chosen = cascade + 1;
-        }
-    }
-    if (chosen >= count) {
-        return 1.0;
-    }
-    return cascade_light(chosen, world_position, normal);
-}
-
 bool has_feature(VertexOutput input, uint feature) {
     return (uint(input.emissive.w + 0.5) & feature) != 0;
 }
@@ -423,63 +300,6 @@ half3 ambient_specular(half3 f0, float roughness, float n_dot_v) {
     const float a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
     const float2 scale_bias = float2(-1.04, 1.04) * a004 + r.zw;
     return f0 * half(scale_bias.x) + half(scale_bias.y);
-}
-
-float4 light_texel(int index) {
-    return light_data.Load(int3(index % k_light_texture_width, index / k_light_texture_width, 0));
-}
-
-// How much of a spot or point light reaches a point by its shadow (ADR 0059, 0060). The view of
-// it is worked out here from the light, as the renderer made it to draw the map: a square
-// perspective from the light along `forward`, `focal` across, from near its position out to its
-// range (ADR 0076), which reads one texel instead of five; on a Mali GPU every texel read here
-// costs every pixel. `square` is the light's square of the shadow map: for
-// a spot its corner and size in texels; for a point light, where its six squares start, one along
-// each of +X, -X, +Y, -Y, +Z and -Z, of which the one the point lies along is read: their number
-// among the map's point light squares, the top of their rows, and their size. `distance` is the
-// point's from the light, and `offset` how far to move it along its normal for each meter.
-float light_shadow(float4 square, bool point_light, float3 spot_direction, float4 position_range,
-                   float3 world_position, float3 normal, float distance, float offset) {
-    const float3 moved = world_position + normal * (offset * distance);
-    const float3 away = moved - position_range.xyz;
-    const float size = square.z;
-    float3 forward = spot_direction;
-    float2 corner = square.xy;
-    if (point_light) {
-        const float3 extent = abs(away);
-        int face;
-        if (extent.x >= extent.y && extent.x >= extent.z) {
-            face = away.x >= 0.0 ? 0 : 1;
-            forward = float3(away.x >= 0.0 ? 1.0 : -1.0, 0.0, 0.0);
-        } else if (extent.y >= extent.z) {
-            face = away.y >= 0.0 ? 2 : 3;
-            forward = float3(0.0, away.y >= 0.0 ? 1.0 : -1.0, 0.0);
-        } else {
-            face = away.z >= 0.0 ? 4 : 5;
-            forward = float3(0.0, 0.0, away.z >= 0.0 ? 1.0 : -1.0);
-        }
-        // The squares fill the map's rows from the left, as many to a row as fit across it.
-        const int across = max(int(1.0 / (frame.shadow_settings.y * size) + 0.5), 1);
-        const int index = int(square.x + 0.5) + face;
-        corner = float2(float(index % across) * size, square.y + float(index / across) * size);
-    }
-    const float depth = dot(forward, away);
-    if (depth <= 0.0) {
-        return 1.0;
-    }
-    // As core::look_at and core::perspective make the view, which the map is drawn with.
-    const float3 up = abs(forward.y) > 0.99 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
-    const float3 right = normalize(cross(forward, up));
-    const float3 view_up = cross(right, forward);
-    const float far = max(position_range.w, 0.2);
-    const float near = clamp(far * 0.005, 0.02, 0.1);
-    const float2 across_view = float2(dot(right, away), dot(view_up, away)) * (square.w / depth);
-    const float reference = far * (depth - near) / ((far - near) * depth);
-    // Clip space has +Y up, and a texture's first row is its top.
-    const float2 in_square = float2(across_view.x * 0.5 + 0.5, 0.5 - across_view.y * 0.5);
-    const float2 uv = (corner + in_square * size) * frame.shadow_settings.yw;
-    return filtered_shadow(uv, reference - 0.00002, corner, size,
-                           shadow_samples(true));
 }
 
 // Adds the point and spot lights of the pixel's cluster: the box of the screen it is in, at its
@@ -545,6 +365,9 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
         const float4 inner_shadow = light_texel(base + 3);
         const bool spot = color_type.w > 0.5;
         float3 spot_direction = float3(0.0, 0.0, 0.0);
+#if defined(DREAM_HD)
+        float3 shone = float3(1.0, 1.0, 1.0);
+#endif
         if (spot) {
             const float4 direction_outer = light_texel(base + 2);
             spot_direction = direction_outer.xyz;
@@ -552,6 +375,9 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
             // there: 32-bit, or it speckles where the GPU computes halves in 16 bits.
             falloff *= smoothstep(direction_outer.w, inner_shadow.x,
                                   dot(-direction, direction_outer.xyz));
+#if defined(DREAM_HD)
+            shone = light_pattern(inner_shadow.w, spot_direction, direction_outer.w, -offset);
+#endif
         }
 #if defined(DREAM_LIGHT_SHADOWS)
         // Only in the _light_shadows files' shaders: on a Mali GPU, this code makes the shader
@@ -569,17 +395,49 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
         const half3 f = fresnel(f0, half(saturate(dot(direction, halfway))));
         const float brdf = distribution(n_dot_h, alpha) *
                            visibility(float(n_dot_v), float(n_dot_l), alpha) * k_pi;
+#if defined(DREAM_HD)
+        const half3 lit = relaxed(color_type.rgb * shone * (float(n_dot_l) * falloff));
+#else
         const half3 lit = relaxed(color_type.rgb * (float(n_dot_l) * falloff));
+#endif
         diffuse_light += diffuse_color * (half(1.0) - f) * lit;
         specular_light += relaxed(brdf * float3(f * lit));
     }
 }
 
 #if defined(DREAM_HD)
+// Which images of the screen there are to read: 1 for ambient occlusion, 2 for decals.
+int screen_images() {
+    return int(frame.direction_to_light.w + 0.5) / 256;
+}
+
+// Puts the decals on the pixel (ADR 0165), over what its material gives. Blended parts have none.
+void add_decals(VertexOutput input, float3 geometric, inout float4 base_color, inout float metallic,
+                inout float roughness, inout half3 emissive, inout float3 normal) {
+    if ((screen_images() & 2) == 0 || has_feature(input, k_feature_blend)) {
+        return;
+    }
+    const int3 texel = int3(int2(input.position.xy), 0);
+    const float4 color = decal_color.Load(texel);
+    if (color.a <= 0.0) {
+        return;
+    }
+    const float4 surface = decal_surface.Load(texel);
+    const float left = 1.0 - saturate(color.a);
+    base_color.rgb = base_color.rgb * left + color.rgb;
+    metallic *= left;
+    roughness = clamp(roughness * left + surface.z, 0.045, 1.0);
+    emissive *= half(left);
+    float3 across;
+    float3 along;
+    decal_axes(geometric, across, along);
+    normal = normalize(normal + across * surface.x + along * surface.y);
+}
+
 // How much of the surroundings' light reaches the pixel. What is blended over the scene isn't in the
 // image, which has what is behind it, so it gets all of it.
 float screen_occlusion(VertexOutput input) {
-    if (frame.direction_to_light.w < 255.5 || has_feature(input, k_feature_blend)) {
+    if ((screen_images() & 1) == 0 || has_feature(input, k_feature_blend)) {
         return 1.0;
     }
     return ambient_occlusion.Load(int3(int2(input.position.xy), 0)).r;
@@ -716,6 +574,10 @@ float4 fragment_main(VertexOutput input) : SV_Target {
 #endif
         return float4(plain, shown);
     }
+#endif
+#if defined(DREAM_HD)
+    add_decals(input, geometric, base_color, metallic, roughness, emissive, normal);
+    alpha = roughness * roughness;
 #endif
     const float3 to_light = frame.direction_to_light.xyz;
     const float n_dot_v = max(dot(normal, to_camera), 1e-4);

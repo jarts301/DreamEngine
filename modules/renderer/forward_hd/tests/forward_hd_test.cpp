@@ -64,6 +64,10 @@ struct Hd {
         state.calls.clear();
     }
 
+    // What else the frame has: its fog, lights, decals and grading. Its size, view and meshes are
+    // draw's.
+    Frame more;
+
     FrameStats draw(std::span<const MeshDraw> meshes, Vec3 eye = Vec3{0.0f, 0.0f, 5.0f}) {
         const Mat4 projection =
             core::perspective(core::radians(60.0f), 800.0f / 600.0f, 0.1f, 100.0f);
@@ -77,8 +81,11 @@ struct Hd {
         state.color_clears.clear();
         state.instances.clear();
         rhi::CommandList* const commands = device.begin_frame().value();
-        const FrameStats stats =
-            renderer->render(*commands, Frame{.size = k_size, .view = view, .meshes = meshes});
+        Frame frame = more;
+        frame.size = k_size;
+        frame.view = view;
+        frame.meshes = meshes;
+        const FrameStats stats = renderer->render(*commands, frame);
         REQUIRE(device.end_frame().has_value());
         return stats;
     }
@@ -132,7 +139,10 @@ TEST_CASE("forward_hd draws with its own lit shaders") {
     CHECK(read("hd_prepass_masked_skinned.vert"));
     CHECK(read("hd_temporal.frag"));
     CHECK_FALSE(read("forward.frag"));
-    CHECK(read("tonemap.frag"));
+    CHECK(read("hd_tonemap.frag"));
+    CHECK(read("hd_fog_light.frag"));
+    CHECK(read("hd_decal_surface.frag"));
+    CHECK_FALSE(read("tonemap.frag"));
 }
 
 TEST_CASE("forward_hd's settings leave passes out") {
@@ -198,7 +208,108 @@ TEST_CASE("forward_hd remembers where each part was") {
     CHECK(at(7, 1.0f) == Approx(0.0f));
 }
 
+TEST_CASE("forward_hd lights the fog in two passes, when it catches light") {
+    Hd hd(k_no_bloom);
+    const std::array meshes{part(1, {})};
+    hd.more.fog = Fog{.color = Vec3{0.5f, 0.5f, 0.5f}, .density = 0.1f};
+    hd.draw(meshes);
+    CHECK(hd.target_passes() == 5);
+    hd.more.fog->scattering = 1.0f;
+    hd.draw(meshes);
+    // Its boxes, 160x90 in 8 by 8 slices: this frame's, the last one's and those added up.
+    CHECK(std::ranges::count(hd.state.calls, "texture 1280x720") == 3);
+    CHECK(hd.target_passes() == 7);
+    hd.draw(meshes);
+    CHECK(std::ranges::count(hd.state.calls, "texture 1280x720") == 0);
+    CHECK(hd.target_passes() == 7);
+    // A lower quality draws the fog alone.
+    CHECK(hd.renderer->set_quality(Quality{.volumetric_fog = false}));
+    hd.draw(meshes);
+    CHECK(hd.target_passes() == 5);
+
+    Hd without("[renderer]\nbloom = false\nvolumetric_fog = false\n");
+    without.more.fog = hd.more.fog;
+    without.draw(meshes);
+    CHECK(without.target_passes() == 5);
+}
+
+TEST_CASE("forward_hd draws the decals in view over the first pass, in runs") {
+    Hd hd(k_no_bloom);
+    const std::array meshes{part(1, {})};
+    const rhi::TextureHandle stain{.index = 7, .generation = 1};
+    const auto decal = [](Vec3 position, rhi::TextureHandle texture = {}) {
+        return Decal{.box = core::translation(position), .texture = texture};
+    };
+    // One is behind the camera, and one can't be seen.
+    const std::array decals{decal({}), decal({0.5f, 0.0f, 0.0f}), decal({0.0f, 0.0f, 50.0f}),
+                            decal({0.0f, 0.5f, 0.0f}, stain),
+                            Decal{.box = core::translation({}), .color = Vec4{}}};
+    hd.more.decals = decals;
+    const FrameStats stats = hd.draw(meshes);
+    CHECK(stats.decals == 3);
+    // Their colors and their surface, each in two draws.
+    CHECK(hd.target_passes() == 7);
+    CHECK(std::ranges::count(hd.state.calls, "draw 0+36 x2") == 2);
+
+    SUBCASE("which is drawn for them alone too") {
+        Hd plain("[renderer]\nbloom = false\nambient_occlusion = false\nanti_aliasing = "
+                 "\"none\"\n");
+        plain.draw(meshes);
+        CHECK(plain.target_passes() == 1);
+        plain.more.decals = decals;
+        plain.draw(meshes);
+        CHECK(plain.target_passes() == 4);
+        CHECK_FALSE(plain.state.depth_clears.back() == 1.0f);
+    }
+    SUBCASE("unless the project has none") {
+        Hd none("[renderer]\nbloom = false\ndecals = false\n");
+        none.more.decals = decals;
+        CHECK(none.draw(meshes).decals == 0);
+        CHECK(none.target_passes() == 5);
+    }
+    SUBCASE("and a part that takes none says so in its first pass") {
+        hd.more.decals = {};
+        std::array bare{part(1, {})};
+        const auto opacity = [&] {
+            hd.draw(bare);
+            std::array<Vec4, 4> model{};
+            REQUIRE(hd.state.instances[0].size() >= sizeof(model));
+            std::memcpy(model.data(), hd.state.instances[0].data(), sizeof(model));
+            return model[3].w;
+        };
+        CHECK(opacity() == Approx(1.0f));
+        bare[0].takes_decals = false;
+        CHECK(opacity() == Approx(-2.0f));
+    }
+}
+
+TEST_CASE("forward_hd copies the picture a light shines through once") {
+    Hd hd(k_no_bloom);
+    const std::array meshes{part(1, {})};
+    std::array lights{Light{.type = LightType::Spot,
+                            .position = Vec3{0.0f, 2.0f, 0.0f},
+                            .direction = Vec3{0.0f, -1.0f, 0.0f},
+                            .range = 10.0f,
+                            .pattern = {.index = 7, .generation = 1}}};
+    hd.more.lights = lights;
+    hd.draw(meshes);
+    CHECK(std::ranges::count(hd.state.calls, "texture 1024x1024") == 1);
+    CHECK(hd.target_passes() == 6);
+    hd.draw(meshes);
+    CHECK(hd.target_passes() == 5);
+    // Another picture gets a place of its own, over nothing else.
+    lights[0].pattern.index = 8;
+    hd.draw(meshes);
+    CHECK(hd.target_passes() == 6);
+    CHECK(std::ranges::count(hd.state.calls, "scissor 256 0 256 256") == 1);
+    lights[0].pattern.index = 7;
+    hd.draw(meshes);
+    CHECK(hd.target_passes() == 5);
+}
+
 TEST_CASE("forward_hd refuses settings it doesn't know") {
+    CHECK_FALSE(Hd("[renderer]\ndecals = 1\n").started.has_value());
+    CHECK_FALSE(Hd("[renderer]\nvolumetric_fog = \"on\"\n").started.has_value());
     CHECK_FALSE(Hd("[renderer]\nambient_occlusion = 3\n").started.has_value());
     CHECK_FALSE(Hd("[renderer]\nambient_occlusion_radius = 0.0\n").started.has_value());
     CHECK_FALSE(Hd("[renderer]\nambient_occlusion_strength = 9.0\n").started.has_value());

@@ -63,5 +63,6 @@ graphics API.
   ago. Particles, trails and blended parts have no motion of their own. These can blur a little.
 - The picture depends on the frames before it, so a screenshot check has to move the scene on by the
   same time each frame.
-- Fog in volumes, decals, patterns in spot lights and color grading, and then upscaling, come next
-  (step 2 of [Phase 18](../roadmap.md#phase-18-third-person-games-in-rich-places)).
+- Light in fog ([ADR 0164](0164-light-in-fog.md)), decals and patterns in spot lights
+  ([ADR 0165](0165-decals-and-light-patterns.md)) and color grading
+  ([ADR 0166](0166-color-grading.md)) came after it. Upscaling comes next (step 2 of [Phase 18](../roadmap.md#phase-18-third-person-games-in-rich-places)).

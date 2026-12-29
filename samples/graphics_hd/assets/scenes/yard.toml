@@ -1,6 +1,7 @@
 # A corner of a yard (docs/guides/pc-graphics.md): crates against walls, pillars and steps, whose
 # creases ambient occlusion darkens; a fence and thin edges, which temporal anti-aliasing smooths;
-# and a character and a ball that move, which it follows.
+# and a character and a ball that move, which it follows. It is dusk, with mist that a lamp shines
+# into through a picture, soot and damp on the walls and ground, and colors graded cold.
 
 [entities.camera.transform]
 position = [2.6, 2.3, 6.4]
@@ -11,12 +12,82 @@ target = [-0.2, 0.8, -0.4]
 
 [entities.sun.directional_light]
 direction = [0.7, -1.0, -0.45]
-color = [1.0, 0.93, 0.82]
-intensity = 1.0
+color = [0.62, 0.74, 1.0]
+intensity = 0.5
 
 [entities.sky.environment]
 map = "assets:/environments/sky.hdr"
-intensity = 0.9
+intensity = 0.25
+
+[entities.mist.fog]
+color = [0.03, 0.04, 0.06]
+density = 0.07
+falloff = 0.35
+sky = 0.7
+scattering = 1.6
+forwardness = 0.35
+reach = 24.0
+
+[entities.look.color_grading]
+exposure = 0.4
+temperature = -0.2
+contrast = 1.2
+saturation = 0.75
+lift = [0.0, 0.004, 0.012]
+
+# Shines through the fence's picture: a grid of light, as what is see-through in it lets none pass.
+[entities.lamp.transform]
+position = [3.4, 3.3, 0.2]
+rotation = [-26.0, 78.0, 0.0]
+
+[entities.lamp.spot_light]
+color = [1.0, 1.25, 1.4]
+intensity = 110.0
+range = 14.0
+inner_angle = 20.0
+outer_angle = 24.0
+casts_shadows = true
+pattern = "assets:/models/textures/fence.png"
+
+[entities.lantern.transform]
+position = [2.5, 1.5, -2.35]
+
+[entities.lantern.point_light]
+color = [1.0, 0.5, 0.22]
+intensity = 1.6
+range = 5.0
+casts_shadows = true
+
+# Soot over the lantern and on the ground, and a damp, glossy patch before the camera.
+[entities.soot_wall.transform]
+position = [2.4, 2.0, -2.9]
+
+[entities.soot_wall.decal]
+texture = "assets:/textures/smoke.png"
+color = [0.01, 0.009, 0.008]
+size = [2.4, 2.8, 0.6]
+roughness = 0.95
+
+[entities.soot_ground.transform]
+position = [-1.9, 0.0, 2.3]
+rotation = [-90.0, 25.0, 0.0]
+
+[entities.soot_ground.decal]
+texture = "assets:/textures/smoke.png"
+color = [0.01, 0.009, 0.008]
+size = [2.6, 2.2, 0.4]
+roughness = 0.95
+
+[entities.damp_ground.transform]
+position = [1.7, 0.0, 2.4]
+rotation = [-90.0, 0.0, 0.0]
+
+[entities.damp_ground.decal]
+texture = "assets:/textures/smoke.png"
+color = [0.02, 0.022, 0.025]
+size = [4.4, 3.0, 0.4]
+roughness = 0.04
+order = 1
 
 [entities.ground.transform]
 scale = [9.0, 1.0, 9.0]

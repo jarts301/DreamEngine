@@ -1,6 +1,7 @@
 # The forward renderer, built with DREAM_FORWARD_HD, for PCs and consoles (ADR 0163): forward_plus's
-# many lights, with ambient occlusion and temporal anti-aliasing. The same source as 'forward', and
-# its shaders but for the lit ones, which this has its own of, and its own passes'.
+# many lights, with ambient occlusion, temporal anti-aliasing, fog that lights shine into, decals,
+# patterns in spot lights and color grading (ADR 0164 to 0166). The same source as 'forward', and its
+# shaders but for the lit ones, which this has its own of, and its own passes'.
 set(forward_dir "${CMAKE_CURRENT_SOURCE_DIR}/../forward")
 dream_add_module(renderer forward_hd
     SOURCES ${forward_dir}/src/forward_renderer.cpp
@@ -22,7 +23,6 @@ dream_add_module(renderer forward_hd
         ${forward_dir}/shaders/shadow_skinned.slang
         ${forward_dir}/shaders/shadow_masked_skinned.slang
         ${forward_dir}/shaders/shadow_clear.slang
-        ${forward_dir}/shaders/tonemap.slang
         ${forward_dir}/shaders/sky.slang
         ${forward_dir}/shaders/bloom_down.slang
         ${forward_dir}/shaders/bloom_up.slang
@@ -30,10 +30,10 @@ dream_add_module(renderer forward_hd
         ${forward_dir}/shaders/particles.slang
         ${forward_dir}/shaders/trails.slang
         ${forward_dir}/shaders/trails_gpu.slang
-        ${forward_dir}/shaders/sky_fog.slang
-        ${forward_dir}/shaders/particles_fog.slang
-        ${forward_dir}/shaders/trails_fog.slang
-        ${forward_dir}/shaders/trails_gpu_fog.slang
+        shaders/hd_sky_fog.slang
+        shaders/hd_particles_fog.slang
+        shaders/hd_trails_fog.slang
+        shaders/hd_trails_gpu_fog.slang
         ${forward_dir}/shaders/sprites.slang
         ${forward_dir}/shaders/ui.slang
         ${forward_dir}/shaders/color_filter.slang
@@ -44,6 +44,12 @@ dream_add_module(renderer forward_hd
         shaders/hd_ambient_occlusion.slang
         shaders/hd_ambient_occlusion_blur.slang
         shaders/hd_temporal.slang
+        shaders/hd_fog_light.slang
+        shaders/hd_fog_sum.slang
+        shaders/hd_decal_color.slang
+        shaders/hd_decal_surface.slang
+        shaders/hd_light_pattern.slang
+        shaders/hd_tonemap.slang
     # The game's material shaders are compiled through these (ADR 0143).
     MATERIAL_VERTEX_SHADERS
         shaders/hd_forward.slang

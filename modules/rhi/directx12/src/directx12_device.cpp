@@ -47,15 +47,18 @@ constexpr UINT k_sampler_register = 0;
 
 constexpr UINT k_root_uniforms = 0;
 constexpr UINT k_root_push_constants = 1;
-constexpr UINT k_root_texture = 2; // Slot n's table is k_root_texture + n.
-constexpr UINT k_root_draw_uniforms = k_root_texture + k_texture_slots;
+constexpr UINT k_root_draw_uniforms = 2;
 // Storage slot n is read at register t(8 + n) through root parameter k_root_storage_read + n, and
 // a compute shader writes it at register un through k_root_storage_write + n (ADR 0064).
 constexpr UINT k_storage_read_register = 8;
 constexpr UINT k_storage_write_register = 0;
 constexpr UINT k_root_storage_read = k_root_draw_uniforms + 1;
-constexpr UINT k_root_storage_write = k_root_storage_read + k_storage_slots;
-constexpr UINT k_root_parameters = k_root_storage_write + k_storage_slots;
+// The last ones differ: drawing has the textures, slot n's table at k_root_texture + n, and compute
+// shaders the storage they write. A root signature holds 64 values, too few for both.
+constexpr UINT k_root_texture = k_root_storage_read + k_storage_slots;
+constexpr UINT k_root_storage_write = k_root_texture;
+constexpr UINT k_graphics_parameters = k_root_texture + k_texture_slots;
+constexpr UINT k_compute_parameters = k_root_storage_write + k_storage_slots;
 // No texture is at a storage buffer's register.
 static_assert([] {
     for (UINT slot = 0; slot < k_storage_slots; ++slot) {
@@ -672,9 +675,9 @@ public:
         if (shader == nullptr || shader->stage != ShaderStage::Compute) {
             return invalid("A compute pipeline needs a compute shader");
         }
-        // The same root signature as every other pipeline (ADR 0064).
+        // The root signature of every compute pipeline (ADR 0064).
         D3D12_COMPUTE_PIPELINE_STATE_DESC state{};
-        state.pRootSignature = m_root_signature.Get();
+        state.pRootSignature = m_compute_root_signature.Get();
         state.CS = {shader->code.data(), shader->code.size()};
         PipelineResource resource{.compute = true};
         if (const HRESULT result =
@@ -870,7 +873,7 @@ public:
         ID3D12DescriptorHeap* const heaps[] = {m_texture_heap.Get()};
         m_list->SetDescriptorHeaps(1, heaps);
         m_list->SetGraphicsRootSignature(m_root_signature.Get());
-        m_list->SetComputeRootSignature(m_root_signature.Get());
+        m_list->SetComputeRootSignature(m_compute_root_signature.Get());
         m_storage = {};
         if (m_timing_available) {
             m_list->EndQuery(m_timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, timestamp_index(0));
@@ -1062,8 +1065,12 @@ private:
     // The root signature, descriptor heaps, command list, per-frame memory and the copy commands
     // that uploads use.
     core::Result<void> create_shared_state() {
-        if (auto result = create_root_signature(); !result.has_value()) {
-            return result;
+        for (const bool compute : {false, true}) {
+            auto created = create_root_signature(compute);
+            if (!created.has_value()) {
+                return created.error();
+            }
+            (compute ? m_compute_root_signature : m_root_signature) = std::move(created).value();
         }
 
         const D3D12_DESCRIPTOR_HEAP_DESC textures{
@@ -1129,7 +1136,7 @@ private:
         return {};
     }
 
-    core::Result<void> create_root_signature() {
+    core::Result<ComPtr<ID3D12RootSignature>> create_root_signature(bool compute) {
         std::array<D3D12_DESCRIPTOR_RANGE, k_texture_slots> texture_ranges{};
         for (UINT slot = 0; slot < k_texture_slots; ++slot) {
             texture_ranges[slot] =
@@ -1140,12 +1147,15 @@ private:
                                        .OffsetInDescriptorsFromTableStart = 0};
         }
 
-        std::array<D3D12_ROOT_PARAMETER, k_root_parameters> parameters{};
+        std::array<D3D12_ROOT_PARAMETER, std::max(k_graphics_parameters, k_compute_parameters)>
+            parameters{};
         for (UINT slot = 0; slot < k_storage_slots; ++slot) {
             D3D12_ROOT_PARAMETER& read = parameters[k_root_storage_read + slot];
             read.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
             read.Descriptor = {k_storage_read_register + slot, 0};
             read.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        }
+        for (UINT slot = 0; compute && slot < k_storage_slots; ++slot) {
             D3D12_ROOT_PARAMETER& write = parameters[k_root_storage_write + slot];
             write.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
             write.Descriptor = {k_storage_write_register + slot, 0};
@@ -1161,7 +1171,7 @@ private:
         parameters[k_root_push_constants].Constants = {k_push_constant_register, 0,
                                                        k_push_constant_values};
         parameters[k_root_push_constants].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-        for (UINT slot = 0; slot < k_texture_slots; ++slot) {
+        for (UINT slot = 0; !compute && slot < k_texture_slots; ++slot) {
             D3D12_ROOT_PARAMETER& table = parameters[k_root_texture + slot];
             table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
             table.DescriptorTable = {1, &texture_ranges[slot]};
@@ -1190,7 +1200,7 @@ private:
         }
 
         const D3D12_ROOT_SIGNATURE_DESC desc{
-            .NumParameters = static_cast<UINT>(parameters.size()),
+            .NumParameters = compute ? k_compute_parameters : k_graphics_parameters,
             .pParameters = parameters.data(),
             .NumStaticSamplers = static_cast<UINT>(samplers.size()),
             .pStaticSamplers = samplers.data(),
@@ -1207,13 +1217,14 @@ private:
             }
             return directx_error("Describing the root signature", result);
         }
-        result = m_device->CreateRootSignature(0, serialized->GetBufferPointer(),
-                                               serialized->GetBufferSize(),
-                                               IID_PPV_ARGS(&m_root_signature));
+        ComPtr<ID3D12RootSignature> signature;
+        result =
+            m_device->CreateRootSignature(0, serialized->GetBufferPointer(),
+                                          serialized->GetBufferSize(), IID_PPV_ARGS(&signature));
         if (FAILED(result)) {
             return directx_error("Creating the root signature", result);
         }
-        return {};
+        return signature;
     }
 
     core::Result<UploadBuffer> create_upload_buffer(UINT64 size) {
@@ -1416,8 +1427,8 @@ private:
                 if (!texture_slot_at_register(binding.BindPoint).has_value() ||
                     binding.BindCount != 1) {
                     return invalid(std::format("Texture '{}' is at register t{}; textures go at "
-                                               "t0 to t7 and t{}, see ADR 0027 and 0163",
-                                               name, binding.BindPoint,
+                                               "t0 to t7 and t{} to t{}, see ADR 0027 and 0163",
+                                               name, binding.BindPoint, texture_register(8),
                                                texture_register(k_texture_slots - 1)));
                 }
                 break;
@@ -2478,6 +2489,7 @@ private:
     EventHandle m_fence_event;
 
     ComPtr<ID3D12RootSignature> m_root_signature;
+    ComPtr<ID3D12RootSignature> m_compute_root_signature;
     ComPtr<ID3D12DescriptorHeap> m_texture_heap;
     ComPtr<ID3D12DescriptorHeap> m_target_heap;
     ComPtr<ID3D12DescriptorHeap> m_depth_heap;

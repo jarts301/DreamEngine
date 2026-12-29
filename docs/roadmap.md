@@ -152,7 +152,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Area | Available now |
 |---|---|
 | Platforms | Windows, Android phones (arm64, Android 10 and up), Macs with Apple silicon, and iPhones (iOS 16.3 and up), tried on an iPhone 11. On Linux, what needs no window is tested in CI, under sanitizers; a game with a window builds but is untested. |
-| Graphics | Six graphics APIs: Vulkan, Direct3D 11 and 12, OpenGL, OpenGL ES and Metal; the same picture on each. glTF models, static or skinned and animated (with animation graphs, root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, opaque, cut-out, blended and double-sided surfaces, and games' own shaders for their materials, which can share the scene's wind; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; on PC, ambient occlusion and temporal anti-aliasing with `forward_hd`; lighting from an HDR environment, which shiny surfaces reflect; fog, over what is far or lying low; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
+| Graphics | Six graphics APIs: Vulkan, Direct3D 11 and 12, OpenGL, OpenGL ES and Metal; the same picture on each. glTF models, static or skinned and animated (with animation graphs, root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, opaque, cut-out, blended and double-sided surfaces, and games' own shaders for their materials, which can share the scene's wind; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; on PC, with `forward_hd`, ambient occlusion, temporal anti-aliasing, light that shows in fog, decals, spot lights that shine through pictures, and color grading; lighting from an HDR environment, which shiny surfaces reflect; fog, over what is far or lying low; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
 | Textures | PNG files, and the images inside Blender's `.glb` exports, cooked at build time by a cooker chosen per platform: KTX2 with UASTC, or the smaller ETC1S, sent to the GPU as BC7 on PC and ASTC on phones; or kept as they are, as for pixel art. |
 | Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts; with Jolt, levels from models, layers, and characters that walk, climb stairs, crouch and ride lifts. 2D (Box2D or Chipmunk). |
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
@@ -295,9 +295,9 @@ Phases 14 and 15.
 **Current priority:** third-person games in rich 3D places, for PC first
 ([Phase 18](#phase-18-third-person-games-in-rich-places)). Its first step is done: characters
 that walk through a level, the cameras that follow them, blended animation and weapons that hit. Its
-second, a renderer for PC graphics cards, has begun: `forward_hd` has ambient occlusion and temporal
-anti-aliasing. Fog in volumes, decals, patterns in spot lights and color grading are next, then
-upscaling. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+second, a renderer for PC graphics cards, is under way: `forward_hd` has ambient occlusion, temporal
+anti-aliasing, light in fog, decals, pictures that lights shine through and color grading. Upscaling
+is next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -339,7 +339,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs and weapon hits | A renderer for PC graphics cards, next; streaming, enemies, lighting, cinematics, ray tracing and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs and weapon hits | Upscaling for PC graphics cards, next; streaming, enemies, lighting, cinematics, ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -675,7 +675,7 @@ a Mac each against an Android phone and a PC.
 
 ### Phase 18: third-person games in rich places
 
-**State:** In progress. Step 1, moving and hitting, is done, and step 2, a renderer for PC, has begun.
+**State:** In progress. Step 1, moving and hitting, is done, and step 2, a renderer for PC, has two of its three parts.
 
 **Goal:** single-player games seen from behind a character, in detailed places joined by doors and
 corridors, on PC first, then Macs and consoles. They run on graphics cards of 2016 with 4 GB of
@@ -691,12 +691,13 @@ memory, and use what new ones have.
 | Blended animation | `animation_graph` with `graph`: clips blended by speed and direction, states with changes between them, and layers that move only some joints, from a file; joint weights in `animation`; `AnimatorGraph` and `AttachedToJoint` in the runtime | ADR [0161](adr/0161-animation-graphs.md), [Animation](guides/animation.md#animation-graphs) | `combat` |
 | Weapon hits | `hit_detection` with `sweep`: weapons swept through each frame against the parts of others; `Hits` in the runtime, which walls stop | ADR [0162](adr/0162-hit-detection.md), [Fighting](guides/fighting.md) | `combat` |
 | A renderer for PC, its first part | `forward_hd`: a first pass that leaves depth, normals and motion, ambient occlusion, and temporal anti-aliasing that follows what moves, on every graphics API, each part of the player's graphics quality | ADR [0163](adr/0163-forward-hd-renderer.md), [Graphics for PCs](guides/pc-graphics.md) | `graphics_hd` |
+| A renderer for PC, its second part | In `forward_hd`: fog that lights shine into, with their shadows; decals with normals and roughness; pictures that spot lights shine through; color grading by settings and tables; `Decal` and `ColorGrading` in the runtime, and images of numbers | ADR [0164](adr/0164-light-in-fog.md), [0165](adr/0165-decals-and-light-patterns.md), [0166](adr/0166-color-grading.md), [Graphics for PCs](guides/pc-graphics.md) | `graphics_hd` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 2 | The rest of the PC renderer | In `forward_hd`: fog in volumes, decals, patterns in spot lights and color grading, with the 3D, array and storage textures and several color targets they need in `rhi`. Then `upscaler` with `fsr`, a pipeline cache and checks of what the graphics card can do | ADR [0163](adr/0163-forward-hd-renderer.md), [0105](adr/0105-graphics-quality.md) |
+| 2 | The rest of the PC renderer | `upscaler` with `fsr`, a pipeline cache and checks of what the graphics card can do, with any new kind of texture these need in `rhi`. Fog in patches and wisps that drift | ADR [0163](adr/0163-forward-hd-renderer.md), [0105](adr/0105-graphics-quality.md) |
 | 3 | Connected places | Loading in the background, `level_streaming` with `areas`, `visibility` with `portals`, `world_state` with `saved`, `interaction` with `nearest`; handles, snapping, copying and prefabs in the editor | ADR [0047](adr/0047-asset-database-and-bundles.md), [0097](adr/0097-saves.md) |
 | 4 | Enemies and sound | `navigation` with `recast`, `perception` with `senses`, `behavior` with `tree`, `acoustics` with `rooms`; groups, filters and layers of music in audio; ragdolls and inverse kinematics | Steps 1 and 3 |
 | 5 | Light and nature | `light_baker` with `path_traced`, reflection probes and reflections from the screen, `sky` with `atmosphere`, water, `vegetation` with `instanced`, drawing decided on the GPU, `texture_streaming` with `mips`, and mesh shaders where the card has them | Step 2 |
@@ -765,7 +766,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 16 | [arcade_duo](../samples/arcade_duo) | Two players on one network, their worlds kept in sync, and a simulated worse network | The arcade's physics, sounds and screens (8) |
 | 18 | [third_person](../samples/third_person) | Characters, level collision, mouse look and the cameras that follow | Physics (7) and gamepads (12) |
 | 18 | [combat](../samples/combat) | Animation graphs with a layer for the arms, a sword held by a joint, and what it hits | Characters and cameras (18) |
-| 18 | [graphics_hd](../samples/graphics_hd) | Ambient occlusion and temporal anti-aliasing, each with a key that turns it off | Environment lighting and animation (12) |
+| 18 | [graphics_hd](../samples/graphics_hd) | Ambient occlusion, temporal anti-aliasing, light in fog, decals, a lamp that shines through a picture and color grading, each with a key that turns it off | Environment lighting and animation (12) |
 
 ## 5. Decisions to make before these phases
 
@@ -818,8 +819,8 @@ services run for real players
 
 Third-person games in rich 3D places have their first step: characters that walk through a level,
 cameras that follow them, blended animation and weapons that hit. A renderer for PC graphics cards
-has its first part, ambient occlusion and temporal anti-aliasing; the rest of it, streaming and
-enemies come next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
+has ambient occlusion, temporal anti-aliasing, light in fog, decals and color grading; upscaling,
+streaming and enemies come next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

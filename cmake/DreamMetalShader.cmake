@@ -56,10 +56,11 @@ function(_dream_check_binding name kind index)
                 "push constants at b1 and the per-draw block at b2, see ADR 0013 and 0036.")
         endif()
     elseif(kind STREQUAL "shaderResource")
-        if(index GREATER 12 OR (index EQUAL 12 AND is_buffer)
+        if(index GREATER 16 OR (index GREATER_EQUAL 12 AND is_buffer)
            OR (index GREATER_EQUAL 8 AND index LESS 12 AND NOT is_buffer))
             message(FATAL_ERROR "${where} is at register t${index}; textures go at t0 to t7 "
-                "and t12, and storage buffers are read at t8 to t11, see ADR 0027, 0064 and 0163.")
+                "and t12 to t16, and storage buffers are read at t8 to t11, see ADR 0027, 0064 "
+                "and 0163.")
         endif()
     elseif(kind STREQUAL "unorderedAccess")
         if(index GREATER_EQUAL 4)
@@ -67,8 +68,8 @@ function(_dream_check_binding name kind index)
                 "written at u0 to u3, see ADR 0064.")
         endif()
     elseif(kind STREQUAL "samplerState")
-        if(index GREATER 8)
-            message(FATAL_ERROR "${where} is at register s${index}; samplers go at s0 to s8, see "
+        if(index GREATER 12)
+            message(FATAL_ERROR "${where} is at register s${index}; samplers go at s0 to s12, see "
                 "ADR 0027.")
         endif()
     elseif(NOT kind STREQUAL "pushConstantBuffer" AND NOT kind STREQUAL "varyingInput"

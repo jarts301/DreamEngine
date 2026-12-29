@@ -54,6 +54,15 @@ struct TextureAsset {
     std::uint32_t height = 0;
 };
 
+// The same for an image that holds numbers in place of colors, such as a decal's normal map or a
+// color grading's table, read as they are. Always from the PNG itself, uncompressed, so keep it out
+// of a "textures" folder, whose images the build compresses as colors.
+struct DataTextureAsset {
+    GpuTexture texture;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
 // Draws a model at its entity's position. `tint` multiplies the model's own colors.
 struct MeshRenderer {
     AssetRef<ModelAsset> model;
@@ -67,6 +76,9 @@ struct MeshRenderer {
     // and two more (ADR 0156). Entities that differ in these alone are still drawn together.
     core::Vec2 entity_values{};
     core::Vec2 more_entity_values{};
+    // Whether decals show on it, where the renderer draws them (ADR 0165). Models that move their
+    // vertices with a skeleton never have them.
+    bool takes_decals = true;
 };
 
 // Sunlight. Only the first one in a world is used.
@@ -92,6 +104,11 @@ struct DirectionalLight {
 //     most = 0.9                    # Never hides more than this.
 //     sky = 0.5                     # How much of it covers the sky overhead.
 //     sun_color = [0.3, 0.2, 0.1]   # Added toward the sun.
+//     scattering = 1.0              # How much of the lights' light shows in it (ADR 0164).
+//     forwardness = 0.4             # From 0, seen alike from all sides, to near 1, toward the
+//     light. reach = 64.0                  # How many meters from the camera it shows.
+//
+// The last three only where the renderer draws light in fog, such as `forward_hd`.
 struct Fog {
     core::Vec3 color{0.75f, 0.82f, 0.9f};
     float density = 0.03f;
@@ -101,6 +118,9 @@ struct Fog {
     float most = 1.0f;
     float sky = 0.5f;
     core::Vec3 sun_color{0.0f, 0.0f, 0.0f};
+    float scattering = 0.0f;
+    float forwardness = 0.4f;
+    float reach = 64.0f;
 };
 
 // The scene's wind (ADR 0147), for the game's material shaders: leaves, grass, flags and water that
@@ -140,6 +160,69 @@ struct SpotLight {
     // Whether it casts shadows, where the renderer draws them (ADR 0059). Off by default: each
     // one draws the scene's casters again.
     bool casts_shadows = false;
+    // A picture it shines through, as a slide in a projector, where the renderer has them, such as
+    // `forward_hd` (ADR 0165): white where all its light passes. It fills the square around the
+    // outer angle's cone, and turns with the entity.
+    AssetRef<TextureAsset> pattern{};
+};
+
+// A picture laid over the scene's surfaces, such as a stain, a crack or a poster, and lit as part
+// of them, where the renderer draws them, such as `forward_hd` (ADR 0165). Its entity stands before
+// the surface and points at it along -Z, as cameras and spot lights do; the picture's right is
+// along +X and its top along +Y. Whatever is within `size` around the entity gets it, but skinned
+// models and those with takes_decals off.
+//
+//     [entities.stain.decal]
+//     texture = "assets:/textures/stain.png"           # Colors, with alpha where it doesn't cover.
+//     normal_texture = "assets:/decals/stain_n.png"    # The rest are optional. Tangent-space
+//     normal_scale = 1.0                               # normals, outside any "textures" folder.
+//     size = [1.0, 1.0, 1.0]                           # Meters across, up, and in depth.
+//     color = [1.0, 1.0, 1.0]
+//     opacity = 1.0
+//     roughness = 0.8                                  # Low for what is wet or glossy.
+//     fade_angle = 75.0                                # Not on what is turned more than this.
+//     order = 0                                        # Higher ones go over lower ones.
+struct Decal {
+    AssetRef<TextureAsset> texture{};
+    AssetRef<DataTextureAsset> normal_texture{};
+    float normal_scale = 1.0f;
+    core::Vec3 size{1.0f, 1.0f, 1.0f};
+    // Linear, with the opacity in w.
+    core::Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    float roughness = 0.8f;
+    // In degrees.
+    float fade_angle = 75.0f;
+    std::int32_t order = 0;
+};
+
+// How the scene's colors are finished, as a film's are, where the renderer does it, such as
+// `forward_hd` (ADR 0166). The interface keeps its colors. Only the first one in a world is used,
+// and a game may change it at any time, such as from one area to the next.
+//
+//     [entities.look.color_grading]
+//     exposure = 0.0                # Every setting is optional. In stops: 1 is twice the light.
+//     temperature = -0.2            # From -1, cold, to 1, warm.
+//     tint = 0.0                    # From -1, green, to 1, magenta.
+//     contrast = 1.1
+//     saturation = 0.8              # 0 is black and white.
+//     lift = [0.0, 0.0, 0.02]       # Added to the dark parts,
+//     gamma = [1.0, 1.0, 1.0]       # the middle's power,
+//     gain = [1.0, 0.98, 0.95]      # and a factor on the bright parts.
+//     table = "assets:/grading/night.png"   # N squares of N by N, outside any "textures" folder.
+//     table_strength = 1.0
+struct ColorGrading {
+    float exposure = 0.0f;
+    float temperature = 0.0f;
+    float tint = 0.0f;
+    float contrast = 1.0f;
+    float saturation = 1.0f;
+    core::Vec3 lift{0.0f, 0.0f, 0.0f};
+    core::Vec3 gamma{1.0f, 1.0f, 1.0f};
+    core::Vec3 gain{1.0f, 1.0f, 1.0f};
+    // The colors in place of others, as an image editor made them from a table that changes none:
+    // see docs/guides/pc-graphics.md.
+    AssetRef<DataTextureAsset> table{};
+    float table_strength = 1.0f;
 };
 
 // The field of view to use so that `vertical_fov_radians` also fits on a narrow screen. On a
@@ -209,6 +292,7 @@ struct RendererShaders {};
 //     casts_shadows = true              # Optional.
 //     entity_values = [0.5, 0.0]        # Optional, for the game's material shaders (ADR 0143).
 //     more_entity_values = [1.0, 0.0]   # Optional, two more for them.
+//     takes_decals = true               # Optional: whether decals show on it (ADR 0165).
 //
 //     [entities.lamp.mesh.parameters]   # Optional, in place of the model's material file's.
 //     strength = 0.4
@@ -237,6 +321,7 @@ struct RendererShaders {};
 //     inner_angle = 20.0                # Degrees.
 //     outer_angle = 35.0
 //     casts_shadows = true              # Off by default (ADR 0059).
+//     pattern = "assets:/textures/blinds.png"   # A picture it shines through (ADR 0165).
 //
 // Entities with a ParticleEmitter, which runtime::Particles moves on, are drawn too (ADR 0038), and
 // 2D sprites and tile maps through a Camera2D, over the 3D scene (ADR 0039,
@@ -245,7 +330,8 @@ struct RendererShaders {};
 // editors read by the game's tile_map_format module (ADR 0050, dream/runtime/tile_map_files.h). An
 // "environment" (dream/runtime/environment.h) lights the scene from an HDR image of its
 // surroundings (ADR 0040), a "fog" hides what is far, or lies low (ADR 0146),
-// and a "wind" moves what the game's material shaders have it move (ADR 0147).
+// a "wind" moves what the game's material shaders have it move (ADR 0147), a "decal" lays a picture
+// over surfaces (ADR 0165), and a "color_grading" finishes the scene's colors (ADR 0166).
 //
 // How many point and spot lights are drawn depends on the renderer module: `forward` takes the 16
 // nearest, and `forward_plus` 256 (ADR 0037).
@@ -408,6 +494,8 @@ private:
     std::vector<MaterialUse> m_material_uses;
     std::vector<std::byte> m_material_bytes;
     std::vector<renderer::Light> m_lights;
+    std::vector<std::pair<std::int32_t, renderer::Decal>> m_ordered_decals;
+    std::vector<renderer::Decal> m_decals;
     std::vector<renderer::ParticleBatch> m_particles;
     std::vector<renderer::TrailBatch> m_trails;
     std::vector<renderer::SpriteQuad> m_sprite_quads;

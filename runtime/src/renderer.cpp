@@ -49,6 +49,8 @@ core::Result<void> read_fog(ComponentContext& context);
 core::Result<void> read_wind(ComponentContext& context);
 core::Result<void> read_point_light(ComponentContext& context);
 core::Result<void> read_spot_light(ComponentContext& context);
+core::Result<void> read_decal(ComponentContext& context);
+core::Result<void> read_color_grading(ComponentContext& context);
 
 // The renderer's components, with their fields described for tools (ADR 0046).
 void register_components(SceneLoader& scenes) {
@@ -75,7 +77,11 @@ void register_components(SceneLoader& scenes) {
          FieldInfo{.name = "more_entity_values",
                    .kind = FieldKind::Vec2,
                    .fallback = std::vector<double>{0.0, 0.0},
-                   .help = "Two more numbers for the game's material shaders to read"}});
+                   .help = "Two more numbers for the game's material shaders to read"},
+         FieldInfo{.name = "takes_decals",
+                   .kind = FieldKind::Flag,
+                   .fallback = true,
+                   .help = "Whether decals show on it"}});
     scenes.register_component(
         "camera", &read_camera,
         {FieldInfo{.name = "vertical_fov",
@@ -149,7 +155,25 @@ void register_components(SceneLoader& scenes) {
          FieldInfo{.name = "sun_color",
                    .kind = FieldKind::Color,
                    .fallback = vec3(0, 0, 0),
-                   .help = "Added to its color toward the sun"}});
+                   .help = "Added to its color toward the sun"},
+         FieldInfo{.name = "scattering",
+                   .kind = FieldKind::Number,
+                   .fallback = 0.0,
+                   .minimum = 0.0f,
+                   .maximum = 4.0f,
+                   .help = "How much of the lights' light shows in it, with forward_hd"},
+         FieldInfo{.name = "forwardness",
+                   .kind = FieldKind::Number,
+                   .fallback = 0.4,
+                   .minimum = -0.9f,
+                   .maximum = 0.9f,
+                   .help = "0 shows alike from all sides, near 1 mostly toward the light"},
+         FieldInfo{.name = "reach",
+                   .kind = FieldKind::Number,
+                   .fallback = 64.0,
+                   .minimum = 1.0f,
+                   .maximum = 500.0f,
+                   .help = "Meters from the camera that light shows in it"}});
     scenes.register_component("wind", &read_wind,
                               {FieldInfo{.name = "direction",
                                          .kind = FieldKind::Vec3,
@@ -205,7 +229,76 @@ void register_components(SceneLoader& scenes) {
                              .kind = FieldKind::Flag,
                              .fallback = false,
                              .help = "Each one draws the scene's shadow casters again"});
+    spot.push_back(FieldInfo{.name = "pattern",
+                             .kind = FieldKind::Asset,
+                             .fallback = std::string(),
+                             .help = "A picture it shines through, with forward_hd"});
     scenes.register_component("spot_light", &read_spot_light, std::move(spot));
+
+    const auto number = [](const char* name, double fallback, float minimum, float maximum,
+                           const char* help) {
+        return FieldInfo{.name = name,
+                         .kind = FieldKind::Number,
+                         .fallback = fallback,
+                         .minimum = minimum,
+                         .maximum = maximum,
+                         .help = help};
+    };
+    scenes.register_component(
+        "decal", &read_decal,
+        {FieldInfo{.name = "texture",
+                   .kind = FieldKind::Asset,
+                   .fallback = std::string(),
+                   .help = "Colors, with alpha where it doesn't cover the surface"},
+         FieldInfo{.name = "normal_texture",
+                   .kind = FieldKind::Asset,
+                   .fallback = std::string(),
+                   .help = "Tangent-space normals, in a folder not named textures"},
+         number("normal_scale", 1.0, 0.0f, 4.0f, "How strongly its normals tilt the surface"),
+         FieldInfo{.name = "size",
+                   .kind = FieldKind::Vec3,
+                   .fallback = vec3(1, 1, 1),
+                   .minimum = 0.01f,
+                   .maximum = 50.0f,
+                   .help = "Meters across, up and in depth"},
+         color, number("opacity", 1.0, 0.0f, 1.0f, "How much it covers"),
+         number("roughness", 0.8, 0.0f, 1.0f, "Low for what is wet or glossy"),
+         number("fade_angle", 75.0, 1.0f, 89.0f,
+                "Degrees a surface may be turned from facing it before it no longer shows"),
+         FieldInfo{.name = "order",
+                   .kind = FieldKind::Integer,
+                   .fallback = std::int64_t{0},
+                   .help = "Higher ones go over lower ones"}});
+    scenes.register_component(
+        "color_grading", &read_color_grading,
+        {number("exposure", 0.0, -5.0f, 5.0f, "In stops: each 1 doubles the light"),
+         number("temperature", 0.0, -1.0f, 1.0f, "From cold to warm"),
+         number("tint", 0.0, -1.0f, 1.0f, "From green to magenta"),
+         number("contrast", 1.0, 0.0f, 2.0f, ""),
+         number("saturation", 1.0, 0.0f, 2.0f, "0 is black and white"),
+         FieldInfo{.name = "lift",
+                   .kind = FieldKind::Vec3,
+                   .fallback = vec3(0, 0, 0),
+                   .minimum = -0.5f,
+                   .maximum = 0.5f,
+                   .help = "Added to the dark parts"},
+         FieldInfo{.name = "gamma",
+                   .kind = FieldKind::Vec3,
+                   .fallback = vec3(1, 1, 1),
+                   .minimum = 0.2f,
+                   .maximum = 5.0f,
+                   .help = "The middle: above 1 is brighter"},
+         FieldInfo{.name = "gain",
+                   .kind = FieldKind::Vec3,
+                   .fallback = vec3(1, 1, 1),
+                   .minimum = 0.0f,
+                   .maximum = 4.0f,
+                   .help = "A factor on the bright parts"},
+         FieldInfo{.name = "table",
+                   .kind = FieldKind::Asset,
+                   .fallback = std::string(),
+                   .help = "A color table, in a folder not named textures"},
+         number("table_strength", 1.0, 0.0f, 1.0f, "How much of the table to use")});
 }
 
 // An entity's own parameters that none of its model's shaders takes. A shader that couldn't be
@@ -238,6 +331,26 @@ void warn_about_parameters(const ModelAsset& model, const MaterialParameters& pa
     }
 }
 
+// Loads the image a setting names, if it names one.
+template <typename Texture> void read_texture(SettingReader& read, AssetManager& assets,
+                                              std::string_view key, AssetRef<Texture>& into) {
+    std::string path;
+    read.text(key, path);
+    if (path.empty()) {
+        return;
+    }
+    read.take(
+        [&]() -> core::Result<AssetRef<Texture>> {
+            core::Result<AssetRef<Texture>> loaded = assets.load<Texture>(path);
+            if (!loaded.has_value()) {
+                return core::Error{loaded.error().code, std::format("The {} '{}': {}", key, path,
+                                                                    loaded.error().message)};
+            }
+            return loaded;
+        },
+        into);
+}
+
 core::Result<void> read_mesh(ComponentContext& context) {
     const core::Result<std::string> path = context.data.text("model");
     if (!path.has_value()) {
@@ -264,6 +377,10 @@ core::Result<void> read_mesh(ComponentContext& context) {
     if (!more_entity_values.has_value()) {
         return more_entity_values.error();
     }
+    const core::Result<bool> takes_decals = context.data.flag("takes_decals", true);
+    if (!takes_decals.has_value()) {
+        return takes_decals.error();
+    }
     MaterialParameters parameters;
     const ComponentData own = context.data.child("parameters");
     for (const std::string& name : own.keys()) {
@@ -283,7 +400,8 @@ core::Result<void> read_mesh(ComponentContext& context) {
     warn_about_parameters(*model.value(), parameters, path.value());
     context.world.registry().emplace<MeshRenderer>(
         context.entity, std::move(model).value(), extend(tint.value(), 1.0f), casts_shadows.value(),
-        std::move(parameters), entity_values.value(), more_entity_values.value());
+        std::move(parameters), entity_values.value(), more_entity_values.value(),
+        takes_decals.value());
     return {};
 }
 
@@ -345,8 +463,8 @@ core::Result<void> read_directional_light(ComponentContext& context) {
 
 core::Result<void> read_fog(ComponentContext& context) {
     const ComponentData& data = context.data;
-    if (auto known = data.check_keys(
-            {"color", "density", "start", "height", "falloff", "most", "sky", "sun_color"});
+    if (auto known = data.check_keys({"color", "density", "start", "height", "falloff", "most",
+                                      "sky", "sun_color", "scattering", "forwardness", "reach"});
         !known.has_value()) {
         return known;
     }
@@ -370,7 +488,9 @@ core::Result<void> read_fog(ComponentContext& context) {
          {Number{"density", &fog.density, 0.0f, k_any}, Number{"start", &fog.start, 0.0f, k_any},
           Number{"height", &fog.height, -k_any, k_any},
           Number{"falloff", &fog.falloff, 0.0f, k_any}, Number{"most", &fog.most, 0.0f, 1.0f},
-          Number{"sky", &fog.sky, 0.0f, 1.0f}}) {
+          Number{"sky", &fog.sky, 0.0f, 1.0f}, Number{"scattering", &fog.scattering, 0.0f, k_any},
+          Number{"forwardness", &fog.forwardness, -k_any, k_any},
+          Number{"reach", &fog.reach, 0.0f, k_any}}) {
         const core::Result<float> read = data.number(number.name, *number.value);
         if (!read.has_value()) {
             return read.error();
@@ -474,8 +594,9 @@ core::Result<void> read_point_light(ComponentContext& context) {
 }
 
 core::Result<void> read_spot_light(ComponentContext& context) {
-    if (core::Result<void> known = context.data.check_keys(
-            {"color", "intensity", "range", "inner_angle", "outer_angle", "casts_shadows"});
+    if (core::Result<void> known =
+            context.data.check_keys({"color", "intensity", "range", "inner_angle", "outer_angle",
+                                     "casts_shadows", "pattern"});
         !known.has_value()) {
         return known;
     }
@@ -505,7 +626,86 @@ core::Result<void> read_spot_light(ComponentContext& context) {
         return casts_shadows.error();
     }
     light.casts_shadows = casts_shadows.value();
-    context.world.registry().emplace_or_replace<SpotLight>(context.entity, light);
+    SettingReader read(context.data);
+    read_texture(read, context.assets, "pattern", light.pattern);
+    if (core::Result<void> done = read.result(); !done.has_value()) {
+        return done;
+    }
+    context.world.registry().emplace_or_replace<SpotLight>(context.entity, std::move(light));
+    return {};
+}
+
+core::Result<void> read_decal(ComponentContext& context) {
+    if (core::Result<void> known =
+            context.data.check_keys({"texture", "normal_texture", "normal_scale", "size", "color",
+                                     "opacity", "roughness", "fade_angle", "order"});
+        !known.has_value()) {
+        return known;
+    }
+    Decal decal;
+    Vec3 color{1.0f, 1.0f, 1.0f};
+    SettingReader read(context.data);
+    read_texture(read, context.assets, "texture", decal.texture);
+    read_texture(read, context.assets, "normal_texture", decal.normal_texture);
+    read.number("normal_scale", decal.normal_scale);
+    read.vec3("size", decal.size);
+    read.vec3("color", color);
+    read.number("opacity", decal.color.w);
+    read.number("roughness", decal.roughness);
+    read.number("fade_angle", decal.fade_angle);
+    read.integer("order", decal.order);
+    if (!(decal.size.x > 0.0f && decal.size.y > 0.0f && decal.size.z > 0.0f)) {
+        read.fail("A decal's size must be above 0 in all three directions");
+    }
+    if (!(decal.color.w >= 0.0f && decal.color.w <= 1.0f && decal.roughness >= 0.0f &&
+          decal.roughness <= 1.0f)) {
+        read.fail("A decal's opacity and roughness must be from 0 to 1");
+    }
+    if (!(decal.fade_angle > 0.0f && decal.fade_angle < 90.0f)) {
+        read.fail("A decal's fade_angle must be between 0 and 90 degrees");
+    }
+    if (core::Result<void> done = read.result(); !done.has_value()) {
+        return done;
+    }
+    decal.color = extend(color, decal.color.w);
+    context.world.registry().emplace_or_replace<Decal>(context.entity, std::move(decal));
+    return {};
+}
+
+core::Result<void> read_color_grading(ComponentContext& context) {
+    if (core::Result<void> known =
+            context.data.check_keys({"exposure", "temperature", "tint", "contrast", "saturation",
+                                     "lift", "gamma", "gain", "table", "table_strength"});
+        !known.has_value()) {
+        return known;
+    }
+    ColorGrading grading;
+    SettingReader read(context.data);
+    read.number("exposure", grading.exposure);
+    read.number("temperature", grading.temperature);
+    read.number("tint", grading.tint);
+    read.number("contrast", grading.contrast);
+    read.number("saturation", grading.saturation);
+    read.vec3("lift", grading.lift);
+    read.vec3("gamma", grading.gamma);
+    read.vec3("gain", grading.gain);
+    read_texture(read, context.assets, "table", grading.table);
+    read.number("table_strength", grading.table_strength);
+    if (!(grading.contrast >= 0.0f && grading.saturation >= 0.0f)) {
+        read.fail("A color grading's contrast and saturation must be 0 or more");
+    }
+    if (!(grading.gamma.x > 0.0f && grading.gamma.y > 0.0f && grading.gamma.z > 0.0f)) {
+        read.fail("A color grading's gamma must be above 0");
+    }
+    if (grading.table && grading.table->width != grading.table->height * grading.table->height) {
+        read.fail(std::format("A color grading's table must be N squares of N by N side by side, "
+                              "such as 1024x32, not {}x{}",
+                              grading.table->width, grading.table->height));
+    }
+    if (core::Result<void> done = read.result(); !done.has_value()) {
+        return done;
+    }
+    context.world.registry().emplace_or_replace<ColorGrading>(context.entity, std::move(grading));
     return {};
 }
 
@@ -1022,6 +1222,37 @@ core::Result<void> Renderer::initialize(App& app,
                                 .height = image.value().height};
         });
 
+    // Images of numbers, as they are in their files.
+    app.assets().register_loader<DataTextureAsset>([device](AssetLoadContext& context)
+                                                       -> core::Result<DataTextureAsset> {
+        const auto file = context.files.read(context.path);
+        if (!file.has_value()) {
+            if (context.files.read(cooked_texture_path(std::string(context.path))).has_value()) {
+                return core::Error{file.error().code,
+                                   std::format("'{}' holds numbers, not colors, so it can't be "
+                                               "in a \"textures\" folder, whose images the "
+                                               "build compresses as colors",
+                                               context.path)};
+            }
+            return file.error();
+        }
+        const core::Result<ImageData> image = decode_image(file.value());
+        if (!image.has_value()) {
+            return image.error();
+        }
+        const core::Result<rhi::TextureHandle> texture =
+            device->create_texture(rhi::TextureDesc{.width = image.value().width,
+                                                    .height = image.value().height,
+                                                    .format = rhi::TextureFormat::Rgba8Unorm},
+                                   image.value().pixels);
+        if (!texture.has_value()) {
+            return texture.error();
+        }
+        return DataTextureAsset{.texture = GpuTexture(*device, texture.value()),
+                                .width = image.value().width,
+                                .height = image.value().height};
+    });
+
     app.assets().register_loader<ModelAsset>(
         [device, simplifier = m_simplifier.get(), tangents = m_tangents.get(),
          decoder = m_texture_decoder.get(), options = lod_options.value(), drawing,
@@ -1238,7 +1469,27 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                                       .falloff = fog.falloff,
                                       .most = fog.most,
                                       .sky = fog.sky,
-                                      .sun_color = fog.sun_color};
+                                      .sun_color = fog.sun_color,
+                                      .scattering = fog.scattering,
+                                      .forwardness = fog.forwardness,
+                                      .reach = fog.reach};
+        }
+
+        const auto gradings = world.registry().view<const ColorGrading>();
+        if (const Entity look = gradings.front(); look != k_no_entity) {
+            const ColorGrading& grading = gradings.get<const ColorGrading>(look);
+            frame.grading = renderer::ColorGrading{
+                .exposure = grading.exposure,
+                .temperature = grading.temperature,
+                .tint = grading.tint,
+                .contrast = grading.contrast,
+                .saturation = grading.saturation,
+                .lift = grading.lift,
+                .gamma = grading.gamma,
+                .gain = grading.gain,
+                .table = grading.table ? grading.table->texture.get() : rhi::TextureHandle{},
+                .table_size = grading.table ? grading.table->height : 0,
+                .table_strength = grading.table_strength};
         }
 
         const auto winds = world.registry().view<const Wind>();
@@ -1295,6 +1546,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                     .lods = part.lods,
                     .joint_matrices = joints,
                     .id = id,
+                    .takes_decals = mesh.takes_decals,
                 });
                 if (part.material >= model.material_shaders.size()) {
                     continue;
@@ -1349,9 +1601,36 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                 .range = light.range,
                 .inner_angle = core::radians(light.inner_angle),
                 .outer_angle = core::radians(light.outer_angle),
-                .casts_shadows = light.casts_shadows});
+                .casts_shadows = light.casts_shadows,
+                .pattern = light.pattern ? light.pattern->texture.get() : rhi::TextureHandle{},
+                .right = core::transform_direction(transform.matrix, Vec3{1.0f, 0.0f, 0.0f})});
         }
         frame.lights = m_lights;
+
+        // Decals (ADR 0165), the ones to go over the others last, and those of one order always in
+        // the same order.
+        m_ordered_decals.clear();
+        for (const auto [entity, transform, decal] :
+             world.registry().view<const WorldTransform, const Decal>().each()) {
+            m_ordered_decals.emplace_back(
+                decal.order,
+                renderer::Decal{
+                    .box = transform.matrix * core::scaling(decal.size),
+                    .color = decal.color,
+                    .texture = decal.texture ? decal.texture->texture.get() : rhi::TextureHandle{},
+                    .normal_texture = decal.normal_texture ? decal.normal_texture->texture.get()
+                                                           : rhi::TextureHandle{},
+                    .normal_scale = decal.normal_scale,
+                    .roughness = decal.roughness,
+                    .fade_angle = core::radians(decal.fade_angle)});
+        }
+        std::ranges::stable_sort(m_ordered_decals, {},
+                                 &std::pair<std::int32_t, renderer::Decal>::first);
+        m_decals.clear();
+        for (const auto& ordered : m_ordered_decals) {
+            m_decals.push_back(ordered.second);
+        }
+        frame.decals = m_decals;
 
         // Particles, as Particles::update left them (ADR 0038). A module that moves them on the
         // GPU records that work now, before the scene's passes, and gives where they are

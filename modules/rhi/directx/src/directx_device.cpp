@@ -969,8 +969,8 @@ private:
                 if (!texture_slot_at_register(binding.BindPoint).has_value() ||
                     binding.BindCount != 1) {
                     return invalid(std::format("Texture '{}' is at register t{}; textures go at "
-                                               "t0 to t7 and t{}, see ADR 0027 and 0163",
-                                               name, binding.BindPoint,
+                                               "t0 to t7 and t{} to t{}, see ADR 0027 and 0163",
+                                               name, binding.BindPoint, texture_register(8),
                                                texture_register(k_texture_slots - 1)));
                 }
                 break;
