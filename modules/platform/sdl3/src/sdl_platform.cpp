@@ -1,3 +1,4 @@
+#include "display_modes.h"
 #include "dream/core/archive.h"
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
@@ -404,7 +405,7 @@ public:
             return resolutions;
         }
         for (const SDL_DisplayMode& mode : display_modes()) {
-            const Resolution resolution = to_resolution(mode);
+            const Resolution resolution = sdl3::to_resolution(mode);
             // A screen lists a size once for each pixel format it has; one is enough here.
             if (std::ranges::find(resolutions, resolution) == resolutions.end()) {
                 resolutions.push_back(resolution);
@@ -448,23 +449,14 @@ public:
             break;
         case DisplayMode::Fullscreen: {
             const std::vector<SDL_DisplayMode> modes = display_modes();
-            const SDL_DisplayMode* chosen = modes.empty() ? nullptr : &modes.front();
-            if (size.width != 0 && size.height != 0) {
-                const auto found = std::ranges::find_if(modes, [&](const SDL_DisplayMode& other) {
-                    const Resolution resolution = to_resolution(other);
-                    return resolution.width == size.width && resolution.height == size.height &&
-                           (size.refresh_rate == 0.0f ||
-                            std::abs(resolution.refresh_rate - size.refresh_rate) < 0.5f);
-                });
-                if (found == modes.end()) {
-                    return core::Error{
-                        core::ErrorCode::InvalidArgument,
-                        std::format("The screen has no {}x{} mode", size.width, size.height)};
-                }
-                chosen = &*found;
-            }
-            if (chosen == nullptr) {
+            if (modes.empty()) {
                 return core::Error{core::ErrorCode::Unknown, "The screen lists no modes"};
+            }
+            const SDL_DisplayMode* const chosen = sdl3::find_mode(modes, size);
+            if (chosen == nullptr) {
+                return core::Error{
+                    core::ErrorCode::InvalidArgument,
+                    std::format("The screen has no {}x{} mode", size.width, size.height)};
             }
             if (!SDL_SetWindowFullscreenMode(m_window, chosen) ||
                 !SDL_SetWindowFullscreen(m_window, true)) {
@@ -804,7 +796,7 @@ private:
         return event;
     }
 
-    // The window's screen's full screen modes, largest first, copied out of SDL's list.
+    // The window's screen's full screen modes, copied out of SDL's list, in order_modes' order.
     std::vector<SDL_DisplayMode> display_modes() const {
         std::vector<SDL_DisplayMode> modes;
         const SDL_DisplayID display = SDL_GetDisplayForWindow(m_window);
@@ -820,16 +812,7 @@ private:
             }
         }
         SDL_free(static_cast<void*>(listed));
-        return modes;
-    }
-
-    // SDL gives sizes in window units, which a high-density screen draws at more pixels.
-    static Resolution to_resolution(const SDL_DisplayMode& mode) {
-        const float density = mode.pixel_density > 0.0f ? mode.pixel_density : 1.0f;
-        return Resolution{
-            .width = static_cast<std::uint32_t>(std::lround(static_cast<float>(mode.w) * density)),
-            .height = static_cast<std::uint32_t>(std::lround(static_cast<float>(mode.h) * density)),
-            .refresh_rate = mode.refresh_rate};
+        return sdl3::order_modes(std::move(modes), SDL_GetDesktopDisplayMode(display));
     }
 
     void translate_into_pending(const SDL_Event& event) {

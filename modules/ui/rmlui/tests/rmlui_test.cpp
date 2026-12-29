@@ -7,6 +7,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -517,6 +518,161 @@ div { display: block; position: absolute; left: 0px; top: 0px; background-color:
     ui->show(later.value());
     frame();
     CHECK(right() == doctest::Approx(400.0f));
+}
+
+namespace {
+
+// The engine's settings menu on a screen, stepping its text size as runtime::SettingsMenu does.
+struct TextSizeMenu : Fixture {
+    static constexpr std::array<float, 4> k_scales{1.0f, 1.25f, 1.5f, 2.0f};
+
+    FrameInfo info;
+    DocumentHandle settings;
+    std::size_t step = 0;
+    // What the last tap clicked, by id.
+    std::string clicked;
+
+    // Whether the source tree is here to read the menu from, unlike on a phone running the tests.
+    bool open(platform::SurfaceSize size, float scale, bool few_rows) {
+        host.add_disk_file("assets:/dream/settings_menu.rml", DREAM_TEST_MENU "/settings_menu.rml");
+        host.add_disk_file("assets:/dream/settings_menu.rcss",
+                           DREAM_TEST_MENU "/settings_menu.rcss");
+        if (host.files["assets:/dream/settings_menu.rml"].empty()) {
+            return false;
+        }
+        info = FrameInfo{.size = size, .delta_seconds = 1.0f / 60.0f, .display_scale = scale};
+        const core::Result<DocumentHandle> loaded =
+            ui->load_document("assets:/dream/settings_menu.rml");
+        REQUIRE(loaded.has_value());
+        settings = loaded.value();
+        // The rows a phone hides.
+        std::vector<std::string> hidden{"dream_display_row", "dream_resolution_row"};
+        if (few_rows) {
+            hidden.insert(hidden.end(),
+                          {"dream_vsync_row", "dream_quality_row", "dream_frame_limit_row",
+                           "dream_music_row", "dream_effects_row", "dream_interface_row",
+                           "dream_color_vision_row", "dream_color_strength_row",
+                           "dream_analytics_row", "dream_crash_reports_row",
+                           "dream_personalized_ads_row", "dream_controls"});
+        }
+        for (const std::string& row : hidden) {
+            REQUIRE(ui->set_class(settings, row, "dream_hidden", true).has_value());
+        }
+        ui->show(settings);
+        draw();
+        draw();
+        return true;
+    }
+
+    void draw() {
+        ui->update(info);
+        (void)ui->render();
+    }
+
+    void drag(float x, float from, float to) {
+        ui->handle_event(platform::PointerMoved{x, from});
+        ui->handle_event(platform::PointerButtonChanged{platform::PointerButton::Left, true});
+        ui->handle_event(platform::PointerMoved{x, to});
+        ui->handle_event(platform::PointerButtonChanged{platform::PointerButton::Left, false});
+        draw();
+        draw();
+    }
+
+    // Returns whether the tap changed the text size.
+    bool tap(float x, float y) {
+        click(x, y);
+        ui->update(info);
+        clicked.clear();
+        for (const UiEvent& event : ui->events()) {
+            if (event.kind != UiEvent::Kind::Click) {
+                continue;
+            }
+            clicked = event.element_id;
+        }
+        const bool text_size = clicked == "dream_text_size" || clicked == "dream_text_size_row";
+        if (text_size) {
+            CHECK(ui->hold_in_place(settings, "dream_text_size_row"));
+            step = (step + 1) % k_scales.size();
+            ui->set_text_scale(k_scales[step]);
+            REQUIRE(ui->set_text(settings, "dream_text_size", "150%").has_value());
+            REQUIRE(
+                ui->set_class(settings, "dream_panel", "dream_large_text", step != 0).has_value());
+            draw();
+            draw();
+        }
+        return text_size;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Tapping one place goes through every text size of the settings menu") {
+    struct Screen {
+        platform::SurfaceSize size;
+        float scale;
+    };
+    // An iPhone on its side and upright, and a tablet, where the menu fits.
+    for (const Screen& screen :
+         {Screen{{2622, 1206}, 3.0f}, Screen{{1206, 2622}, 3.0f}, Screen{{2048, 2732}, 2.0f}}) {
+        for (const bool few_rows : {false, true}) {
+            CAPTURE(screen.size.width);
+            CAPTURE(few_rows);
+            const float middle = static_cast<float>(screen.size.width) * 0.5f;
+            const auto height = static_cast<float>(screen.size.height);
+            TextSizeMenu menu;
+            if (!menu.open(screen.size, screen.scale, few_rows)) {
+                return;
+            }
+            // Taps one place through all the sizes twice, which leaves the menu as it was.
+            // Returns whether the text size's row was there.
+            const auto tap_through = [&](float x, float y) {
+                CAPTURE(x);
+                CAPTURE(y);
+                if (!menu.tap(x, y)) {
+                    return false;
+                }
+                for (int tap = 1; tap < 8; ++tap) {
+                    CAPTURE(tap);
+                    const bool found_again = menu.tap(x, y);
+                    CHECK(found_again);
+                    if (!found_again) {
+                        break;
+                    }
+                }
+                return true;
+            };
+            int places = 0;
+            // With the menu scrolled from its top to its end.
+            for (int drags = 0; drags < 4; ++drags) {
+                CAPTURE(drags);
+                // Where every size has the button, then the row's name.
+                const float button = middle + 90.0f * screen.scale;
+                const float name = middle - 110.0f * screen.scale;
+                for (float y = 4.0f * screen.scale; y < height; y += 20.0f * screen.scale) {
+                    if (!tap_through(button, y)) {
+                        continue;
+                    }
+                    ++places;
+                    for (float down = 3.0f; down < 32.0f; down += 9.0f) {
+                        (void)tap_through(button, y + down * screen.scale);
+                        (void)tap_through(name, y + down * screen.scale);
+                    }
+                    break;
+                }
+                // From the panel's edge, beside the rows.
+                menu.drag(middle - 160.0f * screen.scale, height * 0.6f,
+                          height * 0.6f - 140.0f * screen.scale);
+            }
+            CHECK(places > 0);
+        }
+    }
+}
+
+TEST_CASE_FIXTURE(Fixture, "RmlUi holds an element in place only inside a box that scrolls") {
+    ui->show(menu);
+    frame();
+    CHECK_FALSE(ui->hold_in_place(menu, "play"));
+    CHECK_FALSE(ui->hold_in_place(menu, "missing"));
 }
 
 TEST_CASE_FIXTURE(Fixture, "RmlUi lets the pointer through pointer-events: none") {
