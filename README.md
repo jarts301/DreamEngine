@@ -22,6 +22,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Compute shaders](docs/guides/compute.md) | Work on the GPU that isn't drawing: storage buffers, dispatches, reading results in a draw |
 | [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
 | [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, root motion, events, and making animated models |
+| [Characters and cameras](docs/guides/characters.md) | A person who walks through a level in 3D, on stairs, slopes and lifts, levels to collide with, and a camera over the shoulder or turning around them |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, limits on new connections, and testing under a bad network |
 | [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker with its secrets and health check, and hosting it |
@@ -633,6 +634,19 @@ them, and [ADR 0036](docs/adr/0036-skeletal-animation.md),
 [ADR 0071](docs/adr/0071-joints-once-per-frame.md) and
 [ADR 0072](docs/adr/0072-clips-built-at-build-time.md) record the design.
 
+## Characters and cameras
+
+With `physics3d = ["jolt"]`, an entity with a `character` walks through the level: up stairs and
+slopes, along walls, on lifts, crouching and pushing what is light enough. Levels collide with the
+triangles of a model, and bodies are in layers, which say what collides with what. `FollowCamera`,
+with `camera_rig = ["third_person"]` listed, keeps the scene's camera behind the character, out of
+the walls: over the shoulder, closer to aim, or turning around it with an enemy kept in view.
+
+`samples/third_person` is a yard of plain shapes to try it in.
+[Characters and cameras](docs/guides/characters.md) explains each part, and
+[ADR 0158](docs/adr/0158-characters-and-level-collision.md) and
+[ADR 0160](docs/adr/0160-camera-rigs.md) record the design.
+
 ## Input and gamepads
 
 Games read named actions, which `[input.actions]` in `dream.toml` binds to keys, mouse buttons,
@@ -657,7 +671,8 @@ Players can rebind actions in a controls screen, kept for the next run
 ([ADR 0074](docs/adr/0074-rebinding-actions.md)), and games that aim with the pointer can be aimed
 with a stick, through an on-screen cursor ([ADR 0075](docs/adr/0075-aiming-cursor.md)). Phones
 vibrate with `app.vibrate`, once a `vibration` module is listed
-([ADR 0155](docs/adr/0155-vibration-and-system-bars.md)).
+([ADR 0155](docs/adr/0155-vibration-and-system-bars.md)). `app.set_mouse_captured(true)` hides the
+pointer, for a mouse that turns the camera ([ADR 0159](docs/adr/0159-mouse-capture.md)).
 
 ## Online play
 
@@ -1042,7 +1057,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `input_device` | `sdl3_gamepad`, `null` | all | all | Gamepads, bound to the same actions as keys. Optional. |
 | `vibration` | `sdl3_haptic`, `core_haptics`, `null` | `null` | `sdl3_haptic`, `null` | Shakes the phone the game runs on: `sdl3_haptic` on Android, `core_haptics` on iPhones. Optional. |
 | `animation` | `ozz`, `null` | all | all | Plays skeletal animation; `null` leaves models at rest. Optional. |
-| `physics3d` | `jolt`, `impulse`, `null` | all | all | `impulse` is the engine's own library. |
+| `physics3d` | `jolt`, `impulse`, `null` | all | all | `impulse` is the engine's own library, without characters, layers or models' shapes ([ADR 0158](docs/adr/0158-characters-and-level-collision.md)). |
+| `camera_rig` | `third_person`, `null` | all | all | Moves the camera behind a character: `third_person` over its shoulder or turning around it, `null` leaves the scene's camera alone. Optional; see [Characters and cameras](docs/guides/characters.md). |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output. |
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library, without `box-shadow` ([ADR 0148](docs/adr/0148-box-shadows.md)). |

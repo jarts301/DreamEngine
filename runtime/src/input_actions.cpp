@@ -535,6 +535,7 @@ void InputActions::begin_frame() noexcept {
         input.pressed = false;
         input.released = false;
     }
+    m_mouse_moved = {};
 }
 
 void InputActions::set_down(std::size_t input, bool down) noexcept {
@@ -627,6 +628,12 @@ void InputActions::apply(std::span<const input_device::GamepadState> gamepads) n
 }
 
 void InputActions::apply(const platform::PointerMoved& event) noexcept {
+    if (event.moved_x != 0.0f || event.moved_y != 0.0f) {
+        m_mouse_moved.x += event.moved_x;
+        m_mouse_moved.y += event.moved_y;
+        m_last_source = Source::KeyboardMouse;
+        m_cursor_shown = false;
+    }
     // Some platforms repeat the last position, such as as the window gains focus: no move of the
     // player's, so it leaves the cursor shown.
     if (event.x != m_pointer.x || event.y != m_pointer.y || !m_pointer_placed) {

@@ -132,6 +132,22 @@ TEST_CASE("InputActions remembers where the pointer is") {
     CHECK(actions.pointer_position().y == doctest::Approx(34.0f));
 }
 
+TEST_CASE("InputActions adds up how far a captured mouse moved in a frame") {
+    InputActions actions = make_actions();
+    actions.apply(PointerMoved{12.0f, 34.0f});
+    CHECK(actions.mouse_moved().x == 0.0f);
+
+    actions.apply(PointerMoved{12.0f, 34.0f, 3.0f, -1.0f});
+    actions.apply(PointerMoved{12.0f, 34.0f, 2.0f, -4.0f});
+    CHECK(actions.mouse_moved().x == doctest::Approx(5.0f));
+    CHECK(actions.mouse_moved().y == doctest::Approx(-5.0f));
+    CHECK(actions.pointer_position().x == doctest::Approx(12.0f));
+    CHECK(actions.last_source() == InputActions::Source::KeyboardMouse);
+
+    actions.begin_frame();
+    CHECK(actions.mouse_moved().x == 0.0f);
+}
+
 TEST_CASE("InputActions understands every form of key name") {
     const auto expect_binding = [](const char* binding, Key key) {
         auto parsed = parse_binding(binding);

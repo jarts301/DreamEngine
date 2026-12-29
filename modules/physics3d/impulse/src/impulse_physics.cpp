@@ -33,6 +33,10 @@ core::Quat from_impulse(impulse::Quat q) {
     return core::Quat{q.x, q.y, q.z, q.w};
 }
 
+bool supports(const Shape& shape) {
+    return !std::holds_alternative<ConvexShape>(shape) && !std::holds_alternative<MeshShape>(shape);
+}
+
 impulse::Shape to_impulse(const Shape& shape) {
     if (const auto* box = std::get_if<BoxShape>(&shape)) {
         return impulse::Box{to_impulse(box->half_extents)};
@@ -84,6 +88,10 @@ public:
     core::Result<BodyHandle> create_body(const BodyDesc& desc) override {
         if (core::Result<void> valid = validate(desc); !valid.has_value()) {
             return valid.error();
+        }
+        // The library is frozen, so it has none of the interface's Features.
+        if (!supports(desc.shape)) {
+            return invalid("The impulse module has no convex or mesh shapes: use jolt");
         }
         const std::optional<impulse::BodyId> body = m_world.create_body(impulse::BodyDef{
             .shape = to_impulse(desc.shape),
@@ -229,7 +237,7 @@ public:
     void overlap(const Shape& shape, core::Vec3 position, core::Quat rotation,
                  std::vector<BodyHandle>& bodies) const override {
         bodies.clear();
-        if (!detail::is_valid_shape(shape)) {
+        if (!detail::is_valid_shape(shape) || !supports(shape)) {
             return;
         }
         m_world.overlap(to_impulse(shape), to_impulse(position), to_impulse(rotation), m_found);

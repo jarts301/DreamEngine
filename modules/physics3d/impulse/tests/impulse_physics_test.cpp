@@ -223,3 +223,18 @@ TEST_CASE("impulse runs the arcade demo's throws") {
     }
     CHECK(hits >= 1);
 }
+
+TEST_CASE("Impulse says it has none of the optional features") {
+    using namespace dream::physics3d;
+    const auto world = make_world();
+    CHECK_FALSE(world->features().characters);
+    CHECK_FALSE(world->features().level_shapes);
+    CHECK_FALSE(world->create_character(CharacterDesc{}).has_value());
+    auto mesh = std::make_shared<TriangleMesh>();
+    mesh->vertices = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}};
+    mesh->indices = {0, 1, 2};
+    CHECK_FALSE(world
+                    ->create_body(
+                        BodyDesc{.shape = MeshShape{std::move(mesh)}, .motion = MotionType::Static})
+                    .has_value());
+}

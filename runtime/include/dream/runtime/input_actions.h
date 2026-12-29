@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dream/core/config.h"
+#include "dream/core/math/vector.h"
 #include "dream/core/result.h"
 #include "dream/input_device/input_device.h"
 #include "dream/platform/event.h"
@@ -159,6 +160,13 @@ public:
         return m_pointer;
     }
 
+    // How far the mouse moved this frame, right and down, while App::set_mouse_captured holds it,
+    // for turning a camera (ADR 0159). In the mouse's own counts, several to a millimeter, so scale
+    // it by a setting of the player's. Not by the frame's time: it is a distance, not a speed.
+    [[nodiscard]] core::Vec2 mouse_moved() const noexcept {
+        return m_mouse_moved;
+    }
+
     // Puts the pointer somewhere, such as the aiming cursor in the middle of the screen as a level
     // starts. The mouse or a finger moves it again.
     void set_pointer_position(PointerPosition position) noexcept {
@@ -253,6 +261,7 @@ private:
     std::map<std::string, Bindings, std::less<>> m_configured;
     std::array<InputState, k_input_count> m_inputs{};
     PointerPosition m_pointer;
+    core::Vec2 m_mouse_moved;
     // Whether anything has put the pointer anywhere, before which the cursor starts in the middle.
     bool m_pointer_placed = false;
     bool m_cursor_enabled = false;

@@ -5,6 +5,7 @@
 #include "dream/runtime/replication.h"
 #include "fake_physics.h"
 #include "fake_platform.h"
+#include "test_models.h"
 
 #include <doctest/doctest.h>
 
@@ -57,6 +58,10 @@ struct Physics3DFixture {
         body.desc.motion = motion;
         world.registry().emplace<RigidBody3D>(entity, body);
         return entity;
+    }
+
+    static std::uint64_t from_entity(Entity entity) {
+        return static_cast<std::uint64_t>(entt::to_integral(entity));
     }
 
     bool called(std::string_view call) const {
@@ -437,6 +442,211 @@ TEST_CASE_FIXTURE(Physics3DFixture, "Physics3D outlines bodies for debugging") {
     DebugLines lines;
     physics.debug_draw(lines);
     CHECK(lines.vertices().size() == 2 * 12 + 2 * 3 * 24);
+}
+
+TEST_CASE_FIXTURE(Physics3DFixture, "Physics3D walks characters, and lets them jump and fall") {
+    using Ground = physics3d::CharacterState::Ground;
+    const Entity hero = world.create_entity();
+    Registry& registry = world.registry();
+    registry.get<Transform>(hero).position = Vec3{1.0f, 0.0f, 0.0f};
+    Character3D made;
+    made.acceleration = 10.0f;
+    made.walk = Vec3{2.0f, 5.0f, 0.0f}; // Its y does nothing.
+    registry.emplace<Character3D>(hero, made);
+
+    physics.step(0.1f);
+    REQUIRE(backend.characters.size() == 1);
+    auto& character = backend.characters.begin()->second;
+    CHECK(from_entity(hero) == character.desc.user_data);
+    // It picks up speed, and never goes over what it wants.
+    CHECK(character.told.x == Approx(1.0f));
+    CHECK(character.told.y == Approx(0.0f));
+    physics.step(0.1f);
+    physics.step(0.1f);
+    CHECK(character.told.x == Approx(2.0f));
+    CHECK(registry.get<Character3D>(hero).velocity.x == Approx(2.0f));
+    CHECK(registry.get<Character3D>(hero).stands());
+
+    // Halfway between the last two steps.
+    const float after = character.state.position.x;
+    physics.update_transforms(0.5f);
+    CHECK(registry.get<Transform>(hero).position.x == Approx(after - 0.1f));
+
+    // A lift carries it.
+    character.state.ground_velocity = Vec3{0.0f, 1.5f, 1.0f};
+    physics.step(0.1f);
+    CHECK(character.told.y == Approx(1.5f));
+    CHECK(character.told.z == Approx(1.0f));
+    character.state.ground_velocity = Vec3{};
+
+    // A jump happens once, then gravity, 5 here, pulls it down.
+    registry.get<Character3D>(hero).jump = 4.0f;
+    physics.step(0.1f);
+    CHECK(character.told.y == Approx(4.0f));
+    CHECK(registry.get<Character3D>(hero).jump == 0.0f);
+    character.state.ground = Ground::InAir;
+    physics.step(0.1f);
+    CHECK(character.told.y == Approx(3.5f));
+    // No jumping off the air.
+    registry.get<Character3D>(hero).jump = 4.0f;
+    physics.step(0.1f);
+    CHECK(character.told.y == Approx(3.0f));
+    // A ceiling ends it.
+    backend.ceiling = character.state.position.y;
+    physics.step(0.1f);
+    physics.step(0.1f);
+    CHECK(character.told.y == Approx(-0.5f));
+
+    // Held up by something too steep to stand on, it doesn't fall faster and faster in place.
+    backend.floor = character.state.position.y;
+    character.state.ground = Ground::Sliding;
+    for (int i = 0; i < 20; ++i) {
+        physics.step(0.1f);
+    }
+    CHECK(character.told.y == Approx(-0.5f));
+
+    physics.teleport(hero, Vec3{5.0f, 6.0f, 7.0f}, Quat{});
+    CHECK(character.state.position.z == Approx(7.0f));
+    physics.update_transforms(0.0f);
+    CHECK(registry.get<Transform>(hero).position.y == Approx(6.0f));
+
+    CHECK(physics.resize_character(hero, 0.3f, 1.0f));
+    CHECK(registry.get<Character3D>(hero).desc.shape.half_height == Approx(0.2f));
+    backend.fits = false;
+    CHECK_FALSE(physics.resize_character(hero, 0.3f, 1.8f));
+    CHECK_FALSE(physics.resize_character(k_no_entity, 0.3f, 1.8f));
+
+    registry.remove<Character3D>(hero);
+    physics.step(0.1f);
+    CHECK(backend.characters.empty());
+}
+
+TEST_CASE_FIXTURE(Physics3DFixture,
+                  "Physics3D finds characters with queries, and leaves them out") {
+    const Entity hero = world.create_entity();
+    world.registry().emplace<Character3D>(hero);
+    const Entity crate = add_body(Vec3{});
+    physics.step(0.1f);
+    const physics3d::BodyHandle body = backend.characters.begin()->second.state.body;
+
+    backend.ray_hit = physics3d::RayHit{.body = body, .distance = 2.0f};
+    CHECK(physics.cast_ray({}, {1.0f, 0.0f, 0.0f}, 5.0f)->entity == hero);
+    (void)physics.cast_ray({}, {1.0f, 0.0f, 0.0f}, 5.0f, {.layers = 2, .ignore = hero});
+    CHECK(backend.filter.ignore == body);
+    CHECK(backend.filter.layers == 2);
+
+    backend.shape_hit =
+        physics3d::RayHit{.body = world.registry().get<RigidBody3D>(crate).body, .distance = 1.0f};
+    const auto hit = physics.cast_shape(physics3d::SphereShape{}, {}, {}, {1.0f, 0.0f, 0.0f}, 5.0f,
+                                        {.ignore = crate});
+    REQUIRE(hit.has_value());
+    CHECK(hit->entity == crate);
+    CHECK(backend.filter.ignore == world.registry().get<RigidBody3D>(crate).body);
+}
+
+TEST_CASE_FIXTURE(Physics3DFixture, "Physics3D refuses characters it can't make") {
+    // With a body too.
+    const Entity both = add_body(Vec3{});
+    world.registry().emplace<Character3D>(both);
+    physics.step(0.1f);
+    CHECK(world.registry().get<Character3D>(both).failed);
+    CHECK(backend.characters.empty());
+
+    backend.features.characters = false;
+    const Entity hero = world.create_entity();
+    world.registry().emplace<Character3D>(hero);
+    physics.step(0.1f);
+    CHECK(world.registry().get<Character3D>(hero).failed);
+    CHECK_FALSE(physics.features().characters);
+}
+
+TEST_CASE("Physics3D reads characters, layers and models' shapes from scene files") {
+    FakeState platform;
+    FakePhysics3DState backend;
+    platform.assets["models/level.glb"] = make_glb(
+        model_json(R"({"mesh":0,"translation":[0,2,0]})", k_attributes), triangle_binary());
+    const core::Config config =
+        core::Config::parse("[physics3d]\nlayers = [\"level\", \"people\", \"debris\"]").value();
+    App app{std::make_unique<FakePlatform>(platform), config};
+    Physics3D physics;
+    REQUIRE(physics.initialize(app, std::make_unique<FakePhysics3D>(backend)).has_value());
+    CHECK(physics.layers({"people", "debris"}).value() == 6);
+    CHECK_FALSE(physics.layers({"ghosts"}).has_value());
+
+    const auto loaded = app.scenes().parse(R"(
+[entities.level.rigid_body]
+motion = "static"
+shape = "mesh"
+model = "assets:/models/level.glb"
+
+[entities.rock.rigid_body]
+shape = "convex"
+motion = "kinematic"
+model = "assets:/models/level.glb"
+layers = ["debris"]
+collides_with = ["level", "debris"]
+
+[entities.hero.character]
+radius = 0.25
+height = 1.5
+max_slope = 45.0
+step_height = 0.3
+acceleration = 12.0
+layers = ["people"]
+)");
+    // The one triangle is no solid, so the rock is refused, and with it the scene.
+    CHECK_FALSE(loaded.has_value());
+
+    const auto good = app.scenes().parse(R"(
+[entities.level.rigid_body]
+motion = "static"
+shape = "mesh"
+model = "assets:/models/level.glb"
+layers = ["debris"]
+collides_with = ["level", "debris"]
+
+[entities.hero.character]
+radius = 0.25
+height = 1.5
+max_slope = 45.0
+step_height = 0.3
+acceleration = 12.0
+layers = ["people"]
+)");
+    REQUIRE(good.has_value());
+    const Registry& registry = good.value()->registry();
+    const auto& level = registry.get<RigidBody3D>(good.value()->find("level")).desc;
+    CHECK(level.layers == 4);
+    CHECK(level.collides_with == 5);
+    const auto& mesh = *std::get<physics3d::MeshShape>(level.shape).mesh;
+    CHECK(mesh.indices.size() == 3);
+    // Where the model's own node puts it.
+    CHECK(mesh.vertices[0].y == Approx(2.0f));
+
+    const auto& hero = registry.get<Character3D>(good.value()->find("hero"));
+    CHECK(hero.desc.shape.radius == Approx(0.25f));
+    CHECK(hero.desc.shape.half_height == Approx(0.5f));
+    CHECK(hero.desc.max_slope_radians == Approx(core::radians(45.0f)));
+    CHECK(hero.desc.step_height == Approx(0.3f));
+    CHECK(hero.desc.layers == 2);
+    CHECK(hero.desc.collides_with == physics3d::k_all_layers);
+    CHECK(hero.acceleration == Approx(12.0f));
+
+    for (const char* scene : {
+             // A mesh that moves by itself, no model, no such model, no such layer.
+             "[entities.a.rigid_body]\nshape = \"mesh\"\nmodel = \"assets:/models/level.glb\"",
+             "[entities.a.rigid_body]\nshape = \"mesh\"\nmotion = \"static\"",
+             "[entities.a.rigid_body]\nshape = \"mesh\"\nmotion = \"static\"\nmodel = "
+             "\"assets:/none.glb\"",
+             "[entities.a.rigid_body]\nlayers = [\"ghosts\"]",
+             "[entities.a.character]\nheight = 0.3",
+             "[entities.a.character]\nradius = 0.0",
+             "[entities.a.character]\nmax_slope = 120.0",
+             "[entities.a.character]\nspeed = 3.0",
+         }) {
+        CAPTURE(scene);
+        CHECK_FALSE(app.scenes().parse(scene).has_value());
+    }
 }
 
 TEST_CASE("angle_around_z reads rotations around Z") {

@@ -184,6 +184,18 @@ public:
         return m_surface_size;
     }
 
+    // Hides the mouse's pointer and holds it, for looking around with InputActions::mouse_moved
+    // (ADR 0159). Let go of it while a menu is shown. Does nothing where there is no mouse.
+    void set_mouse_captured(bool captured) {
+        if (captured != m_mouse_captured && m_platform->supports_mouse_capture()) {
+            m_platform->set_mouse_captured(captured);
+            m_mouse_captured = captured;
+        }
+    }
+    [[nodiscard]] bool mouse_captured() const noexcept {
+        return m_mouse_captured;
+    }
+
     // The platform module, for what App doesn't wrap, such as Platform::post_http.
     [[nodiscard]] platform::Platform& platform() noexcept {
         return *m_platform;
@@ -301,6 +313,7 @@ private:
 
     // Declared in this order so the device is destroyed before the window it draws to.
     std::unique_ptr<platform::Platform> m_platform;
+    bool m_mouse_captured = false;
     std::unique_ptr<rhi::Device> m_device;
     const core::Config& m_config;
     const core::ModuleProject* m_modules;

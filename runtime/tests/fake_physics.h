@@ -4,6 +4,7 @@
 #include "dream/physics2d/physics2d.h"
 #include "dream/physics3d/physics3d.h"
 
+#include <algorithm>
 #include <format>
 #include <map>
 #include <string>
@@ -27,6 +28,20 @@ struct FakePhysics3DState {
     std::optional<physics3d::RayHit> ray_hit;
     std::vector<physics3d::BodyHandle> overlapping;
     core::Vec3 gravity{0.0f, -9.81f, 0.0f};
+    // Characters go where they are told, on whatever ground a test sets, up to a ceiling.
+    struct Character {
+        physics3d::CharacterDesc desc;
+        physics3d::CharacterState state;
+        core::Vec3 told;
+    };
+    std::map<std::uint32_t, Character> characters;
+    float ceiling = 1000.0f;
+    float floor = -1000.0f;
+    bool fits = true;
+    physics3d::Features features{true, true, true, true};
+    // The last filter asked with, and what cast_shape finds.
+    mutable physics3d::QueryFilter filter;
+    std::optional<physics3d::RayHit> shape_hit;
     bool destroyed = false;
 };
 
@@ -135,6 +150,77 @@ public:
 
     std::size_t body_count() const override {
         return m_state.bodies.size();
+    }
+
+    physics3d::Features features() const override {
+        return m_state.features;
+    }
+
+    std::optional<physics3d::RayHit>
+    cast_ray_filtered(core::Vec3, core::Vec3, float,
+                      const physics3d::QueryFilter& filter) const override {
+        m_state.filter = filter;
+        return m_state.ray_hit;
+    }
+
+    std::optional<physics3d::RayHit>
+    cast_shape(const physics3d::Shape&, core::Vec3, core::Quat, core::Vec3, float,
+               const physics3d::QueryFilter& filter) const override {
+        m_state.filter = filter;
+        return m_state.shape_hit;
+    }
+
+    core::Result<physics3d::CharacterHandle>
+    create_character(const physics3d::CharacterDesc& desc) override {
+        if (!m_state.features.characters) {
+            return PhysicsWorld::create_character(desc);
+        }
+        const physics3d::CharacterHandle handle{.index = m_next++, .generation = 1};
+        m_state.characters[handle.index] = {
+            desc,
+            physics3d::CharacterState{.position = desc.position,
+                                      .ground = physics3d::CharacterState::Ground::Standing,
+                                      .body = {.index = 1000 + handle.index, .generation = 1}},
+            {}};
+        m_state.calls.push_back(std::format("character {}", handle.index));
+        return handle;
+    }
+
+    void destroy_character(physics3d::CharacterHandle character) override {
+        if (m_state.characters.erase(character.index) != 0) {
+            m_state.calls.push_back(std::format("uncharacter {}", character.index));
+        }
+    }
+
+    std::optional<physics3d::CharacterState>
+    character_state(physics3d::CharacterHandle character) const override {
+        const auto found = m_state.characters.find(character.index);
+        return found == m_state.characters.end() ? std::nullopt
+                                                 : std::optional(found->second.state);
+    }
+
+    void move_character(physics3d::CharacterHandle character, core::Vec3 velocity,
+                        float step_seconds) override {
+        auto& found = m_state.characters.at(character.index);
+        found.told = velocity;
+        const core::Vec3 before = found.state.position;
+        found.state.position += velocity * step_seconds;
+        found.state.position.y = std::clamp(found.state.position.y, m_state.floor, m_state.ceiling);
+        found.state.velocity = (found.state.position - before) / step_seconds;
+        m_state.calls.push_back(std::format("walk {}", character.index));
+    }
+
+    void set_character_position(physics3d::CharacterHandle character,
+                                core::Vec3 position) override {
+        m_state.characters.at(character.index).state.position = position;
+    }
+
+    bool set_character_shape(physics3d::CharacterHandle character,
+                             const physics3d::CapsuleShape& shape) override {
+        if (m_state.fits) {
+            m_state.characters.at(character.index).desc.shape = shape;
+        }
+        return m_state.fits;
     }
 
 private:
