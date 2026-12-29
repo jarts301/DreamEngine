@@ -37,7 +37,7 @@ public:
     // in which the texture's u grows, w = 1 or -1 so that cross(normal, xyz) * w points toward the
     // top of the texture, as glTF's normal maps expect. Texture coordinates are glTF's, with v
     // growing down the image. All zero where none can be found, or from a generator that makes
-    // none.
+    // none. Loading threads call it too, several at once (ADR 0170).
     [[nodiscard]] virtual core::Result<std::vector<core::Vec4>> generate(const Request& request) = 0;
 };
 

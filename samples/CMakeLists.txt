@@ -48,6 +48,7 @@ add_subdirectory(text_fields)
 add_subdirectory(quality)
 add_subdirectory(physics)
 add_subdirectory(third_person)
+add_subdirectory(places)
 
 if(NOT DREAM_BUILD_GPU_CHECKS)
     dream_leave_out_gpu_checks("${CMAKE_CURRENT_SOURCE_DIR}")

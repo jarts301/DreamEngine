@@ -1,0 +1,25 @@
+# Four areas in a row, each behind a door. Only those near the hero are loaded. The boxes are in the
+# world's coordinates, as the scenes are.
+
+[areas.hall]
+scene = "assets:/scenes/hall.toml"
+min = [-5.2, -1.0, 0.0]
+max = [5.2, 4.0, 10.2]
+doors = ["corridor"]
+
+[areas.corridor]
+scene = "assets:/scenes/corridor.toml"
+min = [-5.2, -1.0, -8.0]
+max = [5.2, 4.0, 0.0]
+doors = ["store"]
+
+[areas.store]
+scene = "assets:/scenes/store.toml"
+min = [-5.2, -1.0, -18.0]
+max = [5.2, 4.0, -8.0]
+doors = ["yard"]
+
+[areas.yard]
+scene = "assets:/scenes/yard.toml"
+min = [-6.2, -1.0, -30.2]
+max = [6.2, 4.0, -18.0]

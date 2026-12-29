@@ -23,6 +23,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
 | [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, blending them with animation graphs, root motion, events, and making animated models |
 | [Characters and cameras](docs/guides/characters.md) | A person who walks through a level in 3D, on stairs, slopes and lifts, levels to collide with, and a camera over the shoulder or turning around them |
+| [Levels](docs/guides/levels.md) | Large places made of areas that load and unload around the player behind doors, without a loading screen, and loading anything else in the background |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
@@ -680,6 +681,19 @@ the walls: over the shoulder, closer to aim, or turning around it with an enemy 
 [ADR 0158](docs/adr/0158-characters-and-level-collision.md) and
 [ADR 0160](docs/adr/0160-camera-rigs.md) record the design.
 
+## Levels that load around the player
+
+With `level_streaming = ["areas"]` listed, a level is made of areas, each a scene with doors to
+others. `runtime::Level` loads those near the player while the game runs and takes away those left
+behind, so connected places need no loading screen. Assets and scenes can also load in the background
+on their own, with `load_in_background`: threads read and decode them, and each frame spends a set
+time, `[loading] milliseconds`, on the rest.
+
+`samples/places` is four rooms in a row behind doors.
+[Levels](docs/guides/levels.md) explains how to make one, and
+[ADR 0170](docs/adr/0170-loading-in-the-background.md) and
+[ADR 0171](docs/adr/0171-level-streaming.md) record the design.
+
 ## Fighting
 
 With `hit_detection = ["sweep"]` listed, a weapon hits the parts of others that it passes through as
@@ -1006,7 +1020,8 @@ asset_source = ["bundles"]    # Needed with bundles; the build says so.
 
 A bundle holds its roots and what they need, except what another bundle also needs, which stays in
 the base. On PC, the package has `forest.pak` beside `assets.pak`. A game mounts a bundle before it
-loads from it, with `app.asset_source()->mount("forest")`, and unmounts it when done; reading a file
+loads from it, with `app.asset_source()->mount("forest")`, and unmounts it when done, which a
+[level](docs/guides/levels.md) does for its areas; reading a file
 of a bundle that isn't mounted fails, during development too. `samples/scene_demo` ships each of
 its scenes in a bundle. See [ADR 0047](docs/adr/0047-asset-database-and-bundles.md).
 
@@ -1104,6 +1119,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `animation_graph` | `graph`, `null` | all | all | Chooses and blends a character's clips from a graph file; `null` plays none. Optional; see [Animation](docs/guides/animation.md#animation-graphs). |
 | `physics3d` | `jolt`, `impulse`, `null` | all | all | `impulse` is the engine's own library, without characters, layers or models' shapes ([ADR 0158](docs/adr/0158-characters-and-level-collision.md)). |
 | `camera_rig` | `third_person`, `null` | all | all | Moves the camera behind a character: `third_person` over its shoulder or turning around it, `null` leaves the scene's camera alone. Optional; see [Characters and cameras](docs/guides/characters.md). |
+| `level_streaming` | `areas`, `null` | all | all | Decides which areas of a level are loaded: `areas` those near the player, by doors or distance; `null` all of them. Optional; see [Levels](docs/guides/levels.md). |
 | `hit_detection` | `sweep`, `null` | all | all | Finds what weapons hit as they swing, along the whole way between two frames; `null` finds nothing. Optional; see [Fighting](docs/guides/fighting.md). |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output. |

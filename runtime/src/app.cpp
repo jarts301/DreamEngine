@@ -307,6 +307,30 @@ core::Result<void> App::run(Game& game) {
         return screenshot.error();
     }
 
+    // Before anything loads. Preparing on threads leaves the frame's work to the rest of the cores.
+    const core::Result<std::uint32_t> loading_threads = read_setting(
+        m_config, "loading.threads", std::thread::hardware_concurrency() > 4 ? 2 : 1, 0);
+    if (!loading_threads.has_value()) {
+        return loading_threads.error();
+    }
+    if (loading_threads.value() > 16) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "Setting 'loading.threads' can be at most 16"};
+    }
+    const double loading_ms = m_config.get_float("loading.milliseconds").value_or(2.0);
+    if (!(loading_ms >= 0.0 && loading_ms <= 1000.0)) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "Setting 'loading.milliseconds' must be from 0 to 1000"};
+    }
+    m_assets.set_loading_threads(loading_threads.value());
+    // Loaders use the game's renderer and its like, which go once this returns.
+    struct EndLoading {
+        AssetManager& assets;
+        ~EndLoading() {
+            assets.stop_background_loads();
+        }
+    } const end_loading{m_assets};
+
     const core::Result<HotReloadSettings> hot_reload = HotReloadSettings::from_config(m_config);
     if (!hot_reload.has_value()) {
         return hot_reload.error();
@@ -527,6 +551,8 @@ core::Result<void> App::run(Game& game) {
                     m_events.publish(ScenesChanged{std::move(scenes)});
                 }
             }
+            // Also between frames, and before the game's update, which may wait for them.
+            m_assets.update(loading_ms / 1000.0);
             {
                 DREAM_PROFILE_ZONE("Queued events");
                 m_events.flush();

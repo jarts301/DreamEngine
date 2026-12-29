@@ -148,7 +148,7 @@ core::Result<void> read_joint(ComponentContext& context) {
         if (!name.has_value()) {
             return name.error();
         }
-        joint.connected = context.world.find(name.value());
+        joint.connected = context.find(name.value());
         if (joint.connected == k_no_entity) {
             return scene_error(std::format("no entity named '{}'", name.value()));
         }

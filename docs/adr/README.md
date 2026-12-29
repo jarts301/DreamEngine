@@ -174,6 +174,8 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0167](0167-upscaling.md) | An `upscaler` interface, with AMD's FSR 1, for scenes drawn smaller than the window |
 | [0168](0168-pipeline-cache.md) | Pipelines kept between runs, in the player's folder |
 | [0169](0169-what-the-graphics-card-can-do.md) | What the graphics card and the renderer can do, for games to ask |
+| [0170](0170-loading-in-the-background.md) | Assets and scenes read and decoded on loading threads, uploads that don't wait for the graphics card, and a share of each frame for the rest |
+| [0171](0171-level-streaming.md) | A `level_streaming` interface that decides which areas of a level are loaded, and `Level`, which loads and unloads them |
 
 ## Template
 

@@ -311,6 +311,55 @@ core::Result<JPH::RefConst<JPH::Shape>> make_shape(const Shape& shape) {
     return JPH::RefConst<JPH::Shape>(result.Get());
 }
 
+// The convex and mesh shapes worked out ahead, by the points or the mesh each was made from.
+class PreparedShapes {
+public:
+    void prepare(const Shape& shape) {
+        const std::shared_ptr<const void> source = source_of(shape);
+        if (source == nullptr || !detail::is_valid_shape(shape) || find(shape) != nullptr) {
+            return;
+        }
+        const core::Result<JPH::RefConst<JPH::Shape>> made = make_shape(shape);
+        if (!made.has_value()) {
+            return;
+        }
+        const std::lock_guard lock(m_mutex);
+        std::erase_if(m_shapes, [](const auto& entry) { return entry.second.source.expired(); });
+        m_shapes.insert_or_assign(source.get(), Prepared{source, made.value()});
+    }
+
+    [[nodiscard]] JPH::RefConst<JPH::Shape> find(const Shape& shape) const {
+        const std::shared_ptr<const void> source = source_of(shape);
+        if (source == nullptr) {
+            return nullptr;
+        }
+        const std::lock_guard lock(m_mutex);
+        const auto found = m_shapes.find(source.get());
+        // One that expired was another's, at the same address.
+        return found == m_shapes.end() || found->second.source.expired() ? nullptr
+                                                                         : found->second.shape;
+    }
+
+private:
+    struct Prepared {
+        std::weak_ptr<const void> source;
+        JPH::RefConst<JPH::Shape> shape;
+    };
+
+    static std::shared_ptr<const void> source_of(const Shape& shape) {
+        if (const auto* convex = std::get_if<ConvexShape>(&shape)) {
+            return convex->points;
+        }
+        if (const auto* mesh = std::get_if<MeshShape>(&shape)) {
+            return mesh->mesh;
+        }
+        return nullptr;
+    }
+
+    mutable std::mutex m_mutex;
+    std::unordered_map<const void*, Prepared> m_shapes;
+};
+
 // A character's capsule, with its lowest point at the origin.
 core::Result<JPH::RefConst<JPH::Shape>> make_character_shape(const CapsuleShape& capsule) {
     const core::Result<JPH::RefConst<JPH::Shape>> centered = make_shape(capsule);
@@ -450,11 +499,18 @@ public:
         return from_jolt(m_system.GetGravity());
     }
 
+    void prepare_shape(const Shape& shape) const override {
+        m_prepared_shapes.prepare(shape);
+    }
+
     core::Result<BodyHandle> create_body(const BodyDesc& desc) override {
         if (core::Result<void> valid = validate(desc); !valid.has_value()) {
             return valid.error();
         }
-        core::Result<JPH::RefConst<JPH::Shape>> shape = make_shape(desc.shape);
+        const JPH::RefConst<JPH::Shape> ready = m_prepared_shapes.find(desc.shape);
+        core::Result<JPH::RefConst<JPH::Shape>> shape =
+            ready != nullptr ? core::Result<JPH::RefConst<JPH::Shape>>(ready)
+                             : make_shape(desc.shape);
         if (!shape.has_value()) {
             return shape.error();
         }
@@ -1148,6 +1204,7 @@ private:
     JPH::Ref<LayerFilter> m_layer_filter = new LayerFilter();
     JPH::TempAllocatorImpl m_temp_allocator;
     JPH::JobSystemThreadPool m_job_system;
+    mutable PreparedShapes m_prepared_shapes;
     ContactCollector m_contacts;
     std::vector<RawContact> m_taken_contacts;
     JPH::PhysicsSystem m_system;

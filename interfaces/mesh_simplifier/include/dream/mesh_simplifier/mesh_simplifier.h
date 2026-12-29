@@ -42,6 +42,7 @@ public:
     virtual ~MeshSimplifier() = default;
 
     // A simpler version of the request's mesh, or the same indices if it can't be simplified.
+    // Loading threads call it too, several at once (ADR 0170).
     [[nodiscard]] virtual core::Result<Simplified> simplify(const Request& request) = 0;
 };
 

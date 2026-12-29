@@ -3,6 +3,9 @@
 #include "dream/core/log.h"
 #include "dream/runtime/texture.h"
 
+#include <algorithm>
+#include <map>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -30,45 +33,96 @@ rhi::TextureFormat with_color_space(rhi::TextureFormat format, bool srgb) {
 
 } // namespace
 
-core::Result<ModelAsset> create_model_asset(rhi::Device& device, const ModelData& data,
-                                            texture_decoder::TextureDecoder* decoder) {
-    const auto vertices =
-        device.create_buffer(rhi::BufferUsage::Vertex, std::as_bytes(std::span(data.vertices)));
-    if (!vertices.has_value()) {
-        return vertices.error();
+core::Result<PreparedModel> prepare_model(const rhi::Device& device, const ModelData& data,
+                                          texture_decoder::TextureDecoder* decoder) {
+    PreparedModel prepared;
+    prepared.images.resize(data.images.size());
+    for (std::size_t index = 0; index < data.images.size(); ++index) {
+        const ImageData& image = data.images[index];
+        if (image.ktx2.empty()) {
+            continue;
+        }
+        core::Result<TextureData> loaded =
+            decode_cooked_texture(decoder, image.ktx2, device, image.name);
+        if (!loaded.has_value()) {
+            return loaded.error();
+        }
+        // How the material uses it decides how it is read. The bytes are the same either way, but
+        // the cooking made its smaller levels for the color space its name asked for.
+        rhi::TextureDesc& desc = loaded.value().desc;
+        if (rhi::is_srgb(desc.format) != image.color) {
+            DREAM_LOG_WARNING("'{}' was cooked as {}, but a material reads it as {}; see "
+                              "docs/guides/materials.md on naming textures",
+                              image.name, image.color ? "linear data" : "colors",
+                              image.color ? "colors" : "linear data");
+            desc.format = with_color_space(desc.format, image.color);
+        }
+        prepared.images[index] = std::move(loaded).value();
     }
-    GpuBuffer vertex_buffer(device, vertices.value());
 
-    const auto indices =
-        device.create_buffer(rhi::BufferUsage::Index, std::as_bytes(std::span(data.indices)));
-    if (!indices.has_value()) {
-        return indices.error();
+    // Each part's bounds, for the renderer to skip parts out of view. A skinned part also gets a
+    // box per joint that moves its vertices, which the posed part's box is made from.
+    prepared.parts = data.parts;
+    for (ModelPart& part : prepared.parts) {
+        part.bounds = {};
+        part.joint_bounds.clear();
+        const bool skinned =
+            part.skin >= 0 && static_cast<std::size_t>(part.skin) < data.skins.size();
+        std::map<std::uint32_t, core::Aabb> by_joint;
+        const std::size_t end = std::min<std::size_t>(
+            std::size_t{part.first_index} + part.index_count, data.indices.size());
+        for (std::size_t index = part.first_index; index < end; ++index) {
+            const std::uint32_t vertex = data.indices[index];
+            if (vertex >= data.vertices.size()) {
+                continue;
+            }
+            const ModelVertex& v = data.vertices[vertex];
+            part.bounds.add(v.position);
+            if (skinned) {
+                for (std::size_t slot = 0; slot < 4; ++slot) {
+                    if (v.weights[slot] > 0) {
+                        by_joint[v.joints[slot]].add(v.position);
+                    }
+                }
+            }
+        }
+        for (const auto& [joint, bounds] : by_joint) {
+            part.joint_bounds.push_back(JointBounds{.joint = joint, .bounds = bounds});
+        }
     }
-    GpuBuffer index_buffer(device, indices.value());
+    return prepared;
+}
 
-    std::vector<GpuTexture> textures;
-    textures.reserve(data.images.size());
-    for (const ImageData& image : data.images) {
+core::Result<std::optional<ModelAsset>> ModelUpload::step(const ModelData& data,
+                                                          PreparedModel& prepared) {
+    const auto unfinished = [] { return std::optional<ModelAsset>{}; };
+    if (!m_vertices.has_value()) {
+        const auto vertices = m_device.create_buffer(rhi::BufferUsage::Vertex,
+                                                     std::as_bytes(std::span(data.vertices)));
+        if (!vertices.has_value()) {
+            return vertices.error();
+        }
+        m_vertices.emplace(m_device, vertices.value());
+        return unfinished();
+    }
+    if (!m_indices.has_value()) {
+        const auto indices =
+            m_device.create_buffer(rhi::BufferUsage::Index, std::as_bytes(std::span(data.indices)));
+        if (!indices.has_value()) {
+            return indices.error();
+        }
+        m_indices.emplace(m_device, indices.value());
+        return unfinished();
+    }
+    if (const std::size_t index = m_textures.size(); index < data.images.size()) {
+        const ImageData& image = data.images[index];
         core::Result<rhi::TextureHandle> texture = rhi::TextureHandle{};
         if (!image.ktx2.empty()) {
-            core::Result<TextureData> loaded =
-                decode_cooked_texture(decoder, image.ktx2, device, image.name);
-            if (!loaded.has_value()) {
-                return loaded.error();
-            }
-            // How the material uses it decides how it is read. The bytes are the same either way,
-            // but the cooking made its smaller levels for the color space its name asked for.
-            rhi::TextureDesc desc = loaded.value().desc;
-            if (rhi::is_srgb(desc.format) != image.color) {
-                DREAM_LOG_WARNING("'{}' was cooked as {}, but a material reads it as {}; see "
-                                  "docs/guides/materials.md on naming textures",
-                                  image.name, image.color ? "linear data" : "colors",
-                                  image.color ? "colors" : "linear data");
-                desc.format = with_color_space(desc.format, image.color);
-            }
-            texture = device.create_texture(desc, loaded.value().pixels);
+            TextureData& cooked = prepared.images[index];
+            texture = m_device.create_texture(cooked.desc, cooked.pixels);
+            cooked.pixels = {};
         } else {
-            texture = device.create_texture(
+            texture = m_device.create_texture(
                 rhi::TextureDesc{.width = image.width,
                                  .height = image.height,
                                  .format = image.color ? rhi::TextureFormat::Rgba8Srgb
@@ -78,12 +132,13 @@ core::Result<ModelAsset> create_model_asset(rhi::Device& device, const ModelData
         if (!texture.has_value()) {
             return texture.error();
         }
-        textures.emplace_back(device, texture.value());
+        m_textures.emplace_back(m_device, texture.value());
+        return unfinished();
     }
 
     const auto texture_of = [&](int image) {
-        return image >= 0 && static_cast<std::size_t>(image) < textures.size()
-                   ? textures[static_cast<std::size_t>(image)].get()
+        return image >= 0 && static_cast<std::size_t>(image) < m_textures.size()
+                   ? m_textures[static_cast<std::size_t>(image)].get()
                    : rhi::TextureHandle{};
     };
     std::vector<ModelMaterial> materials;
@@ -107,39 +162,8 @@ core::Result<ModelAsset> create_model_asset(rhi::Device& device, const ModelData
         });
     }
 
-    // Each part's bounds, for the renderer to skip parts out of view. A skinned part also gets a
-    // box per joint that moves its vertices, which the posed part's box is made from.
-    std::vector<ModelPart> parts = data.parts;
-    for (ModelPart& part : parts) {
-        part.bounds = {};
-        part.joint_bounds.clear();
-        const bool skinned = part.skin >= 0 && static_cast<std::size_t>(part.skin) < data.skins.size();
-        std::map<std::uint32_t, core::Aabb> by_joint;
-        const std::size_t end =
-            std::min<std::size_t>(std::size_t{part.first_index} + part.index_count,
-                                  data.indices.size());
-        for (std::size_t index = part.first_index; index < end; ++index) {
-            const std::uint32_t vertex = data.indices[index];
-            if (vertex >= data.vertices.size()) {
-                continue;
-            }
-            const ModelVertex& v = data.vertices[vertex];
-            part.bounds.add(v.position);
-            if (skinned) {
-                for (std::size_t slot = 0; slot < 4; ++slot) {
-                    if (v.weights[slot] > 0) {
-                        by_joint[v.joints[slot]].add(v.position);
-                    }
-                }
-            }
-        }
-        for (const auto& [joint, bounds] : by_joint) {
-            part.joint_bounds.push_back(JointBounds{.joint = joint, .bounds = bounds});
-        }
-    }
-
-    ModelAsset asset{std::move(vertex_buffer), std::move(index_buffer), std::move(textures),
-                     std::move(materials), std::move(parts)};
+    ModelAsset asset{std::move(*m_vertices), std::move(*m_indices), std::move(m_textures),
+                     std::move(materials), std::move(prepared.parts)};
     asset.skeleton = data.skeleton;
     asset.skins = data.skins;
     asset.clips = data.clips;
@@ -148,7 +172,25 @@ core::Result<ModelAsset> create_model_asset(rhi::Device& device, const ModelData
     for (const ModelSkin& skin : data.skins) {
         skinning_matrices(skin, rest, asset.rest_skinning.emplace_back());
     }
-    return asset;
+    return std::optional<ModelAsset>(std::move(asset));
+}
+
+core::Result<ModelAsset> create_model_asset(rhi::Device& device, const ModelData& data,
+                                            texture_decoder::TextureDecoder* decoder) {
+    core::Result<PreparedModel> prepared = prepare_model(device, data, decoder);
+    if (!prepared.has_value()) {
+        return prepared.error();
+    }
+    ModelUpload upload(device);
+    while (true) {
+        core::Result<std::optional<ModelAsset>> asset = upload.step(data, prepared.value());
+        if (!asset.has_value()) {
+            return asset.error();
+        }
+        if (asset.value().has_value()) {
+            return std::move(*asset.value());
+        }
+    }
 }
 
 } // namespace dream::runtime

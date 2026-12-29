@@ -1,0 +1,122 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample. The
+# hero walks a set way in fixed steps as the game starts, and holds there.
+[app]
+window = "hidden"
+title = "Dream Places Check"
+width = 960
+height = 540
+max_fps = 0
+fixed_rate = 120
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+# Walks through the first door for this long, and waits at the second.
+time = 5.0
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+move_forward = ["key:w", "key:up", "gamepad:left_stick_up"]
+move_back = ["key:s", "key:down", "gamepad:left_stick_down"]
+move_left = ["key:a", "key:left", "gamepad:left_stick_left"]
+move_right = ["key:d", "key:right", "gamepad:left_stick_right"]
+look_up = ["gamepad:right_stick_up"]
+look_down = ["gamepad:right_stick_down"]
+look_left = ["gamepad:right_stick_left"]
+look_right = ["gamepad:right_stick_right"]
+run = ["key:left_shift", "gamepad:left_shoulder"]
+restart = ["key:r", "gamepad:start"]
+
+# Named groups of bodies, for what collides with what and what a query finds.
+[physics3d]
+layers = ["level", "props", "people"]
+
+# Which areas are loaded: those this many doors from the hero's, and the ones left behind for this
+# long.
+[level_streaming.areas]
+doors = 1
+keep_seconds = 4.0
+
+# How fast the player turns the camera, and how it stands behind the character.
+[camera]
+mouse_sensitivity = 0.08
+stick_speed = 180.0
+
+[camera_rig.third_person.over_shoulder]
+height = 1.55
+side = 0.45
+distance = 2.2
+fov = 60.0
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+# The scenes ship in bundles (ADR 0047), which the level opens and closes with its areas. A model
+# that several need stays in the base, which is always there.
+[bundles.start]
+roots = ["assets:/scenes/base.toml", "assets:/scenes/hall.toml", "assets:/scenes/corridor.toml"]
+
+[bundles.store]
+roots = ["assets:/scenes/store.toml"]
+
+[bundles.yard]
+roots = ["assets:/scenes/yard.toml"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+physics3d = ["jolt"]
+camera_rig = ["third_person"]
+level_streaming = ["areas"]
+asset_source = ["bundles"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+physics3d = ["jolt"]
+camera_rig = ["third_person"]
+level_streaming = ["areas"]
+asset_source = ["bundles"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+physics3d = ["jolt"]
+camera_rig = ["third_person"]
+level_streaming = ["areas"]
+asset_source = ["bundles"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+physics3d = ["jolt"]
+camera_rig = ["third_person"]
+level_streaming = ["areas"]
+asset_source = ["bundles"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+physics3d = ["jolt"]
+camera_rig = ["third_person"]
+level_streaming = ["areas"]
+asset_source = ["bundles"]
+texture_decoder = ["ktx", "null"]
+
+[audio]
+muted = true

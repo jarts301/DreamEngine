@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-28. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2026-12-29. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -176,8 +176,8 @@ Not yet possible without writing engine code first:
   fades between clips, animation graphs that blend them, root motion, animation events, crowds and
   clips built at build time exist).
 - **Rendering:** reflection probes for interiors (one environment lights the whole scene),
-  visual effects beyond particles, very large worlds (culling, instancing and LODs exist, but no
-  streaming or spatial structures).
+  visual effects beyond particles, very large open worlds (culling, instancing and LODs exist, and
+  levels that load in areas, but no spatial structures or streaming of textures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
 - **Online:** a copy of the services running with a cloud provider, Steam networking, physics in rollback, and servers that send each player only what they may see
@@ -195,10 +195,10 @@ Not yet possible without writing engine code first:
 
 | Need | Why it matters | As a module |
 |---|---|---|
-| Spatial structures and streaming | Very large worlds | A `visibility` interface, with `asset_source` streaming below |
+| Spatial structures | Very large worlds (areas that load around the player exist, ADR 0171) | A `visibility` interface |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
 | Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback, server authority with cheat checks, names, friends, lobbies and bans, a relay for players who host behind NAT, IPv6, reconnecting to a running match, matches only between players of one game version, limits on new connections, relays in several regions, the files and guide for hosting the services, matches checked between Macs, iPhones, Android phones and PCs, ranked play, with results, ratings, history, leaderboards and a sample's ranked mode, lobbies and friends that change as they happen over Nakama's realtime socket, players who meet on the relay connected directly where their routers allow, and each player sent only what they may see, exist: ADRs 0114, 0115, 0117 to 0123, 0125 to 0135) | The services running with a cloud provider, played from phones on mobile data, which also checks direct connections between phones on different networks; physics in rollback; Steam networking (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)) |
-| Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); still missing: loading a bundle on a thread of its own, and bundles downloaded on demand |
+| Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); assets, scenes and a level's areas load in the background, with their bundles (ADR 0170, 0171); still missing: bundles downloaded on demand, and textures by level of detail |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
 
@@ -297,8 +297,9 @@ Phases 14 and 15.
 that walk through a level, the cameras that follow them, blended animation and weapons that hit. Its
 second is too, a renderer for PC graphics cards: `forward_hd` has ambient occlusion, temporal
 anti-aliasing, light in fog, decals, pictures that lights shine through, color grading and
-upscaling. Connected places that load in the background are next. The engine's 1.0 comes after the
-phase's eighth step, the PC and Mac releases.
+upscaling. Its third, connected places, has begun: areas load in the background
+around the player. What is seen through doors, what a place remembers, things to interact with and
+editor tools are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -335,12 +336,12 @@ it.
 |---|---|---|---|
 | [0 to 11. Foundations](#phases-0-to-11-foundations) | Done | Layers, modules, renderer, physics, audio, interface, the first game, second backends, profiling and tests | Nothing |
 | [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
-| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery, bundles loaded on a thread |
+| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, and a renderer for PC graphics cards with upscaling | Streaming, next; enemies, lighting, cinematics, ray tracing and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player | Visibility, places that remember, interaction and editor tools, next; enemies, lighting, cinematics, ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -461,7 +462,7 @@ Vulkan and OpenGL ES.
 | 1 | SDK releases | The release plan's last step: macOS and Linux SDKs in releases, and `dream sdk install`, which downloads one | The [plan](release-plan.md); Linux (Phase 15); a macOS SDK built on a Mac by hand, since CI has none (ADR [0124](adr/0124-apple-checks-on-a-mac.md)) |
 | 2 | SDK | A binary SDK, if first builds get too slow; a `dream` command that adds modules; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
 | 3 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
-| 4 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, loading bundles on a thread of their own, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
+| 4 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
 
 **Notes**
 
@@ -677,6 +678,7 @@ a Mac each against an Android phone and a PC.
 ### Phase 18: third-person games in rich places
 
 **State:** In progress. Steps 1, moving and hitting, and 2, a renderer for PC, are done.
+Step 3, connected places, has its first part of three.
 
 **Goal:** single-player games seen from behind a character, in detailed places joined by doors and
 corridors, on PC first, then Macs and consoles. They run on graphics cards of 2016 with 4 GB of
@@ -694,12 +696,13 @@ memory, and use what new ones have.
 | A renderer for PC, its first part | `forward_hd`: a first pass that leaves depth, normals and motion, ambient occlusion, and temporal anti-aliasing that follows what moves, on every graphics API, each part of the player's graphics quality | ADR [0163](adr/0163-forward-hd-renderer.md), [Graphics for PCs](guides/pc-graphics.md) | `graphics_hd` |
 | A renderer for PC, its second part | In `forward_hd`: fog that lights shine into, with their shadows; decals with normals and roughness; pictures that spot lights shine through; color grading by settings and tables; `Decal` and `ColorGrading` in the runtime, and images of numbers | ADR [0164](adr/0164-light-in-fog.md), [0165](adr/0165-decals-and-light-patterns.md), [0166](adr/0166-color-grading.md), [Graphics for PCs](guides/pc-graphics.md) | `graphics_hd` |
 | A renderer for PC, its third part | `upscaler` with `fsr`, AMD's FSR 1, on every graphics API, and `null`; pipelines kept between runs, with Vulkan and Direct3D 12; what the graphics card and the renderer can do, for games to ask | ADR [0167](adr/0167-upscaling.md), [0168](adr/0168-pipeline-cache.md), [0169](adr/0169-what-the-graphics-card-can-do.md), [Graphics for PCs](guides/pc-graphics.md#upscaling) | `graphics_hd` |
+| Levels that load around the player | Assets and scenes loaded on threads, a set time of each frame for the rest, and uploads that don't wait for the graphics card; `level_streaming` with `areas` and `null`; `Level` in the runtime, with bundles | ADR [0170](adr/0170-loading-in-the-background.md), [0171](adr/0171-level-streaming.md), [Levels](guides/levels.md) | `places` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 3 | Connected places | Loading in the background, `level_streaming` with `areas`, `visibility` with `portals`, `world_state` with `saved`, `interaction` with `nearest`; handles, snapping, copying and prefabs in the editor | ADR [0047](adr/0047-asset-database-and-bundles.md), [0097](adr/0097-saves.md) |
+| 3 | Connected places, the rest | `visibility` with `portals`, `world_state` with `saved`, `interaction` with `nearest`; handles, snapping, copying and prefabs in the editor | ADR [0047](adr/0047-asset-database-and-bundles.md), [0097](adr/0097-saves.md) |
 | 4 | Enemies and sound | `navigation` with `recast`, `perception` with `senses`, `behavior` with `tree`, `acoustics` with `rooms`; groups, filters and layers of music in audio; ragdolls and inverse kinematics | Steps 1 and 3 |
 | 5 | Light and nature | `light_baker` with `path_traced`, reflection probes and reflections from the screen, `sky` with `atmosphere`, water, `vegetation` with `instanced`, drawing decided on the GPU, `texture_streaming` with `mips`, fog in patches and wisps that drift, and mesh shaders where the card has them | Step 2 |
 | 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
@@ -766,6 +769,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 15 | [quality](../samples/quality) | Quality presets, the choice made for the GPU, and a frame limit | Lights, shadows and bloom (12) |
 | 16 | [arcade_duo](../samples/arcade_duo) | Two players on one network, their worlds kept in sync, and a simulated worse network | The arcade's physics, sounds and screens (8) |
 | 18 | [third_person](../samples/third_person) | Characters, level collision, mouse look and the cameras that follow | Physics (7) and gamepads (12) |
+| 18 | [places](../samples/places) | Rooms that load and unload behind doors while the game runs | Bundles (13), characters and cameras (18) |
 | 18 | [combat](../samples/combat) | Animation graphs with a layer for the arms, a sword held by a joint, and what it hits | Characters and cameras (18) |
 | 18 | [graphics_hd](../samples/graphics_hd) | Ambient occlusion, temporal anti-aliasing, light in fog, decals, a lamp that shines through a picture, color grading and upscaling, each with a key that turns it off | Environment lighting and animation (12) |
 
@@ -820,8 +824,9 @@ services run for real players
 
 Third-person games in rich 3D places have their first step: characters that walk through a level,
 cameras that follow them, blended animation and weapons that hit. A renderer for PC graphics cards
-has ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading and upscaling;
-streaming and enemies come next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
+has ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading and upscaling, and
+a level's areas load around the player without a loading screen. Places that remember and enemies come
+next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

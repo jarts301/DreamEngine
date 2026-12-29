@@ -10,11 +10,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <format>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -189,6 +191,19 @@ Target choose_target(const rhi::Device& device, std::uint32_t width, std::uint32
                   KTX_TTF_RGBA32};
 }
 
+// libktx makes the transcoder's tables with the first texture, which only one thread may do.
+KTX_error_code transcode(ktxTexture2& texture, ktx_transcode_fmt_e format) {
+    static std::mutex first;
+    static std::atomic<bool> ready = false;
+    if (ready) {
+        return ktxTexture2_TranscodeBasis(&texture, format, 0);
+    }
+    const std::lock_guard lock(first);
+    const KTX_error_code result = ktxTexture2_TranscodeBasis(&texture, format, 0);
+    ready = true;
+    return result;
+}
+
 core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::Device& device) {
     if (!is_ktx2(file)) {
         return texture_error("The file is not a KTX2 texture");
@@ -232,8 +247,7 @@ core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::De
         if (too_large(target.format)) {
             return texture_error(std::format("Could not read a KTX2 texture: {}", k_too_large));
         }
-        const KTX_error_code transcoded =
-            ktxTexture2_TranscodeBasis(texture.get(), target.transcode, 0);
+        const KTX_error_code transcoded = transcode(*texture, target.transcode);
         if (transcoded != KTX_SUCCESS) {
             return texture_error(std::format("Could not transcode a KTX2 texture: {}",
                                              ktxErrorString(transcoded)));

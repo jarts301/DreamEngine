@@ -190,6 +190,8 @@ struct FrameResources {
     // Whether the last submission from this slot wrote its GPU timestamps, for reading once its
     // fence has signaled.
     bool timestamps_written = false;
+    // The last submission from this slot, as m_submissions counts them.
+    std::uint64_t submission = 0;
 
     // Uniform data is appended here during the frame, and each draw selects its part by offset.
     VkBuffer uniform_buffer = VK_NULL_HANDLE;
@@ -219,6 +221,25 @@ struct StagingBuffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VmaAllocation allocation = VK_NULL_HANDLE;
 };
+
+// Objects the GPU may still use, destroyed once it has finished the submission `submission`.
+struct Retired {
+    std::uint64_t submission = 0;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkImage image = VK_NULL_HANDLE;
+    // The buffer's or the image's.
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    // An upload's, and how much staging memory it holds.
+    VkCommandBuffer upload = VK_NULL_HANDLE;
+    VkDeviceSize staging_bytes = 0;
+};
+
+// Uploads run beside the frames, and their staging memory waits for the GPU. Past this much, as
+// while a game starts, the next upload waits for it.
+constexpr VkDeviceSize k_most_staging_bytes = 64 * 1024 * 1024;
 
 VkFormat to_vulkan(TextureFormat format) {
     switch (format) {
@@ -269,7 +290,7 @@ public:
     ~VulkanDevice() override {
         warn_about_leftovers();
         if (m_device != VK_NULL_HANDLE) {
-            vkDeviceWaitIdle(m_device);
+            wait_idle();
             // Whatever the game left is freed here, so the allocator and device close cleanly.
             m_pipelines.for_each([this](core::Handle<PipelineResource> /*handle*/,
                                         const PipelineResource& pipeline) {
@@ -414,7 +435,7 @@ public:
         if (m_surface == VK_NULL_HANDLE) {
             return;
         }
-        vkDeviceWaitIdle(m_device);
+        wait_idle();
         destroy_swapchain_targets();
         vkDestroySwapchainKHR(m_device, m_swapchain, nullptr);
         m_swapchain = VK_NULL_HANDLE;
@@ -554,11 +575,25 @@ public:
             return staging.error();
         }
 
-        const core::Result<void> uploaded = submit_now([&](VkCommandBuffer commands) {
-            const VkBufferCopy region{.size = contents.size()};
-            vkCmdCopyBuffer(commands, staging.value().buffer, resource.buffer, 1, &region);
-        });
-        vmaDestroyBuffer(m_allocator, staging.value().buffer, staging.value().allocation);
+        const core::Result<void> uploaded = submit_upload(
+            [&](VkCommandBuffer commands) {
+                const VkBufferCopy region{.size = contents.size()};
+                vkCmdCopyBuffer(commands, staging.value().buffer, resource.buffer, 1, &region);
+                // Later submissions use it without anything else to wait for.
+                const VkBufferMemoryBarrier ready{
+                    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                    .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .buffer = resource.buffer,
+                    .size = VK_WHOLE_SIZE,
+                };
+                vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 1, &ready,
+                                     0, nullptr);
+            },
+            &staging.value());
         if (!uploaded.has_value()) {
             vmaDestroyBuffer(m_allocator, resource.buffer, resource.allocation);
             return uploaded.error();
@@ -628,15 +663,16 @@ public:
     void destroy_texture(TextureHandle handle) override {
         const auto key = handle_cast<TextureResource>(handle);
         if (const TextureResource* const resource = m_textures.get(key)) {
-            vkDeviceWaitIdle(m_device);
             std::erase_if(m_target_framebuffers, [&](const TargetFramebuffer& target) {
                 if (target.color != resource->view && target.depth != resource->view) {
                     return false;
                 }
-                vkDestroyFramebuffer(m_device, target.framebuffer, nullptr);
+                retire(Retired{.framebuffer = target.framebuffer});
                 return true;
             });
-            destroy_texture_resource(*resource);
+            retire(Retired{.image = resource->image,
+                           .allocation = resource->allocation,
+                           .view = resource->view});
             m_textures.destroy(key);
         }
     }
@@ -890,13 +926,11 @@ public:
         return handle_cast<PipelineTag>(m_pipelines.create(resource));
     }
 
-    // Destroying waits for the GPU to finish, which is simple and fine while destruction is rare.
-    // A per-frame deletion queue can replace this if streaming ever needs it.
+    // The GPU may still be drawing with these, so they are retired, and destroyed once it is done.
     void destroy_buffer(BufferHandle handle) override {
         const auto key = handle_cast<BufferResource>(handle);
         if (const BufferResource* const resource = m_buffers.get(key)) {
-            vkDeviceWaitIdle(m_device);
-            vmaDestroyBuffer(m_allocator, resource->buffer, resource->allocation);
+            retire(Retired{.buffer = resource->buffer, .allocation = resource->allocation});
             m_buffers.destroy(key);
         }
     }
@@ -912,8 +946,7 @@ public:
     void destroy_pipeline(PipelineHandle handle) override {
         const auto key = handle_cast<PipelineResource>(handle);
         if (const PipelineResource* const resource = m_pipelines.get(key)) {
-            vkDeviceWaitIdle(m_device);
-            vkDestroyPipeline(m_device, resource->pipeline, nullptr);
+            retire(Retired{.pipeline = resource->pipeline});
             m_pipelines.destroy(key);
         }
     }
@@ -946,6 +979,8 @@ public:
         }
         // Every frame before the last one in flight has finished on the GPU now.
         ++m_frame_number;
+        m_finished_submission = std::max(m_finished_submission, frame.submission);
+        release_retired();
         read_frame_timestamps(frame);
 
         result = vkAcquireNextImageKHR(m_device, m_swapchain,
@@ -1055,6 +1090,7 @@ public:
             drop_readback();
             return vulkan_error("Submitting a frame", result);
         }
+        frame.submission = ++m_submissions;
         frame.timestamps_written = m_timestamps != VK_NULL_HANDLE;
         if (readback.has_value()) {
             finish_capture(*readback);
@@ -1735,8 +1771,70 @@ private:
         return {};
     }
 
-    // Records some commands, runs them, and waits until they have finished.
-    template <typename Record> core::Result<void> submit_now(Record record) {
+    void retire(Retired retired) {
+        // The frame being recorded may use it, and isn't submitted yet.
+        if (m_recording != VK_NULL_HANDLE) {
+            m_frame_retired.push_back(retired);
+            return;
+        }
+        retired.submission = m_submissions;
+        m_retired.push_back(retired);
+    }
+
+    void release_retired() {
+        if (m_recording == VK_NULL_HANDLE) {
+            for (const Retired& retired : std::exchange(m_frame_retired, {})) {
+                retire(retired);
+            }
+        }
+        while (!m_retired.empty() && m_retired.front().submission <= m_finished_submission) {
+            const Retired& retired = m_retired.front();
+            vkDestroyFramebuffer(m_device, retired.framebuffer, nullptr);
+            vkDestroyImageView(m_device, retired.view, nullptr);
+            vkDestroyPipeline(m_device, retired.pipeline, nullptr);
+            if (retired.image != VK_NULL_HANDLE) {
+                vmaDestroyImage(m_allocator, retired.image, retired.allocation);
+            } else if (retired.buffer != VK_NULL_HANDLE) {
+                vmaDestroyBuffer(m_allocator, retired.buffer, retired.allocation);
+            }
+            if (retired.upload != VK_NULL_HANDLE) {
+                vkFreeCommandBuffers(m_device, m_upload_pool, 1, &retired.upload);
+            }
+            m_staging_bytes -= retired.staging_bytes;
+            m_retired.pop_front();
+        }
+    }
+
+    // Waits for all that was submitted, and destroys what was only waiting for it.
+    void wait_idle() {
+        vkDeviceWaitIdle(m_device);
+        m_finished_submission = m_submissions;
+        release_retired();
+    }
+
+    // Records some commands and runs them before any later frame, without waiting for them. They
+    // may read `staging`, which is destroyed after them, or at once if this fails.
+    template <typename Record>
+    core::Result<void> submit_upload(Record record, const StagingBuffer* staging = nullptr) {
+        VkDeviceSize staging_bytes = 0;
+        if (staging != nullptr) {
+            VmaAllocationInfo info{};
+            vmaGetAllocationInfo(m_allocator, staging->allocation, &info);
+            staging_bytes = info.size;
+        }
+        // Without frames nothing says how far the GPU is, so many small ones wait too.
+        constexpr std::size_t k_most_retired = 4096;
+        if (m_staging_bytes + staging_bytes > k_most_staging_bytes ||
+            m_retired.size() > k_most_retired) {
+            wait_idle();
+        }
+        const auto failed = [&](std::string_view what, VkResult result) {
+            if (staging != nullptr) {
+                vmaDestroyBuffer(m_allocator, staging->buffer, staging->allocation);
+            }
+            return vulkan_error(what, result);
+        };
+
         const VkCommandBufferAllocateInfo allocate{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .commandPool = m_upload_pool,
@@ -1746,7 +1844,7 @@ private:
         VkCommandBuffer commands = VK_NULL_HANDLE;
         VkResult result = vkAllocateCommandBuffers(m_device, &allocate, &commands);
         if (result != VK_SUCCESS) {
-            return vulkan_error("Allocating an upload command buffer", result);
+            return failed("Allocating an upload command buffer", result);
         }
 
         const VkCommandBufferBeginInfo begin{
@@ -1763,13 +1861,19 @@ private:
             .pCommandBuffers = &commands,
         };
         result = vkQueueSubmit(m_queue, 1, &submit, VK_NULL_HANDLE);
-        if (result == VK_SUCCESS) {
-            result = vkQueueWaitIdle(m_queue);
-        }
-        vkFreeCommandBuffers(m_device, m_upload_pool, 1, &commands);
         if (result != VK_SUCCESS) {
-            return vulkan_error("Uploading to the GPU", result);
+            vkFreeCommandBuffers(m_device, m_upload_pool, 1, &commands);
+            return failed("Uploading to the GPU", result);
         }
+        // A frame's fence, signaled after it on the same queue, tells when it is finished.
+        ++m_submissions;
+        m_staging_bytes += staging_bytes;
+        const StagingBuffer used = staging != nullptr ? *staging : StagingBuffer{};
+        m_retired.push_back(Retired{.submission = m_submissions,
+                                    .buffer = used.buffer,
+                                    .allocation = used.allocation,
+                                    .upload = commands,
+                                    .staging_bytes = staging_bytes});
         return {};
     }
 
@@ -1888,70 +1992,70 @@ private:
                                  &memory_barrier);
         };
 
-        const core::Result<void> uploaded = submit_now([&](VkCommandBuffer commands) {
-            barrier(commands, 0, mip_levels, VK_IMAGE_LAYOUT_UNDEFINED,
-                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        // Any stage of later work may read it.
+        constexpr VkPipelineStageFlags k_readers = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        const core::Result<void> uploaded = submit_upload(
+            [&](VkCommandBuffer commands) {
+                barrier(commands, 0, mip_levels, VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
 
-            // The given levels lie one after another in the staging buffer.
-            std::vector<VkBufferImageCopy> copies;
-            VkDeviceSize offset = 0;
-            for (std::uint32_t level = 0; level < given_levels; ++level) {
-                const std::uint32_t width = mip_size(desc.width, level);
-                const std::uint32_t height = mip_size(desc.height, level);
-                copies.push_back(VkBufferImageCopy{
-                    .bufferOffset = offset,
-                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
-                    .imageExtent = {width, height, 1},
-                });
-                offset += texture_level_bytes(desc.format, width, height);
-            }
-            vkCmdCopyBufferToImage(commands, staging.value().buffer, texture.image,
-                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                   static_cast<std::uint32_t>(copies.size()), copies.data());
-            if (given_levels > 1) {
-                barrier(commands, 0, given_levels - 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                // The given levels lie one after another in the staging buffer.
+                std::vector<VkBufferImageCopy> copies;
+                VkDeviceSize offset = 0;
+                for (std::uint32_t level = 0; level < given_levels; ++level) {
+                    const std::uint32_t width = mip_size(desc.width, level);
+                    const std::uint32_t height = mip_size(desc.height, level);
+                    copies.push_back(VkBufferImageCopy{
+                        .bufferOffset = offset,
+                        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
+                        .imageExtent = {width, height, 1},
+                    });
+                    offset += texture_level_bytes(desc.format, width, height);
+                }
+                vkCmdCopyBufferToImage(commands, staging.value().buffer, texture.image,
+                                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                       static_cast<std::uint32_t>(copies.size()), copies.data());
+                if (given_levels > 1) {
+                    barrier(commands, 0, given_levels - 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                            VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, k_readers);
+                }
+
+                // Each level is made from the one before it, then becomes readable by shaders.
+                auto width = static_cast<std::int32_t>(desc.width);
+                auto height = static_cast<std::int32_t>(desc.height);
+                for (std::uint32_t level = given_levels; level < mip_levels; ++level) {
+                    barrier(commands, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                            VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT);
+
+                    const std::int32_t next_width = std::max(width / 2, 1);
+                    const std::int32_t next_height = std::max(height / 2, 1);
+                    const VkImageBlit blit{
+                        .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1},
+                        .srcOffsets = {{0, 0, 0}, {width, height, 1}},
+                        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
+                        .dstOffsets = {{0, 0, 0}, {next_width, next_height, 1}},
+                    };
+                    vkCmdBlitImage(commands, texture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   texture.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                                   VK_FILTER_LINEAR);
+
+                    barrier(commands, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
+                            VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, k_readers);
+
+                    width = next_width;
+                    height = next_height;
+                }
+
+                barrier(commands, mip_levels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
-                        VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-            }
-
-            // Each level is made from the one before it, then becomes readable by shaders.
-            auto width = static_cast<std::int32_t>(desc.width);
-            auto height = static_cast<std::int32_t>(desc.height);
-            for (std::uint32_t level = given_levels; level < mip_levels; ++level) {
-                barrier(commands, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
-                        VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                        VK_PIPELINE_STAGE_TRANSFER_BIT);
-
-                const std::int32_t next_width = std::max(width / 2, 1);
-                const std::int32_t next_height = std::max(height / 2, 1);
-                const VkImageBlit blit{
-                    .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1},
-                    .srcOffsets = {{0, 0, 0}, {width, height, 1}},
-                    .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
-                    .dstOffsets = {{0, 0, 0}, {next_width, next_height, 1}},
-                };
-                vkCmdBlitImage(commands, texture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                               texture.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
-                               VK_FILTER_LINEAR);
-
-                barrier(commands, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
-                        VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-
-                width = next_width;
-                height = next_height;
-            }
-
-            barrier(commands, mip_levels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-        });
-        vmaDestroyBuffer(m_allocator, staging.value().buffer, staging.value().allocation);
+                        VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, k_readers);
+            },
+            &staging.value());
         if (!uploaded.has_value()) {
             destroy_texture_resource(texture);
             return uploaded.error();
@@ -2006,7 +2110,7 @@ private:
         }
         const VkImageAspectFlags aspect = depth ? VK_IMAGE_ASPECT_DEPTH_BIT
                                                 : VK_IMAGE_ASPECT_COLOR_BIT;
-        const core::Result<void> prepared = submit_now([&](VkCommandBuffer commands) {
+        const core::Result<void> prepared = submit_upload([&](VkCommandBuffer commands) {
             const auto barrier = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags to_access) {
                 const VkImageMemoryBarrier memory_barrier{
                     .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -2021,10 +2125,11 @@ private:
                     .image = texture.image,
                     .subresourceRange = {aspect, 0, 1, 0, 1},
                 };
-                vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                     VK_PIPELINE_STAGE_TRANSFER_BIT |
-                                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                     0, 0, nullptr, 0, nullptr, 1, &memory_barrier);
+                // Any stage of later work may read it, or draw into it.
+                vkCmdPipelineBarrier(
+                    commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                    &memory_barrier);
             };
             if (clear_depth.has_value() && depth) {
                 barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -2684,7 +2789,7 @@ private:
     }
 
     core::Result<void> recreate_swapchain() {
-        vkDeviceWaitIdle(m_device);
+        wait_idle();
         destroy_swapchain_targets();
         return create_swapchain();
     }
@@ -3273,6 +3378,13 @@ private:
     // Frames begun, and the last in which a pipeline whose fragment shader reads storage buffers was
     // bound, so dispatches wait for fragment shaders only while one may be running (ADR 0079).
     std::uint64_t m_frame_number = 0;
+    // Submissions of frames and uploads, in order, and the last that has finished on the GPU, as
+    // far as is known. What waits for one is in the order it was retired.
+    std::uint64_t m_submissions = 0;
+    std::uint64_t m_finished_submission = 0;
+    std::deque<Retired> m_retired;
+    std::vector<Retired> m_frame_retired;
+    VkDeviceSize m_staging_bytes = 0;
     std::optional<std::uint64_t> m_storage_fragment_frame;
     std::uint32_t m_image_index = 0;
     VkCommandBuffer m_recording = VK_NULL_HANDLE;

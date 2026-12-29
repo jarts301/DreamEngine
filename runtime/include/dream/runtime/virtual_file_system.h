@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -29,6 +30,10 @@ public:
     explicit VirtualFileSystem(platform::Platform& platform) : m_platform(platform) {}
 
     [[nodiscard]] core::Result<std::vector<std::byte>> read(std::string_view path) const;
+
+    // The same from any thread, without telling the read observer. One file is read at a time.
+    [[nodiscard]] core::Result<std::vector<std::byte>>
+    read_on_any_thread(std::string_view path) const;
 
     // Only "user:/" paths can be written.
     [[nodiscard]] core::Result<void> write(std::string_view path,
@@ -67,6 +72,8 @@ private:
     std::vector<std::filesystem::path> m_asset_folders;
     asset_source::AssetSource* m_asset_source = nullptr;
     std::function<void(std::string_view)> m_read_observer;
+    // Platforms, archives and asset sources may keep a place in an open file.
+    mutable std::mutex m_reading;
 };
 
 } // namespace dream::runtime

@@ -27,7 +27,7 @@ public:
     virtual ~TextureDecoder() = default;
 
     // A cooked texture, transcoded for `device` where it needs to be. Fails for a file that isn't
-    // one this decoder reads.
+    // one this decoder reads. Loading threads call it too, several at once (ADR 0170).
     [[nodiscard]] virtual core::Result<Decoded> decode(std::span<const std::byte> file,
                                                        const rhi::Device& device) = 0;
 

@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -147,14 +148,116 @@ private:
     std::optional<core::Error> m_failed;
 };
 
+// The entities of one scene file, by name.
+using SceneNames = std::unordered_map<std::string, Entity>;
+
 struct ComponentContext {
     World& world;
     Entity entity;
     const ComponentData& data;
     AssetManager& assets;
+    // Set by the SceneLoader: see find.
+    const SceneNames* names = nullptr;
+    std::vector<std::string>* needs = nullptr;
+
+    // The entity that a setting names: the scene's own before others in the world, which may hold
+    // several scenes. k_no_entity without one.
+    [[nodiscard]] Entity find(std::string_view name) const {
+        if (names != nullptr) {
+            if (const auto found = names->find(std::string(name)); found != names->end()) {
+                if (needs != nullptr) {
+                    needs->emplace_back(name);
+                }
+                return found->second;
+            }
+        }
+        return world.find(name);
+    }
 };
 
 using ComponentReader = std::function<core::Result<void>(ComponentContext&)>;
+
+class SceneLoader;
+
+// A scene on its way into a world, from SceneLoader::load_in_background (ADR 0170). It reads the
+// file and the assets it names on loading threads, then builds its entities, a few each frame.
+// Letting go of it before it is done takes away those it has built.
+//
+// To find the assets, it runs the scene's component readers against a world of its own first, so a
+// reader may run several times, and must do nothing but fill in the entity it is given. Other
+// systems, such as physics, see only whole entities, each after its parent and those its readers
+// asked ComponentContext::find for.
+class SceneLoad {
+public:
+    ~SceneLoad();
+    SceneLoad(const SceneLoad&) = delete;
+    SceneLoad& operator=(const SceneLoad&) = delete;
+
+    // Goes on for about `seconds`, and at least one step. Call it each frame until it returns
+    // true: then the scene is there, or error() says why not.
+    bool update(double seconds);
+
+    [[nodiscard]] bool done() const noexcept {
+        return m_step == Step::Done;
+    }
+    [[nodiscard]] const std::optional<core::Error>& error() const noexcept {
+        return m_error;
+    }
+    // Those built so far, in no particular order. A game may have destroyed some since.
+    [[nodiscard]] const std::vector<Entity>& entities() const noexcept {
+        return m_entities;
+    }
+    // Once done, the world it made, unless it was given one.
+    [[nodiscard]] std::unique_ptr<World> take_world() {
+        return std::move(m_own_world);
+    }
+
+private:
+    friend class SceneLoader;
+
+    enum class Step : std::uint8_t { Reading, Finding, Waiting, Building, Done };
+
+    // One component of the file.
+    struct Part {
+        std::string entity;
+        std::string component;
+    };
+    struct File;
+
+    SceneLoad(SceneLoader& scenes, std::string path, World* into);
+
+    void read_file();
+    // Creates the scene's entities, and lists its components.
+    [[nodiscard]] core::Result<void> begin(World& world, SceneNames& names,
+                                           std::vector<Part>& parts) const;
+    void find_assets(const std::function<bool()>& time_left);
+    // Puts each entity's parts together, after those of the entities it needs.
+    [[nodiscard]] std::vector<Part> in_order(std::vector<Part> parts) const;
+    void build(const std::function<bool()>& time_left);
+    void fail(core::Error error);
+    void remove_entities();
+
+    SceneLoader& m_scenes;
+    std::string m_path;
+    Step m_step = Step::Reading;
+    PendingAsset<File> m_file;
+    // Where the readers run to find the assets.
+    std::unique_ptr<World> m_trial;
+    SceneNames m_names;
+    std::vector<Part> m_parts;
+    // The readers to run again, once their assets are here.
+    std::vector<Part> m_again;
+    // By entity, the others it needs whole before it.
+    std::unordered_map<std::string, std::vector<std::string>> m_needs;
+    std::size_t m_next = 0;
+    AssetCollection m_assets;
+
+    std::unique_ptr<World> m_own_world;
+    World* m_world = nullptr;
+    std::weak_ptr<const void> m_world_lifetime;
+    std::vector<Entity> m_entities;
+    std::optional<core::Error> m_error;
+};
 
 // Builds a World from a TOML scene file:
 //
@@ -202,10 +305,24 @@ public:
     // `path` is a virtual path such as "assets:/scenes/level1.toml".
     [[nodiscard]] core::Result<std::unique_ptr<World>> load(std::string_view path);
 
+    // Loads it without holding up the game, into `into`, which other scenes may be in, or into a
+    // world of its own (ADR 0170). A game calls the result's update() each frame.
+    [[nodiscard]] std::unique_ptr<SceneLoad> load_in_background(std::string_view path,
+                                                                World* into = nullptr);
+
     // The same from scene text already in memory.
     [[nodiscard]] core::Result<std::unique_ptr<World>> parse(std::string_view text);
 
 private:
+    friend class SceneLoad;
+
+    // Runs the reader of a component of `entity`.
+    [[nodiscard]] core::Result<void> read_component(const core::Config& config,
+                                                    std::string_view entity_name,
+                                                    std::string_view component, World& world,
+                                                    Entity entity, const SceneNames& names,
+                                                    std::vector<std::string>* needs = nullptr);
+
     VirtualFileSystem& m_files;
     AssetManager& m_assets;
     struct Registered {

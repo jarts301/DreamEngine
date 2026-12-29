@@ -5,8 +5,14 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <atomic>
+#include <format>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace dream;
 using namespace dream::runtime;
@@ -316,4 +322,200 @@ TEST_CASE("Hot reload settings come from [hot_reload]") {
 
     const core::Config bad = core::Config::parse("[hot_reload]\ninterval_ms = 10\n").value();
     CHECK_FALSE(HotReloadSettings::from_config(bad).has_value());
+}
+
+namespace {
+
+// Prepares on a loading thread, and finishes in as many steps as the file has letters.
+struct SlowAsset {
+    std::string text;
+    std::thread::id prepared_on;
+};
+
+struct BackgroundFixture : Fixture {
+    std::atomic<int> prepared = 0;
+    int steps = 0;
+
+    BackgroundFixture() {
+        state.assets["a.txt"] = bytes("abc");
+        state.assets["b.txt"] = bytes("de");
+        assets.register_background_loader<SlowAsset>(
+            [this](AssetPrepareContext& context) -> core::Result<AssetFinisher<SlowAsset>> {
+                const auto file = context.files.read(context.path);
+                if (!file.has_value()) {
+                    return file.error();
+                }
+                ++prepared;
+                const std::string text(reinterpret_cast<const char*>(file.value().data()),
+                                       file.value().size());
+                return AssetFinisher<SlowAsset>(
+                    [this, text, thread = std::this_thread::get_id(), left = text.size()](
+                        AssetLoadContext&) mutable -> core::Result<std::optional<SlowAsset>> {
+                        ++steps;
+                        if (--left > 0) {
+                            return std::optional<SlowAsset>();
+                        }
+                        return std::optional<SlowAsset>(SlowAsset{text, thread});
+                    });
+            });
+    }
+};
+
+} // namespace
+
+TEST_CASE_FIXTURE(BackgroundFixture,
+                  "A background load prepares on its thread and ends in update") {
+    const auto pending = assets.load_in_background<SlowAsset>("assets:/a.txt");
+    CHECK_FALSE(pending.done());
+    CHECK_FALSE(pending.result().has_value());
+    // A second one joins it.
+    const auto same = assets.load_in_background<SlowAsset>("assets:/a.txt");
+    CHECK(assets.background_count() == 1);
+
+    assets.finish_background_loads();
+
+    REQUIRE(pending.done());
+    REQUIRE(pending.result().has_value());
+    CHECK(pending.result().value()->text == "abc");
+    CHECK(pending.result().value()->prepared_on != std::this_thread::get_id());
+    CHECK(same.result().value() == pending.result().value());
+    CHECK(prepared == 1);
+    CHECK(steps == 3);
+    CHECK(assets.background_count() == 0);
+    // In memory now, so load() finds it and another background load is over at once.
+    CHECK(assets.load<SlowAsset>("assets:/a.txt").value() == pending.result().value());
+    CHECK(assets.load_in_background<SlowAsset>("assets:/a.txt").done());
+    CHECK(prepared == 1);
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "Without loading threads, update prepares") {
+    assets.set_loading_threads(0);
+    const auto pending = assets.load_in_background<SlowAsset>("assets:/b.txt");
+    for (int frame = 0; frame < 10 && !pending.done(); ++frame) {
+        CHECK(steps == frame);
+        assets.update(0.0);
+    }
+    REQUIRE(pending.result().has_value());
+    CHECK(pending.result().value()->prepared_on == std::this_thread::get_id());
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "load runs a background loader at once") {
+    const auto asset = assets.load<SlowAsset>("assets:/a.txt");
+    REQUIRE(asset.has_value());
+    CHECK(asset.value()->text == "abc");
+    CHECK(steps == 3);
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "load doesn't wait for the same asset on its way") {
+    const auto pending = assets.load_in_background<SlowAsset>("assets:/a.txt");
+    const auto asset = assets.load<SlowAsset>("assets:/a.txt");
+    REQUIRE(asset.has_value());
+    assets.finish_background_loads();
+    CHECK(pending.result().value() == asset.value());
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "A background load that fails says why") {
+    const auto pending = assets.load_in_background<SlowAsset>("assets:/missing.txt");
+    assets.finish_background_loads();
+    REQUIRE(pending.done());
+    REQUIRE_FALSE(pending.result().has_value());
+    CHECK(pending.result().error().code == core::ErrorCode::NotFound);
+    CHECK(pending.result().error().message.starts_with("Could not load 'assets:/missing.txt': "));
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "Letting go of a background load calls it off") {
+    {
+        const auto pending = assets.load_in_background<SlowAsset>("assets:/a.txt");
+    }
+    assets.finish_background_loads();
+    CHECK(steps == 0);
+    CHECK(assets.background_count() == 0);
+    CHECK_FALSE(assets.is_loaded<SlowAsset>("assets:/a.txt"));
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "Stopping ends the threads, and loads can start again") {
+    const auto pending = assets.load_in_background<SlowAsset>("assets:/a.txt");
+    assets.stop_background_loads();
+    CHECK(assets.background_count() == 0);
+    REQUIRE(pending.done());
+    CHECK_FALSE(pending.result().has_value());
+
+    const auto again = assets.load_in_background<SlowAsset>("assets:/a.txt");
+    assets.finish_background_loads();
+    CHECK(again.result().has_value());
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "A type without a background loader loads at once") {
+    const auto pending = assets.load_in_background<TextAsset>("assets:/a.txt");
+    REQUIRE(pending.done());
+    CHECK(pending.result().value()->text == "abc");
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "A background asset reloads when its file changes") {
+    state.reports_versions = true;
+    const auto pending = assets.load_in_background<SlowAsset>("assets:/a.txt");
+    assets.finish_background_loads();
+    const AssetRef<SlowAsset> asset = pending.result().value();
+    CHECK(assets.reload_changed().empty());
+
+    state.assets["a.txt"] = bytes("new");
+    state.asset_versions["a.txt"] = 2;
+    CHECK(assets.reload_changed().size() == 1);
+    CHECK(asset->text == "new");
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "While collecting, load starts what is missing and fails") {
+    AssetCollection collection;
+    assets.set_collecting(&collection);
+    CHECK_FALSE(assets.load<SlowAsset>("assets:/a.txt").has_value());
+    CHECK_FALSE(assets.load<SlowAsset>("assets:/b.txt").has_value());
+    CHECK_FALSE(assets.load<SlowAsset>("assets:/a.txt").has_value());
+    CHECK(collection.missed() == 3);
+    CHECK(assets.background_count() == 2);
+    CHECK_FALSE(collection.ready());
+    // One that can't load in the background does so at once.
+    CHECK(assets.load<TextAsset>("assets:/a.txt").has_value());
+    CHECK(collection.missed() == 3);
+
+    assets.finish_background_loads();
+    CHECK(collection.ready());
+    CHECK(assets.load<SlowAsset>("assets:/a.txt").has_value());
+    CHECK(collection.missed() == 3);
+    // It keeps what it found until it goes.
+    CHECK(assets.is_loaded<SlowAsset>("assets:/b.txt"));
+    assets.set_collecting(nullptr);
+    collection = {};
+    CHECK_FALSE(assets.is_loaded<SlowAsset>("assets:/b.txt"));
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "An asset that can't load isn't missing but wrong") {
+    AssetCollection collection;
+    assets.set_collecting(&collection);
+    CHECK_FALSE(assets.load<SlowAsset>("assets:/missing.txt").has_value());
+    assets.finish_background_loads();
+    const auto again = assets.load<SlowAsset>("assets:/missing.txt");
+    REQUIRE_FALSE(again.has_value());
+    CHECK(again.error().code == core::ErrorCode::NotFound);
+    CHECK(collection.missed() == 1);
+    assets.set_collecting(nullptr);
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "Many background loads at once each give their own asset") {
+    assets.set_loading_threads(4);
+    std::vector<PendingAsset<SlowAsset>> loads;
+    for (std::size_t index = 0; index < 200; ++index) {
+        const std::string name = std::format("many_{}.txt", index);
+        state.assets[name] = bytes(name);
+    }
+    for (std::size_t index = 0; index < 200; ++index) {
+        loads.push_back(
+            assets.load_in_background<SlowAsset>(std::format("assets:/many_{}.txt", index)));
+    }
+    while (assets.background_count() > 0) {
+        assets.update(0.001);
+    }
+    for (std::size_t index = 0; index < 200; ++index) {
+        REQUIRE(loads[index].result().has_value());
+        CHECK(loads[index].result().value()->text == std::format("many_{}.txt", index));
+    }
 }

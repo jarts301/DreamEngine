@@ -1,11 +1,15 @@
 #include "dream/runtime/scene_loader.h"
 
+#include "dream/core/clock.h"
 #include "dream/core/math/quaternion.h"
 #include "dream/core/profile.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
+#include <iterator>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -78,6 +82,36 @@ core::Result<void> read_transform(ComponentContext& context) {
     context.world.registry().replace<Transform>(context.entity, position.value(),
                                                 quat_from_euler_degrees(rotation.value()),
                                                 scale.value());
+    return {};
+}
+
+} // namespace
+
+namespace {
+
+// Reads an entity's own settings, which are only its parent.
+core::Result<void> link_parent(const core::Config& config, std::string_view name, World& world,
+                               Entity entity, const SceneNames& names) {
+    const std::string prefix = std::format("entities.{}", name);
+    for (const std::string_view key : config.keys_in(prefix)) {
+        if (key != "parent") {
+            return scene_error(std::format("Entity '{}': unknown setting '{}'", name, key));
+        }
+        const std::optional<std::string_view> parent_name =
+            config.get_string(std::format("{}.parent", prefix));
+        if (!parent_name.has_value()) {
+            return scene_error(std::format("Entity '{}': 'parent' must be a string", name));
+        }
+        const auto parent = names.find(std::string(*parent_name));
+        if (parent == names.end()) {
+            return scene_error(
+                std::format("Entity '{}': no entity named '{}'", name, *parent_name));
+        }
+        if (const core::Result<void> linked = world.set_parent(entity, parent->second);
+            !linked.has_value()) {
+            return scene_error(std::format("Entity '{}': {}", name, linked.error().message));
+        }
+    }
     return {};
 }
 
@@ -215,8 +249,32 @@ ComponentData::check_keys(std::initializer_list<std::string_view> known) const {
     return {};
 }
 
+// A scene file, parsed on a loading thread.
+struct SceneLoad::File {
+    std::shared_ptr<const core::Config> config;
+
+    static core::Result<AssetFinisher<File>> prepare(AssetPrepareContext& context) {
+        const auto bytes = context.files.read(context.path);
+        if (!bytes.has_value()) {
+            return bytes.error();
+        }
+        core::Result<core::Config> parsed = core::Config::parse(std::string_view(
+            reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()));
+        if (!parsed.has_value()) {
+            return parsed.error();
+        }
+        const auto config = std::make_shared<const core::Config>(std::move(parsed).value());
+        return AssetFinisher<File>(
+            [config](AssetLoadContext&) -> core::Result<std::optional<File>> {
+                return std::optional<File>(File{config});
+            });
+    }
+};
+
 SceneLoader::SceneLoader(VirtualFileSystem& files, AssetManager& assets)
     : m_files(files), m_assets(assets) {
+    m_assets.register_background_loader<SceneLoad::File>(&SceneLoad::File::prepare);
+
     using core::FieldInfo;
     using core::FieldKind;
     const auto vec3 = [](double x, double y, double z) {
@@ -250,6 +308,29 @@ std::vector<core::ComponentInfo> SceneLoader::components() const {
 const core::ComponentInfo* SceneLoader::component(std::string_view name) const {
     const auto found = m_readers.find(name);
     return found == m_readers.end() ? nullptr : &found->second.info;
+}
+
+core::Result<void> SceneLoader::read_component(const core::Config& config,
+                                               std::string_view entity_name,
+                                               std::string_view component, World& world,
+                                               Entity entity, const SceneNames& names,
+                                               std::vector<std::string>* needs) {
+    const auto reader = m_readers.find(component);
+    if (reader == m_readers.end()) {
+        if (m_skip_unknown) {
+            return {};
+        }
+        return scene_error(
+            std::format("Entity '{}': unknown component '{}'", entity_name, component));
+    }
+    const ComponentData data(config, std::format("entities.{}.{}", entity_name, component));
+    ComponentContext context{world, entity, data, m_assets, &names, needs};
+    if (const core::Result<void> read = reader->second.reader(context); !read.has_value()) {
+        return core::Error{read.error().code,
+                           std::format("Entity '{}', component '{}': {}", entity_name, component,
+                                       read.error().message)};
+    }
+    return {};
 }
 
 std::vector<std::string> SceneLoader::changed_scenes() {
@@ -290,61 +371,268 @@ core::Result<std::unique_ptr<World>> SceneLoader::parse(std::string_view text) {
     const core::Config& config = parsed.value();
 
     auto world = std::make_unique<World>();
-    const std::vector<std::string_view> names = config.tables_in("entities");
+    const std::vector<std::string_view> entity_names = config.tables_in("entities");
 
     // Every entity exists before any parent link, so the order in the file doesn't matter.
-    for (const std::string_view name : names) {
-        world->create_entity(name);
+    SceneNames names;
+    for (const std::string_view name : entity_names) {
+        names.emplace(name, world->create_entity(name));
     }
 
-    for (const std::string_view name : names) {
-        const std::string prefix = std::format("entities.{}", name);
-        const Entity entity = world->find(name);
-
-        for (const std::string_view key : config.keys_in(prefix)) {
-            if (key != "parent") {
-                return scene_error(std::format("Entity '{}': unknown setting '{}'", name, key));
-            }
-            const std::optional<std::string_view> parent_name =
-                config.get_string(std::format("{}.parent", prefix));
-            if (!parent_name.has_value()) {
-                return scene_error(std::format("Entity '{}': 'parent' must be a string", name));
-            }
-            const Entity parent = world->find(*parent_name);
-            if (parent == k_no_entity) {
-                return scene_error(
-                    std::format("Entity '{}': no entity named '{}'", name, *parent_name));
-            }
-            if (const core::Result<void> linked = world->set_parent(entity, parent);
-                !linked.has_value()) {
-                return scene_error(
-                    std::format("Entity '{}': {}", name, linked.error().message));
-            }
+    for (const std::string_view name : entity_names) {
+        const Entity entity = names.at(std::string(name));
+        if (core::Result<void> linked = link_parent(config, name, *world, entity, names);
+            !linked.has_value()) {
+            return linked.error();
         }
-
-        for (const std::string_view component : config.tables_in(prefix)) {
-            const auto reader = m_readers.find(component);
-            if (reader == m_readers.end() && m_skip_unknown) {
-                continue;
-            }
-            if (reader == m_readers.end()) {
-                return scene_error(
-                    std::format("Entity '{}': unknown component '{}'", name, component));
-            }
-
-            const ComponentData data(config, std::format("{}.{}", prefix, component));
-            ComponentContext context{*world, entity, data, m_assets};
-            if (const core::Result<void> read = reader->second.reader(context);
+        for (const std::string_view component :
+             config.tables_in(std::format("entities.{}", name))) {
+            if (const core::Result<void> read =
+                    read_component(config, name, component, *world, entity, names);
                 !read.has_value()) {
-                return core::Error{read.error().code,
-                                   std::format("Entity '{}', component '{}': {}", name, component,
-                                               read.error().message)};
+                return read.error();
             }
         }
     }
 
     world->update_transforms();
     return world;
+}
+
+std::unique_ptr<SceneLoad> SceneLoader::load_in_background(std::string_view path, World* into) {
+    // Before reading, so a change while it loads is still seen.
+    m_loaded.insert_or_assign(std::string(path), m_files.version(path).value_or(0));
+    return std::unique_ptr<SceneLoad>(new SceneLoad(*this, std::string(path), into));
+}
+
+SceneLoad::SceneLoad(SceneLoader& scenes, std::string path, World* into)
+    : m_scenes(scenes), m_path(std::move(path)),
+      m_file(scenes.m_assets.load_in_background<File>(m_path)), m_world(into) {
+    if (m_world == nullptr) {
+        m_own_world = std::make_unique<World>();
+        m_world = m_own_world.get();
+    }
+    m_world_lifetime = m_world->lifetime();
+}
+
+SceneLoad::~SceneLoad() {
+    if (!done()) {
+        remove_entities();
+    }
+}
+
+void SceneLoad::remove_entities() {
+    if (!m_world_lifetime.expired()) {
+        for (const Entity entity : m_entities) {
+            m_world->destroy_entity(entity);
+        }
+    }
+    m_entities.clear();
+}
+
+void SceneLoad::fail(core::Error error) {
+    m_error = core::Error{error.code, std::format("Scene '{}': {}", m_path, error.message)};
+    remove_entities();
+    m_step = Step::Done;
+}
+
+bool SceneLoad::update(double seconds) {
+    if (done()) {
+        return true;
+    }
+    DREAM_PROFILE_ZONE_DETAIL("Load scene in background", m_path);
+    if (m_world_lifetime.expired()) {
+        fail(core::Error{core::ErrorCode::InvalidArgument, "its world is gone"});
+        return true;
+    }
+    const core::TimePoint start = core::now();
+    const auto time_left = [&] {
+        return std::chrono::duration<double>(core::now() - start).count() < seconds;
+    };
+    // A step that ends goes on with the next while there is time.
+    while (!done()) {
+        const Step before = m_step;
+        switch (m_step) {
+        case Step::Reading:
+            read_file();
+            break;
+        case Step::Finding:
+            find_assets(time_left);
+            break;
+        case Step::Waiting:
+            if (m_assets.ready()) {
+                m_step = Step::Finding;
+            }
+            break;
+        case Step::Building:
+            build(time_left);
+            break;
+        case Step::Done:
+            break;
+        }
+        if (m_step == before || !time_left()) {
+            break;
+        }
+    }
+    if (done()) {
+        // The entities hold what they use.
+        m_assets = {};
+        m_file = {};
+        m_trial.reset();
+    }
+    return done();
+}
+
+void SceneLoad::read_file() {
+    if (!m_file.done()) {
+        return;
+    }
+    if (const auto file = m_file.result(); !file.has_value()) {
+        fail(file.error());
+        return;
+    }
+    m_trial = std::make_unique<World>();
+    if (core::Result<void> begun = begin(*m_trial, m_names, m_parts); !begun.has_value()) {
+        fail(begun.error());
+        return;
+    }
+    m_step = Step::Finding;
+}
+
+core::Result<void> SceneLoad::begin(World& world, SceneNames& names,
+                                    std::vector<Part>& parts) const {
+    const core::Config& config = *m_file.result().value()->config;
+    const std::vector<std::string_view> entity_names = config.tables_in("entities");
+    names.clear();
+    parts.clear();
+    for (const std::string_view name : entity_names) {
+        names.emplace(name, world.create_entity(name));
+    }
+    for (const std::string_view name : entity_names) {
+        if (core::Result<void> linked =
+                link_parent(config, name, world, names.at(std::string(name)), names);
+            !linked.has_value()) {
+            return linked;
+        }
+        for (const std::string_view component :
+             config.tables_in(std::format("entities.{}", name))) {
+            parts.push_back(Part{std::string(name), std::string(component)});
+        }
+    }
+    return {};
+}
+
+void SceneLoad::find_assets(const std::function<bool()>& time_left) {
+    const core::Config& config = *m_file.result().value()->config;
+    AssetManager& assets = m_scenes.m_assets;
+    while (m_next < m_parts.size()) {
+        const Part& part = m_parts[m_next];
+        const std::size_t missed = m_assets.missed();
+        assets.set_collecting(&m_assets);
+        const core::Result<void> read =
+            m_scenes.read_component(config, part.entity, part.component, *m_trial,
+                                    m_names.at(part.entity), m_names, &m_needs[part.entity]);
+        assets.set_collecting(nullptr);
+        if (m_assets.missed() != missed) {
+            // Whether it failed or made do without, it runs again with the asset.
+            m_again.push_back(part);
+        } else if (!read.has_value()) {
+            fail(read.error());
+            return;
+        }
+        ++m_next;
+        if (!time_left()) {
+            return;
+        }
+    }
+    m_next = 0;
+    if (!m_again.empty()) {
+        // With fresh entities, as a reader may have given its entity half of the component.
+        m_parts = std::exchange(m_again, {});
+        std::vector<Part> all;
+        m_trial = std::make_unique<World>();
+        if (core::Result<void> begun = begin(*m_trial, m_names, all); !begun.has_value()) {
+            fail(begun.error());
+            return;
+        }
+        m_step = Step::Waiting;
+        return;
+    }
+    m_trial.reset();
+    if (core::Result<void> begun = begin(*m_world, m_names, m_parts); !begun.has_value()) {
+        fail(begun.error());
+        return;
+    }
+    m_parts = in_order(std::move(m_parts));
+    m_entities.reserve(m_names.size());
+    for (const auto& [name, entity] : m_names) {
+        m_entities.push_back(entity);
+    }
+    m_step = Step::Building;
+}
+
+std::vector<SceneLoad::Part> SceneLoad::in_order(std::vector<Part> parts) const {
+    const core::Config& config = *m_file.result().value()->config;
+    std::unordered_map<std::string, std::vector<Part>> by_entity;
+    for (Part& part : parts) {
+        by_entity[part.entity].push_back(std::move(part));
+    }
+
+    std::vector<Part> ordered;
+    std::unordered_set<std::string> reached;
+    // Each entity to visit, and whether those it needs are done. Not recursive, as a chain can be
+    // long.
+    std::vector<std::pair<std::string, bool>> stack;
+    for (const std::string_view first : config.tables_in("entities")) {
+        stack.emplace_back(first, false);
+        while (!stack.empty()) {
+            auto [name, ready] = std::move(stack.back());
+            stack.pop_back();
+            if (ready) {
+                std::ranges::move(by_entity[name], std::back_inserter(ordered));
+                continue;
+            }
+            // Two that need each other come in any order.
+            if (!reached.insert(name).second) {
+                continue;
+            }
+            stack.emplace_back(name, true);
+            if (const auto needs = m_needs.find(name); needs != m_needs.end()) {
+                for (const std::string& needed : needs->second) {
+                    stack.emplace_back(needed, false);
+                }
+            }
+            if (const auto parent = config.get_string(std::format("entities.{}.parent", name))) {
+                stack.emplace_back(*parent, false);
+            }
+        }
+    }
+    return ordered;
+}
+
+void SceneLoad::build(const std::function<bool()>& time_left) {
+    const core::Config& config = *m_file.result().value()->config;
+    while (m_next < m_parts.size()) {
+        const Part& part = m_parts[m_next];
+        const Entity entity = m_names.at(part.entity);
+        // The game may have destroyed it since, such as with all it can see.
+        if (m_world->registry().valid(entity)) {
+            if (const core::Result<void> read = m_scenes.read_component(
+                    config, part.entity, part.component, *m_world, entity, m_names);
+                !read.has_value()) {
+                fail(read.error());
+                return;
+            }
+        }
+        ++m_next;
+        // Only between entities, so that nothing sees half of one.
+        if (m_next < m_parts.size() && m_parts[m_next].entity != part.entity && !time_left()) {
+            return;
+        }
+    }
+    // An entity drawn before the game next moves things is already in its place.
+    m_world->update_transforms();
+    m_step = Step::Done;
 }
 
 } // namespace dream::runtime

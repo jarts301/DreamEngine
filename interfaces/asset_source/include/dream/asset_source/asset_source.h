@@ -33,7 +33,8 @@ public:
                                                         const core::AssetDatabase& database) = 0;
 
     // A file under assets:/, as "models/crate.glb". Fails for one in a bundle that isn't mounted,
-    // saying which.
+    // saying which. Loading threads call it too, one at a time, while the main thread may mount and
+    // unmount bundles (ADR 0170).
     [[nodiscard]] virtual core::Result<std::vector<std::byte>> read(std::string_view path) = 0;
     // As platform::Platform::file_version, for hot reload.
     [[nodiscard]] virtual std::optional<std::int64_t> version(std::string_view path) = 0;
