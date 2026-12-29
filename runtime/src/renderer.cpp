@@ -1081,22 +1081,48 @@ core::Result<void> Renderer::initialize(App& app,
     }
     DREAM_LOG_INFO("{}", backend->describe());
 
+    // Makes the scene's picture larger where a quality draws it smaller, when the project lists an
+    // upscaler and the renderer uses one (ADR 0167). Without it, the picture is stretched.
+    std::unique_ptr<upscaler::Upscaler> upscaler;
+    if (app.has_module<upscaler::Upscaler>()) {
+        core::Result<std::unique_ptr<upscaler::Upscaler>> created =
+            app.create_module<upscaler::Upscaler>();
+        if (!created.has_value()) {
+            return created.error();
+        }
+        upscaler = std::move(created).value();
+        if (const core::Result<void> started = upscaler->start(*device); !started.has_value()) {
+            DREAM_LOG_WARNING("No upscaler: {}", started.error().message);
+            upscaler.reset();
+        } else if (!backend->set_upscaler(*upscaler)) {
+            DREAM_LOG_INFO("This renderer uses no upscaler");
+            upscaler.reset();
+        } else {
+            DREAM_LOG_INFO("Upscaler: {}", upscaler->describe());
+        }
+    }
+
     // A reload keeps the same object and only swaps the backend's shaders, which it does between
     // frames.
     m_shaders = {};
     m_backend = std::move(backend);
+    m_upscaler = std::move(upscaler);
     renderer::SceneRenderer* const drawing = m_backend.get();
-    app.assets().register_loader<RendererShaders>(
-        [drawing](AssetLoadContext& context) -> core::Result<RendererShaders> {
-            const core::Result<void> loaded =
-                drawing->load_shaders([&context](std::string_view path) {
-                    return context.files.read(path);
-                });
-            if (!loaded.has_value()) {
+    app.assets().register_loader<RendererShaders>([drawing, upscaling = m_upscaler.get()](
+                                                      AssetLoadContext& context)
+                                                      -> core::Result<RendererShaders> {
+        const auto read = [&context](std::string_view path) { return context.files.read(path); };
+        if (const core::Result<void> loaded = drawing->load_shaders(read); !loaded.has_value()) {
+            return loaded.error();
+        }
+        if (upscaling != nullptr) {
+            if (const core::Result<void> loaded = upscaling->load_shaders(read);
+                !loaded.has_value()) {
                 return loaded.error();
             }
-            return RendererShaders{};
-        });
+        }
+        return RendererShaders{};
+    });
     core::Result<AssetRef<RendererShaders>> shaders =
         app.assets().load<RendererShaders>("assets:/shaders/renderer");
     if (!shaders.has_value()) {

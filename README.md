@@ -24,7 +24,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, blending them with animation graphs, root motion, events, and making animated models |
 | [Characters and cameras](docs/guides/characters.md) | A person who walks through a level in 3D, on stairs, slopes and lifts, levels to collide with, and a camera over the shoulder or turning around them |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
-| [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures and color grading, what they cost, and a player's choice of them |
+| [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, limits on new connections, and testing under a bad network |
 | [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker with its secrets and health check, and hosting it |
@@ -519,11 +519,17 @@ then add what only this renderer draws:
 - **Lights that shine through a picture**, such as blinds or leaves.
 - **Color grading**, by a few numbers or a table made in an image editor.
 
-`samples/graphics_hd` turns each on and off with a key.
+For slower graphics cards, `upscaler = ["fsr", "null"]` draws the scene smaller than the window and
+makes it larger with AMD's FSR 1. `[rhi] pipeline_cache = true` keeps compiled shaders between runs,
+and `rhi::Device::features` and `SceneRenderer::features` say what works on the player's card, for a
+settings menu.
+
+`samples/graphics_hd` turns each effect on and off with a key.
 [Graphics for PCs](docs/guides/pc-graphics.md) explains the settings, and ADR
 [0163](docs/adr/0163-forward-hd-renderer.md), [0164](docs/adr/0164-light-in-fog.md),
-[0165](docs/adr/0165-decals-and-light-patterns.md) and [0166](docs/adr/0166-color-grading.md) record
-the design.
+[0165](docs/adr/0165-decals-and-light-patterns.md), [0166](docs/adr/0166-color-grading.md),
+[0167](docs/adr/0167-upscaling.md), [0168](docs/adr/0168-pipeline-cache.md) and
+[0169](docs/adr/0169-what-the-graphics-card-can-do.md) record the design.
 
 ## Environment lighting and bloom
 
@@ -1088,6 +1094,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 |---|---|---|---|---|
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
 | `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals and color grading (ADR 0163 to 0166). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
+| `upscaler` | `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
 | `texture_decoder` | `ktx`, `null` | all | all | Reads the textures the build cooked. Needed, first in the list, by every game whose textures are cooked; the build says so. |
@@ -1248,7 +1255,8 @@ Without the language pack, rebuild the project after editing a header.
 
 DreamEngine is licensed under the [MIT License](LICENSE). Games made with it may be closed-source
 and sold; a game that ships the engine keeps its copyright notice, for example on its credits or
-licenses screen, beside those of the third-party libraries it uses (ADR 0022). `0.3.0-beta.2` alone
+licenses screen, beside those of the third-party libraries it uses (ADR 0022). The `fsr` upscaler's shaders are AMD's, under the MIT
+License, with the notice in each file. `0.3.0-beta.2` alone
 was released under the Apache License 2.0 ([ADR 0112](docs/adr/0112-back-to-mit.md)).
 Contributions are accepted under the MIT License. The license gives no right to use the
 DreamEngine name for another product.

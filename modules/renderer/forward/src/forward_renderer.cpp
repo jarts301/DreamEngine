@@ -482,6 +482,8 @@ constexpr std::array<ScreenVertex, 3> k_screen_triangle{{
 constexpr rhi::TextureFormat k_depth_format = rhi::TextureFormat::Depth32Float;
 // What a frame with a color filter is drawn into, encoded as the window is (ADR 0103).
 constexpr rhi::TextureFormat k_filter_format = rhi::TextureFormat::Rgba8Srgb;
+// The scene's finished picture for an upscaler, whose colors the shader encodes (ADR 0167).
+constexpr rhi::TextureFormat k_picture_format = rhi::TextureFormat::Rgba8Unorm;
 constexpr std::uint32_t k_max_cascades = 4;
 // Spot and point lights that cast shadows: at most, and unless the game says otherwise (ADR 0059,
 // 0060). A spot's shadow is one view of the scene, a point light's six, one along each axis.
@@ -1508,6 +1510,8 @@ struct Pipelines {
     // Clears a square of the shadow map to the far plane (ADR 0061). Only with shadows.
     OwnedPipeline shadow_clear;
     OwnedPipeline tone_map;      // Only with HDR.
+    // The same into the picture for an upscaler, when there is one.
+    OwnedPipeline tone_map_picture;
     // The environment behind the scene (ADR 0040).
     OwnedPipeline sky;
     // Bloom's halving and adding back, only with HDR (ADR 0040).
@@ -1670,6 +1674,7 @@ public:
         m_half_occlusion.reset();
         m_occlusion.reset();
         m_history = {};
+        m_picture.reset();
         m_fog_light = {};
         m_fog_sum.reset();
         m_decal_color.reset();
@@ -1742,6 +1747,25 @@ public:
                 m_hdr_size = {};
             }
             return true;
+        }
+    }
+
+    // Only forward_hd's tone mapping writes the picture that an upscaler reads.
+    bool set_upscaler([[maybe_unused]] upscaler::Upscaler& upscaler) override {
+        if constexpr (k_hd) {
+            m_upscaler = m_settings.hdr_format.has_value() ? &upscaler : nullptr;
+        }
+        return m_upscaler != nullptr;
+    }
+
+    Features features() const override {
+        if constexpr (k_hd) {
+            return Features{.ambient_occlusion = m_project.ambient_occlusion,
+                            .temporal_anti_aliasing = m_project.temporal,
+                            .volumetric_fog = m_project.volumetric_fog,
+                            .upscaling = m_upscaler != nullptr};
+        } else {
+            return {};
         }
     }
 
@@ -2059,6 +2083,8 @@ private:
     bool prepare_filter(const Frame& frame);
     // Binds the pipeline, or its twin when the frame is drawn into the color filter's target.
     void bind(rhi::CommandList& commands, rhi::PipelineHandle pipeline);
+    // Whether the scene goes through the upscaler this frame, with the picture for it made.
+    bool prepare_picture(platform::SurfaceSize window);
     // The pass that ends on the window: straight into it, or, with a color filter, into a target
     // that end_window_pass then draws onto it.
     void begin_window_pass(rhi::CommandList& commands, rhi::ClearColor clear_color);
@@ -2106,6 +2132,11 @@ private:
 
     core::Config m_config;
     rhi::Device* m_device = nullptr;
+    upscaler::Upscaler* m_upscaler = nullptr;
+    // The scene's finished picture for it, as large as the HDR target.
+    OwnedTexture m_picture;
+    platform::SurfaceSize m_picture_size;
+    platform::SurfaceSize m_picture_failed;
     // The settings drawn with, and the project's, which set_quality lowers them from. Pipelines are
     // made for the project's, so a change of quality makes none.
     Settings m_settings;
@@ -2925,6 +2956,21 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             return tone_map.error();
         }
         made.tone_map = std::move(tone_map).value();
+        if (m_upscaler != nullptr) {
+            core::Result<OwnedPipeline> picture = pipeline(rhi::PipelineDesc{
+                .vertex_shader = tone_vertex.value(),
+                .fragment_shader = tone_fragment.value(),
+                .vertex_stride = sizeof(ScreenVertex),
+                .attributes = k_screen_attributes,
+                .depth_test = false,
+                .cull = rhi::CullMode::None,
+                .color_target = k_picture_format,
+            });
+            if (!picture.has_value()) {
+                return picture.error();
+            }
+            made.tone_map_picture = std::move(picture).value();
+        }
 
         if (m_project.bloom) {
             for (const auto& [name, blend, out] :
@@ -3191,6 +3237,36 @@ void ForwardRenderer::fit_hdr_targets(platform::SurfaceSize size) {
             m_bloom_sizes.push_back(level);
         }
     }
+}
+
+bool ForwardRenderer::prepare_picture(platform::SurfaceSize window) {
+    if (m_upscaler == nullptr || !m_pipelines->tone_map_picture.exists() || m_hdr_size == window ||
+        m_hdr_size == m_picture_failed) {
+        m_picture.reset();
+        m_picture_size = {};
+        return false;
+    }
+    if (m_picture_size == m_hdr_size) {
+        return true;
+    }
+    m_picture.reset();
+    m_picture_size = {};
+    const core::Result<rhi::TextureHandle> made =
+        m_device->create_texture(rhi::TextureDesc{.width = m_hdr_size.width,
+                                                  .height = m_hdr_size.height,
+                                                  .format = k_picture_format,
+                                                  .generate_mipmaps = false,
+                                                  .render_target = true},
+                                 {});
+    if (!made.has_value()) {
+        // Asked once for each size, not in every frame.
+        m_picture_failed = m_hdr_size;
+        DREAM_LOG_WARNING("The scene is stretched, not upscaled: {}", made.error().message);
+        return false;
+    }
+    m_picture = OwnedTexture(*m_device, made.value());
+    m_picture_size = m_hdr_size;
+    return true;
 }
 
 bool ForwardRenderer::draw_sky(rhi::CommandList& commands, const Frame& frame,
@@ -5629,8 +5705,8 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             draw_bloom(commands, scene);
         }
 
-        begin_window_pass(commands, rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
-        {
+        // Draws the scene's colors as the window shows them, into the pass begun.
+        const auto tone_map = [&](bool encoded) {
             DREAM_PROFILE_ZONE("Tone mapping");
             // The bloom's levels are added up, so its intensity is shared among them.
             const float glow = bloom ? m_settings.bloom_intensity /
@@ -5639,12 +5715,16 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             const ToneMapConstants constants{
                 .settings = Vec4{m_settings.exposure,
                                  m_settings.tone_mapping == ToneMapping::PbrNeutral ? 1.0f : 0.0f,
-                                 glow, 0.0f},
+                                 glow, encoded ? 1.0f : 0.0f},
                 .bloom_texel =
                     bloom ? Vec4{1.0f / static_cast<float>(m_bloom_sizes[0].width),
                                  1.0f / static_cast<float>(m_bloom_sizes[0].height), 0.0f, 0.0f}
                           : Vec4{}};
-            bind(commands, m_pipelines->tone_map.get());
+            if (encoded) {
+                commands.bind_pipeline(m_pipelines->tone_map_picture.get());
+            } else {
+                bind(commands, m_pipelines->tone_map.get());
+            }
             commands.bind_texture(1, scene);
             if (bloom) {
                 commands.bind_texture(3, m_bloom[0].get());
@@ -5660,6 +5740,20 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             }
             commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
                                    static_cast<std::uint32_t>(k_screen_triangle.size()));
+        };
+        if (prepare_picture(given.size)) {
+            commands.begin_render_pass(rhi::RenderTargets{.color = m_picture.get()});
+            tone_map(true);
+            commands.end_render_pass();
+            DREAM_PROFILE_ZONE("Upscaling");
+            stats.upscaled = m_upscaler->upscale(
+                commands, {.color = m_picture.get(), .size = m_picture_size}, given.size);
+        }
+        begin_window_pass(commands, rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
+        if (stats.upscaled) {
+            m_upscaler->draw(commands, m_filtering ? std::optional(k_filter_format) : std::nullopt);
+        } else {
+            tone_map(false);
         }
         // A pass starts without the scene's uniforms on some backends, and the lines read them.
         if (uniforms.has_value()) {

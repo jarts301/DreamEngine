@@ -2,12 +2,14 @@
 // `forward_plus` does and adds ambient occlusion, which darkens creases and where things stand, and
 // temporal anti-aliasing, which smooths edges by adding up frames (ADR 0163); light that shows in
 // the fog (ADR 0164); decals, here soot and damp, and a lamp that shines through a picture (ADR
-// 0165); and color grading (ADR 0166). Each can be turned off to see what it does; the log says how
+// 0165); color grading (ADR 0166); and an upscaler, for a scene drawn smaller than the window (ADR
+// 0167). Each can be turned off to see what it does; the log says how
 // long the graphics card takes with each. A game lists the renderer in dream.toml, and the rest is
 // in the scene, assets/scenes/yard.toml.
 //
 // Controls: these turn an effect on and off: 1, or a gamepad's west button, ambient occlusion; 2,
-// or north, anti-aliasing; 3 light in the fog; 4 decals; 5 the lamp's picture; and 6 color grading.
+// or north, anti-aliasing; 3 light in the fog; 4 decals; 5 the lamp's picture; 6 color grading; and
+// 7 drawing the scene at two thirds of the window's size, which the upscaler makes larger.
 // Space, or south, stops what moves. Turn and zoom with A/D and W/S, the arrows, a gamepad's left
 // stick and triggers, or by dragging the mouse. Escape quits.
 
@@ -38,6 +40,8 @@ namespace {
 
 // How many of the graphics card's frames each time in the log is the mean of.
 constexpr int k_measured_frames = 300;
+// Two thirds, from 720 rows of pixels to 1080: less than half the pixels.
+constexpr float k_smaller = 2.0f / 3.0f;
 
 std::string_view on_or_off(bool on) {
     return on ? "on" : "off";
@@ -68,6 +72,8 @@ public:
         m_quality.ambient_occlusion = config.get_bool("demo.occlusion").value_or(true);
         m_quality.temporal_anti_aliasing = config.get_bool("demo.anti_aliasing").value_or(true);
         m_quality.volumetric_fog = config.get_bool("demo.fog_light").value_or(true);
+        m_quality.render_scale =
+            static_cast<float>(config.get_float("demo.render_scale").value_or(1.0));
         if (!config.get_bool("demo.decals").value_or(true)) {
             toggle_decals();
         }
@@ -118,6 +124,10 @@ public:
             toggle_grading();
             apply();
         }
+        if (app.input().was_pressed("smaller")) {
+            m_quality.render_scale = m_quality.render_scale < 1.0f ? 1.0f : k_smaller;
+            apply();
+        }
         if (app.input().was_pressed("pause")) {
             m_moving = !m_moving;
         }
@@ -144,7 +154,8 @@ public:
 
     void on_stop(runtime::App& /*app*/) override {
         const std::string report =
-            std::format("frames={} draws={} {}", m_frames, m_renderer.last_draw_count(), effects());
+            std::format("frames={} draws={} {} upscaled={}", m_frames, m_renderer.last_draw_count(),
+                        effects(), on_or_off(m_renderer.was_upscaled()));
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }
@@ -161,12 +172,13 @@ private:
     }
 
     std::string effects() const {
-        return std::format(
-            "occlusion={} anti_aliasing={} fog_light={} decals={} pattern={} "
-            "grading={}",
-            on_or_off(m_quality.ambient_occlusion), on_or_off(m_quality.temporal_anti_aliasing),
-            on_or_off(m_quality.volumetric_fog), on_or_off(m_hidden_decals.empty()),
-            on_or_off(m_hidden_pattern == nullptr), on_or_off(!m_hidden_grading.has_value()));
+        return std::format("occlusion={} anti_aliasing={} fog_light={} decals={} pattern={} "
+                           "grading={} scale={:.2f}",
+                           on_or_off(m_quality.ambient_occlusion),
+                           on_or_off(m_quality.temporal_anti_aliasing),
+                           on_or_off(m_quality.volumetric_fog), on_or_off(m_hidden_decals.empty()),
+                           on_or_off(m_hidden_pattern == nullptr),
+                           on_or_off(!m_hidden_grading.has_value()), m_quality.render_scale);
     }
 
     // Decals, a light's picture and color grading are parts of the scene, which a game adds,

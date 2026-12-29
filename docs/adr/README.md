@@ -171,6 +171,9 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0164](0164-light-in-fog.md) | Light that shows in the fog with `forward_hd`: the view in boxes, lit and added up in two passes |
 | [0165](0165-decals-and-light-patterns.md) | Decals laid over the scene before it is lit, pictures that spot lights shine through, and images of numbers, `DataTextureAsset` |
 | [0166](0166-color-grading.md) | Color grading as the scene is tone mapped, by settings and a color table |
+| [0167](0167-upscaling.md) | An `upscaler` interface, with AMD's FSR 1, for scenes drawn smaller than the window |
+| [0168](0168-pipeline-cache.md) | Pipelines kept between runs, in the player's folder |
+| [0169](0169-what-the-graphics-card-can-do.md) | What the graphics card and the renderer can do, for games to ask |
 
 ## Template
 

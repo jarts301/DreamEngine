@@ -50,6 +50,7 @@ add_library(dream_runtime STATIC
     src/particles.cpp
     src/physics_2d.cpp
     src/physics_3d.cpp
+    src/pipeline_cache.cpp
     src/player_account.cpp
     src/presence.cpp
     src/profiling.cpp
@@ -95,6 +96,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_camera_rig
     dream::interface_animation_graph
     dream::interface_hit_detection
+    dream::interface_upscaler
     EnTT::EnTT)
 dream_configure_target(dream_runtime)
 
@@ -115,6 +117,7 @@ if(DREAM_BUILD_TESTS)
             tests/gamepad_test.cpp
             tests/vibration_test.cpp
             tests/heap_counting_test.cpp
+            tests/pipeline_cache_test.cpp
             tests/input_actions_test.cpp
             tests/particles_test.cpp
             tests/sprites_test.cpp
@@ -156,6 +159,8 @@ if(DREAM_BUILD_TESTS)
         LIBRARIES
             dream::runtime
     )
+    # For what the runtime keeps to itself, such as pipeline_cache.h.
+    target_include_directories(dream_runtime_tests PRIVATE src)
 
     # Runs a game out of memory under a limit the program sets on itself, which can't be lifted,
     # so it is a program of its own.

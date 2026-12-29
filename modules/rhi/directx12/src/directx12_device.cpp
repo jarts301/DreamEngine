@@ -2,6 +2,7 @@
 #include "dream/core/handle.h"
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
+#include "dream/core/sha256.h"
 #include "dream/rhi/rhi.h"
 
 #include <d3d12.h>
@@ -18,12 +19,14 @@
 #include <cstring>
 #include <deque>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -505,6 +508,39 @@ public:
         return m_gpu_name;
     }
 
+    DeviceFeatures features() const override {
+        return m_features;
+    }
+
+    // A library of pipelines by name, which reads from `saved` for as long as it lives. The driver
+    // says when that is from another card or driver.
+    bool use_pipeline_cache(std::span<const std::byte> saved) override {
+        m_library.Reset();
+        m_library_bytes.assign(saved.begin(), saved.end());
+        ComPtr<ID3D12Device1> device;
+        if (FAILED(m_device.As(&device))) {
+            return false;
+        }
+        HRESULT result = device->CreatePipelineLibrary(
+            m_library_bytes.data(), m_library_bytes.size(), IID_PPV_ARGS(&m_library));
+        if (FAILED(result) && !saved.empty()) {
+            m_library_bytes.clear();
+            result = device->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&m_library));
+        }
+        return SUCCEEDED(result);
+    }
+
+    std::vector<std::byte> pipeline_cache() const override {
+        if (!m_library) {
+            return {};
+        }
+        std::vector<std::byte> data(m_library->GetSerializedSize());
+        if (data.empty() || FAILED(m_library->Serialize(data.data(), data.size()))) {
+            return {};
+        }
+        return data;
+    }
+
     std::string_view shader_file_suffix() const override {
         return ".dxbc";
     }
@@ -681,7 +717,7 @@ public:
         state.CS = {shader->code.data(), shader->code.size()};
         PipelineResource resource{.compute = true};
         if (const HRESULT result =
-                m_device->CreateComputePipelineState(&state, IID_PPV_ARGS(&resource.state));
+                kept_or_made(state, pipeline_name({shader->code}, {}), resource.state);
             FAILED(result)) {
             return directx_error("Creating a compute pipeline", result);
         }
@@ -785,8 +821,13 @@ public:
         resource.topology = desc.topology == PrimitiveTopology::Lines
                                 ? D3D_PRIMITIVE_TOPOLOGY_LINELIST
                                 : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-        const HRESULT result =
-            m_device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&resource.state));
+        const HRESULT result = kept_or_made(
+            state,
+            pipeline_name({vertex->code, fragment != nullptr
+                                             ? std::span<const std::byte>(fragment->code)
+                                             : std::span<const std::byte>()},
+                          desc),
+            resource.state);
         log_debug_messages();
         if (FAILED(result)) {
             return directx_error("Creating a pipeline (do the attribute formats match the vertex "
@@ -999,9 +1040,11 @@ private:
         if (debugging && SUCCEEDED(m_device.As(&m_info_queue))) {
             // The window is cleared to whatever color the game asks for, never one fixed at
             // creation, so the debug layer's advice to fix one would come every frame.
-            std::array<D3D12_MESSAGE_ID, 2> quiet{
+            // And a pipeline that no earlier run kept is made (ADR 0168).
+            std::array<D3D12_MESSAGE_ID, 3> quiet{
                 D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE,
-                D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE};
+                D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE,
+                D3D12_MESSAGE_ID_LOADPIPELINE_NAMENOTFOUND};
             D3D12_INFO_QUEUE_FILTER filter{};
             filter.DenyList.NumIDs = static_cast<UINT>(quiet.size());
             filter.DenyList.pIDList = quiet.data();
@@ -1015,6 +1058,19 @@ private:
         DXGI_ADAPTER_DESC1 adapter_desc{};
         adapter->GetDesc1(&adapter_desc);
         m_gpu_name = to_utf8(adapter_desc.Description);
+        m_features.video_memory_bytes = adapter_desc.DedicatedVideoMemory;
+        // Unknown to a Windows too old for them, which then has neither.
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 rays{};
+        if (SUCCEEDED(
+                m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &rays, sizeof(rays)))) {
+            // 1.1 is where every kind of shader can.
+            m_features.ray_tracing = rays.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+        }
+        D3D12_FEATURE_DATA_D3D12_OPTIONS7 mesh{};
+        if (SUCCEEDED(
+                m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &mesh, sizeof(mesh)))) {
+            m_features.mesh_shaders = mesh.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
+        }
         DREAM_LOG_INFO("Direct3D 12 device: {}", m_gpu_name);
 
         const D3D12_COMMAND_QUEUE_DESC queue{.Type = D3D12_COMMAND_LIST_TYPE_DIRECT};
@@ -1030,6 +1086,75 @@ private:
             return directx_error("Creating the fence event", HRESULT_FROM_WIN32(GetLastError()));
         }
         return {};
+    }
+
+    // What a pipeline is kept as (ADR 0168): a digest of its shaders and everything else its state
+    // comes from, so what is found by it is the same.
+    static std::wstring pipeline_name(std::initializer_list<std::span<const std::byte>> shaders,
+                                      const std::optional<PipelineDesc>& desc) {
+        std::vector<std::byte> all;
+        const auto add = [&all](const auto& value) {
+            const auto bytes = std::as_bytes(std::span(&value, 1));
+            all.insert(all.end(), bytes.begin(), bytes.end());
+        };
+        for (const std::span<const std::byte> shader : shaders) {
+            add(shader.size());
+            all.insert(all.end(), shader.begin(), shader.end());
+        }
+        if (desc.has_value()) {
+            for (const auto& attributes : {desc->attributes, desc->instance_attributes}) {
+                add(attributes.size());
+                for (const VertexAttribute& attribute : attributes) {
+                    add(attribute.location);
+                    add(attribute.format);
+                    add(attribute.offset);
+                }
+            }
+            add(desc->topology);
+            add(desc->blend);
+            add(desc->depth_test);
+            add(desc->depth_write);
+            add(desc->depth_compare);
+            add(desc->cull);
+            add(desc->depth_bias);
+            add(desc->slope_depth_bias);
+            for (const auto& target : {desc->color_target, desc->depth_target}) {
+                add(target.has_value());
+                add(target.value_or(TextureFormat{}));
+            }
+        }
+        const std::string digest = core::hex(core::sha256(all));
+        return {digest.begin(), digest.end()};
+    }
+
+    // Takes the pipeline from the library, when an earlier run kept it, or makes it and keeps it.
+    template <typename Desc> HRESULT kept_or_made(const Desc& state, const std::wstring& name,
+                                                  ComPtr<ID3D12PipelineState>& pipeline) {
+        constexpr bool k_compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
+        if (m_library) {
+            HRESULT found = E_FAIL;
+            if constexpr (k_compute) {
+                found =
+                    m_library->LoadComputePipeline(name.c_str(), &state, IID_PPV_ARGS(&pipeline));
+            } else {
+                found =
+                    m_library->LoadGraphicsPipeline(name.c_str(), &state, IID_PPV_ARGS(&pipeline));
+            }
+            if (SUCCEEDED(found)) {
+                return found;
+            }
+        }
+        HRESULT made = E_FAIL;
+        if constexpr (k_compute) {
+            made = m_device->CreateComputePipelineState(&state, IID_PPV_ARGS(&pipeline));
+        } else {
+            made = m_device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipeline));
+        }
+        if (m_library && SUCCEEDED(made)) {
+            // Failing to keep it only means making it again next time.
+            static_cast<void>(m_library->StorePipeline(name.c_str(), pipeline.Get()));
+        }
+        return made;
     }
 
     // The fastest adapter that can run Direct3D 12, skipping software ones, which WARP is asked for
@@ -2459,6 +2584,11 @@ private:
     bool m_vsync = true;
     bool m_tearing = false;
     ComPtr<ID3D12Device> m_device;
+    DeviceFeatures m_features;
+    // The pipelines kept between runs, and the bytes they were read from, which it still reads.
+    // Null until use_pipeline_cache (ADR 0168).
+    std::vector<std::byte> m_library_bytes;
+    ComPtr<ID3D12PipelineLibrary> m_library;
     ComPtr<ID3D12InfoQueue> m_info_queue;
     ComPtr<ID3D12CommandQueue> m_queue;
     ComPtr<ID3D12Fence> m_fence;

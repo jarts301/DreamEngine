@@ -10,6 +10,7 @@
 #include <array>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string.
 #include <span>
 #include <string>
@@ -41,7 +42,8 @@ struct Hd {
     explicit Hd(std::string_view settings = "",
                 std::vector<rhi::TextureFormat> targets = {rhi::TextureFormat::Rg11B10Float,
                                                            rhi::TextureFormat::Rgba16Float,
-                                                           rhi::TextureFormat::Depth32Float}) {
+                                                           rhi::TextureFormat::Depth32Float},
+                upscaler::Upscaler* upscaler = nullptr) {
         state.render_target_formats = std::move(targets);
         core::ModuleRegistry registry;
         REQUIRE(modules::register_renderer_forward_hd(registry).has_value());
@@ -53,6 +55,9 @@ struct Hd {
         started = renderer->start(device);
         if (!started.has_value()) {
             return;
+        }
+        if (upscaler != nullptr) {
+            takes_upscaler = renderer->set_upscaler(*upscaler);
         }
         const FileReader reader =
             [this](std::string_view path) -> core::Result<std::vector<std::byte>> {
@@ -96,7 +101,40 @@ struct Hd {
     }
 
     core::Result<void> started;
+    bool takes_upscaler = false;
 };
+
+// Writes down what the renderer asks of it.
+class FakeUpscaler final : public upscaler::Upscaler {
+public:
+    core::Result<void> start(rhi::Device&) override {
+        return {};
+    }
+    core::Result<void> load_shaders(const upscaler::FileReader&) override {
+        return {};
+    }
+    bool upscale(rhi::CommandList&, const upscaler::Picture& picture,
+                 platform::SurfaceSize output) override {
+        pictures.push_back(picture);
+        outputs.push_back(output);
+        return works;
+    }
+    void draw(rhi::CommandList&, std::optional<rhi::TextureFormat> target) override {
+        targets.push_back(target);
+    }
+    std::string_view describe() const override {
+        return "fake";
+    }
+
+    bool works = true;
+    std::vector<upscaler::Picture> pictures;
+    std::vector<platform::SurfaceSize> outputs;
+    std::vector<std::optional<rhi::TextureFormat>> targets;
+};
+
+const std::vector<rhi::TextureFormat> k_all_targets{rhi::TextureFormat::Rg11B10Float,
+                                                    rhi::TextureFormat::Rgba16Float,
+                                                    rhi::TextureFormat::Depth32Float};
 
 MeshDraw part(std::uint64_t id, Vec3 position) {
     return MeshDraw{.vertices = {.index = 1, .generation = 1},
@@ -314,4 +352,50 @@ TEST_CASE("forward_hd refuses settings it doesn't know") {
     CHECK_FALSE(Hd("[renderer]\nambient_occlusion_radius = 0.0\n").started.has_value());
     CHECK_FALSE(Hd("[renderer]\nambient_occlusion_strength = 9.0\n").started.has_value());
     CHECK_FALSE(Hd("[renderer]\nanti_aliasing = \"fxaa\"\n").started.has_value());
+}
+
+TEST_CASE("forward_hd gives an upscaler the scene drawn smaller than the window") {
+    FakeUpscaler upscaler;
+    Hd hd(k_no_bloom, k_all_targets, &upscaler);
+    CHECK(hd.takes_upscaler);
+    CHECK(hd.renderer->features().upscaling);
+    const std::array meshes{part(1, {})};
+
+    // As large as the window, there is nothing to do.
+    CHECK_FALSE(hd.draw(meshes).upscaled);
+    CHECK(upscaler.pictures.empty());
+    const auto passes = hd.target_passes();
+
+    CHECK(hd.renderer->set_quality(Quality{.render_scale = 0.5f}));
+    CHECK(hd.draw(meshes).upscaled);
+    // One pass more, for its picture.
+    CHECK(hd.target_passes() == passes + 1);
+    REQUIRE(upscaler.pictures.size() == 1);
+    CHECK(upscaler.pictures[0].color.is_valid());
+    CHECK(upscaler.pictures[0].size == platform::SurfaceSize{400, 300});
+    CHECK(upscaler.outputs[0] == k_size);
+    REQUIRE(upscaler.targets.size() == 1);
+    CHECK_FALSE(upscaler.targets[0].has_value());
+
+    // With a color filter, it draws into the filter's target, not the window.
+    hd.more.color_filter = Mat4{};
+    CHECK(hd.draw(meshes).upscaled);
+    REQUIRE(upscaler.targets.size() == 2);
+    CHECK(upscaler.targets[1] == rhi::TextureFormat::Rgba8Srgb);
+    hd.more.color_filter.reset();
+
+    // One that makes nothing of the picture leaves the renderer to stretch the scene.
+    upscaler.works = false;
+    CHECK_FALSE(hd.draw(meshes).upscaled);
+    CHECK(upscaler.targets.size() == 2);
+}
+
+TEST_CASE("forward_hd says what it can do, whatever the quality") {
+    CHECK(Hd().renderer->features() == Features{.ambient_occlusion = true,
+                                                .temporal_anti_aliasing = true,
+                                                .volumetric_fog = true});
+    Hd hd("[renderer]\nambient_occlusion = false\n");
+    CHECK(hd.renderer->set_quality(Quality{.temporal_anti_aliasing = false}));
+    CHECK(hd.renderer->features() ==
+          Features{.temporal_anti_aliasing = true, .volumetric_fog = true});
 }

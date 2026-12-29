@@ -13,6 +13,8 @@ orientation = "landscape"  # Phones draw checks as the samples are framed.
 step = 0.016667
 # How fast the camera turns around the yard, in radians a second.
 turn = 0.15
+# Smaller than the window, so that the picture checks the upscaler too.
+render_scale = 0.6667
 quit_after_frames = @QUIT_AFTER@
 
 [input.actions]
@@ -29,6 +31,7 @@ fog_light = ["key:3"]
 decals = ["key:4"]
 pattern = ["key:5"]
 grading = ["key:6"]
+smaller = ["key:7"]
 
 @RHI_TABLE@
 
@@ -39,6 +42,7 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
+upscaler = ["fsr"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
@@ -47,6 +51,7 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
+upscaler = ["fsr"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
@@ -55,6 +60,7 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
+upscaler = ["fsr"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
@@ -63,6 +69,7 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
+upscaler = ["fsr"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
@@ -71,6 +78,7 @@ platform = ["sdl3"]
 input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
+upscaler = ["fsr"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 

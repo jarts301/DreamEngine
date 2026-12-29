@@ -7,6 +7,7 @@
 #include "dream/renderer/material_shader.h"
 #include "dream/rhi/rhi.h"
 #include "dream/ui/draw_list.h"
+#include "dream/upscaler/upscaler.h"
 
 #include <array>
 #include <cstddef>
@@ -522,6 +523,20 @@ struct FrameStats {
     std::uint32_t trail_segments = 0;
     // Decals in view, drawn over the scene's surfaces.
     std::uint32_t decals = 0;
+    // Whether an upscaler made the scene's picture as large as the window.
+    bool upscaled = false;
+};
+
+// What the renderer can do on this device with this project's settings, whatever the quality in use
+// turns off: what a settings menu offers, leaving out the rest (ADR 0169).
+struct Features {
+    bool ambient_occlusion = false;
+    bool temporal_anti_aliasing = false;
+    bool volumetric_fog = false;
+    // An upscaler, for a render_scale below 1.
+    bool upscaling = false;
+
+    friend bool operator==(const Features&, const Features&) = default;
 };
 
 // How much of its work a renderer does, below what the project's settings ask for, so a slower GPU
@@ -529,7 +544,8 @@ struct FrameStats {
 // are drawn in full, and nothing here can add to them.
 struct Quality {
     // The 3D scene's size against the window's, across and down, from 0.25 to 1: less is drawn
-    // smaller and stretched to fit. The interface, sprites and debug lines keep the window's size.
+    // smaller and stretched to fit, or made larger by an upscaler where there is one (ADR 0167).
+    // The interface, sprites and debug lines keep the window's size.
     // Only where the scene is drawn in HDR, as it is then drawn apart from the window.
     float render_scale = 1.0f;
     // The sun's shadow map's largest size for each cascade, 0 for no shadows at all. Spot lights'
@@ -583,6 +599,20 @@ public:
     virtual bool set_quality(const Quality& quality) {
         (void)quality;
         return false;
+    }
+
+    // An optional capability (ADR 0167): has `upscaler` make the scene's picture larger wherever a
+    // quality draws it smaller than the window. Called after start and before load_shaders, with
+    // one that has started and outlives the renderer, whose shaders its owner loads. Returns
+    // whether the renderer uses it, which by default it doesn't.
+    virtual bool set_upscaler(upscaler::Upscaler& upscaler) {
+        (void)upscaler;
+        return false;
+    }
+
+    // Valid after start and set_upscaler. By default, none of them.
+    [[nodiscard]] virtual Features features() const {
+        return {};
     }
 
     // An optional capability (ADR 0143): whether it draws games' material shaders, which the two
