@@ -64,7 +64,10 @@ and the [2D games guide](../docs/guides/sprites.md)). An `environment` component
 needs `camera_rig` listed, follows it ([ADR 0160](../docs/adr/0160-camera-rigs.md)); both are in the
 [characters guide](../docs/guides/characters.md). `runtime::Hits`, which needs `hit_detection` listed,
 finds what a `Weapon` hits ([ADR 0162](../docs/adr/0162-hit-detection.md), and the
-[fighting guide](../docs/guides/fighting.md)).
+[fighting guide](../docs/guides/fighting.md)). `runtime::Navigation`, `Perception` and `Behaviors`, which
+need `navigation`, `perception` and `behavior` listed, have enemies walk around walls, see, hear and
+decide (ADRs [0177](../docs/adr/0177-navigation.md), [0178](../docs/adr/0178-perception.md) and
+[0179](../docs/adr/0179-behavior.md), and the [enemies guide](../docs/guides/enemies.md)).
 A scene may hold copies of prefabs, groups of entities in files of their own, which `SceneLoader` puts in
 place ([ADR 0175](../docs/adr/0175-prefabs.md), and the [editor guide](../docs/guides/editor.md#prefabs)).
 `AssetManager::load_in_background` and `SceneLoader::load_in_background` load while the game runs

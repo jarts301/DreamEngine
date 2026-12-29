@@ -1,0 +1,98 @@
+# What a guard does (docs/guides/enemies.md). The runtime sets these values, and carries out go_to,
+# turn_to, wait and forget. The game carries out "attack".
+
+[values]
+noticed = false
+suspects = false
+sees = false
+distance = 1000.0
+
+[tree]
+start = "guard"
+
+# The first of these that can be done. One further up interrupts one further down.
+[nodes.guard]
+first = ["attack", "chase", "search", "look_into", "rounds"]
+
+# Goes on once it has begun, even if the hero steps away.
+[nodes.attack]
+when = ["sees", "noticed", "distance < 1.4"]
+do = "attack"
+keep = true
+cooldown = 0.6
+
+[nodes.chase]
+when = ["noticed", "sees"]
+do = "go_to"
+to = "noticed"
+speed = 2.3
+reach = 1.1
+
+# It lost them: to where they were last, and around there for a while.
+[nodes.search]
+when = "noticed"
+steps = ["go_to_last", "look_around", "go_near", "look_around", "go_near", "look_around", "give_up"]
+
+[nodes.go_to_last]
+do = "go_to"
+to = "noticed"
+speed = 2.3
+result = "done"
+
+[nodes.go_near]
+do = "go_to"
+to = "near_noticed"
+radius = 3.5
+speed = 1.6
+result = "done"
+
+[nodes.look_around]
+steps = ["turn_left", "pause", "turn_right", "pause"]
+
+[nodes.turn_left]
+do = "turn_to"
+by = 70.0
+
+[nodes.turn_right]
+do = "turn_to"
+by = -140.0
+
+[nodes.pause]
+do = "wait"
+seconds = 0.4
+
+[nodes.give_up]
+do = "forget"
+
+# It heard or saw something, and isn't sure.
+[nodes.look_into]
+when = "suspects"
+steps = ["face_it", "listen", "walk_there", "look_around"]
+
+[nodes.face_it]
+do = "turn_to"
+to = "noticed"
+
+[nodes.listen]
+do = "wait"
+seconds = 0.8
+
+[nodes.walk_there]
+do = "go_to"
+to = "noticed"
+speed = 1.2
+
+[nodes.rounds]
+steps = ["next_post", "stand"]
+repeat = true
+
+[nodes.next_post]
+do = "go_to"
+to = "patrol"
+speed = 1.2
+result = "done"
+
+[nodes.stand]
+do = "wait"
+seconds = 1.0
+more = 1.5

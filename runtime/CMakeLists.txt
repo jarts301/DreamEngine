@@ -11,6 +11,7 @@ add_library(dream_runtime STATIC
     src/ads.cpp
     src/analytics.cpp
     src/audio.cpp
+    src/behaviors.cpp
     src/billing.cpp
     src/cloud_saves.cpp
     src/consent.cpp
@@ -26,6 +27,7 @@ add_library(dream_runtime STATIC
     src/interactions.cpp
     src/leaderboards.cpp
     src/level.cpp
+    src/shape_surface.cpp
     src/sight.cpp
     src/world_memory.cpp
     src/display.cpp
@@ -47,11 +49,13 @@ add_library(dream_runtime STATIC
     src/network.cpp
     src/reconnecting_transport.cpp
     src/relay.cpp
+    src/navigation.cpp
     src/online_services.cpp
     src/replication.cpp
     src/rollback.cpp
     src/anti_cheat.cpp
     src/particles.cpp
+    src/perception.cpp
     src/physics_2d.cpp
     src/physics_3d.cpp
     src/pipeline_cache.cpp
@@ -103,6 +107,9 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_visibility
     dream::interface_world_state
     dream::interface_interaction
+    dream::interface_navigation
+    dream::interface_perception
+    dream::interface_behavior
     dream::interface_animation_graph
     dream::interface_hit_detection
     dream::interface_upscaler
@@ -150,6 +157,9 @@ if(DREAM_BUILD_TESTS)
             tests/follow_camera_test.cpp
             tests/hits_test.cpp
             tests/interactions_test.cpp
+            tests/navigation_test.cpp
+            tests/perception_test.cpp
+            tests/behaviors_test.cpp
             tests/level_test.cpp
             tests/sight_test.cpp
             tests/profiling_test.cpp

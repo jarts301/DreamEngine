@@ -1,0 +1,15 @@
+# What a guard looks like. Its scene gives it a character, eyes and a plan.
+
+# It faces +Z in its own file.
+[entities.body.transform]
+rotation = [0.0, 180.0, 0.0]
+
+[entities.body.mesh]
+model = "assets:/models/walker.glb"
+tint = [1.0, 0.6, 0.35]
+
+[entities.body.animator]
+root_motion = "delta"
+
+[entities.body.animator_graph]
+graph = "assets:/graphs/person.graph.toml"
