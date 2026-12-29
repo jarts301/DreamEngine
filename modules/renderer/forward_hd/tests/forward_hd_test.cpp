@@ -1,0 +1,206 @@
+#include "dream/core/config.h"
+#include "dream/core/math/matrix.h"
+#include "dream/core/module_registry.h"
+#include "dream/renderer/scene_renderer.h"
+#include "fake_device.h"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <memory>
+#include <ostream> // Needed for doctest to print std::string.
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace dream::modules {
+[[nodiscard]] core::Result<void> register_renderer_forward_hd(core::ModuleRegistry& registry);
+}
+
+using namespace dream;
+using namespace dream::renderer;
+using namespace dream::renderer::tests;
+using core::Mat4;
+using core::Vec3;
+using core::Vec4;
+using doctest::Approx;
+
+namespace {
+
+constexpr platform::SurfaceSize k_size{800, 600};
+
+struct Hd {
+    FakeDeviceState state;
+    FakeDevice device{state};
+    std::unique_ptr<SceneRenderer> renderer;
+    std::vector<std::string> files;
+
+    explicit Hd(std::string_view settings = "",
+                std::vector<rhi::TextureFormat> targets = {rhi::TextureFormat::Rg11B10Float,
+                                                           rhi::TextureFormat::Rgba16Float,
+                                                           rhi::TextureFormat::Depth32Float}) {
+        state.render_target_formats = std::move(targets);
+        core::ModuleRegistry registry;
+        REQUIRE(modules::register_renderer_forward_hd(registry).has_value());
+        const core::Config config = core::Config::parse(settings).value();
+        const std::vector<std::string> preference{"forward_hd"};
+        auto created = registry.create<SceneRenderer>(preference, config);
+        REQUIRE(created.has_value());
+        renderer = std::move(created.value().instance);
+        started = renderer->start(device);
+        if (!started.has_value()) {
+            return;
+        }
+        const FileReader reader =
+            [this](std::string_view path) -> core::Result<std::vector<std::byte>> {
+            files.emplace_back(path);
+            return std::vector<std::byte>(4);
+        };
+        REQUIRE(renderer->load_shaders(reader).has_value());
+        // What the start made isn't what these tests look at.
+        state.calls.clear();
+    }
+
+    FrameStats draw(std::span<const MeshDraw> meshes, Vec3 eye = Vec3{0.0f, 0.0f, 5.0f}) {
+        const Mat4 projection =
+            core::perspective(core::radians(60.0f), 800.0f / 600.0f, 0.1f, 100.0f);
+        const View view{.view_projection =
+                            projection * core::look_at(eye, eye - Vec3{0, 0, 5}, Vec3{0, 1, 0}),
+                        .eye = eye,
+                        .z_near = 0.1f,
+                        .z_far = 100.0f};
+        state.calls.clear();
+        state.depth_clears.clear();
+        state.color_clears.clear();
+        state.instances.clear();
+        rhi::CommandList* const commands = device.begin_frame().value();
+        const FrameStats stats =
+            renderer->render(*commands, Frame{.size = k_size, .view = view, .meshes = meshes});
+        REQUIRE(device.end_frame().has_value());
+        return stats;
+    }
+
+    // The passes of the last frame that drew into textures.
+    [[nodiscard]] auto target_passes() const {
+        return std::ranges::count(state.calls, "render_targets");
+    }
+
+    core::Result<void> started;
+};
+
+MeshDraw part(std::uint64_t id, Vec3 position) {
+    return MeshDraw{.vertices = {.index = 1, .generation = 1},
+                    .indices = {.index = 2, .generation = 1},
+                    .index_count = 36,
+                    .model = core::translation(position),
+                    .casts_shadows = false,
+                    .bounds = {Vec3{-1, -1, -1}, Vec3{1, 1, 1}},
+                    .id = id};
+}
+
+constexpr std::string_view k_no_bloom = "[renderer]\nbloom = false\n";
+
+} // namespace
+
+TEST_CASE("forward_hd draws the scene's depth first, then the scene against it") {
+    Hd hd(k_no_bloom);
+    const std::array meshes{part(1, {})};
+    const FrameStats stats = hd.draw(meshes);
+
+    // The first pass, ambient occlusion at half size and whole, the scene, and the anti-aliasing.
+    CHECK(hd.target_passes() == 5);
+    REQUIRE(hd.state.depth_clears.size() == 5);
+    CHECK(hd.state.depth_clears[0] == 1.0f);
+    // The scene keeps the depth of the first pass.
+    CHECK_FALSE(hd.state.depth_clears[3].has_value());
+    // The part is drawn twice and counted once.
+    CHECK(std::ranges::count(hd.state.calls, "draw 0+36 x1") == 2);
+    CHECK(stats.draws == 1);
+}
+
+TEST_CASE("forward_hd draws with its own lit shaders") {
+    const Hd hd;
+    const auto read = [&](std::string_view name) {
+        return std::ranges::find(hd.files, std::string("assets:/shaders/") + std::string(name) +
+                                               ".fake") != hd.files.end();
+    };
+    CHECK(read("hd_forward.frag"));
+    CHECK(read("hd_forward_masked_fog_light_shadows.frag"));
+    CHECK(read("hd_prepass_masked_skinned.vert"));
+    CHECK(read("hd_temporal.frag"));
+    CHECK_FALSE(read("forward.frag"));
+    CHECK(read("tonemap.frag"));
+}
+
+TEST_CASE("forward_hd's settings leave passes out") {
+    const std::array meshes{part(1, {})};
+    SUBCASE("without ambient occlusion") {
+        Hd hd("[renderer]\nbloom = false\nambient_occlusion = false\n");
+        hd.draw(meshes);
+        CHECK(hd.target_passes() == 3);
+    }
+    SUBCASE("without anti-aliasing") {
+        Hd hd("[renderer]\nbloom = false\nanti_aliasing = \"none\"\n");
+        hd.draw(meshes);
+        CHECK(hd.target_passes() == 4);
+    }
+    SUBCASE("without either, the scene is drawn as forward_plus draws it") {
+        Hd hd("[renderer]\nbloom = false\nambient_occlusion = false\nanti_aliasing = \"none\"\n");
+        hd.draw(meshes);
+        CHECK(hd.target_passes() == 1);
+        CHECK(hd.state.depth_clears[0] == 1.0f);
+    }
+    SUBCASE("a lower quality turns them off, and keeps the first pass") {
+        Hd hd(k_no_bloom);
+        hd.draw(meshes);
+        CHECK(hd.renderer->set_quality(
+            Quality{.ambient_occlusion = false, .temporal_anti_aliasing = false}));
+        hd.draw(meshes);
+        CHECK(hd.target_passes() == 2);
+        CHECK(hd.renderer->set_quality(Quality{}));
+        hd.draw(meshes);
+        CHECK(hd.target_passes() == 5);
+    }
+    SUBCASE("on a device without the formats, there are none") {
+        Hd hd("[renderer]\nbloom = false\n",
+              {rhi::TextureFormat::Rg11B10Float, rhi::TextureFormat::Depth32Float});
+        hd.draw(meshes);
+        CHECK(hd.target_passes() == 1);
+    }
+}
+
+TEST_CASE("forward_hd remembers where each part was") {
+    Hd hd(k_no_bloom);
+    // The first pass's first instance: how far the part moved along X, from its last model matrix's
+    // first row, which follows the four columns of this frame's.
+    const auto moved = [&] {
+        REQUIRE_FALSE(hd.state.instances.empty());
+        std::array<Vec4, 10> data{};
+        REQUIRE(hd.state.instances[0].size() >= sizeof(data));
+        std::memcpy(data.data(), hd.state.instances[0].data(), sizeof(data));
+        return data[3].x - data[4].w;
+    };
+    const auto at = [&](std::uint64_t id, float x) {
+        hd.draw(std::array{part(id, Vec3{x, 0.0f, 0.0f})});
+        return moved();
+    };
+    CHECK(at(7, 0.0f) == Approx(0.0f));
+    CHECK(at(7, 0.25f) == Approx(0.25f));
+    CHECK(at(7, 0.25f) == Approx(0.0f));
+    // Another part starts still, and so does one whose number isn't known.
+    CHECK(at(8, 1.0f) == Approx(0.0f));
+    CHECK(at(0, 0.5f) == Approx(0.0f));
+    CHECK(at(0, 1.0f) == Approx(0.0f));
+    // One that was away for a while starts again where it is.
+    CHECK(at(7, 1.0f) == Approx(0.0f));
+}
+
+TEST_CASE("forward_hd refuses settings it doesn't know") {
+    CHECK_FALSE(Hd("[renderer]\nambient_occlusion = 3\n").started.has_value());
+    CHECK_FALSE(Hd("[renderer]\nambient_occlusion_radius = 0.0\n").started.has_value());
+    CHECK_FALSE(Hd("[renderer]\nambient_occlusion_strength = 9.0\n").started.has_value());
+    CHECK_FALSE(Hd("[renderer]\nanti_aliasing = \"fxaa\"\n").started.has_value());
+}

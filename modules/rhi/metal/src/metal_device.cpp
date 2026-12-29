@@ -1248,8 +1248,8 @@ private:
                          "A pass can't read the textures it draws into");
             texture = resource->texture;
         }
-        [m_render setVertexTexture:texture atIndex:slot];
-        [m_render setFragmentTexture:texture atIndex:slot];
+        [m_render setVertexTexture:texture atIndex:texture_register(slot)];
+        [m_render setFragmentTexture:texture atIndex:texture_register(slot)];
     }
 
     void draw_indexed(std::uint32_t index_count) override {

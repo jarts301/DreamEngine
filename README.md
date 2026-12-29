@@ -24,6 +24,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Animation](docs/guides/animation.md) | Skeletons, skins and clips: playing them, blending them with animation graphs, root motion, events, and making animated models |
 | [Characters and cameras](docs/guides/characters.md) | A person who walks through a level in 3D, on stairs, slopes and lifts, levels to collide with, and a camera over the shoulder or turning around them |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
+| [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, what they cost, and a player's choice of them |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, limits on new connections, and testing under a bad network |
 | [Dedicated servers](docs/guides/dedicated-servers.md) | Building a game's server, running it in Docker with its secrets and health check, and hosting it |
@@ -502,6 +503,16 @@ range = 6.0
 itself only with the lights that reach it; `forward` takes the 16 nearest. They don't cast shadows
 yet. `samples/lights` circles 240 of them over a courtyard. [Lighting](docs/guides/lighting.md) explains placing lights and how bright to make them, and
 [ADR 0037](docs/adr/0037-point-and-spot-lights.md) records the design.
+
+## Graphics for PCs
+
+`renderer = ["forward_hd", "forward_plus", "forward", "null"]` draws on PCs with ambient occlusion,
+which darkens creases and where things stand, and temporal anti-aliasing, which makes edges smooth.
+Games' scenes, materials and code stay as they are, and phones keep the lighter renderers.
+
+`samples/graphics_hd` turns each on and off with a key.
+[Graphics for PCs](docs/guides/pc-graphics.md) explains the settings, and
+[ADR 0163](docs/adr/0163-forward-hd-renderer.md) records the design.
 
 ## Environment lighting and bloom
 
@@ -1065,7 +1076,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | Interface | Backends | Windows | Android | Notes |
 |---|---|---|---|---|
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
-| `renderer` | `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
+| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion and temporal anti-aliasing (ADR 0163). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
 | `texture_decoder` | `ktx`, `null` | all | all | Reads the textures the build cooked. Needed, first in the list, by every game whose textures are cooked; the build says so. |

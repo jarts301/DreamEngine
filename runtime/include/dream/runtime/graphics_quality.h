@@ -65,6 +65,7 @@ struct QualityChanged {
 //     max_shadowed_lights = 0
 //     bloom = false
 //     soft_particles = false
+//     ambient_occlusion = false     # Only 'forward_hd' has it, and temporal_anti_aliasing.
 //     lod_error_scale = 2.0
 //     cost = 0.6                    # What one of the window's pixels costs in this preset, in
 //                                   # pixels of the benchmark; 1.5 for medium and 2 for high. More

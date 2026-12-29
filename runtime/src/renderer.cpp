@@ -1255,7 +1255,10 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
             }
             const ModelAsset& model = *mesh.model;
             const Animator* const animator = world.registry().try_get<Animator>(entity);
+            // The entity's number, and the part's among the model's (ADR 0163).
+            std::uint64_t id = (static_cast<std::uint64_t>(entt::to_integral(entity)) + 1) << 24;
             for (const ModelPart& part : model.parts) {
+                ++id;
                 renderer::MeshMaterial material = model.materials[part.material];
                 material.base_color = multiply(material.base_color, mesh.tint);
                 // A skinned part takes its animator's pose, or the rest pose, and a box around it
@@ -1291,6 +1294,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                     .bounds = bounds,
                     .lods = part.lods,
                     .joint_matrices = joints,
+                    .id = id,
                 });
                 if (part.material >= model.material_shaders.size()) {
                     continue;

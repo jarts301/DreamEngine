@@ -139,6 +139,10 @@ struct MeshDraw {
     // more.
     core::Vec2 entity_values{};
     core::Vec2 more_entity_values{};
+    // The same in every frame for the same part of the same entity, and no other's in one frame, so
+    // that a renderer can tell how the part moved since the last frame (ADR 0163). 0 when unknown:
+    // the part is then taken to stand still.
+    std::uint64_t id = 0;
 };
 
 // How a material that uses one of the game's shaders is drawn, for prepare_material_shader.
@@ -466,6 +470,9 @@ struct Quality {
     std::uint32_t max_shadowed_lights = 64;
     bool bloom = true;
     bool soft_particles = true;
+    // Only a renderer that has them draws these, such as 'forward_hd' (ADR 0163).
+    bool ambient_occlusion = true;
+    bool temporal_anti_aliasing = true;
     // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
     float lod_error_scale = 1.0f;
 

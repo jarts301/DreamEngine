@@ -42,7 +42,10 @@ release branch.
 | A fix | Patch | Patch |
 | Nothing a game gets: docs, CI, tests, samples, the roadmap | No release | No release |
 
-1.0 comes when the user decides the interfaces are stable; nothing in this plan moves it there.
+1.0 comes after step 8 of the roadmap's
+[Phase 18](roadmap.md#phase-18-third-person-games-in-rich-places), the PC and Mac releases of
+third-person games, as decided on 2026-12-28: that phase still grows and changes interfaces. Until
+then versions stay 0.x, and `tools/release_version.py`, which takes only those, learns 1.x first.
 
 ### The kind comes from a label
 

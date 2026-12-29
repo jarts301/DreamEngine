@@ -1,0 +1,228 @@
+# A corner of a yard (docs/guides/pc-graphics.md): crates against walls, pillars and steps, whose
+# creases ambient occlusion darkens; a fence and thin edges, which temporal anti-aliasing smooths;
+# and a character and a ball that move, which it follows.
+
+[entities.camera.transform]
+position = [2.6, 2.3, 6.4]
+
+[entities.camera.camera]
+vertical_fov = 45.0
+target = [-0.2, 0.8, -0.4]
+
+[entities.sun.directional_light]
+direction = [0.7, -1.0, -0.45]
+color = [1.0, 0.93, 0.82]
+intensity = 1.0
+
+[entities.sky.environment]
+map = "assets:/environments/sky.hdr"
+intensity = 0.9
+
+[entities.ground.transform]
+scale = [9.0, 1.0, 9.0]
+
+[entities.ground.mesh]
+model = "assets:/models/ground.glb"
+
+[entities.wall_back_0_0.transform]
+position = [-3.0, 0.75, -3.0]
+
+[entities.wall_back_0_0.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_back_0_1.transform]
+position = [-3.0, 2.25, -3.0]
+
+[entities.wall_back_0_1.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_back_1_0.transform]
+position = [0.0, 0.75, -3.0]
+
+[entities.wall_back_1_0.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_back_1_1.transform]
+position = [0.0, 2.25, -3.0]
+
+[entities.wall_back_1_1.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_back_2_0.transform]
+position = [3.0, 0.75, -3.0]
+
+[entities.wall_back_2_0.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_back_2_1.transform]
+position = [3.0, 2.25, -3.0]
+
+[entities.wall_back_2_1.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_side_0_0.transform]
+position = [-4.5, 0.75, -1.5]
+rotation = [0.0, 90.0, 0.0]
+
+[entities.wall_side_0_0.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_side_0_1.transform]
+position = [-4.5, 2.25, -1.5]
+rotation = [0.0, 90.0, 0.0]
+
+[entities.wall_side_0_1.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_side_1_0.transform]
+position = [-4.5, 0.75, 1.5]
+rotation = [0.0, 90.0, 0.0]
+
+[entities.wall_side_1_0.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.wall_side_1_1.transform]
+position = [-4.5, 2.25, 1.5]
+rotation = [0.0, 90.0, 0.0]
+
+[entities.wall_side_1_1.mesh]
+model = "assets:/models/brick_wall.glb"
+
+[entities.pillar_0.transform]
+position = [1.2, 1.0, -1.9]
+scale = [0.22, 1.0, 0.22]
+
+[entities.pillar_0.mesh]
+model = "assets:/models/block.glb"
+
+[entities.pillar_1.transform]
+position = [2.5, 1.0, -1.9]
+scale = [0.22, 1.0, 0.22]
+
+[entities.pillar_1.mesh]
+model = "assets:/models/block.glb"
+
+[entities.pillar_2.transform]
+position = [3.8, 1.0, -1.9]
+scale = [0.22, 1.0, 0.22]
+
+[entities.pillar_2.mesh]
+model = "assets:/models/block.glb"
+
+[entities.beam.transform]
+position = [2.5, 2.1, -1.9]
+scale = [1.7, 0.12, 0.26]
+
+[entities.beam.mesh]
+model = "assets:/models/block.glb"
+
+[entities.step_0.transform]
+position = [-0.7, 0.1, -1.5]
+scale = [0.8, 0.1, 0.35]
+
+[entities.step_0.mesh]
+model = "assets:/models/block.glb"
+
+[entities.step_1.transform]
+position = [-0.7, 0.30000000000000004, -1.85]
+scale = [0.8, 0.1, 0.35]
+
+[entities.step_1.mesh]
+model = "assets:/models/block.glb"
+
+[entities.step_2.transform]
+position = [-0.7, 0.5, -2.2]
+scale = [0.8, 0.1, 0.35]
+
+[entities.step_2.mesh]
+model = "assets:/models/block.glb"
+
+[entities.step_3.transform]
+position = [-0.7, 0.7000000000000001, -2.55]
+scale = [0.8, 0.1, 0.35]
+
+[entities.step_3.mesh]
+model = "assets:/models/block.glb"
+
+[entities.crate_0.transform]
+position = [-3.9, 0.5, -2.3]
+scale = [0.5, 0.5, 0.5]
+
+[entities.crate_0.mesh]
+model = "assets:/models/crate.glb"
+
+[entities.crate_1.transform]
+position = [-2.8, 0.5, -2.25]
+rotation = [0.0, 12.0, 0.0]
+scale = [0.5, 0.5, 0.5]
+
+[entities.crate_1.mesh]
+model = "assets:/models/crate.glb"
+
+[entities.crate_2.transform]
+position = [-3.4, 1.4, -2.3]
+rotation = [0.0, 30.0, 0.0]
+scale = [0.4, 0.4, 0.4]
+
+[entities.crate_2.mesh]
+model = "assets:/models/crate.glb"
+
+[entities.crate_3.transform]
+position = [-3.9, 0.35, -1.1]
+rotation = [0.0, -20.0, 0.0]
+scale = [0.35, 0.35, 0.35]
+
+[entities.crate_3.mesh]
+model = "assets:/models/crate.glb"
+
+[entities.fence_0.transform]
+position = [-3.0, 0.6, 1.4]
+rotation = [0.0, 15.0, 0.0]
+
+[entities.fence_0.mesh]
+model = "assets:/models/fence.glb"
+
+[entities.fence_1.transform]
+position = [-1.25, 0.6, 0.95]
+rotation = [0.0, 15.0, 0.0]
+
+[entities.fence_1.mesh]
+model = "assets:/models/fence.glb"
+
+[entities.ball.transform]
+position = [2.3, 0.45, -0.6]
+scale = [0.45, 0.45, 0.45]
+
+[entities.ball.mesh]
+model = "assets:/models/gold_ball.glb"
+
+[entities.plastic.transform]
+position = [1.3, 0.3, 0.4]
+scale = [0.3, 0.3, 0.3]
+
+[entities.plastic.mesh]
+model = "assets:/models/plastic_1.glb"
+
+[entities.glass.transform]
+position = [3.2, 0.8, 0.7]
+rotation = [0.0, -25.0, 0.0]
+
+[entities.glass.mesh]
+model = "assets:/models/glass_pane.glb"
+
+[entities.moving_ball.transform]
+position = [0.0, 0.3, 1.6]
+scale = [0.3, 0.3, 0.3]
+
+[entities.moving_ball.mesh]
+model = "assets:/models/metal_1.glb"
+
+[entities.walker.transform]
+position = [0.2, 0.0, 0.3]
+rotation = [0.0, 60.0, 0.0]
+
+[entities.walker.mesh]
+model = "assets:/models/walker.glb"
+
+[entities.walker.animator]
+clip = "walk_turn"

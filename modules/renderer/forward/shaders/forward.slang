@@ -10,6 +10,8 @@
 // files define DREAM_SKINNED, for parts that a skeleton moves (ADR 0036), and the _light_shadows
 // files DREAM_LIGHT_SHADOWS, to read spot and point lights' shadows (ADR 0063). The _fog files define
 // DREAM_FOG, for scenes with fog (ADR 0146), whose code slows every pixel even where there is none.
+// The 'forward_hd' renderer's hd_ files define DREAM_HD, to read how much of the surroundings' light
+// reaches each pixel, drawn before this pass (ADR 0163).
 //
 // The build also compiles these files once for each of the game's material shaders (ADR 0143), with
 // DREAM_MATERIAL defined: material_surface.slang then includes the game's file, and its functions
@@ -73,6 +75,12 @@ Sampler2D emissive_texture : register(t6) : register(s6);
 Texture2D<float4> light_data : register(t1);
 static const int k_light_texture_width = 256;
 #define DREAM_LIGHT_DATA 1
+
+#if defined(DREAM_HD)
+// How much of the light from all around reaches each pixel, the scene's size. Texture slot 8.
+[[vk::binding(14, 0)]]
+Texture2D<float4> ambient_occlusion : register(t12);
+#endif
 
 static const float k_pi = 3.14159265;
 
@@ -193,6 +201,13 @@ VertexOutput vertex_main(VertexInput input) {
     output.position = mul(frame.light_view_projection, world);
 #else
     output.position = mul(frame.view_projection, world);
+#if defined(DREAM_HD)
+    // This pass draws again what hd_prepass.slang left the depth of. A few of the smallest steps
+    // nearer, so that all of it passes, also where a compiler rounds the two passes' sums
+    // differently. It writes its own depth, so of surfaces in one place the first drawn stays, as
+    // without a first pass.
+    output.position.z -= 4e-7 * output.position.w;
+#endif
 #endif
     output.world_position = world.xyz;
     output.world_normal = input.normal_x.xyz * n.x + input.normal_y.xyz * n.y +
@@ -286,7 +301,12 @@ float filtered_shadow(float2 uv, float reference, float2 corner, float size, int
 // (ADR 0062, 0077).
 int shadow_samples(bool lights) {
     const int both = int(frame.direction_to_light.w + 0.5);
+#if defined(DREAM_HD)
+    // Above both is whether there is ambient occlusion to read.
+    return lights ? both % 16 : (both / 16) % 16;
+#else
     return lights ? both % 16 : both / 16;
+#endif
 }
 
 // How much of the sun reaches a point by one cascade's part of the shadow map. The cascades lie
@@ -555,6 +575,31 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
     }
 }
 
+#if defined(DREAM_HD)
+// How much of the surroundings' light reaches the pixel. What is blended over the scene isn't in the
+// image, which has what is behind it, so it gets all of it.
+float screen_occlusion(VertexOutput input) {
+    if (frame.direction_to_light.w < 255.5 || has_feature(input, k_feature_blend)) {
+        return 1.0;
+    }
+    return ambient_occlusion.Load(int3(int2(input.position.xy), 0)).r;
+}
+
+// The same for matte light, some of which bright surfaces bounce back in: Jimenez and others' fit.
+float3 bounced(float occlusion, float3 color) {
+    const float3 a = 2.0404 * color - 0.3324;
+    const float3 b = -4.7951 * color + 0.6417;
+    const float3 c = 2.7552 * color + 0.6903;
+    return max(float3(occlusion, occlusion, occlusion),
+               ((occlusion * a + b) * occlusion + c) * occlusion);
+}
+
+// The same for reflections, which come from fewer directions the smoother the surface: Lagarde's.
+float reflected_occlusion(float occlusion, float n_dot_v, float roughness) {
+    return saturate(pow(n_dot_v + occlusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + occlusion);
+}
+#endif
+
 #if defined(DREAM_MATERIAL)
 // What a game's `surface` is told of the pixel (ADR 0143).
 game::MaterialPixel material_pixel(VertexOutput input, float3 geometric, float3 to_camera) {
@@ -703,6 +748,10 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     add_lights(input.world_position, half3(normal), geometric, half3(to_camera), half(n_dot_v),
                f0, diffuse_color, alpha, diffuse_light, specular_light);
 
+#if defined(DREAM_HD)
+    const half3 direct_diffuse = diffuse_light;
+    const half3 direct_specular = specular_light;
+#endif
     if (frame.environment.x > 0.0) {
         // Light from the surroundings, which occlusion darkens: the matte level toward the normal,
         // and the reflection from the level for the surface's roughness.
@@ -719,6 +768,15 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         diffuse_light += diffuse_color * half(ambient * occlusion);
         specular_light += ambient_specular(f0, roughness, n_dot_v) * half(ambient * occlusion);
     }
+
+#if defined(DREAM_HD)
+    // Only the light from all around is kept out: the sun and lamps have shadows of their own.
+    const float screened = screen_occlusion(input);
+    diffuse_light = direct_diffuse + (diffuse_light - direct_diffuse) *
+                                         half3(bounced(screened, float3(diffuse_color)));
+    specular_light = direct_specular + (specular_light - direct_specular) *
+                                           half(reflected_occlusion(screened, n_dot_v, roughness));
+#endif
 
     // A blended surface lets light through where it is transparent, so its diffuse light fades
     // with its alpha, but its reflections and emission don't, as on glass. The output is

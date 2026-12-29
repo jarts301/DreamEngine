@@ -41,8 +41,8 @@ mouse to turn a camera ([ADR 0159](../docs/adr/0159-mouse-capture.md)).
 [animation guide](../docs/guides/animation.md)). An `AnimatorGraph` beside it blends its clips, which
 needs `animation_graph` listed, and `AttachedToJoint` keeps an entity on a joint
 ([ADR 0161](../docs/adr/0161-animation-graphs.md)). The `point_light` and `spot_light` components light
-the scene besides the sun; list `renderer = ["forward_plus", "forward", "null"]` for many of them
-([ADR 0037](../docs/adr/0037-point-and-spot-lights.md), and the
+the scene besides the sun; list `renderer = ["forward_plus", "forward", "null"]` for many of them,
+or with `forward_hd` first on PCs ([ADR 0037](../docs/adr/0037-point-and-spot-lights.md), and the
 [lighting guide](../docs/guides/lighting.md)). `runtime::Particles` moves particle effects on
 entities with a `ParticleEmitter`, which needs `particles` listed
 ([ADR 0038](../docs/adr/0038-particles.md), and the [particles guide](../docs/guides/particles.md)).

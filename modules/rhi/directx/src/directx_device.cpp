@@ -42,14 +42,21 @@ constexpr UINT k_uniform_register = 0;
 constexpr UINT k_push_constant_register = 1;
 // The block of set_draw_uniforms (ADR 0036).
 constexpr UINT k_draw_uniform_register = 2;
-// Slot n of bind_texture reads register tn with sampler sn (ADR 0027).
-constexpr UINT k_texture_register = 0;
+// Slot n of bind_texture reads register t(texture_register(n)) with sampler sn (ADR 0027).
 constexpr UINT k_sampler_register = 0;
 // Storage slot n is read at register t(8 + n), and a compute shader writes it at register un
 // (ADR 0064).
 constexpr UINT k_storage_read_register = 8;
 constexpr UINT k_storage_write_register = 0;
-static_assert(k_texture_register + k_texture_slots <= k_storage_read_register);
+// No texture is at a storage buffer's register.
+static_assert([] {
+    for (UINT slot = 0; slot < k_storage_slots; ++slot) {
+        if (texture_slot_at_register(k_storage_read_register + slot).has_value()) {
+            return false;
+        }
+    }
+    return true;
+}());
 
 // Constant buffers are sized in multiples of 16 bytes.
 static_assert(k_max_uniform_size % 16 == 0);
@@ -959,11 +966,12 @@ private:
                 break;
             }
             case D3D_SIT_TEXTURE:
-                if (binding.BindPoint >= k_texture_register + k_texture_slots ||
+                if (!texture_slot_at_register(binding.BindPoint).has_value() ||
                     binding.BindCount != 1) {
                     return invalid(std::format("Texture '{}' is at register t{}; textures go at "
-                                               "t0 to t{}, see ADR 0027",
-                                               name, binding.BindPoint, k_texture_slots - 1));
+                                               "t0 to t7 and t{}, see ADR 0027 and 0163",
+                                               name, binding.BindPoint,
+                                               texture_register(k_texture_slots - 1)));
                 }
                 break;
             case D3D_SIT_STRUCTURED:
@@ -1514,9 +1522,11 @@ private:
     }
 
     void unbind_textures() {
-        const std::array<ID3D11ShaderResourceView*, k_texture_slots> none{};
-        m_context->VSSetShaderResources(k_texture_register, k_texture_slots, none.data());
-        m_context->PSSetShaderResources(k_texture_register, k_texture_slots, none.data());
+        ID3D11ShaderResourceView* const none = nullptr;
+        for (std::uint32_t slot = 0; slot < k_texture_slots; ++slot) {
+            m_context->VSSetShaderResources(texture_register(slot), 1, &none);
+            m_context->PSSetShaderResources(texture_register(slot), 1, &none);
+        }
     }
 
     void end_render_pass() override {
@@ -1674,8 +1684,8 @@ private:
                          "A pass can't read the textures it draws into");
             view = resource->view.Get();
         }
-        m_context->VSSetShaderResources(k_texture_register + slot, 1, &view);
-        m_context->PSSetShaderResources(k_texture_register + slot, 1, &view);
+        m_context->VSSetShaderResources(texture_register(slot), 1, &view);
+        m_context->PSSetShaderResources(texture_register(slot), 1, &view);
     }
 
     void draw_indexed(std::uint32_t index_count) override {

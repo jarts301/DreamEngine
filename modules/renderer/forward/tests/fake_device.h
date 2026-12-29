@@ -25,6 +25,8 @@ struct FakeDeviceState {
     std::vector<std::byte> last_texture_update;
     std::vector<std::byte> last_vertices;
     std::vector<std::byte> last_instances;
+    // Every bind_instances since the test last cleared it.
+    std::vector<std::vector<std::byte>> instances;
     // What filters_depth_compares reports: true, as on most GPUs, unless a test clears it.
     bool filters_depth_compares = true;
     // What memory_usage reports. Nothing, like a backend that can't tell, unless a test sets it.
@@ -233,6 +235,7 @@ private:
     bool bind_instances(std::span<const std::byte> instances) override {
         m_state.calls.push_back(std::format("instances {}", instances.size()));
         m_state.last_instances.assign(instances.begin(), instances.end());
+        m_state.instances.push_back(m_state.last_instances);
         return true;
     }
     void bind_instance_buffer(rhi::BufferHandle buffer, std::uint64_t offset) override {

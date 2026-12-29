@@ -167,6 +167,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0160](0160-camera-rigs.md) | `camera_rig` keeps a camera behind a character, over the shoulder or turning around it, and `FollowCamera` joins it to the input, the walls and the scene |
 | [0161](0161-animation-graphs.md) | `animation_graph` chooses and blends a character's clips from a file, in layers that may move only some joints, and `AttachedToJoint` keeps things in its hands |
 | [0162](0162-hit-detection.md) | `hit_detection` checks the whole way a weapon went between two frames against the parts of others, and `Hits` joins it to entities and walls |
+| [0163](0163-forward-hd-renderer.md) | `forward_hd`, a renderer for PCs: a first pass that leaves depth, normals and motion, ambient occlusion, and temporal anti-aliasing |
 
 ## Template
 

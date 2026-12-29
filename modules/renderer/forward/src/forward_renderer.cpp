@@ -13,8 +13,12 @@
 // it, 'forward' keeps one cluster of the 16 nearest lights.
 //
 // Built with DREAM_SPRITES_RENDERER, this is the 'sprites' module, for games without a 3D scene
-// (ADR 0053): it draws only the 2D world's sprites, debug lines and the interface, straight into the
-// window, and needs only their shaders. It makes no HDR targets, shadow map or lights' texture.
+// (ADR 0053): it draws only the 2D world's sprites, debug lines and the interface, straight into
+// the window, and needs only their shaders. It makes no HDR targets, shadow map or lights' texture.
+//
+// Built with DREAM_FORWARD_HD, this is the 'forward_hd' module, for PCs and consoles (ADR 0163):
+// forward_plus's lights, and a pass before the scene's that leaves its depth, its normals and how
+// each pixel moved, from which come ambient occlusion and temporal anti-aliasing.
 
 #include "dream/core/config.h"
 #include "dream/core/log.h"
@@ -100,10 +104,23 @@ enum MaterialFeature : std::uint32_t {
 };
 
 // The passes that draw parts, each with the parts of one alpha mode.
-enum class Pass : std::uint8_t { Shadow, ShadowMasked, Opaque, Masked, Blend };
+enum class Pass : std::uint8_t {
+    Shadow,
+    ShadowMasked,
+    // forward_hd's first pass over the scene (ADR 0163).
+    Prepass,
+    PrepassMasked,
+    Opaque,
+    Masked,
+    Blend,
+};
 
 bool is_shadow(Pass pass) {
     return pass == Pass::Shadow || pass == Pass::ShadowMasked;
+}
+
+bool is_prepass(Pass pass) {
+    return pass == Pass::Prepass || pass == Pass::PrepassMasked;
 }
 
 // Whether a pass draws a part.
@@ -114,8 +131,10 @@ bool in_pass(const MeshDraw& mesh, Pass pass) {
         return mesh.casts_shadows && mode == AlphaMode::Opaque;
     case Pass::ShadowMasked:
         return mesh.casts_shadows && mode == AlphaMode::Mask;
+    case Pass::Prepass:
     case Pass::Opaque:
         return mode == AlphaMode::Opaque;
+    case Pass::PrepassMasked:
     case Pass::Masked:
         return mode == AlphaMode::Mask;
     case Pass::Blend:
@@ -283,6 +302,60 @@ struct SkyConstants {
     Vec4 eye;
     Vec4 environment;
 };
+
+// The block of forward_hd's passes over the whole screen (ADR 0163), as screen.slang has it.
+struct ScreenUniforms {
+    Mat4 clip_to_world;
+    Mat4 clip_to_last;
+    // The camera's place and axes, and in w the near and far distances and half the projection's
+    // scale across and up.
+    Vec4 eye;
+    Vec4 forward;
+    Vec4 right;
+    Vec4 up;
+    // The scene's size, and the pass's target's.
+    Vec4 size;
+    // How far ambient occlusion reaches, its strength, and the frame's place in its noise's cycle.
+    Vec4 occlusion;
+    // 1 when there is a last frame to add to.
+    Vec4 temporal;
+};
+static_assert(sizeof(ScreenUniforms) <= rhi::k_max_uniform_size);
+
+// Where forward_hd's shaders read what the first pass left, and the scene's image of the screen:
+// ambient occlusion in the lit pass, and the frames before in the anti-aliasing's.
+constexpr std::uint32_t k_motion_slot = 3;
+constexpr std::uint32_t k_screen_slot = 8;
+static_assert(k_screen_slot < rhi::k_texture_slots);
+// Motion and normals, and the frames added up: both need more than 8 bits.
+constexpr rhi::TextureFormat k_motion_format = rhi::TextureFormat::Rgba16Float;
+constexpr rhi::TextureFormat k_history_format = rhi::TextureFormat::Rgba16Float;
+constexpr rhi::TextureFormat k_occlusion_format = rhi::TextureFormat::Rgba8Unorm;
+// Where nothing is drawn, no motion is this large, by which hd_temporal.slang tells it.
+constexpr float k_no_motion = 1000.0f;
+// How many places in a pixel temporal anti-aliasing draws from before it starts again.
+constexpr std::uint32_t k_jitter_cycle = 16;
+
+// The n-th number of Halton's sequence in a base: spread evenly from 0 to 1, however many are
+// taken.
+float halton(std::uint32_t index, std::uint32_t base) {
+    float value = 0.0f;
+    float share = 1.0f;
+    for (std::uint32_t rest = index + 1; rest > 0; rest /= base) {
+        share /= static_cast<float>(base);
+        value += share * static_cast<float>(rest % base);
+    }
+    return value;
+}
+
+// A view-projection whose picture is moved by this much of clip space.
+Mat4 moved_on_screen(Mat4 view_projection, core::Vec2 by) {
+    for (Vec4& column : view_projection.columns) {
+        column.x += by.x * column.w;
+        column.y += by.y * column.w;
+    }
+    return view_projection;
+}
 
 struct BloomConstants {
     Vec4 settings;
@@ -461,10 +534,9 @@ constexpr std::uint32_t k_most_skinned_joints = 16384;
 constexpr std::uint32_t k_texels_per_joint = 3;
 constexpr std::uint32_t k_first_joint_texel = k_light_texture_width * k_light_texture_height;
 
-// The lights' texture's rows with room for `joints` joints below the lights.
-constexpr std::uint32_t light_texture_rows(std::uint32_t joints) {
-    return k_light_texture_height +
-           (joints * k_texels_per_joint + k_light_texture_width - 1) / k_light_texture_width;
+// The rows that `joints` joints take.
+constexpr std::uint32_t joint_rows(std::uint32_t joints) {
+    return (joints * k_texels_per_joint + k_light_texture_width - 1) / k_light_texture_width;
 }
 
 #if defined(DREAM_SPRITES_RENDERER)
@@ -476,6 +548,10 @@ constexpr bool k_sprites_only = true;
 constexpr std::string_view k_module_name = "forward_plus";
 constexpr std::uint32_t k_max_lights = 256;
 constexpr std::array<std::uint32_t, 3> k_clusters{16, 9, 24};
+#elif defined(DREAM_FORWARD_HD)
+constexpr std::string_view k_module_name = "forward_hd";
+constexpr std::uint32_t k_max_lights = 256;
+constexpr std::array<std::uint32_t, 3> k_clusters{16, 9, 24};
 #else
 constexpr std::string_view k_module_name = "forward";
 constexpr std::uint32_t k_max_lights = 16;
@@ -484,6 +560,20 @@ constexpr std::array<std::uint32_t, 3> k_clusters{1, 1, 1};
 #if !defined(DREAM_SPRITES_RENDERER)
 constexpr bool k_sprites_only = false;
 #endif
+#if defined(DREAM_FORWARD_HD)
+constexpr bool k_hd = true;
+// The renderer's own versions of the lit shaders.
+constexpr std::string_view k_lit_shaders = "hd_";
+#else
+constexpr bool k_hd = false;
+constexpr std::string_view k_lit_shaders = "";
+#endif
+
+// The lights' texture's rows with room for `joints` joints below the lights, and for forward_hd,
+// those joints a frame ago below them (ADR 0163).
+constexpr std::uint32_t light_texture_rows(std::uint32_t joints) {
+    return k_light_texture_height + joint_rows(joints) * (k_hd ? 2 : 1);
+}
 static_assert(k_light_header_texels + k_max_lights * k_texels_per_light +
                   (k_clusters[0] * k_clusters[1] * k_clusters[2] + 1) / 2 <
               k_light_texture_width * k_light_texture_height);
@@ -533,6 +623,12 @@ struct Settings {
     float soft_particles = 0.5f;
     // The scene's size against the window's, which only a lowered quality changes (ADR 0105).
     float render_scale = 1.0f;
+    // Only 'forward_hd' has these, and only with HDR (ADR 0163).
+    bool ambient_occlusion = k_hd;
+    // In meters, and as a power of the light let through.
+    float occlusion_radius = 0.6f;
+    float occlusion_strength = 1.0f;
+    bool temporal = k_hd;
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -791,6 +887,43 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
         return setting_error("Setting 'renderer.soft_particles' must be from 0 to 100 meters");
     }
     settings.soft_particles = static_cast<float>(soft);
+    if constexpr (k_hd) {
+        if (const std::optional<bool> on = config.get_bool("renderer.ambient_occlusion")) {
+            settings.ambient_occlusion = *on;
+        } else if (config.contains("renderer.ambient_occlusion")) {
+            return setting_error("Setting 'renderer.ambient_occlusion' must be true or false");
+        }
+        const double radius = config.get_float("renderer.ambient_occlusion_radius")
+                                  .value_or(settings.occlusion_radius);
+        if (!(radius >= 0.01 && radius <= 10.0)) {
+            return setting_error(
+                "Setting 'renderer.ambient_occlusion_radius' must be from 0.01 to 10 meters");
+        }
+        settings.occlusion_radius = static_cast<float>(radius);
+        const double strength = config.get_float("renderer.ambient_occlusion_strength")
+                                    .value_or(settings.occlusion_strength);
+        if (!(strength >= 0.0 && strength <= 4.0)) {
+            return setting_error(
+                "Setting 'renderer.ambient_occlusion_strength' must be from 0 to 4");
+        }
+        settings.occlusion_strength = static_cast<float>(strength);
+        const std::string_view anti_aliasing =
+            config.get_string("renderer.anti_aliasing").value_or("temporal");
+        if (anti_aliasing != "temporal" && anti_aliasing != "none") {
+            return setting_error(
+                std::format("Setting 'renderer.anti_aliasing' must be \"temporal\" "
+                            "or \"none\", not \"{}\"",
+                            anti_aliasing));
+        }
+        settings.temporal = anti_aliasing == "temporal";
+        if ((settings.temporal || settings.ambient_occlusion) &&
+            !(settings.hdr_format.has_value() && usable(k_motion_format))) {
+            DREAM_LOG_WARNING("The graphics device can't draw what ambient occlusion and temporal "
+                              "anti-aliasing need, so the scene is drawn without them");
+            settings.temporal = false;
+            settings.ambient_occlusion = false;
+        }
+    }
     if (!settings.hdr_format.has_value()) {
         settings.bloom = false;
         settings.soft_particles = 0.0f;
@@ -832,6 +965,8 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     settings.soft_particles = quality.soft_particles ? project.soft_particles : 0.0f;
     settings.lod_error = project.lod_error * std::max(quality.lod_error_scale, 0.0f);
     settings.render_scale = std::clamp(quality.render_scale, 0.25f, 1.0f);
+    settings.ambient_occlusion = project.ambient_occlusion && quality.ambient_occlusion;
+    settings.temporal = project.temporal && quality.temporal_anti_aliasing;
     return settings;
 }
 
@@ -1263,6 +1398,12 @@ struct Pipelines {
     // Bloom's halving and adding back, only with HDR (ADR 0040).
     OwnedPipeline bloom_down;
     OwnedPipeline bloom_up;
+    // forward_hd's (ADR 0163): the first pass over the scene, in LitPipelines' places for opaque
+    // and cut-out parts, then ambient occlusion and temporal anti-aliasing.
+    LitPipelines prepass;
+    OwnedPipeline occlusion;
+    OwnedPipeline occlusion_blur;
+    OwnedPipeline temporal;
     // The frame onto the window through a color matrix (ADR 0103).
     OwnedPipeline color_filter;
     std::vector<WindowPipeline> window;
@@ -1288,26 +1429,48 @@ enum class MaterialStage : std::uint8_t {
     FogLightShadowsFragment,
     MaskedFogLightShadowsFragment,
     MaskedShadowFragment,
+    // Only 'forward_hd' has the rest (ADR 0163).
+    PrepassVertex,
+    SkinnedPrepassVertex,
+    MaskedPrepassVertex,
+    MaskedSkinnedPrepassVertex,
+    PrepassFragment,
+    MaskedPrepassFragment,
     Count,
 };
-constexpr std::size_t k_material_stages = static_cast<std::size_t>(MaterialStage::Count);
-constexpr std::array<std::string_view, k_material_stages> k_material_stage_files{
-    "forward.vert",
-    "forward_skinned.vert",
-    "material_shadow.vert",
-    "material_shadow_skinned.vert",
-    "forward.frag",
-    "forward_masked.frag",
-    "forward_light_shadows.frag",
-    "forward_masked_light_shadows.frag",
-    "forward_fog.frag",
-    "forward_masked_fog.frag",
-    "forward_fog_light_shadows.frag",
-    "forward_masked_fog_light_shadows.frag",
-    "material_shadow.frag",
-};
+constexpr std::size_t k_material_stages =
+    static_cast<std::size_t>(k_hd ? MaterialStage::Count : MaterialStage::PrepassVertex);
+constexpr std::array<std::string_view, static_cast<std::size_t>(MaterialStage::Count)>
+    k_material_stage_files{
+        "forward.vert",
+        "forward_skinned.vert",
+        "material_shadow.vert",
+        "material_shadow_skinned.vert",
+        "forward.frag",
+        "forward_masked.frag",
+        "forward_light_shadows.frag",
+        "forward_masked_light_shadows.frag",
+        "forward_fog.frag",
+        "forward_masked_fog.frag",
+        "forward_fog_light_shadows.frag",
+        "forward_masked_fog_light_shadows.frag",
+        "material_shadow.frag",
+        "hd_prepass.vert",
+        "hd_prepass_skinned.vert",
+        "hd_prepass_masked.vert",
+        "hd_prepass_masked_skinned.vert",
+        "hd_prepass.frag",
+        "hd_prepass_masked.frag",
+    };
 constexpr bool is_vertex(MaterialStage stage) {
-    return stage <= MaterialStage::SkinnedShadowVertex;
+    return stage <= MaterialStage::SkinnedShadowVertex ||
+           (stage >= MaterialStage::PrepassVertex &&
+            stage <= MaterialStage::MaskedSkinnedPrepassVertex);
+}
+// The file a stage is compiled to, less the graphics API's suffix.
+std::string material_stage_file(std::size_t stage) {
+    const std::string_view file = k_material_stage_files[stage];
+    return std::format("{}{}", file.starts_with("forward") ? k_lit_shaders : "", file);
 }
 
 // One way of drawing a material shader, each with a pipeline of its own.
@@ -1321,10 +1484,13 @@ struct MaterialVariant {
     bool light_shadows = false;
     // In the scene's fog (ADR 0146).
     bool fog = false;
+    // Into forward_hd's first pass (ADR 0163).
+    bool prepass = false;
 
-    static constexpr std::size_t k_count = 96;
+    static constexpr std::size_t k_count = k_hd ? 144 : 96;
     [[nodiscard]] constexpr std::size_t index() const {
-        std::size_t at = (shadow ? 1u : 0u) * 3 + static_cast<std::size_t>(alpha_mode);
+        std::size_t at =
+            (shadow ? 1u : (prepass ? 2u : 0u)) * 3 + static_cast<std::size_t>(alpha_mode);
         for (const bool way : {skinned, double_sided, light_shadows, fog}) {
             at = at * 2 + (way ? 1u : 0u);
         }
@@ -1378,6 +1544,10 @@ public:
         m_bloom.clear();
         m_filter_color.reset();
         m_filter_depth.reset();
+        m_motion.reset();
+        m_half_occlusion.reset();
+        m_occlusion.reset();
+        m_history = {};
     }
 
     core::Result<void> start(rhi::Device& device) override {
@@ -1387,6 +1557,8 @@ public:
             return settings.error();
         }
         m_settings = settings.value();
+        // Even where a lower quality has turned both off: the scene's pipelines are made for it.
+        m_prepass = k_hd && (m_settings.ambient_occlusion || m_settings.temporal);
 
         if constexpr (k_sprites_only) {
             // No 3D scene: the window is drawn into directly, without HDR, shadows or lights.
@@ -1423,14 +1595,16 @@ public:
             return false;
         } else {
             const ShadowAtlas before = shadow_atlas(m_settings);
-            const bool bloom = m_settings.bloom;
+            const auto targets =
+                std::tuple{m_settings.bloom, m_settings.ambient_occlusion, m_settings.temporal};
             m_settings = lowered(m_project, quality);
             const ShadowAtlas after = shadow_atlas(m_settings);
             if (before != after || (m_settings.shadow_resolution > 0 && !m_shadow_map.exists())) {
                 make_shadow_map();
             }
-            if (bloom != m_settings.bloom) {
-                // Made again by the next frame, with bloom's images or without.
+            if (targets !=
+                std::tuple{m_settings.bloom, m_settings.ambient_occlusion, m_settings.temporal}) {
+                // Made again by the next frame, with bloom's images and the rest or without.
                 m_hdr_color.reset();
                 m_hdr_depth.reset();
                 m_bloom.clear();
@@ -1595,6 +1769,13 @@ private:
                                                       m_settings.bloom_threshold,
                                                       m_settings.bloom_intensity)
                                         : std::string("; no bloom");
+        if constexpr (k_hd) {
+            description +=
+                m_settings.ambient_occlusion
+                    ? std::format("; ambient occlusion within {} m", m_settings.occlusion_radius)
+                    : std::string("; no ambient occlusion");
+            description += m_settings.temporal ? "; temporal anti-aliasing" : "; no anti-aliasing";
+        }
         description += m_settings.soft_particles > 0.0f
                            ? std::format("; particles fade over {} m before surfaces",
                                          m_settings.soft_particles)
@@ -1672,6 +1853,23 @@ private:
     // The 3D scene's pipelines, added to those make_pipelines made, which every renderer of this
     // file draws with.
     core::Result<Pipelines> make_scene_pipelines(const FileReader& read_file, Pipelines made);
+    // forward_hd's own, added to those (ADR 0163).
+    core::Result<void> make_hd_pipelines(const FileReader& read_file, Pipelines& made);
+    // The frame's camera for the scene: moved by a fraction of a pixel for temporal anti-aliasing.
+    [[nodiscard]] View scene_view(const Frame& frame) const;
+    // Finds where each part was a frame ago, and writes last frame's joints below this one's.
+    void prepare_motion(rhi::CommandList& commands, const Frame& frame);
+    // The first pass over the scene, and ambient occlusion from it. `uniforms` is the scene's.
+    void draw_prepass(rhi::CommandList& commands, const Frame& frame, FrameUniforms uniforms,
+                      const core::Frustum* bounds);
+    // Draws over the whole of `target` with one of forward_hd's pipelines, which reads the scene's
+    // depth and what `bind` binds.
+    void draw_screen(rhi::CommandList& commands, rhi::PipelineHandle pipeline,
+                     rhi::TextureHandle target, platform::SurfaceSize size,
+                     const std::function<void()>& bind_textures);
+    // Adds the scene drawn to the frames before, and returns the sum's image, which the rest of the
+    // frame reads in the scene's place. The scene's own without temporal anti-aliasing.
+    rhi::TextureHandle draw_temporal(rhi::CommandList& commands);
     // The game's shader for a part, or null for the standard surface.
     [[nodiscard]] MaterialShader* material_shader(MaterialShaderId id) const {
         return id > 0 && id <= m_material_shaders.size() ? m_material_shaders[id - 1].get()
@@ -1689,6 +1887,7 @@ private:
                (mesh.shader_moves || mesh.material.alpha_mode == AlphaMode::Mask);
     }
     void fit_hdr_targets(platform::SurfaceSize size);
+    void make_hd_targets(platform::SurfaceSize size);
     [[nodiscard]] rhi::PipelineDesc material_desc(const MaterialShader& shader,
                                                   const MaterialVariant& variant) const;
     core::Result<void> make_filtered(const MaterialShader& shader, MaterialShader::Made& made);
@@ -1739,7 +1938,7 @@ private:
                   std::span<const std::byte> uniforms);
     // Adds the glow of the HDR target's brightest light back into it, between its pass and tone
     // mapping.
-    void draw_bloom(rhi::CommandList& commands);
+    void draw_bloom(rhi::CommandList& commands, rhi::TextureHandle scene);
 
     core::Config m_config;
     rhi::Device* m_device = nullptr;
@@ -1860,6 +2059,37 @@ private:
     Vec3 m_eye;
     bool m_warned_instances = false;
     bool m_warned_light_lists = false;
+
+    // forward_hd's (ADR 0163). Whether the scene has a first pass, and its targets: motion and
+    // normals; ambient occlusion at half size, then whole; and the frames added up, one of which
+    // each frame writes while it reads the other.
+    bool m_prepass = false;
+    OwnedTexture m_motion;
+    OwnedTexture m_half_occlusion;
+    OwnedTexture m_occlusion;
+    std::array<OwnedTexture, 2> m_history;
+    std::size_t m_newest_history = 0;
+    // Whether the newest history holds the frame before this one.
+    bool m_history_usable = false;
+    std::uint64_t m_frame_number = 0;
+    // The camera of the frame before, without its jitter, and whether there was one.
+    struct LastCamera {
+        Mat4 view_projection;
+        Vec3 eye;
+        Vec3 forward;
+    };
+    std::optional<LastCamera> m_last_camera;
+    ScreenUniforms m_screen{};
+    // Each part a frame ago, by its id: its model matrix, and where its joints started.
+    struct LastPart {
+        Mat4 model;
+        std::uint64_t frame = 0;
+        std::optional<std::uint32_t> first_joint;
+    };
+    std::unordered_map<std::uint64_t, LastPart> m_last_parts;
+    std::vector<Vec4> m_last_joints;
+    // What the first pass reads for each part.
+    std::vector<InstanceData> m_prepass_instances;
 };
 
 core::Result<OwnedPipeline> ForwardRenderer::make_pipeline(const rhi::PipelineDesc& desc,
@@ -2072,7 +2302,9 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         return plain;
     };
     for (std::size_t index = 0; index < k_fog_shaders; ++index) {
-        auto code = read_file(std::format("assets:/shaders/{}{}", k_fog_shader_files[index],
+        const std::string_view file = k_fog_shader_files[index];
+        auto code = read_file(std::format("assets:/shaders/{}{}{}",
+                                          file.starts_with("forward") ? k_lit_shaders : "", file,
                                           device.shader_file_suffix()));
         if (!code.has_value()) {
             return code.error();
@@ -2083,12 +2315,13 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         rhi::VertexAttribute{0, rhi::VertexFormat::Float2, 0},
     };
 
-    const core::Result<rhi::ShaderHandle> vertex = shader("forward.vert", rhi::ShaderStage::Vertex);
+    const core::Result<rhi::ShaderHandle> vertex =
+        shader(std::format("{}forward.vert", k_lit_shaders), rhi::ShaderStage::Vertex);
     if (!vertex.has_value()) {
         return vertex.error();
     }
     const core::Result<rhi::ShaderHandle> skinned_vertex =
-        shader("forward_skinned.vert", rhi::ShaderStage::Vertex);
+        shader(std::format("{}forward_skinned.vert", k_lit_shaders), rhi::ShaderStage::Vertex);
     if (!skinned_vertex.has_value()) {
         return skinned_vertex.error();
     }
@@ -2131,8 +2364,9 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         const std::array<std::string_view, 4> names{"forward", "forward_masked", "forward_skinned",
                                                     "forward_masked_skinned"};
         for (std::size_t index = 0; index < names.size(); ++index) {
-            const core::Result<rhi::ShaderHandle> fragment = shader(
-                std::format("{}{}.frag", names[index], suffix), rhi::ShaderStage::Fragment);
+            const core::Result<rhi::ShaderHandle> fragment =
+                shader(std::format("{}{}{}.frag", k_lit_shaders, names[index], suffix),
+                       rhi::ShaderStage::Fragment);
             if (!fragment.has_value()) {
                 return fragment.error();
             }
@@ -2546,7 +2780,104 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         return sky.error();
     }
     made.sky = std::move(sky).value();
+    if (m_prepass) {
+        if (const core::Result<void> hd_made = make_hd_pipelines(read_file, made);
+            !hd_made.has_value()) {
+            return hd_made.error();
+        }
+    }
     return made;
+}
+
+core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_file,
+                                                      Pipelines& made) {
+    const auto shader = [&](std::string_view name,
+                            rhi::ShaderStage stage) -> core::Result<rhi::ShaderHandle> {
+        core::Result<OwnedShader> loaded = load_shader(read_file, name, stage);
+        if (!loaded.has_value()) {
+            return loaded.error();
+        }
+        made.shaders.push_back(std::move(loaded).value());
+        return made.shaders.back().get();
+    };
+    const auto pipeline = [&](std::string_view name, rhi::PipelineDesc desc,
+                              std::span<OwnedPipeline* const> out) -> core::Result<void> {
+        const core::Result<rhi::ShaderHandle> vertex =
+            shader(std::format("{}.vert", name), rhi::ShaderStage::Vertex);
+        if (!vertex.has_value()) {
+            return vertex.error();
+        }
+        const core::Result<rhi::ShaderHandle> fragment =
+            shader(std::format("{}.frag", name), rhi::ShaderStage::Fragment);
+        if (!fragment.has_value()) {
+            return fragment.error();
+        }
+        desc.vertex_shader = vertex.value();
+        desc.fragment_shader = fragment.value();
+        // The second, where there is one, for double-sided parts.
+        for (OwnedPipeline* const kept : out) {
+            core::Result<OwnedPipeline> created = make_pipeline(desc, made);
+            if (!created.has_value()) {
+                return created.error();
+            }
+            *kept = std::move(created).value();
+            desc.cull = rhi::CullMode::None;
+        }
+        return {};
+    };
+
+    LitPipelines& first = made.prepass;
+    for (const auto& [name, skinned, sided] :
+         {std::tuple{"hd_prepass", false, &first.forward},
+          std::tuple{"hd_prepass_masked", false, &first.masked},
+          std::tuple{"hd_prepass_skinned", true, &first.forward_skinned},
+          std::tuple{"hd_prepass_masked_skinned", true, &first.masked_skinned}}) {
+        const std::array<OwnedPipeline*, 2> out{&sided->one_sided, &sided->double_sided};
+        const core::Result<void> created = pipeline(
+            name,
+            rhi::PipelineDesc{
+                .vertex_stride = sizeof(MeshVertex),
+                .attributes = skinned ? std::span<const rhi::VertexAttribute>(k_skinned_attributes)
+                                      : std::span<const rhi::VertexAttribute>(k_attributes),
+                .instance_stride = sizeof(InstanceData),
+                .instance_attributes = k_instance_attributes,
+                .color_target = k_motion_format,
+                .depth_target = k_depth_format,
+            },
+            out);
+        if (!created.has_value()) {
+            return created;
+        }
+    }
+
+    constexpr std::array k_screen_attributes{
+        rhi::VertexAttribute{0, rhi::VertexFormat::Float2, offsetof(ScreenVertex, position)},
+        rhi::VertexAttribute{1, rhi::VertexFormat::Float2, offsetof(ScreenVertex, uv)},
+    };
+    for (const auto& [name, wanted, format, kept] :
+         {std::tuple{"hd_ambient_occlusion", m_project.ambient_occlusion, k_occlusion_format,
+                     &made.occlusion},
+          std::tuple{"hd_ambient_occlusion_blur", m_project.ambient_occlusion, k_occlusion_format,
+                     &made.occlusion_blur},
+          std::tuple{"hd_temporal", m_project.temporal, k_history_format, &made.temporal}}) {
+        if (!wanted) {
+            continue;
+        }
+        const std::array<OwnedPipeline*, 1> out{kept};
+        const core::Result<void> created = pipeline(name,
+                                                    rhi::PipelineDesc{
+                                                        .vertex_stride = sizeof(ScreenVertex),
+                                                        .attributes = k_screen_attributes,
+                                                        .depth_test = false,
+                                                        .cull = rhi::CullMode::None,
+                                                        .color_target = format,
+                                                    },
+                                                    out);
+        if (!created.has_value()) {
+            return created;
+        }
+    }
+    return {};
 }
 
 void ForwardRenderer::fit_hdr_targets(platform::SurfaceSize size) {
@@ -2581,6 +2912,9 @@ void ForwardRenderer::fit_hdr_targets(platform::SurfaceSize size) {
     }
     m_hdr_size = size;
 
+    if constexpr (k_hd) {
+        make_hd_targets(size);
+    }
     m_bloom.clear();
     m_bloom_sizes.clear();
     if (m_settings.bloom) {
@@ -2635,7 +2969,7 @@ bool ForwardRenderer::draw_sky(rhi::CommandList& commands, const Frame& frame,
     return true;
 }
 
-void ForwardRenderer::draw_bloom(rhi::CommandList& commands) {
+void ForwardRenderer::draw_bloom(rhi::CommandList& commands, rhi::TextureHandle scene) {
     if (m_bloom.empty() || !m_pipelines->bloom_down.exists() || !m_pipelines->bloom_up.exists()) {
         return;
     }
@@ -2664,7 +2998,7 @@ void ForwardRenderer::draw_bloom(rhi::CommandList& commands) {
         const bool first = level == 0;
         const core::Vec2 step = first ? texel(m_hdr_size) * 2.0f : texel(m_bloom_sizes[level - 1]);
         pass(m_bloom[level].get(), false, m_pipelines->bloom_down.get(),
-             first ? m_hdr_color.get() : m_bloom[level - 1].get(),
+             first ? scene : m_bloom[level - 1].get(),
              Vec4{step.x, step.y, m_settings.bloom_threshold, first ? 1.0f : 0.0f});
     }
     // Each smaller image added to the next larger. Tone mapping adds the largest to the scene.
@@ -3171,7 +3505,7 @@ ForwardRenderer::load_material_shader(std::string_view name, const FileReader& r
     made->info = std::move(info).value();
     for (std::size_t stage = 0; stage < k_material_stages; ++stage) {
         auto code = read_file(
-            material_shader_file(name, std::format("{}{}", k_material_stage_files[stage], suffix)));
+            material_shader_file(name, std::format("{}{}", material_stage_file(stage), suffix)));
         if (!code.has_value()) {
             return code.error();
         }
@@ -3222,6 +3556,16 @@ core::Result<void> ForwardRenderer::prepare_material_shader(MaterialShaderId id,
             }
         }
     }
+    if (m_prepass && use.alpha_mode != AlphaMode::Blend) {
+        if (const auto made =
+                make_material_pipeline(*shader, MaterialVariant{.alpha_mode = use.alpha_mode,
+                                                                .skinned = use.skinned,
+                                                                .double_sided = use.double_sided,
+                                                                .prepass = true});
+            !made.has_value()) {
+            return made.error();
+        }
+    }
     const bool casts =
         use.alpha_mode == AlphaMode::Mask || (use.moves && use.alpha_mode == AlphaMode::Opaque);
     if (casts && m_project.shadow_resolution > 0) {
@@ -3242,6 +3586,15 @@ std::pair<MaterialStage, std::optional<MaterialStage>> stages_of(const MaterialV
     if (variant.shadow) {
         return {variant.skinned ? MaterialStage::SkinnedShadowVertex : MaterialStage::ShadowVertex,
                 masked ? std::optional(MaterialStage::MaskedShadowFragment) : std::nullopt};
+    }
+    if (variant.prepass) {
+        const MaterialStage vertex =
+            masked ? (variant.skinned ? MaterialStage::MaskedSkinnedPrepassVertex
+                                      : MaterialStage::MaskedPrepassVertex)
+                   : (variant.skinned ? MaterialStage::SkinnedPrepassVertex
+                                      : MaterialStage::PrepassVertex);
+        return {vertex,
+                masked ? MaterialStage::MaskedPrepassFragment : MaterialStage::PrepassFragment};
     }
     MaterialStage fragment = masked ? MaterialStage::MaskedFragment : MaterialStage::Fragment;
     if (variant.fog && variant.light_shadows) {
@@ -3284,7 +3637,7 @@ rhi::PipelineDesc ForwardRenderer::material_desc(const MaterialShader& shader,
     if (variant.double_sided) {
         desc.cull = rhi::CullMode::None;
     }
-    desc.color_target = m_project.hdr_format;
+    desc.color_target = variant.prepass ? std::optional(k_motion_format) : m_project.hdr_format;
     desc.depth_target =
         m_project.hdr_format.has_value() ? std::optional(k_depth_format) : std::nullopt;
     return desc;
@@ -3426,8 +3779,11 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         const Chosen& chosen = m_chosen[index];
         const MeshMaterial& material = mesh.material;
         const bool shaded = with_shader(mesh);
+        // The passes that draw no light read textures only to cut holes.
+        const bool plain = pass == Pass::Shadow || pass == Pass::Prepass;
         const auto texture = [&](rhi::TextureHandle handle) {
-            return casters && (!shaded || pass == Pass::Shadow) ? rhi::TextureHandle{} : handle;
+            return (casters || is_prepass(pass)) && (!shaded || plain) ? rhi::TextureHandle{}
+                                                                       : handle;
         };
         // Skinned parts each read their own joints, so they share draws too, but not with parts
         // that aren't skinned, whose pipelines differ.
@@ -3436,7 +3792,7 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
             !casters && material.double_sided, skinned, shaded ? mesh.shader : 0,
             shaded ? reinterpret_cast<std::uintptr_t>(mesh.shader_parameters.data()) : 0,
             mesh.vertices, mesh.indices, chosen.first_index, chosen.index_count,
-            pass == Pass::Shadow ? rhi::TextureHandle{} : material.base_color_texture,
+            plain ? rhi::TextureHandle{} : material.base_color_texture,
             texture(material.normal_texture), texture(material.metallic_roughness_texture),
             texture(material.occlusion_texture), texture(material.emissive_texture));
     };
@@ -3470,6 +3826,9 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
             return (skinned ? made.shadow_skinned : made.shadow).get();
         case Pass::ShadowMasked:
             return (skinned ? made.shadow_masked_skinned : made.shadow_masked).get();
+        case Pass::Prepass:
+        case Pass::PrepassMasked:
+            return lit_pipeline(made.prepass, mesh);
         case Pass::Opaque:
         case Pass::Masked:
         case Pass::Blend:
@@ -3495,7 +3854,8 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         const Chosen& chosen = m_chosen[m_order[first]];
         m_batch.clear();
         for (std::size_t at = first; at < last; ++at) {
-            m_batch.push_back(m_instances[m_order[at]]);
+            m_batch.push_back(is_prepass(pass) ? m_prepass_instances[m_order[at]]
+                                               : m_instances[m_order[at]]);
         }
         const auto count = static_cast<std::uint32_t>(last - first);
         first = last;
@@ -3508,8 +3868,10 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
                                         .alpha_mode = mesh.material.alpha_mode,
                                         .skinned = !mesh.joint_matrices.empty(),
                                         .double_sided = !casters && mesh.material.double_sided,
-                                        .light_shadows = !casters && m_light_shadows_in_frame,
-                                        .fog = !casters && m_fog_in_frame});
+                                        .light_shadows = !casters && !is_prepass(pass) &&
+                                                         m_light_shadows_in_frame,
+                                        .fog = !casters && !is_prepass(pass) && m_fog_in_frame,
+                                        .prepass = is_prepass(pass)});
             // Its time and parameters, when they aren't those of the draw before.
             if (wanted.is_valid() &&
                 (sent_shader != mesh.shader || sent_parameters != mesh.shader_parameters.data())) {
@@ -3538,9 +3900,9 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
             commands.bind_index_buffer(mesh.indices, rhi::IndexFormat::UInt32);
             bound_indices = mesh.indices;
         }
-        if (pass == Pass::ShadowMasked && !with_shader(mesh)) {
+        if ((pass == Pass::ShadowMasked || pass == Pass::PrepassMasked) && !with_shader(mesh)) {
             commands.bind_texture(mesh.material.base_color_texture);
-        } else if (pass != Pass::Shadow) {
+        } else if (pass != Pass::Shadow && pass != Pass::Prepass) {
             const MeshMaterial& material = mesh.material;
             commands.bind_texture(material.base_color_texture);
             // Without a normal map, a flat one, which leaves the surface's normal as it is.
@@ -3807,9 +4169,9 @@ void ForwardRenderer::draw_particles(rhi::CommandList& commands, const Frame& fr
                              soft ? m_settings.soft_particles : 0.0f, view.z_near, view.z_far},
             .batch = Vec4{batch.blend == ParticleBlend::Additive ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
         if (soft) {
-            // One over the scene depth's size, the frame's, to find a pixel's texel in it.
-            constants.right.w = 1.0f / static_cast<float>(std::max(frame.size.width, 1u));
-            constants.up.w = 1.0f / static_cast<float>(std::max(frame.size.height, 1u));
+            // One over the scene depth's size, to find a pixel's texel in it.
+            constants.right.w = 1.0f / static_cast<float>(std::max(m_hdr_size.width, 1u));
+            constants.up.w = 1.0f / static_cast<float>(std::max(m_hdr_size.height, 1u));
         }
         return constants;
     };
@@ -4213,8 +4575,269 @@ FrameStats ForwardRenderer::render(rhi::CommandList& commands, const Frame& fram
     }
 }
 
-FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame& frame) {
+void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
+    m_motion.reset();
+    m_half_occlusion.reset();
+    m_occlusion.reset();
+    m_history = {};
+    m_history_usable = false;
+    if (!m_prepass) {
+        return;
+    }
+    const auto make = [&](platform::SurfaceSize of, rhi::TextureFormat format) -> OwnedTexture {
+        const core::Result<rhi::TextureHandle> texture = m_device->create_texture(
+            rhi::TextureDesc{
+                .width = of.width, .height = of.height, .format = format, .render_target = true},
+            {});
+        if (!texture.has_value()) {
+            DREAM_LOG_ERROR("Could not make one of the renderer's targets: {}",
+                            texture.error().message);
+            return {};
+        }
+        return OwnedTexture(*m_device, texture.value());
+    };
+    m_motion = make(size, k_motion_format);
+    if (!m_motion.exists()) {
+        return;
+    }
+    if (m_settings.ambient_occlusion) {
+        m_half_occlusion = make({(size.width + 1) / 2, (size.height + 1) / 2}, k_occlusion_format);
+        m_occlusion = make(size, k_occlusion_format);
+        if (!m_half_occlusion.exists() || !m_occlusion.exists()) {
+            m_occlusion.reset();
+        }
+    }
+    if (m_settings.temporal) {
+        for (OwnedTexture& history : m_history) {
+            history = make(size, k_history_format);
+        }
+        if (!m_history[0].exists() || !m_history[1].exists()) {
+            m_history = {};
+        }
+    }
+}
+
+View ForwardRenderer::scene_view(const Frame& frame) const {
+    View view = *frame.view;
+    if (m_settings.temporal && m_history[0].exists()) {
+        // Half a pixel at most either way, which is one over the size in clip space.
+        const auto place = static_cast<std::uint32_t>(m_frame_number % k_jitter_cycle);
+        view.view_projection = moved_on_screen(
+            view.view_projection,
+            core::Vec2{(halton(place, 2) * 2.0f - 1.0f) / static_cast<float>(m_hdr_size.width),
+                       (halton(place, 3) * 2.0f - 1.0f) / static_cast<float>(m_hdr_size.height)});
+    }
+    return view;
+}
+
+void ForwardRenderer::prepare_motion(rhi::CommandList& commands, const Frame& frame) {
+    DREAM_PROFILE_ZONE("Prepare motion");
+    const std::size_t first_last_joint =
+        k_first_joint_texel +
+        std::size_t{joint_rows(m_settings.max_skinned_joints)} * k_light_texture_width;
+    // The joints a frame ago start as this frame's, for parts that weren't there.
+    const std::size_t joint_texels = std::size_t{m_joint_rows_used} * k_light_texture_width;
+    const std::span<Vec4> joints =
+        std::span(m_light_data).subspan(k_first_joint_texel, joint_texels);
+    const std::span<Vec4> last_joints =
+        std::span(m_light_data).subspan(joint_texels > 0 ? first_last_joint : 0, joint_texels);
+    std::ranges::copy(joints, last_joints.begin());
+
+    m_prepass_instances.resize(frame.meshes.size());
+    std::uint32_t poses_done = 0;
+    for (std::size_t index = 0; index < frame.meshes.size(); ++index) {
+        const MeshDraw& mesh = frame.meshes[index];
+        std::optional<std::uint32_t> first_joint;
+        if (!mesh.joint_matrices.empty() && m_joint_start[index] >= 0.0f) {
+            first_joint = static_cast<std::uint32_t>(m_joint_start[index]) - k_first_joint_texel;
+        }
+        Mat4 last_model = mesh.model;
+        if (mesh.id != 0) {
+            LastPart& last = m_last_parts[mesh.id];
+            // Drawn in the frame before, and not longer ago.
+            if (last.frame != 0 && last.frame + 1 == m_frame_number) {
+                last_model = last.model;
+                // Parts of one skin share a pose, which prepare_joints placed in the parts' order,
+                // so each is copied for the first of them.
+                if (first_joint.has_value() && *first_joint >= poses_done &&
+                    last.first_joint.has_value()) {
+                    const std::size_t texels =
+                        std::min(mesh.joint_matrices.size(), k_max_joints) * k_texels_per_joint;
+                    if (*last.first_joint + texels <= m_last_joints.size()) {
+                        std::ranges::copy(
+                            std::span(m_last_joints).subspan(*last.first_joint, texels),
+                            last_joints.begin() + static_cast<std::ptrdiff_t>(*first_joint));
+                    }
+                    poses_done = *first_joint + static_cast<std::uint32_t>(texels);
+                }
+            }
+            last =
+                LastPart{.model = mesh.model, .frame = m_frame_number, .first_joint = first_joint};
+        }
+        // As hd_prepass.slang reads an instance: the model matrix, with the base color's alpha in
+        // the last column's w; three rows of the last frame's, in the normals' place; then the
+        // normals' matrix, with the alpha cutoff in its first column's w.
+        const InstanceData& lit = m_instances[index];
+        InstanceData& first = m_prepass_instances[index];
+        first.model = lit.model;
+        first.model[3].w = mesh.material.base_color.w;
+        const std::array<Vec4, 4>& columns = last_model.columns;
+        first.normals = {Vec4{columns[0].x, columns[1].x, columns[2].x, columns[3].x},
+                         Vec4{columns[0].y, columns[1].y, columns[2].y, columns[3].y},
+                         Vec4{columns[0].z, columns[1].z, columns[2].z, columns[3].z}};
+        first.base_color = lit.normals[0];
+        first.material = lit.normals[1];
+        first.emissive = lit.normals[2];
+    }
+    m_last_joints.assign(joints.begin(), joints.end());
+    // Forgets parts that are gone, once they are as many as those that aren't.
+    if (m_last_parts.size() > 2 * frame.meshes.size() + 256) {
+        std::erase_if(m_last_parts,
+                      [&](const auto& part) { return part.second.frame != m_frame_number; });
+    }
+    if (joint_texels > 0) {
+        commands.update_texture(
+            m_light_texture.get(),
+            static_cast<std::uint32_t>(first_last_joint / k_light_texture_width),
+            std::as_bytes(last_joints));
+    }
+}
+
+void ForwardRenderer::draw_screen(rhi::CommandList& commands, rhi::PipelineHandle pipeline,
+                                  rhi::TextureHandle target, platform::SurfaceSize size,
+                                  const std::function<void()>& bind_textures) {
+    m_screen.size.z = static_cast<float>(size.width);
+    m_screen.size.w = static_cast<float>(size.height);
+    commands.begin_render_pass(rhi::RenderTargets{.color = target, .clear_depth = std::nullopt});
+    commands.bind_pipeline(pipeline);
+    commands.set_uniforms(std::as_bytes(std::span(&m_screen, 1)));
+    commands.bind_texture(rhi::k_depth_read_slot, m_hdr_depth.get());
+    bind_textures();
+    commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
+                           static_cast<std::uint32_t>(k_screen_triangle.size()));
+    commands.end_render_pass();
+}
+
+void ForwardRenderer::draw_prepass(rhi::CommandList& commands, const Frame& frame,
+                                   FrameUniforms uniforms, const core::Frustum* bounds) {
+    const View& plain = *frame.view;
+    const Mat4& drawn = uniforms.view_projection;
+    const Mat4 clip_to_world = core::inverse(drawn).value_or(Mat4{});
+    const Vec4 middle = clip_to_world * Vec4{0.0f, 0.0f, 0.0f, 1.0f};
+    const Vec3 forward =
+        core::normalized(Vec3{middle.x, middle.y, middle.z} * (1.0f / middle.w) - plain.eye);
+
+    // Where the camera is somewhere else at once, as after a cut, what it saw before is of no use.
+    constexpr float k_jump_meters = 10.0f;
+    if (m_last_camera.has_value() &&
+        (core::length(m_last_camera->eye - plain.eye) > k_jump_meters ||
+         core::dot(m_last_camera->forward, forward) < 0.5f)) {
+        m_last_camera.reset();
+        m_history_usable = false;
+    }
+    const Mat4 last =
+        m_last_camera.has_value() ? m_last_camera->view_projection : plain.view_projection;
+    m_last_camera = LastCamera{plain.view_projection, plain.eye, forward};
+
+    // The view's rows are the camera's axes, scaled by the projection.
+    const Mat4& matrix = plain.view_projection;
+    const Vec3 across{matrix.columns[0].x, matrix.columns[1].x, matrix.columns[2].x};
+    const Vec3 above{matrix.columns[0].y, matrix.columns[1].y, matrix.columns[2].y};
+    m_screen = ScreenUniforms{
+        .clip_to_world = clip_to_world,
+        .clip_to_last = last * core::inverse(plain.view_projection).value_or(Mat4{}),
+        .eye = extend(plain.eye, plain.z_near),
+        .forward = extend(forward, plain.z_far),
+        .right = extend(core::normalized(across), core::length(across) * 0.5f),
+        .up = extend(core::normalized(above), core::length(above) * 0.5f),
+        .size = Vec4{static_cast<float>(m_hdr_size.width), static_cast<float>(m_hdr_size.height),
+                     0.0f, 0.0f},
+        .occlusion =
+            Vec4{m_settings.occlusion_radius, m_settings.occlusion_strength,
+                 m_settings.temporal ? static_cast<float>(m_frame_number % k_jitter_cycle) : 0.0f,
+                 0.0f},
+        .temporal = Vec4{}};
+
+    uniforms.cascades[0] = plain.view_projection;
+    uniforms.cascades[1] = last;
+    uniforms.cascades[2].columns[0].x =
+        static_cast<float>(joint_rows(m_settings.max_skinned_joints) * k_light_texture_width);
+    {
+        DREAM_PROFILE_ZONE("First pass");
+        commands.begin_render_pass(
+            rhi::RenderTargets{.color = m_motion.get(),
+                               .depth = m_hdr_depth.get(),
+                               .clear_color = rhi::ClearColor{k_no_motion, 0.0f, 0.0f, 0.0f}});
+        commands.bind_pipeline(m_pipelines->prepass.forward.one_sided.get());
+        commands.set_uniforms(std::as_bytes(std::span(&uniforms, 1)));
+        if (m_joint_rows_used > 0) {
+            commands.bind_texture(k_light_slot, m_light_texture.get());
+        }
+        FrameStats counted_later;
+        draw_meshes(commands, frame.meshes, Pass::Prepass, bounds, counted_later);
+        draw_meshes(commands, frame.meshes, Pass::PrepassMasked, bounds, counted_later);
+        commands.end_render_pass();
+    }
+    if (m_occlusion.exists()) {
+        DREAM_PROFILE_ZONE("Ambient occlusion");
+        draw_screen(commands, m_pipelines->occlusion.get(), m_half_occlusion.get(),
+                    {(m_hdr_size.width + 1) / 2, (m_hdr_size.height + 1) / 2},
+                    [&] { commands.bind_texture(k_motion_slot, m_motion.get()); });
+        draw_screen(commands, m_pipelines->occlusion_blur.get(), m_occlusion.get(), m_hdr_size,
+                    [&] { commands.bind_texture(m_half_occlusion.get()); });
+    }
+}
+
+rhi::TextureHandle ForwardRenderer::draw_temporal(rhi::CommandList& commands) {
+    if (!m_history[0].exists() || !m_motion.exists()) {
+        return m_hdr_color.get();
+    }
+    DREAM_PROFILE_ZONE("Temporal anti-aliasing");
+    const std::size_t older = m_newest_history;
+    m_newest_history = 1 - older;
+    m_screen.temporal.x = m_history_usable ? 1.0f : 0.0f;
+    draw_screen(commands, m_pipelines->temporal.get(), m_history[m_newest_history].get(),
+                m_hdr_size, [&] {
+                    commands.bind_texture(m_hdr_color.get());
+                    commands.bind_texture(k_motion_slot, m_motion.get());
+                    if (m_history_usable) {
+                        commands.bind_texture(k_screen_slot, m_history[older].get());
+                    }
+                });
+    m_history_usable = true;
+    return m_history[m_newest_history].get();
+}
+
+FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame& given) {
     FrameStats stats;
+
+    // Without a 3D view, as in a 2D game, the window is cleared and drawn into directly, so the
+    // clear color isn't tone-mapped.
+    const bool hdr = m_settings.hdr_format.has_value() && m_pipelines->tone_map.exists() &&
+                     given.view.has_value();
+    if (hdr) {
+        const auto scaled = [&](std::uint32_t pixels) {
+            return std::max(static_cast<std::uint32_t>(
+                                std::lround(static_cast<float>(pixels) * m_settings.render_scale)),
+                            std::min(pixels, 1u));
+        };
+        fit_hdr_targets({scaled(given.size.width), scaled(given.size.height)});
+    }
+    // forward_hd's first pass, whose depth the scene's pipelines are made to draw against.
+    const bool prepass = m_prepass && hdr && m_hdr_color.exists() && m_motion.exists();
+    ++m_frame_number;
+    if (!prepass) {
+        m_last_camera.reset();
+        m_history_usable = false;
+    }
+    // The scene is drawn as its camera moved a little sees it, and what is measured against other
+    // frames, as the camera itself does.
+    std::optional<Frame> moved;
+    if (prepass) {
+        moved = given;
+        moved->view = scene_view(given);
+    }
+    const Frame& frame = moved.has_value() ? *moved : given;
 
     m_material_clock = material_clock(frame);
     m_material_bytes_used = 0;
@@ -4251,7 +4874,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             values.light_color_and_ambient = extend(sun.color * sun.intensity, sun.ambient);
             shadows = sun.casts_shadows && m_shadow_map.exists() && m_pipelines->shadow.exists();
             if (shadows) {
-                fit_cascades(values, camera, sun.direction, m_settings, cascade_bounds);
+                fit_cascades(values, *given.view, sun.direction, m_settings, cascade_bounds);
             }
         }
         if (m_shadow_map.exists()) {
@@ -4265,6 +4888,10 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                 m_settings.light_shadow_samples + 16 * m_settings.sun_shadow_samples);
             values.shadow_settings.z = static_cast<float>(atlas.cascade_size);
             values.shadow_settings.w = 1.0f / static_cast<float>(atlas.height());
+        }
+        if (prepass && m_occlusion.exists()) {
+            // hd_forward.slang reads the ambient occlusion (ADR 0163).
+            values.direction_to_light.w += 256.0f;
         }
         if (m_fog_in_frame) {
             values.view_or_fog = fog_uniforms(*frame.fog, camera, frame.sun.has_value());
@@ -4309,6 +4936,10 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                 std::as_bytes(std::span(m_light_data).subspan(
                     k_first_joint_texel, std::size_t{m_joint_rows_used} * k_light_texture_width)));
         }
+    }
+
+    if (prepass) {
+        prepare_motion(commands, given);
     }
 
     const bool light_shadows = !m_shadow_views.empty() && m_shadow_map.exists() &&
@@ -4376,18 +5007,6 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         m_shadow_map_fresh = false;
     }
 
-    // Without a 3D view, as in a 2D game, the window is cleared and drawn into directly, so the
-    // clear color isn't tone-mapped.
-    const bool hdr = m_settings.hdr_format.has_value() && m_pipelines->tone_map.exists() &&
-                     frame.view.has_value();
-    if (hdr) {
-        const auto scaled = [&](std::uint32_t pixels) {
-            return std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(pixels) *
-                                                                   m_settings.render_scale)),
-                            std::min(pixels, 1u));
-        };
-        fit_hdr_targets({scaled(frame.size.width), scaled(frame.size.height)});
-    }
     // Soft particles read the scene's depth, so they are drawn after its pass, in one of their own.
     const bool soft_particles = hdr && m_hdr_color.exists() && m_hdr_depth.exists() &&
                                 m_settings.soft_particles > 0.0f &&
@@ -4403,6 +5022,9 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         }
         if (shadows || light_shadows) {
             commands.bind_texture(rhi::k_shadow_slot, m_shadow_map.get());
+        }
+        if (prepass && m_occlusion.exists()) {
+            commands.bind_texture(k_screen_slot, m_occlusion.get());
         }
         // Without a lights' texture the slot keeps its default, which reads as no lights.
         if (m_light_texture.exists()) {
@@ -4427,8 +5049,14 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     };
     if (hdr && m_hdr_color.exists()) {
         // The scene in HDR, then tone-mapped onto the window, with the lines and interface over it.
-        commands.begin_render_pass(rhi::RenderTargets{
-            .color = m_hdr_color.get(), .depth = m_hdr_depth.get(), .clear_color = clear_color});
+        if (prepass) {
+            draw_prepass(commands, given, *uniforms, camera_bounds ? &*camera_bounds : nullptr);
+        }
+        commands.begin_render_pass(
+            rhi::RenderTargets{.color = m_hdr_color.get(),
+                               .depth = m_hdr_depth.get(),
+                               .clear_color = clear_color,
+                               .clear_depth = prepass ? std::nullopt : std::optional(1.0f)});
         draw_lit_scene();
         commands.end_render_pass();
         if (soft_particles) {
@@ -4440,10 +5068,11 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             draw_particles(commands, frame, stats, true);
             commands.end_render_pass();
         }
+        const rhi::TextureHandle scene = k_hd ? draw_temporal(commands) : m_hdr_color.get();
         const bool bloom = m_settings.bloom && !m_bloom.empty() &&
                            m_pipelines->bloom_down.exists() && m_pipelines->bloom_up.exists();
         if (bloom) {
-            draw_bloom(commands);
+            draw_bloom(commands, scene);
         }
 
         begin_window_pass(commands, rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
@@ -4462,7 +5091,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                                  1.0f / static_cast<float>(m_bloom_sizes[0].height), 0.0f, 0.0f}
                           : Vec4{}};
             bind(commands, m_pipelines->tone_map.get());
-            commands.bind_texture(1, m_hdr_color.get());
+            commands.bind_texture(1, scene);
             if (bloom) {
                 commands.bind_texture(3, m_bloom[0].get());
             }
@@ -4472,6 +5101,8 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         }
         // A pass starts without the scene's uniforms on some backends, and the lines read them.
         if (uniforms.has_value()) {
+            // The lines are drawn over the finished picture, which stands still.
+            uniforms->view_projection = given.view->view_projection;
             commands.set_uniforms(uniform_bytes());
         }
     } else {
@@ -4519,6 +5150,8 @@ core::Result<std::unique_ptr<SceneRenderer>> create(const core::Config& config) 
 [[nodiscard]] core::Result<void> register_renderer_sprites(core::ModuleRegistry& registry) {
 #elif defined(DREAM_FORWARD_PLUS)
 [[nodiscard]] core::Result<void> register_renderer_forward_plus(core::ModuleRegistry& registry) {
+#elif defined(DREAM_FORWARD_HD)
+[[nodiscard]] core::Result<void> register_renderer_forward_hd(core::ModuleRegistry& registry) {
 #else
 [[nodiscard]] core::Result<void> register_renderer_forward(core::ModuleRegistry& registry) {
 #endif

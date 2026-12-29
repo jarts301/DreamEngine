@@ -1,0 +1,10 @@
+# Graphics for PCs: the forward_hd renderer's ambient occlusion and temporal anti-aliasing, each
+# turned on and off with a key. See docs/guides/pc-graphics.md.
+dream_add_feature_sample(graphics_hd
+    SOURCES src/graphics_hd.cpp
+    ASSETS assets ../assets ../assets_3d
+    APPLICATION_ID org.dreamengine.graphicshd
+    DISPLAY_NAME "Dream Graphics HD"
+    NULL_PASS "frames=5 draws=[1-9][0-9]* occlusion=on anti_aliasing=on"
+    WARP
+)
