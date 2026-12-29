@@ -38,7 +38,9 @@ pointers and, with `input_device = ["sdl3_gamepad", "null"]` listed, gamepads
 mouse to turn a camera ([ADR 0159](../docs/adr/0159-mouse-capture.md)).
 `runtime::Animation` plays skeletal animation on entities with an `Animator`, which needs
 `animation` listed ([ADR 0036](../docs/adr/0036-skeletal-animation.md), and the
-[animation guide](../docs/guides/animation.md)). The `point_light` and `spot_light` components light
+[animation guide](../docs/guides/animation.md)). An `AnimatorGraph` beside it blends its clips, which
+needs `animation_graph` listed, and `AttachedToJoint` keeps an entity on a joint
+([ADR 0161](../docs/adr/0161-animation-graphs.md)). The `point_light` and `spot_light` components light
 the scene besides the sun; list `renderer = ["forward_plus", "forward", "null"]` for many of them
 ([ADR 0037](../docs/adr/0037-point-and-spot-lights.md), and the
 [lighting guide](../docs/guides/lighting.md)). `runtime::Particles` moves particle effects on
@@ -55,7 +57,9 @@ and the [2D games guide](../docs/guides/sprites.md)). An `environment` component
 `[modules.<platform>]`. A `Character3D` walks through the level
 ([ADR 0158](../docs/adr/0158-characters-and-level-collision.md)), and `runtime::FollowCamera`, which
 needs `camera_rig` listed, follows it ([ADR 0160](../docs/adr/0160-camera-rigs.md)); both are in the
-[characters guide](../docs/guides/characters.md).
+[characters guide](../docs/guides/characters.md). `runtime::Hits`, which needs `hit_detection` listed,
+finds what a `Weapon` hits ([ADR 0162](../docs/adr/0162-hit-detection.md), and the
+[fighting guide](../docs/guides/fighting.md)).
 [samples/arcade_demo](../samples/arcade_demo/src/arcade_demo.cpp) adds `runtime::Audio`,
 `runtime::UserInterface` and `runtime::DebugOverlay`, which need `audio`, `ui` and `debug_ui`
 listed the same way.

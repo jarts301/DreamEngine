@@ -165,6 +165,8 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0158](0158-characters-and-level-collision.md) | `physics3d` gains characters, shapes from models, layers and shape casts, optional for a backend, and `Character3D` walks through a level |
 | [0159](0159-mouse-capture.md) | `App::set_mouse_captured` takes the mouse, and `InputActions::mouse_moved` tells how far it went, to turn a camera |
 | [0160](0160-camera-rigs.md) | `camera_rig` keeps a camera behind a character, over the shoulder or turning around it, and `FollowCamera` joins it to the input, the walls and the scene |
+| [0161](0161-animation-graphs.md) | `animation_graph` chooses and blends a character's clips from a file, in layers that may move only some joints, and `AttachedToJoint` keeps things in its hands |
+| [0162](0162-hit-detection.md) | `hit_detection` checks the whole way a weapon went between two frames against the parts of others, and `Hits` joins it to entities and walls |
 
 ## Template
 

@@ -122,6 +122,33 @@ TEST_CASE("ozz blends layers by weight") {
     CHECK(arm.hand(none).y == Approx(1.0f));
 }
 
+TEST_CASE("ozz moves only the joints a layer weighs") {
+    // The root turning, and the hand moving out to 3 above it, each from a layer of its own.
+    Arm arm;
+    CHECK(arm.system->supports_joint_weights());
+    std::vector<JointTrack> tracks(2);
+    tracks[0].translations = {{0.0f, {0.0f, 3.0f, 0.0f}}};
+    const ClipHandle reach =
+        arm.system
+            ->create_clip(arm.skeleton,
+                          ClipDesc{.name = "reach", .duration = 1.0f, .tracks = tracks})
+            .value();
+    const std::array<float, 2> only_hand{1.0f, 0.0f};
+    const std::array<float, 2> only_root{0.0f, 1.0f};
+    const std::array layers{Layer{.clip = arm.turn, .time = 1.0f, .joints = only_root},
+                            Layer{.clip = reach, .time = 0.0f, .joints = only_hand}};
+    const core::Vec3 hand = arm.hand(layers);
+    CHECK(hand.x == Approx(-3.0f).epsilon(0.001));
+    CHECK(std::abs(hand.y) < 0.01f);
+
+    // A joint that no layer weighs stays at rest.
+    const std::array root{Layer{.clip = reach, .time = 0.0f, .joints = only_root}};
+    CHECK(arm.hand(root).y == Approx(1.0f));
+    // And the next pose without weights moves them all.
+    const std::array all{Layer{.clip = reach, .time = 0.0f}};
+    CHECK(arm.hand(all).y == Approx(3.0f));
+}
+
 TEST_CASE("ozz refuses broken skeletons and clips") {
     const std::unique_ptr<AnimationSystem> system = make();
     const std::array<std::int32_t, 2> loop{1, 0};

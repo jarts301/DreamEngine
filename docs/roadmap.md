@@ -152,13 +152,14 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Area | Available now |
 |---|---|
 | Platforms | Windows, Android phones (arm64, Android 10 and up), Macs with Apple silicon, and iPhones (iOS 16.3 and up), tried on an iPhone 11. On Linux, what needs no window is tested in CI, under sanitizers; a game with a window builds but is untested. |
-| Graphics | Six graphics APIs: Vulkan, Direct3D 11 and 12, OpenGL, OpenGL ES and Metal; the same picture on each. glTF models, static or skinned and animated (with root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, opaque, cut-out, blended and double-sided surfaces, and games' own shaders for their materials, which can share the scene's wind; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; lighting from an HDR environment, which shiny surfaces reflect; fog, over what is far or lying low; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
+| Graphics | Six graphics APIs: Vulkan, Direct3D 11 and 12, OpenGL, OpenGL ES and Metal; the same picture on each. glTF models, static or skinned and animated (with animation graphs, root motion, animation events, crowds drawn together and clips built at build time), with metallic-roughness PBR materials, normal, occlusion and emissive maps, opaque, cut-out, blended and double-sided surfaces, and games' own shaders for their materials, which can share the scene's wind; one directional light with soft cascaded shadows, and point and spot lights, up to 256 with `forward_plus`; lighting from an HDR environment, which shiny surfaces reflect; fog, over what is far or lying low; HDR with PBR Neutral tone mapping and bloom; frustum culling, instancing and levels of detail, made at build time; particles; 2D sprites, sprite-sheet animation and tile maps, with crisp pixel art, parallax backgrounds, 9-slice sprites, sorting by height for top-down games, animated tiles, levels from the Tiled map editor, and atlases packed at build time; debug lines; compute shaders and storage buffers. |
 | Textures | PNG files, and the images inside Blender's `.glb` exports, cooked at build time by a cooker chosen per platform: KTX2 with UASTC, or the smaller ETC1S, sent to the GPU as BC7 on PC and ASTC on phones; or kept as they are, as for pixel art. |
 | Physics | 3D (Jolt or the engine's own impulse solver): bodies, joints, triggers, ray casts; with Jolt, levels from models, layers, and characters that walk, climb stairs, crouch and ride lifts. 2D (Box2D or Chipmunk). |
 | Audio | WAV, MP3 and FLAC; streamed music; buses with volumes; sounds placed in 3D. |
 | Interface | Menus and HUDs written in RML and RCSS (RmlUi or the engine's own `markup`), stepped through with a gamepad or the arrow keys with RmlUi, which also draws box shadows; Dear ImGui for debug tools. |
 | Input | Keyboard, mouse, touch and gamepads, bound to named actions in the config, with analog values for sticks and triggers; menus driven by a gamepad; actions rebound by players in a controls screen, and kept; gamepads that rumble and phones that vibrate; a mouse that turns the camera. |
 | Cameras | One that follows a character, over the shoulder or turning around it, out of the walls, aiming or locked on to an enemy. |
+| Fights | Weapons held in a hand that hit the parts of others they pass through, however fast, and stop at walls. |
 | Players' settings | Text in several languages, also those written right to left; a settings menu with display modes, graphics quality, volumes and language; text size, subtitles and filters for color-blind players; on-screen keyboards for text fields; the player's consent, asked before analytics, crash reports or personalized ads are sent. |
 | Data | Scenes as TOML; levels from the Tiled map editor; saves with checksums, upgraded from old formats, and settings, in the user folder. |
 | Networking | Players on one local network or a dedicated server: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with; worlds kept in sync, with interpolation and prediction; servers in a Linux container; every message encrypted, and a server's identity checked. |
@@ -171,9 +172,9 @@ pixel-art games, top-down 2D games, small 3D scenes with props and animated char
 played with a gamepad, games for players on one local network, prototypes and game jams.
 
 Not yet possible without writing engine code first:
-- **Characters:** inverse kinematics, blend trees, facial morph targets and ragdolls (skeletal
-  animation with fades between clips, root motion, animation events, crowds and clips built at
-  build time exist).
+- **Characters:** inverse kinematics, facial morph targets and ragdolls (skeletal animation with
+  fades between clips, animation graphs that blend them, root motion, animation events, crowds and
+  clips built at build time exist).
 - **Rendering:** reflection probes for interiors (one environment lights the whole scene),
   visual effects beyond particles, very large worlds (culling, instancing and LODs exist, but no
   streaming or spatial structures).
@@ -292,9 +293,9 @@ GitHub's Releases page ([the plan](release-plan.md), ADR [0110](adr/0110-sdk-rel
 Phases 14 and 15.
 
 **Current priority:** third-person games in rich 3D places, for PC first
-([Phase 18](#phase-18-third-person-games-in-rich-places)). Its first step is under way: characters
-that walk through a level and the cameras that follow them are done, and animation blending and
-hits are next.
+([Phase 18](#phase-18-third-person-games-in-rich-places)). Its first step is done: characters
+that walk through a level, the cameras that follow them, blended animation and weapons that hit. A
+renderer for PC graphics cards is next.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -336,7 +337,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look and cameras | Animation blending and hits, next; a renderer for PC graphics cards, streaming, enemies, lighting, cinematics, ray tracing and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs and weapon hits | A renderer for PC graphics cards, next; streaming, enemies, lighting, cinematics, ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -407,7 +408,7 @@ the same games. Met.
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | Characters | Inverse kinematics, blend trees and morph targets, as games need them | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0069](adr/0069-animation-events.md), [0071](adr/0071-joints-once-per-frame.md), [0072](adr/0072-clips-built-at-build-time.md) |
+| 1 | Characters | Inverse kinematics and morph targets, which Phase 18 has in its plan (blend trees came with its [step 1](adr/0161-animation-graphs.md)) | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0069](adr/0069-animation-events.md), [0071](adr/0071-joints-once-per-frame.md), [0072](adr/0072-clips-built-at-build-time.md) |
 | 2 | Mali phones | `gpu` particles on Mali GPUs with OpenGL ES, whose trails still read their points in the vertex shader; the particles are read as instances. Timings with OpenGL ES on Mali GPUs from before ADR 0082, which made the lights sample about five times faster there, are to be measured again | ADR [0066](adr/0066-gpu-particles.md), [0079](adr/0079-lighter-gpu-particles-on-mali.md), [0080](adr/0080-gpu-particles-as-instances.md), [0082](adr/0082-buffer-writes-on-mali-opengl-es.md) |
 | 3 | Materials and environment | Reflection probes for interiors, environments prepared at build time, order-independent transparency, antialiased cut-outs; for material shaders, textures of their own, and reading what is behind a surface | ADR [0033](adr/0033-pbr-materials-and-normal-maps.md), [0034](adr/0034-transparency.md), [0040](adr/0040-environment-lighting-and-bloom.md), [0143](adr/0143-material-shaders.md) |
 | 4 | Effects | Sorted blended particles in the `gpu` module, and soft particles cheap enough for Mali phones | ADR [0038](adr/0038-particles.md), [0058](adr/0058-soft-particles.md), [0066](adr/0066-gpu-particles.md), [0067](adr/0067-gpu-trails.md) |
@@ -672,7 +673,7 @@ a Mac each against an Android phone and a PC.
 
 ### Phase 18: third-person games in rich places
 
-**State:** In progress. The first half of step 1 is done.
+**State:** In progress. Step 1, moving and hitting, is done.
 
 **Goal:** single-player games seen from behind a character, in detailed places joined by doors and
 corridors, on PC first, then Macs and consoles. They run on graphics cards of 2016 with 4 GB of
@@ -685,12 +686,13 @@ memory, and use what new ones have.
 | Characters and levels | `physics3d` with mesh and convex shapes from models, layers, rays that leave bodies out, shapes cast through the level, and characters that climb stairs and slopes, ride lifts, crouch and push, all in `jolt`; `Character3D` in the runtime and `character` in scenes | ADR [0158](adr/0158-characters-and-level-collision.md), [Characters and cameras](guides/characters.md) | `third_person` |
 | Mouse look | `App::set_mouse_captured` and `InputActions::mouse_moved` | ADR [0159](adr/0159-mouse-capture.md), [Input](guides/input.md) | `third_person` |
 | Cameras | `camera_rig` with `third_person`, over the shoulder or turning around the character, with a smooth change between them, aiming, locking on and staying out of walls, and `null`; `FollowCamera` in the runtime | ADR [0160](adr/0160-camera-rigs.md), [Characters and cameras](guides/characters.md) | `third_person` |
+| Blended animation | `animation_graph` with `graph`: clips blended by speed and direction, states with changes between them, and layers that move only some joints, from a file; joint weights in `animation`; `AnimatorGraph` and `AttachedToJoint` in the runtime | ADR [0161](adr/0161-animation-graphs.md), [Animation](guides/animation.md#animation-graphs) | `combat` |
+| Weapon hits | `hit_detection` with `sweep`: weapons swept through each frame against the parts of others; `Hits` in the runtime, which walls stop | ADR [0162](adr/0162-hit-detection.md), [Fighting](guides/fighting.md) | `combat` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | Moving and hitting | `animation_graph` with `graph`: clips blended by speed and direction, layers for the upper body, and states with changes between them; `hit_detection` with `sweep`: weapons swept through the frames of a clip against parts of a body | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0158](adr/0158-characters-and-level-collision.md) |
 | 2 | A renderer for PC | `rhi` with several color targets, 3D and array textures, storage textures and a pipeline cache; a renderer `forward_hd` for Vulkan, Direct3D 12 and Metal, with temporal anti-aliasing, ambient occlusion, volumetric fog, decals, patterns in spot lights and color grading; motion vectors; checks of what the graphics card can do; `upscaler` with `fsr` | ADR [0030](adr/0030-renderer-module.md), [0105](adr/0105-graphics-quality.md) |
 | 3 | Connected places | Loading in the background, `level_streaming` with `areas`, `visibility` with `portals`, `world_state` with `saved`, `interaction` with `nearest`; handles, snapping, copying and prefabs in the editor | ADR [0047](adr/0047-asset-database-and-bundles.md), [0097](adr/0097-saves.md) |
 | 4 | Enemies and sound | `navigation` with `recast`, `perception` with `senses`, `behavior` with `tree`, `acoustics` with `rooms`; groups, filters and layers of music in audio; ragdolls and inverse kinematics | Steps 1 and 3 |
@@ -758,6 +760,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 15 | [quality](../samples/quality) | Quality presets, the choice made for the GPU, and a frame limit | Lights, shadows and bloom (12) |
 | 16 | [arcade_duo](../samples/arcade_duo) | Two players on one network, their worlds kept in sync, and a simulated worse network | The arcade's physics, sounds and screens (8) |
 | 18 | [third_person](../samples/third_person) | Characters, level collision, mouse look and the cameras that follow | Physics (7) and gamepads (12) |
+| 18 | [combat](../samples/combat) | Animation graphs with a layer for the arms, a sword held by a joint, and what it hits | Characters and cameras (18) |
 
 ## 5. Decisions to make before these phases
 
@@ -808,9 +811,9 @@ Android phones and PCs stay in sync. Before a versus game ships on every platfor
 services run for real players
 (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)); physics in rollback and Steam networking come later.
 
-Third-person games in rich 3D places have their first pieces: characters that walk through a level
-and cameras that follow them. Blended animation, enemies, streaming and a renderer for PC graphics
-cards come next (Phase 18).
+Third-person games in rich 3D places have their first step: characters that walk through a level,
+cameras that follow them, blended animation and weapons that hit. A renderer for PC graphics cards,
+streaming and enemies come next (Phase 18).
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.
