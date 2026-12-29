@@ -213,17 +213,19 @@ public:
         return false;
     }
 
-    // An optional capability: the resolutions the window's screen offers for Fullscreen, largest
-    // first. Empty where there are none to choose, which is the default.
+    // An optional capability: the resolutions the window's screen offers for Fullscreen, in pixels,
+    // largest first. Before them all is the one a size of 0 takes: the largest too, but on a dense
+    // screen, such as a Mac's Retina one, the desktop's own. Empty where there are none to choose,
+    // which is the default.
     [[nodiscard]] virtual std::vector<Resolution> fullscreen_resolutions() const {
         return {};
     }
 
     // An optional capability: puts the window in `mode`. `size` is the window's size in window
     // units for Windowed, and the screen's resolution for Fullscreen, one of
-    // fullscreen_resolutions; Borderless ignores it, and a size of 0 keeps the current one. The
-    // surface's new size arrives as a SurfaceResized event. Fails where supports_display_modes is
-    // false, which is the default.
+    // fullscreen_resolutions; Borderless ignores it, and a size of 0 keeps the window's current one
+    // or takes the first of fullscreen_resolutions. The surface's new size arrives as a
+    // SurfaceResized event. Fails where supports_display_modes is false, which is the default.
     [[nodiscard]] virtual core::Result<void> set_display_mode(DisplayMode /*mode*/,
                                                               Resolution /*size*/) {
         return core::Error{core::ErrorCode::Unknown, "This platform can't change display modes"};
