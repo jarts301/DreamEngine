@@ -191,14 +191,14 @@ static_assert(sizeof(GradingConstants) <= rhi::k_max_push_constant_size);
 
 // The factors that show light of one color as white, from -1 to 1 for each (ADR 0166): blue taken
 // for red or the other way, and green for both. White keeps its brightness.
-Vec3 white_balance(float temperature, float tint) {
+[[maybe_unused]] Vec3 white_balance(float temperature, float tint) {
     const Vec3 balance{std::exp2(0.5f * temperature + 0.15f * tint), std::exp2(-0.3f * tint),
                        std::exp2(-0.5f * temperature + 0.15f * tint)};
     return balance * (1.0f / (0.2126f * balance.x + 0.7152f * balance.y + 0.0722f * balance.z));
 }
 
-GradingConstants grading_constants(const ToneMapConstants& tone_map,
-                                   const std::optional<ColorGrading>& wanted) {
+[[maybe_unused]] GradingConstants grading_constants(const ToneMapConstants& tone_map,
+                                                    const std::optional<ColorGrading>& wanted) {
     GradingConstants constants{.tone_map = tone_map};
     if (!wanted.has_value()) {
         return constants;
