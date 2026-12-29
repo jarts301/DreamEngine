@@ -161,6 +161,14 @@ std::shared_ptr<const ModelAsset> moving_model(rhi::Device& device) {
     return std::make_shared<const ModelAsset>(create_model_asset(device, data).value());
 }
 
+struct FakeGraphsState {
+    std::vector<animation_graph::GraphLayer> layers{{"body", {}}};
+    std::vector<animation_graph::Play> plays;
+    std::vector<std::string> calls;
+    int graphs = 0;
+    int instances = 0;
+};
+
 struct Fixture {
     FakeState platform;
     FakeDeviceState device_state;
@@ -168,6 +176,8 @@ struct Fixture {
     App app{std::make_unique<FakePlatform>(platform), config,
             std::make_unique<FakeDevice>(device_state)};
     FakeAnimationState state;
+    // Before the animation, whose graphs use it until it is gone.
+    FakeGraphsState graphs;
     Animation animation;
     World world;
     Entity entity = world.create_entity();
@@ -208,14 +218,6 @@ struct Fixture {
         REQUIRE(animator.skinning.size() == 1);
         return animator.skinning[0][0].columns[3].x;
     }
-};
-
-struct FakeGraphsState {
-    std::vector<animation_graph::GraphLayer> layers{{"body", {}}};
-    std::vector<animation_graph::Play> plays;
-    std::vector<std::string> calls;
-    int graphs = 0;
-    int instances = 0;
 };
 
 // Knows "speed" and "attack", and plays what the test says.
@@ -276,7 +278,6 @@ AssetRef<AnimationGraphAsset> graph_asset(std::string text) {
 } // namespace
 
 TEST_CASE_FIXTURE(Fixture, "Animation plays what an entity's graph chooses") {
-    FakeGraphsState graphs;
     animation.set_graphs(std::make_unique<FakeGraphs>(graphs));
     use_events();
     world.registry().emplace<Animator>(entity, Animator{.clip = "jump", .speed = 2.0f});
@@ -315,7 +316,6 @@ TEST_CASE_FIXTURE(Fixture, "Animation plays what an entity's graph chooses") {
 }
 
 TEST_CASE_FIXTURE(Fixture, "Animation keeps a model at rest when its graph is broken") {
-    FakeGraphsState graphs;
     animation.set_graphs(std::make_unique<FakeGraphs>(graphs));
     world.registry().emplace<Animator>(entity, Animator{.clip = "walk"});
     world.registry().emplace<AnimatorGraph>(entity).graph = graph_asset("broken");
@@ -326,7 +326,6 @@ TEST_CASE_FIXTURE(Fixture, "Animation keeps a model at rest when its graph is br
 }
 
 TEST_CASE_FIXTURE(Fixture, "Animation gives a graph's upper layer its joints") {
-    FakeGraphsState graphs;
     graphs.layers.push_back({"arms", {"root"}});
     graphs.plays = {{.clip = 0, .layer = 0}, {.clip = 1, .layer = 1, .weight = 0.25f}};
     animation.set_graphs(std::make_unique<FakeGraphs>(graphs));
@@ -342,7 +341,6 @@ TEST_CASE_FIXTURE(Fixture, "Animation gives a graph's upper layer its joints") {
 }
 
 TEST_CASE_FIXTURE(Fixture, "Animation blends the root motion a graph's clips make") {
-    FakeGraphsState graphs;
     use_moving_model();
     // Half of "stride", at 1 m a second, and half standing where "rise" has no way to go.
     graphs.plays = {
