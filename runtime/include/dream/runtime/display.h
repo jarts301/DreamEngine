@@ -17,8 +17,8 @@ class App;
 struct DisplaySettings {
     platform::DisplayMode mode = platform::DisplayMode::Windowed;
     // The window's size in window units for Windowed, and the screen's resolution for Fullscreen;
-    // Borderless ignores them. 0 keeps the window's size, or takes the screen's largest
-    // resolution.
+    // Borderless ignores them. 0 keeps the window's size, or takes the first of
+    // Display::resolutions.
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     // For Fullscreen: the refresh rate to pick among the resolution's; 0 takes any.
@@ -34,7 +34,7 @@ struct DisplaySettings {
 //
 //     [display]
 //     mode = "windowed"        # Or "borderless" or "fullscreen".
-//     width = 1920             # For "fullscreen", the resolution; the screen's largest if unset.
+//     width = 1920             # For "fullscreen", the resolution; see resolutions() if unset.
 //     height = 1080
 //     vsync = true
 //
@@ -71,7 +71,8 @@ public:
     // Whether the game can choose its display mode here: desktops, not phones.
     [[nodiscard]] bool supports_modes() const;
 
-    // The screen's resolutions for Fullscreen, largest first.
+    // The screen's resolutions for Fullscreen, in pixels: first the one a size of 0 takes, which is
+    // the largest or, on a dense screen such as a Retina one, the desktop's; then largest first.
     [[nodiscard]] std::vector<platform::Resolution> resolutions() const;
 
     // Whether frames really don't wait for the refresh, when vsync is off: some screens, such as

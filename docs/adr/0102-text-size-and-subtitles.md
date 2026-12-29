@@ -50,6 +50,12 @@ screen when everything in it grows by half.
   - `subtitles` gives a checkbox and their size.
   - `preferences.toml` keeps them in an `[accessibility]` table.
   - The menu follows the text size itself: above 100%, names go above their controls.
+  - *Since added:* the row stays under the finger that pressed it, so pressing the same place again
+    gives the next size. Rows above it grow with the text, which moved it away and put another
+    setting there. The menu calls `GameUi::hold_in_place`, a new optional capability, before it
+    changes the size. `rmlui` then scrolls the panel as the row moves. Where the panel has no more
+    to scroll, it moves the panel, then shortens it, until the menu is opened again. The row's name
+    changes the size too, as it and the button trade places. `markup`, frozen, doesn't hold it.
 - **`UserInterface::load_engine_fonts`** loads the engine's Lato once, for both documents.
 - **The new `accessibility` sample** has a conversation in subtitles and the menu's new rows. Its
   checks show the title screen at 150% with three subtitles.

@@ -256,6 +256,10 @@ public:
     void set_text_scale(float scale) override {
         text_scale = scale;
     }
+    bool hold_in_place(ui::DocumentHandle, std::string_view element_id) override {
+        held.push_back({std::string(element_id), text_scale});
+        return true;
+    }
     // Translates the one key each document has.
     void translate_documents() override {
         shown = translator ? translator("menu.start") : std::string();
@@ -264,6 +268,8 @@ public:
     std::function<std::string(std::string_view)> translator;
     std::string shown;
     float text_scale = 0.0f;
+    // What hold_in_place was asked to hold, and the text's scale by then.
+    std::vector<std::pair<std::string, float>> held;
     std::vector<std::string> fonts;
     std::vector<std::string> documents;
     std::set<std::uint32_t> hidden;
@@ -1194,11 +1200,18 @@ TEST_CASE_FIXTURE(SettingsMenuFixture, "SettingsMenu sizes the text and the subt
     menu.open();
     send(ui::UiEvent::Kind::Click, "dream_text_size");
     CHECK(game_ui->text_scale == doctest::Approx(1.25f));
+    // The row stays where it was pressed, asked for before anything moves it.
+    REQUIRE(game_ui->held.size() == 1);
+    CHECK(game_ui->held[0].first == "dream_text_size_row");
+    CHECK(game_ui->held[0].second == doctest::Approx(1.0f));
     CHECK(game_ui->texts["dream_text_size"] == "125%");
     CHECK(game_ui->classes.contains("dream_panel.dream_large_text"));
     CHECK(saved().find("text_scale = 1.25") != std::string::npos);
+    // The row's name does the same, as larger text puts the button under it.
+    send(ui::UiEvent::Kind::Click, "dream_text_size_row");
+    CHECK(game_ui->text_scale == doctest::Approx(1.5f));
     // Round to the first after the largest.
-    for (int click = 0; click < 3; ++click) {
+    for (int click = 0; click < 2; ++click) {
         send(ui::UiEvent::Kind::Click, "dream_text_size");
     }
     CHECK(interface.text_scale() == doctest::Approx(1.0f));

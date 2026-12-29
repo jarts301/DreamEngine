@@ -759,6 +759,9 @@ public:
 
     void show(DocumentHandle document) override {
         if (Document* const found = find(document)) {
+            if (m_placed.box && m_placed.box->GetOwnerDocument() == found->element) {
+                release_box();
+            }
             found->element->Show();
             m_search_focus = true;
         }
@@ -863,6 +866,7 @@ public:
             [&](const auto& value) -> bool {
                 using Type = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<Type, platform::PointerMoved>) {
+                    m_pointer_x = value.x;
                     if (drag_scroll(value.y)) {
                         return true;
                     }
@@ -1012,6 +1016,23 @@ public:
         }
     }
 
+    bool hold_in_place(DocumentHandle document, std::string_view element_id) override {
+        Rml::Element* const element = find_element(document, element_id);
+        if (element == nullptr || !element->IsVisible(true) || scrolling_box(*element) == nullptr) {
+            return false;
+        }
+        // Rendering brings the transforms up to date.
+        m_context->Render();
+        const Rml::Vector2f corner = on_screen(*element, 0.0f);
+        const Rml::Vector2f end = on_screen(*element, 1.0f);
+        const bool pointed = m_pointer_x >= corner.x && m_pointer_x <= end.x &&
+                             m_pointer_y >= corner.y && m_pointer_y <= end.y && end.y > corner.y;
+        m_held.element = element->GetObserverPtr();
+        m_held.y = pointed ? m_pointer_y : (corner.y + end.y) * 0.5f;
+        m_held.fraction = pointed ? (m_pointer_y - corner.y) / (end.y - corner.y) : 0.5f;
+        return true;
+    }
+
     void update(const FrameInfo& frame) override {
         m_events.swap(m_pending);
         m_pending.clear();
@@ -1019,11 +1040,21 @@ public:
             return;
         }
         m_margins = frame.margins;
-        m_context->SetDimensions(Rml::Vector2i(static_cast<int>(frame.size.width),
-                                               static_cast<int>(frame.size.height)));
+        const Rml::Vector2i size(static_cast<int>(frame.size.width),
+                                 static_cast<int>(frame.size.height));
+        // Placed again from where the style sheet puts it, or left there in an interface of
+        // another size, as after turning a phone.
+        if (m_held.element || size != m_context->GetDimensions()) {
+            release_box();
+        }
+        m_context->SetDimensions(size);
         m_display_scale = std::clamp(frame.display_scale, 0.5f, 6.0f);
         m_context->SetDensityIndependentPixelRatio(m_display_scale);
         m_context->Update();
+        if (m_held.element) {
+            place_held();
+            m_held = {};
+        }
         m_quiet_changes.clear();
     }
 
@@ -1248,6 +1279,129 @@ private:
         return nullptr;
     }
 
+    // The nearest box around `element` whose contents scroll once they don't fit.
+    static Rml::Element* scrolling_box(Rml::Element& element) {
+        for (Rml::Element* box = element.GetParentNode(); box != nullptr;
+             box = box->GetParentNode()) {
+            const Rml::Style::Overflow overflow = box->GetComputedValues().overflow_y();
+            if (overflow == Rml::Style::Overflow::Auto ||
+                overflow == Rml::Style::Overflow::Scroll) {
+                return box;
+            }
+        }
+        return nullptr;
+    }
+
+    // Where a point of an element's border box is, from its top left corner at 0 to its bottom
+    // right one at 1, with the transforms as last rendered: any that move or scale it, but don't
+    // turn it.
+    static Rml::Vector2f on_screen(Rml::Element& element, float fraction) {
+        const Rml::Vector2f point = element.GetAbsoluteOffset(Rml::BoxArea::Border) +
+                                    element.GetBox().GetSize(Rml::BoxArea::Border) * fraction;
+        // RmlUi only goes from the screen to the element, which is a line on each axis. Two points
+        // give it, to go along it the other way.
+        constexpr float k_apart = 1024.0f;
+        Rml::Vector2f start(0.0f, 0.0f);
+        Rml::Vector2f end(k_apart, k_apart);
+        if (!element.Project(start) || !element.Project(end) || end.x == start.x ||
+            end.y == start.y) {
+            return point;
+        }
+        return (point - start) / (end - start) * k_apart;
+    }
+
+    // Lays out, and renders for the transforms, which may depend on the new sizes.
+    void lay_out() {
+        m_context->Update();
+        m_context->Render();
+    }
+
+    // Puts the element of hold_in_place back where it was, after a layout.
+    void place_held() {
+        Rml::Element& element = *m_held.element.get();
+        Rml::Element* const box = scrolling_box(element);
+        if (box == nullptr || !element.IsVisible(true)) {
+            return;
+        }
+        m_context->Render();
+        const float screen = static_cast<float>(m_context->GetDimensions().y);
+        const float element_height = element.GetBox().GetSize(Rml::BoxArea::Border).y;
+        float top = on_screen(*box, 0.0f).y;
+        float bottom = on_screen(*box, 1.0f).y;
+        // The box keeps this far from the screen's edges, or as far as its style sheet has it.
+        const float edge = std::max(std::min({8.0f * m_display_scale, top, screen - bottom}), 0.0f);
+
+        // Where the element's top goes: wholly in view, still with the held point inside it.
+        float wanted = m_held.y - m_held.fraction * element_height;
+        const float first = m_held.y >= top ? top : edge;
+        const float last = (m_held.y <= bottom ? bottom : screen - edge) - element_height;
+        if (first <= last) {
+            wanted = std::clamp(wanted, first, last);
+        }
+        // How far below that it is, once scrolled as far as that goes.
+        const auto scroll = [&] {
+            const float below = on_screen(element, 0.0f).y - wanted;
+            box->SetScrollTop(box->GetScrollTop() + below);
+            return on_screen(element, 0.0f).y - wanted;
+        };
+        const float left = scroll();
+        if (std::abs(left) <= 1.0f) {
+            return;
+        }
+
+        // The box goes the rest of the way while the screen has room for it. Then its far end
+        // comes nearer, which gives it more to scroll.
+        if (left > 0.0f) {
+            const float moved = std::clamp(top - edge, 0.0f, left);
+            top -= moved;
+            bottom -= left;
+        } else {
+            const float moved = std::clamp(screen - edge - bottom, 0.0f, -left);
+            top -= left;
+            bottom += moved;
+        }
+        const float height = std::max(bottom - top, element_height);
+
+        const auto local = [&](Rml::PropertyId id) {
+            const Rml::Property* const property = box->GetLocalProperty(id);
+            return property != nullptr ? std::optional(*property) : std::nullopt;
+        };
+        m_placed = Placed{.box = box->GetObserverPtr(),
+                          .max_height = local(Rml::PropertyId::MaxHeight),
+                          .margin_top = local(Rml::PropertyId::MarginTop)};
+        const Rml::ComputedValues& values = box->GetComputedValues();
+        const float frame = values.box_sizing() == Rml::Style::BoxSizing::BorderBox
+                                ? 0.0f
+                                : box->GetBox().GetSize(Rml::BoxArea::Border).y -
+                                      box->GetBox().GetSize(Rml::BoxArea::Content).y;
+        box->SetProperty(Rml::PropertyId::MaxHeight,
+                         Rml::Property(std::max(height - frame, 0.0f), Rml::Unit::PX));
+        lay_out();
+        // From where its new height puts it.
+        const float margin = box->GetBox().GetEdge(Rml::BoxArea::Margin, Rml::BoxEdge::Top);
+        box->SetProperty(Rml::PropertyId::MarginTop,
+                         Rml::Property(margin + top - on_screen(*box, 0.0f).y, Rml::Unit::PX));
+        lay_out();
+        (void)scroll();
+    }
+
+    // Gives the box place_held moved its style sheet's place and height again.
+    void release_box() {
+        if (Rml::Element* const box = m_placed.box.get()) {
+            const auto restore = [&](Rml::PropertyId id,
+                                     const std::optional<Rml::Property>& before) {
+                if (before.has_value()) {
+                    box->SetProperty(id, *before);
+                } else {
+                    box->RemoveProperty(id);
+                }
+            };
+            restore(Rml::PropertyId::MaxHeight, m_placed.max_height);
+            restore(Rml::PropertyId::MarginTop, m_placed.margin_top);
+        }
+        m_placed = {};
+    }
+
     // Follows the pointer, and while it drags a scrolling element's contents, as a finger does,
     // moves them. True while it does, when nothing else may see the pointer move.
     bool drag_scroll(float y) {
@@ -1414,7 +1568,23 @@ private:
     int m_modifiers = 0;
     float m_text_scale = 1.0f;
     float m_display_scale = 1.0f;
+    // What hold_in_place holds until the next update: an element, and the height on the screen
+    // where the point `fraction` of the way down it stays.
+    struct Held {
+        Rml::ObserverPtr<Rml::Element> element;
+        float y = 0.0f;
+        float fraction = 0.5f;
+    };
+    Held m_held;
+    // The box place_held moved, and its element's own properties before.
+    struct Placed {
+        Rml::ObserverPtr<Rml::Element> box;
+        std::optional<Rml::Property> max_height;
+        std::optional<Rml::Property> margin_top;
+    };
+    Placed m_placed;
     // Where the pointer is and where it was pressed, and what a drag from there scrolls.
+    float m_pointer_x = 0.0f;
     float m_pointer_y = 0.0f;
     float m_drag_start = 0.0f;
     Rml::Element* m_scroller = nullptr;

@@ -91,6 +91,17 @@ public:
     // with boxes sized in em, while sizes in dp stay. 1 is as the style sheets have it.
     virtual void set_text_scale(float /*scale*/) {}
 
+    // An optional capability (ADR 0102): keeps an element where it is on the screen through the
+    // changes made before the next update, such as another text size, so that pressing the same
+    // place again finds it again. Call it before them. An element under the pointer stays under
+    // it, however its size changes. The next update scrolls the box around the element that
+    // scrolls, and where that isn't enough moves or shortens the box, which stays so until the
+    // document is shown again or the interface's size changes. Returns false if there is no such
+    // element or box, or the module can't, which is the default.
+    virtual bool hold_in_place(DocumentHandle /*document*/, std::string_view /*element_id*/) {
+        return false;
+    }
+
     // Loads a document, hidden until shown. Paths inside it, such as style sheets and images, are
     // relative to it.
     [[nodiscard]] virtual core::Result<DocumentHandle> load_document(std::string_view path) = 0;
