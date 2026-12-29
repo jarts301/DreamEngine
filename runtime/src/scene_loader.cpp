@@ -3,12 +3,14 @@
 #include "dream/core/clock.h"
 #include "dream/core/math/quaternion.h"
 #include "dream/core/profile.h"
+#include "dream/runtime/prefab.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <numbers>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -125,6 +127,42 @@ core::Quat quat_from_euler_degrees(core::Vec3 degrees) {
     const core::Quat z =
         core::quat_from_axis_angle(core::Vec3{0.0f, 0.0f, 1.0f}, core::radians(degrees.z));
     return core::normalized(y * x * z);
+}
+
+core::Vec3 euler_degrees_from_quat(core::Quat rotation) {
+    const core::Quat q = core::normalized(rotation);
+    const core::Vec3 x = core::rotate(q, core::Vec3{1.0f, 0.0f, 0.0f});
+    const core::Vec3 y = core::rotate(q, core::Vec3{0.0f, 1.0f, 0.0f});
+    const core::Vec3 z = core::rotate(q, core::Vec3{0.0f, 0.0f, 1.0f});
+    const auto degrees = [](float radians) { return radians * 180.0f / std::numbers::pi_v<float>; };
+    // Looking straight up or down, a turn around Y and one around Z are the same.
+    if (std::abs(z.y) > 0.99999f) {
+        return {z.y < 0.0f ? 90.0f : -90.0f, degrees(std::atan2(-x.z, x.x)), 0.0f};
+    }
+    return {degrees(std::asin(-z.y)), degrees(std::atan2(z.x, z.z)), degrees(std::atan2(x.y, y.y))};
+}
+
+Entity ComponentContext::find(std::string_view name) const {
+    if (names != nullptr) {
+        std::string_view scope = inside;
+        while (true) {
+            std::string whole = scope.empty()
+                                    ? std::string(name)
+                                    : std::format("{}{}{}", scope, k_prefab_separator, name);
+            if (const auto found = names->find(whole); found != names->end()) {
+                if (needs != nullptr) {
+                    needs->push_back(std::move(whole));
+                }
+                return found->second;
+            }
+            if (scope.empty()) {
+                break;
+            }
+            const std::size_t end = scope.rfind(k_prefab_separator);
+            scope = scope.substr(0, end == std::string_view::npos ? 0 : end);
+        }
+    }
+    return world.find(name);
 }
 
 std::string ComponentData::full_key(std::string_view key) const {
@@ -249,25 +287,65 @@ ComponentData::check_keys(std::initializer_list<std::string_view> known) const {
     return {};
 }
 
-// A scene file, parsed on a loading thread.
+namespace {
+
+core::Result<SceneLoader::ParsedScene>
+parse_scene(std::string_view text,
+            const std::function<core::Result<std::vector<std::byte>>(std::string_view)>& read) {
+    core::Result<core::Config> parsed = core::Config::parse(text);
+    if (!parsed.has_value()) {
+        return parsed.error();
+    }
+    SceneLoader::ParsedScene scene{.config = std::move(parsed).value(), .prefabs = {}};
+    if (!has_prefabs(scene.config)) {
+        return scene;
+    }
+    const PrefabReader read_prefab =
+        [&](std::string_view path) -> core::Result<std::shared_ptr<const core::Config>> {
+        const auto bytes = read(path);
+        if (!bytes.has_value()) {
+            return bytes.error();
+        }
+        core::Result<core::Config> prefab = core::Config::parse(std::string_view(
+            reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()));
+        if (!prefab.has_value()) {
+            return prefab.error();
+        }
+        return std::make_shared<const core::Config>(std::move(prefab).value());
+    };
+    core::Result<core::Config> whole = expand_prefabs(scene.config, read_prefab, scene.prefabs);
+    if (!whole.has_value()) {
+        return whole.error();
+    }
+    scene.config = std::move(whole).value();
+    return scene;
+}
+
+} // namespace
+
+// A scene file, parsed on a loading thread, with its prefabs in place.
 struct SceneLoad::File {
     std::shared_ptr<const core::Config> config;
+    std::vector<std::string> prefabs;
 
     static core::Result<AssetFinisher<File>> prepare(AssetPrepareContext& context) {
         const auto bytes = context.files.read(context.path);
         if (!bytes.has_value()) {
             return bytes.error();
         }
-        core::Result<core::Config> parsed = core::Config::parse(std::string_view(
-            reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()));
+        core::Result<SceneLoader::ParsedScene> parsed =
+            parse_scene(std::string_view(reinterpret_cast<const char*>(bytes.value().data()),
+                                         bytes.value().size()),
+                        [&](std::string_view path) { return context.files.read(path); });
         if (!parsed.has_value()) {
             return parsed.error();
         }
-        const auto config = std::make_shared<const core::Config>(std::move(parsed).value());
-        return AssetFinisher<File>(
-            [config](AssetLoadContext&) -> core::Result<std::optional<File>> {
-                return std::optional<File>(File{config});
-            });
+        const File file{.config =
+                            std::make_shared<const core::Config>(std::move(parsed.value().config)),
+                        .prefabs = std::move(parsed.value().prefabs)};
+        return AssetFinisher<File>([file](AssetLoadContext&) -> core::Result<std::optional<File>> {
+            return std::optional<File>(file);
+        });
     }
 };
 
@@ -324,7 +402,14 @@ core::Result<void> SceneLoader::read_component(const core::Config& config,
             std::format("Entity '{}': unknown component '{}'", entity_name, component));
     }
     const ComponentData data(config, std::format("entities.{}.{}", entity_name, component));
-    ComponentContext context{world, entity, data, m_assets, &names, needs};
+    const std::size_t inside = entity_name.rfind(k_prefab_separator);
+    ComponentContext context{world,
+                             entity,
+                             data,
+                             m_assets,
+                             &names,
+                             needs,
+                             entity_name.substr(0, inside == std::string_view::npos ? 0 : inside)};
     if (const core::Result<void> read = reader->second.reader(context); !read.has_value()) {
         return core::Error{read.error().code,
                            std::format("Entity '{}', component '{}': {}", entity_name, component,
@@ -335,41 +420,69 @@ core::Result<void> SceneLoader::read_component(const core::Config& config,
 
 std::vector<std::string> SceneLoader::changed_scenes() {
     std::vector<std::string> changed;
-    for (auto& [path, version] : m_loaded) {
+    const auto update = [this](const std::string& path, std::int64_t& version) {
         const std::int64_t now = m_files.version(path).value_or(version);
-        if (now != version) {
-            version = now;
+        return std::exchange(version, now) != now;
+    };
+    for (auto& [path, loaded] : m_loaded) {
+        bool any = update(path, loaded.version);
+        for (auto& [prefab, version] : loaded.prefabs) {
+            any = update(prefab, version) || any;
+        }
+        if (any) {
             changed.push_back(path);
         }
     }
     return changed;
 }
 
+void SceneLoader::note_prefabs(std::string_view path, const std::vector<std::string>& prefabs) {
+    std::map<std::string, std::int64_t> versions;
+    for (const std::string& prefab : prefabs) {
+        versions.emplace(prefab, m_files.version(prefab).value_or(0));
+    }
+    m_loaded[std::string(path)].prefabs = std::move(versions);
+}
+
 core::Result<std::unique_ptr<World>> SceneLoader::load(std::string_view path) {
     DREAM_PROFILE_ZONE_DETAIL("Load scene", path);
     // Before reading, so a change while it loads is still seen.
-    m_loaded.insert_or_assign(std::string(path), m_files.version(path).value_or(0));
+    m_loaded[std::string(path)].version = m_files.version(path).value_or(0);
     const auto bytes = m_files.read(path);
     if (!bytes.has_value()) {
         return bytes.error();
     }
 
-    core::Result<std::unique_ptr<World>> world = parse(
-        std::string_view(reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()));
+    const auto in_scene = [path](const core::Error& error) {
+        return core::Error{error.code, std::format("Scene '{}': {}", path, error.message)};
+    };
+    const core::Result<ParsedScene> scene = parse_text(std::string_view(
+        reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()));
+    if (!scene.has_value()) {
+        return in_scene(scene.error());
+    }
+    note_prefabs(path, scene.value().prefabs);
+    core::Result<std::unique_ptr<World>> world = build(scene.value().config);
     if (!world.has_value()) {
-        return core::Error{world.error().code,
-                           std::format("Scene '{}': {}", path, world.error().message)};
+        return in_scene(world.error());
     }
     return world;
 }
 
 core::Result<std::unique_ptr<World>> SceneLoader::parse(std::string_view text) {
-    const core::Result<core::Config> parsed = core::Config::parse(text);
-    if (!parsed.has_value()) {
-        return parsed.error();
+    const core::Result<ParsedScene> scene = parse_text(text);
+    if (!scene.has_value()) {
+        return scene.error();
     }
-    const core::Config& config = parsed.value();
+    return build(scene.value().config);
+}
 
+core::Result<SceneLoader::ParsedScene> SceneLoader::parse_text(std::string_view text) const {
+    return parse_scene(text, [this](std::string_view path) { return m_files.read(path); });
+}
+
+core::Result<std::unique_ptr<World>> SceneLoader::build(const core::Config& config,
+                                                        SceneReferences* references) {
     auto world = std::make_unique<World>();
     const std::vector<std::string_view> entity_names = config.tables_in("entities");
 
@@ -387,10 +500,14 @@ core::Result<std::unique_ptr<World>> SceneLoader::parse(std::string_view text) {
         }
         for (const std::string_view component :
              config.tables_in(std::format("entities.{}", name))) {
+            std::vector<std::string> needs;
             if (const core::Result<void> read =
-                    read_component(config, name, component, *world, entity, names);
+                    read_component(config, name, component, *world, entity, names, &needs);
                 !read.has_value()) {
                 return read.error();
+            }
+            if (references != nullptr && !needs.empty()) {
+                (*references)[std::string(name)][std::string(component)] = std::move(needs);
             }
         }
     }
@@ -402,7 +519,7 @@ core::Result<std::unique_ptr<World>> SceneLoader::parse(std::string_view text) {
 std::unique_ptr<SceneLoad> SceneLoader::load_in_background(std::string_view path, World* into,
                                                            SceneEdits edits) {
     // Before reading, so a change while it loads is still seen.
-    m_loaded.insert_or_assign(std::string(path), m_files.version(path).value_or(0));
+    m_loaded[std::string(path)].version = m_files.version(path).value_or(0);
     return std::unique_ptr<SceneLoad>(
         new SceneLoad(*this, std::string(path), into, std::move(edits)));
 }
@@ -494,6 +611,7 @@ void SceneLoad::read_file() {
         fail(file.error());
         return;
     }
+    m_scenes.note_prefabs(m_path, m_file.result().value()->prefabs);
     find_left_out();
     m_trial = std::make_unique<World>();
     if (core::Result<void> begun = begin(*m_trial, m_names, m_parts, false); !begun.has_value()) {

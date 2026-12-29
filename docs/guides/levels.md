@@ -41,6 +41,9 @@ All of the scenes share the world's coordinates: a crate in the corridor is wher
 relative to the corridor's box. What belongs to no area goes in a scene that is always there: the
 player, the camera, the sun, and the walls and doors that two areas share.
 
+What several rooms have, such as a lamp, can be a prefab, which each room's scene has a copy of. See
+[The editor](editor.md#prefabs).
+
 ## In the game
 
 ```cpp

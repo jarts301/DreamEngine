@@ -5,6 +5,7 @@
 #include "dream/editor_panel/editor_panel.h"
 
 #include <algorithm>
+#include <format>
 #include <memory>
 #include <set>
 #include <string>
@@ -26,7 +27,7 @@ public:
             const std::string parent = scene.selected();
             const std::string added = scene.add_entity("entity");
             // Inside the selected entity, as its child.
-            if (!parent.empty()) {
+            if (!parent.empty() && !in_prefab(parent)) {
                 static_cast<void>(scene.set_parent(added, parent));
             }
             scene.add_component(added, "transform");
@@ -36,12 +37,20 @@ public:
         if (!selected.empty()) {
             ui.same_line();
             if (ui.button("Remove##entity")) {
-                scene.remove_entity(selected);
+                scene.remove_selected();
             }
-            ui.tooltip("Removes the selected entity; its children move to its parent");
+            ui.tooltip(
+                "Delete. Removes the selected entities; their children move to their parent");
+            ui.same_line();
+            if (ui.button("Duplicate##entity")) {
+                scene.duplicate_selected();
+            }
+            ui.tooltip("Ctrl+D. Copies the selected entities, with those inside them");
         }
         ui.separator();
 
+        const std::vector<std::string> selection = scene.selection();
+        m_selection = {selection.begin(), selection.end()};
         const std::vector<std::string> entities = scene.entities();
         if (entities.empty()) {
             ui.text_disabled("No entities yet");
@@ -80,6 +89,15 @@ public:
     }
 
 private:
+    // A prefab's entity without the name of its copy, which it is under.
+    static std::string label_of(const SceneModel& scene, const std::string& entity) {
+        if (in_prefab(entity)) {
+            return std::format("{}##{}", entity.substr(entity.rfind('/') + 1), entity);
+        }
+        return scene.prefab(entity).empty() ? entity
+                                            : std::format("{} (prefab)##{}", entity, entity);
+    }
+
     void draw_node(debug_ui::DebugUi& ui, SceneModel& scene,
                    const std::vector<std::string>& entities, const std::string& entity,
                    std::set<std::string>& drawn) {
@@ -93,8 +111,8 @@ private:
             }
         }
         bool clicked = false;
-        const bool open = ui.tree_node(entity, children.empty(), entity == scene.selected(),
-                                       clicked);
+        const bool open = ui.tree_node(label_of(scene, entity), children.empty(),
+                                       m_selection.contains(entity), clicked);
         if (clicked) {
             scene.select(entity);
         }
@@ -105,6 +123,8 @@ private:
             ui.tree_pop();
         }
     }
+
+    std::set<std::string> m_selection;
 };
 
 core::Result<std::unique_ptr<EditorPanel>> create(const core::Config& /*config*/) {

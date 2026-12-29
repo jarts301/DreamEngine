@@ -192,3 +192,5 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0172](0172-visibility.md) | A `visibility` interface with `portals`: rooms behind walls and closed doors aren't drawn, but still cast their shadows |
 | [0173](0173-world-state.md) | A `world_state` interface with `saved`: what was taken, moved or opened in an area stays so when it unloads, and in saves |
 | [0174](0174-interaction.md) | An `interaction` interface with `nearest`, which chooses what the player would use, and `Interactions` in the runtime |
+| [0175](0175-prefabs.md) | Prefabs: a group of entities in a scene file of its own, copied into scenes by `prefab`, with `overrides` for one copy; put in place by the scene loader |
+| [0176](0176-editor-tools.md) | An `editor_tool` interface with `handles` to move, turn and scale with snapping; selecting several, copying, and a `prefabs` panel in the editor |

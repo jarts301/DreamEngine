@@ -296,3 +296,23 @@ TEST_CASE("Config refuses empty names and tables without end") {
     }
     CHECK(refused("a = " + both));
 }
+
+TEST_CASE("Config puts one table inside another, and sets values") {
+    const Config from = Config::parse("[a.b]\nx = 1\n[a.b.empty]\n[ab]\ny = 2\n").value();
+    Config into = Config::parse("[in.here]\nx = 5\nz = 3\n").value();
+    into.merge_into("in.here", from, "a.b");
+    CHECK(into.get_int("in.here.x") == 1);
+    CHECK(into.get_int("in.here.z") == 3);
+    CHECK(into.has_table("in.here.empty"));
+    CHECK_FALSE(into.contains("in.here.y"));
+    // It exists even when there is nothing to put in it.
+    into.merge_into("new.table", from, "none");
+    CHECK(into.has_table("new"));
+    CHECK(into.has_table("new.table"));
+
+    into.set("far.off.w", std::string("here"));
+    CHECK(into.get_string("far.off.w") == "here");
+    CHECK(into.has_table("far.off"));
+    into.set("far.off.w", true);
+    CHECK(into.get_bool("far.off.w") == true);
+}

@@ -63,14 +63,66 @@ public:
     [[nodiscard]] virtual const core::ComponentInfo*
     component_type(std::string_view component) const = 0;
 
-    // Empty when nothing is selected.
+    // Empty when nothing is selected. Of several, the one selected last.
     [[nodiscard]] virtual std::string selected() const = 0;
     virtual void select(std::string_view entity) = 0;
 
     // Why the world couldn't be built from the scene as it is, or empty. The scene keeps the
     // change, so the next one can fix it.
     [[nodiscard]] virtual std::string problem() const = 0;
+
+    // The rest has defaults that do nothing, for a model without them.
+
+    // All that is selected, in the order it was, so selected() is the last (ADR 0176).
+    [[nodiscard]] virtual std::vector<std::string> selection() const {
+        const std::string one = selected();
+        return one.empty() ? std::vector<std::string>{} : std::vector<std::string>{one};
+    }
+    // Copies the selected entities, with those inside them, beside themselves, and selects the
+    // copies.
+    virtual void duplicate_selected() {}
+    virtual void remove_selected() {
+        remove_entity(selected());
+    }
+
+    // Prefabs (ADR 0175). A copy's entities are among entities(), named "lamp_1/bulb". Changing
+    // one's settings changes them for that copy alone; removing the setting takes the prefab's
+    // again.
+
+    // The project's, as virtual paths such as "assets:/prefabs/lamp.toml".
+    [[nodiscard]] virtual std::vector<std::string> prefabs() const {
+        return {};
+    }
+    // The prefab that an entity is a copy of, or empty.
+    [[nodiscard]] virtual std::string prefab(std::string_view /*entity*/) const {
+        return {};
+    }
+    // Whether the scene changes this setting of a prefab's entity for its copy.
+    [[nodiscard]] virtual bool overridden(std::string_view /*entity*/,
+                                          std::string_view /*component*/,
+                                          std::string_view /*key*/) const {
+        return false;
+    }
+    // Puts a copy where the view looks, and selects it.
+    [[nodiscard]] virtual core::Result<void> add_prefab(std::string_view /*path*/) {
+        return core::Error{core::ErrorCode::InvalidArgument, "This scene has no prefabs"};
+    }
+    // Moves the selected entities to a new prefab of the project, with a copy of it in their
+    // place.
+    [[nodiscard]] virtual core::Result<void> make_prefab(std::string_view /*name*/) {
+        return core::Error{core::ErrorCode::InvalidArgument, "This scene has no prefabs"};
+    }
+    // Opens the prefab's own file in place of the scene. Fails while the scene has unsaved
+    // changes.
+    [[nodiscard]] virtual core::Result<void> edit_prefab(std::string_view /*path*/) {
+        return core::Error{core::ErrorCode::InvalidArgument, "This scene has no prefabs"};
+    }
 };
+
+// Whether an entity comes from a prefab, in the copy named before the "/".
+[[nodiscard]] inline bool in_prefab(std::string_view entity) noexcept {
+    return entity.find('/') != std::string_view::npos;
+}
 
 class EditorPanel {
 public:

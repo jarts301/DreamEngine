@@ -39,7 +39,17 @@ public:
     // `app.max_fps`.
     void merge(const Config& other, std::string_view from_table = {});
 
+    // Puts what is inside `from_table` of `other` inside `table`, which exists from then on, even
+    // with nothing in it. Each value replaces the one at the same key, and the rest stay.
+    void merge_into(std::string_view table, const Config& other, std::string_view from_table);
+
+    // Replaces the value, or adds it, with the tables it is inside.
+    void set(std::string_view key, ConfigValue value);
+
     [[nodiscard]] bool contains(std::string_view key) const;
+    [[nodiscard]] bool has_table(std::string_view table) const {
+        return m_tables.contains(table);
+    }
 
     // The names of the values directly inside a table, sorted. Nested tables are not included. The
     // returned views are valid for as long as this Config exists.
@@ -70,6 +80,8 @@ public:
 
 private:
     [[nodiscard]] const ConfigValue* find(std::string_view key) const;
+    // Adds the tables that `key` is inside.
+    void add_tables_of(std::string_view key);
 
     std::map<std::string, ConfigValue, std::less<>> m_values;
 

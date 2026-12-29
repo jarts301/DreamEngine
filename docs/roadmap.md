@@ -207,7 +207,7 @@ What is already done is in [section 4](#4-the-plan), phase by phase, with the sa
 | Need | Today | Missing |
 |---|---|---|
 | Project setup | An installable SDK of the engine's sources, `find_package(DreamEngine)`, `dream new` with a template, games in their own repositories (ADR 0045); `dream update`, which keeps a game's `vcpkg.json` and `find_package` in step with its SDK (ADR 0113) | A binary SDK if first builds get too slow; a `dream` command that adds modules |
-| Editor | Editor v1 (ADR 0046): a scene view, an entity tree, an inspector built from components' field descriptions, saving to TOML with undo, and Play through hot reload, with its panels as `editor_panel` modules | An asset browser, handles to move entities in the view, editing 2D scenes, multi-selection and copying, field descriptions for the remaining components |
+| Editor | Editor v1 (ADR 0046): a scene view, an entity tree, an inspector built from components' field descriptions, saving to TOML with undo, and Play through hot reload, with its panels as `editor_panel` modules; handles with snapping, selecting several, copying, and prefabs (ADR 0175, 0176) | An asset browser, editing 2D scenes, field descriptions for the remaining components |
 | Asset pipeline | glTF with levels of detail made at build time; PNG, and the images inside models, to KTX2 by a texture cooker chosen per platform; Slang; an asset database of what each asset needs, which fails the build for a missing one, and bundles shipped apart (ADR 0047) | Importers for FBX and audio, Play Asset Delivery packs on Android, an asset browser in the editor |
 | Release pipeline | Versions from tags; release builds with symbols kept apart and sent to Sentry and Google Play; `<game>_release` and `<game>_aab`; release workflows for each game, through `dream new` (ADR 0048); an SDK beta on GitHub's Releases page from every merge, numbered by pull requests' release labels, and stable releases promoted from checked betas, which deletes the betas they replace (ADR 0110); Android releases signed with an upload key kept outside every repository (ADR 0136); tests on Windows and Android in CI for every pull request, and on a Mac by hand (ADR 0124); the samples' GPU checks built every night, which a beta must have passed to become stable (ADR 0153); pull requests' Windows build reusing what `main` compiled (ADR 0154); workflows that name each action by its commit, check what they download, and are checked themselves (ADR 0140); libraries and workflows' actions checked daily for published vulnerabilities, libraries for their licenses on every pull request (ADR 0141), and listed in every release (ADR 0145); tests under sanitizers on Linux for every pull request and on Windows every week, and fuzzers for the files and messages the engine reads, whose first long runs' finds, in settings, tile maps, textures and images, are corrected (ADR 0142) | Signed Windows artifacts, store uploads, macOS and Linux SDKs in releases, and optional installers (below) |
 
@@ -297,9 +297,10 @@ Phases 14 and 15.
 that walk through a level, the cameras that follow them, blended animation and weapons that hit. Its
 second is too, a renderer for PC graphics cards: `forward_hd` has ambient occlusion, temporal
 anti-aliasing, light in fog, decals, pictures that lights shine through, color grading and
-upscaling. Its third, connected places, has two of its three parts: areas
+upscaling. So is its third, connected places: areas
 load in the background around the player, rooms out of sight aren't drawn, places remember what
-happened in them, and there are things to use. Editor tools are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+happened in them, there are things to use, and the editor has handles, copying and prefabs to fill
+them. Enemies and sound are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -336,12 +337,12 @@ it.
 |---|---|---|---|
 | [0 to 11. Foundations](#phases-0-to-11-foundations) | Done | Layers, modules, renderer, physics, audio, interface, the first game, second backends, profiling and tests | Nothing |
 | [12. Features](#phase-12-features) | In progress | Rendering, materials, lights, effects, 2D, compute, characters and input | Mali phones, next; more for characters, as games need it; materials and environment; effects; hand-made levels of detail |
-| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery |
+| [13. Tools](#phase-13-tools-for-making-games) | In progress | The SDK, editor v1, its handles and prefabs, the asset database, the release pipeline, and SDK releases from every merge | macOS and Linux SDKs in releases; a binary SDK, `dream` commands for modules, more editor tools, more importers, Play Asset Delivery |
 | [14. Apple platforms](#phase-14-apple-platforms-macos-and-ios) | Paused | macOS and iOS, on Metal and on MoltenVK, with their packages and checks | Notarization and TestFlight, waiting on a paid Apple developer account |
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight | Editor tools, next; enemies, lighting, cinematics, ray tracing and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them | Enemies and sound, next; lighting, cinematics, ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -447,6 +448,7 @@ Vulkan and OpenGL ES.
 | Installable SDK | The engine's sources, installed with `cmake --install`; `find_package(DreamEngine)`; `dream new <name>` with a project template; games in their own repositories; `dream update`, which keeps a game's `vcpkg.json` and `find_package` in step with its SDK | ADR [0045](adr/0045-installable-sdk.md), [0113](adr/0113-dream-update.md) | `template` |
 | Editor: scenes | `dream_editor`, a program built on the engine with its interface in Dear ImGui: a scene view from a camera of its own, where a click selects; an entity tree; an inspector, with components describing their fields through a reflection registry, and a game's own components edited by their values' types; saving to TOML, keeping its order, with undo | ADR [0046](adr/0046-editor-v1.md) | — |
 | Editor: play and panels | Play, which builds and starts the game and sends it each save through hot reload; panels as `editor_panel` modules over `debug_ui`, so a project can add its own | ADR [0046](adr/0046-editor-v1.md) | — |
+| Editor: filling scenes | `editor_tool` with `handles`, which move, turn and scale with snapping and put things on surfaces, and `null`; selecting several, copying between scenes, and prefabs with a panel of their own | ADR [0175](adr/0175-prefabs.md), [0176](adr/0176-editor-tools.md), [The editor](guides/editor.md) | `places` |
 | Asset database | The build records every asset, what it needs, its bundle, and the platform and cooker it was built for, and fails for a file that names a missing one | ADR [0047](adr/0047-asset-database-and-bundles.md) | All with assets |
 | Asset bundles | Assets shipped apart, on PC in archives of their own, read through the `asset_source` interface's `bundles` module while mounted | ADR [0047](adr/0047-asset-database-and-bundles.md) | `scene_demo` |
 | Texture cookers | A cooker for each format, chosen per platform: KTX2 with UASTC or ETC1S, or none; for PNG files and for the images inside `.glb` models, each cooked as its materials use it; reading them is the `texture_decoder` module | ADR [0043](adr/0043-crash-uploads-and-texture-cookers.md), [0044](adr/0044-code-health-review.md), [0144](adr/0144-textures-inside-models.md) | `materials`, `render_demo` |
@@ -461,7 +463,7 @@ Vulkan and OpenGL ES.
 |---|---|---|---|
 | 1 | SDK releases | The release plan's last step: macOS and Linux SDKs in releases, and `dream sdk install`, which downloads one | The [plan](release-plan.md); Linux (Phase 15); a macOS SDK built on a Mac by hand, since CI has none (ADR [0124](adr/0124-apple-checks-on-a-mac.md)) |
 | 2 | SDK | A binary SDK, if first builds get too slow; a `dream` command that adds modules; a Linux SDK | ADR [0045](adr/0045-installable-sdk.md); Linux, from Phase 15 |
-| 3 | Editor | An asset browser, handles to move entities in the view, editing 2D scenes from a 2D camera, multi-selection and copying, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
+| 3 | Editor | An asset browser, editing 2D scenes from a 2D camera, and field descriptions for the remaining components | ADR [0046](adr/0046-editor-v1.md) |
 | 4 | Assets | Importers for FBX and audio, Play Asset Delivery packs on Android, and bundles downloaded on demand | ADR [0047](adr/0047-asset-database-and-bundles.md) |
 
 **Notes**
@@ -700,12 +702,12 @@ memory, and use what new ones have.
 | Rooms out of sight | `visibility` with `portals`, which looks through a level's openings, and `null`; `Sight` in the runtime, and parts drawn only for their shadows in the renderers | ADR [0172](adr/0172-visibility.md), [Levels](guides/levels.md#not-drawing-what-is-behind-walls) | `places` |
 | Places that remember | `world_state` with `saved`, for areas that come back and for saves, and `null`; `WorldMemory` in the runtime and `remembered` in scenes | ADR [0173](adr/0173-world-state.md), [Levels](guides/levels.md#rooms-that-remember) | `places` |
 | Things to use | `interaction` with `nearest` and `null`; `Interactions` in the runtime and `interactable` in scenes | ADR [0174](adr/0174-interaction.md), [Levels](guides/levels.md#things-to-use) | `places` |
+| Filling places | Prefabs, groups of entities that scenes copy, with changes for one copy; handles, snapping, copying and prefabs in the editor | ADR [0175](adr/0175-prefabs.md), [0176](adr/0176-editor-tools.md), [The editor](guides/editor.md) | `places` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 3 | Connected places, the rest | Handles, snapping, copying and prefabs in the editor | ADR [0047](adr/0047-asset-database-and-bundles.md) |
 | 4 | Enemies and sound | `navigation` with `recast`, `perception` with `senses`, `behavior` with `tree`, `acoustics` with `rooms`; groups, filters and layers of music in audio; ragdolls and inverse kinematics | Steps 1 and 3 |
 | 5 | Light and nature | `light_baker` with `path_traced`, reflection probes and reflections from the screen, `sky` with `atmosphere`, water, `vegetation` with `instanced`, drawing decided on the GPU, `texture_streaming` with `mips`, fog in patches and wisps that drift, and mesh shaders where the card has them | Step 2 |
 | 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
@@ -813,7 +815,7 @@ commercial release on Steam, Google Play or the App Store, it most needs:
   (Phase 15);
 - notarization and TestFlight, which wait on a paid Apple developer account (Phase 14);
 - reflection probes (Phase 12);
-- an editor beyond scene editing: an asset browser and handles in the view (Phase 13).
+- an asset browser in the editor (Phase 13).
 
 Online, games already play on one local network or on dedicated servers that matchmaking hands
 out, with their worlds kept in sync and their traffic encrypted, fights stay alike to the frame
@@ -829,7 +831,7 @@ Third-person games in rich 3D places have their first step: characters that walk
 cameras that follow them, blended animation and weapons that hit. A renderer for PC graphics cards
 has ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading and upscaling, and
 a level's areas load around the player without a loading screen and remember what happened in them.
-Editor tools for such places, and enemies, come next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
+The editor fills such places with handles and prefabs. Enemies and sound come next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

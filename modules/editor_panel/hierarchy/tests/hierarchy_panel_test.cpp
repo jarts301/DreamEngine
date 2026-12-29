@@ -78,6 +78,18 @@ TEST_CASE("The entity tree adds entities inside the selected one, and removes th
     CHECK(scene.find("crate") == nullptr);
     CHECK(scene.parent("lid").empty());
 
+    // A prefab's entities show without their copy's name, and what is added goes beside the copy.
+    FakeScene street;
+    street.scene = {{"lamp", "", {}}, {"lamp/bulb", "lamp", {}}};
+    street.copies = {{"lamp", "assets:/prefabs/lamp.toml"}};
+    street.select("lamp/bulb");
+    FakeUi street_ui;
+    street_ui.clicks.insert("Add##entity");
+    panel->draw(street_ui, street);
+    CHECK(street_ui.showed("lamp (prefab)##lamp"));
+    CHECK(street_ui.showed("bulb##lamp/bulb"));
+    CHECK(street.parent("entity").empty());
+
     // Entities in a loop of parents still show, so they can be fixed.
     FakeScene looped;
     looped.scene = {{"a", "b", {}}, {"b", "a", {}}};

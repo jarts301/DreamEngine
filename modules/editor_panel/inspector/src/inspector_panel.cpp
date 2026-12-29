@@ -75,14 +75,29 @@ public:
             ui.text_disabled("Select an entity to see its components");
             return;
         }
-        draw_entity(ui, scene, entity);
+        const std::size_t others = scene.selection().size();
+        if (others > 1) {
+            ui.text_disabled(std::format("{} selected; this is the last", others));
+        }
+        if (in_prefab(entity)) {
+            ui.text(entity.substr(entity.rfind('/') + 1));
+            const std::string copy = entity.substr(0, entity.find('/'));
+            ui.text_disabled(std::format("In {}, from {}", copy, scene.prefab(copy)));
+            ui.text_disabled("Changes here are for this copy alone");
+        } else {
+            draw_entity(ui, scene, entity);
+            if (const std::string prefab = scene.prefab(entity); !prefab.empty()) {
+                ui.text_disabled(std::format("A copy of {}", prefab));
+            }
+        }
         ui.separator();
         for (const std::string& component : scene.components(entity)) {
             if (!ui.collapsing_header(std::format("{}##header.{}", component, component))) {
                 continue;
             }
             draw_component(ui, scene, entity, component);
-            if (ui.button(std::format("Remove {}##remove.{}", component, component))) {
+            const char* const verb = in_prefab(entity) ? "Reset" : "Remove";
+            if (ui.button(std::format("{} {}##remove.{}", verb, component, component))) {
                 scene.remove_component(entity, component);
                 // Its settings are gone; drawing more of them this frame would read them.
                 return;
@@ -112,7 +127,7 @@ private:
         int current = 0;
         const std::string parent = scene.parent(entity);
         for (const std::string& other : scene.entities()) {
-            if (other != scene.selected()) {
+            if (other != scene.selected() && !in_prefab(other)) {
                 if (other == parent) {
                     current = static_cast<int>(parents.size());
                 }
@@ -228,6 +243,12 @@ private:
         if (!stored.has_value()) {
             ui.same_line();
             ui.text_disabled("(default)");
+        } else if (scene.overridden(entity, component, field.name)) {
+            ui.same_line();
+            if (ui.button(std::format("Reset##reset.{}.{}", component, field.name))) {
+                scene.remove_setting(entity, component, field.name);
+            }
+            ui.tooltip("Changed for this copy. Takes the prefab's value again");
         }
     }
 
@@ -283,11 +304,15 @@ private:
                 }
             },
             *stored);
+        // A prefab's own settings can't be removed from its copy.
+        if (in_prefab(entity) && !scene.overridden(entity, component, key)) {
+            return;
+        }
         ui.same_line();
         if (ui.button(std::format("x##remove.{}.{}", component, key))) {
             scene.remove_setting(entity, component, key);
         }
-        ui.tooltip("Removes this setting");
+        ui.tooltip(in_prefab(entity) ? "Takes the prefab's value again" : "Removes this setting");
     }
 
     void draw_add_component(debug_ui::DebugUi& ui, SceneModel& scene, const std::string& entity) {

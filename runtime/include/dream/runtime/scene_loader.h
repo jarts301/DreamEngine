@@ -78,6 +78,9 @@ private:
 
 // A rotation as scene files write it: degrees around X, Y and Z, applied Y, then X, then Z.
 [[nodiscard]] core::Quat quat_from_euler_degrees(core::Vec3 degrees);
+// The degrees that quat_from_euler_degrees gives `rotation` back from, with X from -90 to 90. Of
+// the many when X is -90 or 90, the ones with no turn around Z.
+[[nodiscard]] core::Vec3 euler_degrees_from_quat(core::Quat rotation);
 
 // Reads a component's settings in turn, keeping the first error, so a component reader can list
 // them all and check once. Each value keeps what it holds when its setting is absent.
@@ -152,6 +155,9 @@ private:
 // The entities of one scene file, by name.
 using SceneNames = std::unordered_map<std::string, Entity>;
 
+// By entity and component, the scene's entities that it names, such as a joint's other body.
+using SceneReferences = std::map<std::string, std::map<std::string, std::vector<std::string>>>;
+
 struct ComponentContext {
     World& world;
     Entity entity;
@@ -160,20 +166,12 @@ struct ComponentContext {
     // Set by the SceneLoader: see find.
     const SceneNames* names = nullptr;
     std::vector<std::string>* needs = nullptr;
+    // The prefab's copy that the entity is in (ADR 0175), such as "street/lamp_1", or empty.
+    std::string_view inside{};
 
-    // The entity that a setting names: the scene's own before others in the world, which may hold
-    // several scenes. k_no_entity without one.
-    [[nodiscard]] Entity find(std::string_view name) const {
-        if (names != nullptr) {
-            if (const auto found = names->find(std::string(name)); found != names->end()) {
-                if (needs != nullptr) {
-                    needs->emplace_back(name);
-                }
-                return found->second;
-            }
-        }
-        return world.find(name);
-    }
+    // The entity that a setting names: from the same prefab, then the scene's own, before others in
+    // the world, which may hold several scenes. k_no_entity without one.
+    [[nodiscard]] Entity find(std::string_view name) const;
 };
 
 using ComponentReader = std::function<core::Result<void>(ComponentContext&)>;
@@ -291,6 +289,8 @@ private:
 //     [entities.wheel.spin]         # A component the game registered as "spin".
 //     speed = 2.0
 //
+// An entity may be a copy of a prefab, a group of entities in a file of its own: see prefab.h.
+//
 // "transform" is built in. A scene fails to load as a whole, leaving nothing half-built, if it has
 // a component nobody registered or any other mistake.
 //
@@ -317,8 +317,8 @@ public:
         m_skip_unknown = skip;
     }
 
-    // The scene files loaded so far that have changed since, each once, for hot reload; the App
-    // publishes them as ScenesChanged.
+    // The scene files loaded so far that have changed since, or whose prefabs have, each once, for
+    // hot reload; the App publishes them as ScenesChanged.
     [[nodiscard]] std::vector<std::string> changed_scenes();
 
     // `path` is a virtual path such as "assets:/scenes/level1.toml".
@@ -332,8 +332,27 @@ public:
     // The same from scene text already in memory.
     [[nodiscard]] core::Result<std::unique_ptr<World>> parse(std::string_view text);
 
+    // The two halves of parse, for tools such as the editor, which look at what the text makes.
+    struct ParsedScene {
+        // With the entities of its prefabs in place.
+        core::Config config;
+        // The paths of the prefabs it uses, directly or through others.
+        std::vector<std::string> prefabs;
+    };
+    [[nodiscard]] core::Result<ParsedScene> parse_text(std::string_view text) const;
+    [[nodiscard]] core::Result<std::unique_ptr<World>> build(const core::Config& scene,
+                                                             SceneReferences* references = nullptr);
+
 private:
     friend class SceneLoad;
+
+    // A file that a scene came from, with its version when it was loaded.
+    struct Loaded {
+        std::int64_t version = 0;
+        std::map<std::string, std::int64_t> prefabs;
+    };
+    // Remembers which prefabs a scene uses, so it counts as changed when they do.
+    void note_prefabs(std::string_view path, const std::vector<std::string>& prefabs);
 
     // Runs the reader of a component of `entity`.
     [[nodiscard]] core::Result<void> read_component(const core::Config& config,
@@ -349,8 +368,7 @@ private:
         core::ComponentInfo info;
     };
     std::map<std::string, Registered, std::less<>> m_readers;
-    // Each loaded scene file, with its version when it was loaded.
-    std::map<std::string, std::int64_t, std::less<>> m_loaded;
+    std::map<std::string, Loaded, std::less<>> m_loaded;
     bool m_skip_unknown = false;
 };
 
