@@ -143,6 +143,8 @@ struct MeshDraw {
     // that a renderer can tell how the part moved since the last frame (ADR 0163). 0 when unknown:
     // the part is then taken to stand still.
     std::uint64_t id = 0;
+    // Whether decals show on it (ADR 0165). Skinned parts never have them.
+    bool takes_decals = true;
 };
 
 // How a material that uses one of the game's shaders is drawn, for prepare_material_shader.
@@ -211,6 +213,15 @@ struct Fog {
     float sky = 0.5f;
     // Added to its color toward the sun.
     core::Vec3 sun_color{0.0f, 0.0f, 0.0f};
+    // How much of the light of the sun and of point and spot lights it catches, so that beams and
+    // glows show in it, broken by their shadows (ADR 0164): 0 for none, and 1 for all that thick
+    // fog would. Only some renderers draw it, such as 'forward_hd'.
+    float scattering = 0.0f;
+    // How much of that light goes on toward where it was going: from 0, every way alike, to near 1,
+    // which makes lights glow when looked at and hardly show from the side. Below 0 it goes back.
+    float forwardness = 0.4f;
+    // How far from the camera light shows in it, in meters. Nearer is finer.
+    float reach = 64.0f;
 };
 
 // The scene's wind, which the game's material shaders read (ADR 0147). It moves nothing by itself.
@@ -244,6 +255,61 @@ struct Light {
     float outer_angle = 0.6f;
     // Whether it casts shadows, where the renderer draws them (ADR 0059, 0060).
     bool casts_shadows = false;
+    // A picture that a spot shines through, as a slide in a projector (ADR 0165): sRGB colors,
+    // white where all its light passes, over the square around its outer cone. Invalid for none,
+    // and only some renderers have them, such as 'forward_hd'.
+    rhi::TextureHandle pattern{};
+    // The way to the picture's right, in the world.
+    core::Vec3 right{1.0f, 0.0f, 0.0f};
+};
+
+// A picture laid over the scene's surfaces (ADR 0165), such as a stain, a crack or a poster, and
+// lit as part of them. Only some renderers draw it, such as 'forward_hd'.
+struct Decal {
+    // From its box to the world: a cube 1 across around the origin, with the picture's right along
+    // +X and its top along +Y. What of the scene is in the box gets the picture, projected along
+    // -Z.
+    core::Mat4 box;
+    // Linear, multiplying the picture, with its opacity in w.
+    core::Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    // sRGB colors with straight alpha. Invalid for plain white.
+    rhi::TextureHandle texture{};
+    // Tangent-space normals, linear, as a material's, which tilt the surface's own. Invalid for
+    // none.
+    rhi::TextureHandle normal_texture{};
+    float normal_scale = 1.0f;
+    // The surface's, where the decal covers it.
+    float roughness = 0.8f;
+    // How far from facing the picture a surface may be turned before it no longer shows, in
+    // radians.
+    float fade_angle = 1.3f;
+};
+
+// How the scene's colors are finished, as a film's are (ADR 0166). The interface, sprites and debug
+// lines keep theirs. Only some renderers do it, such as 'forward_hd'.
+struct ColorGrading {
+    // In stops: each 1 doubles the light, and each -1 halves it.
+    float exposure = 0.0f;
+    // From -1, cold and blue, to 1, warm and orange.
+    float temperature = 0.0f;
+    // From -1, green, to 1, magenta.
+    float tint = 0.0f;
+    // 1 leaves them as they are. No contrast is gray, and no saturation black and white.
+    float contrast = 1.0f;
+    float saturation = 1.0f;
+    // The dark, the middle and the bright parts' color: added, as a power, and as a factor.
+    core::Vec3 lift{0.0f, 0.0f, 0.0f};
+    core::Vec3 gamma{1.0f, 1.0f, 1.0f};
+    core::Vec3 gain{1.0f, 1.0f, 1.0f};
+    // The colors to show in place of others, as made in an image editor from a table that changes
+    // none: N squares of N by N texels side by side, red across and green down each, and one square
+    // for each step of blue. The colors as the window shows them, read as they are, in Rgba8Unorm.
+    // Invalid for none.
+    rhi::TextureHandle table{};
+    // N.
+    std::uint32_t table_size = 32;
+    // How much of the table to use, from 0 to 1.
+    float table_strength = 1.0f;
 };
 
 // How a batch of particles combines with what is behind it (ADR 0038).
@@ -407,6 +473,10 @@ struct Frame {
     std::optional<Fog> fog;
     // Without one, material shaders read a wind of 0 (ADR 0147).
     std::optional<Wind> wind;
+    // Each over those before it.
+    std::span<const Decal> decals{};
+    // Without one, the scene's colors are shown as they are.
+    std::optional<ColorGrading> grading{};
 };
 
 // What one frame drew, for profiling and tests.
@@ -450,6 +520,8 @@ struct FrameStats {
     // Trails drawn, and their segments: the ribbon between two points.
     std::uint32_t trails = 0;
     std::uint32_t trail_segments = 0;
+    // Decals in view, drawn over the scene's surfaces.
+    std::uint32_t decals = 0;
 };
 
 // How much of its work a renderer does, below what the project's settings ask for, so a slower GPU
@@ -473,6 +545,8 @@ struct Quality {
     // Only a renderer that has them draws these, such as 'forward_hd' (ADR 0163).
     bool ambient_occlusion = true;
     bool temporal_anti_aliasing = true;
+    // Light that shows in the fog. Without it, the fog is drawn as other renderers do (ADR 0164).
+    bool volumetric_fog = true;
     // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
     float lod_error_scale = 1.0f;
 

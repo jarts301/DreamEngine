@@ -168,6 +168,9 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0161](0161-animation-graphs.md) | `animation_graph` chooses and blends a character's clips from a file, in layers that may move only some joints, and `AttachedToJoint` keeps things in its hands |
 | [0162](0162-hit-detection.md) | `hit_detection` checks the whole way a weapon went between two frames against the parts of others, and `Hits` joins it to entities and walls |
 | [0163](0163-forward-hd-renderer.md) | `forward_hd`, a renderer for PCs: a first pass that leaves depth, normals and motion, ambient occlusion, and temporal anti-aliasing |
+| [0164](0164-light-in-fog.md) | Light that shows in the fog with `forward_hd`: the view in boxes, lit and added up in two passes |
+| [0165](0165-decals-and-light-patterns.md) | Decals laid over the scene before it is lit, pictures that spot lights shine through, and images of numbers, `DataTextureAsset` |
+| [0166](0166-color-grading.md) | Color grading as the scene is tone mapped, by settings and a color table |
 
 ## Template
 

@@ -25,6 +25,10 @@ drag = ["mouse:left"]
 pause = ["key:space"]
 occlusion = ["key:1"]
 anti_aliasing = ["key:2"]
+fog_light = ["key:3"]
+decals = ["key:4"]
+pattern = ["key:5"]
+grading = ["key:6"]
 
 @RHI_TABLE@
 

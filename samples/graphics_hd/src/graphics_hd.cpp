@@ -1,12 +1,15 @@
-// Graphics for PCs (docs/guides/pc-graphics.md): the `forward_hd` renderer (ADR 0163), which draws
-// what `forward_plus` does and adds ambient occlusion, which darkens creases and where things
-// stand, and temporal anti-aliasing, which smooths edges by adding up frames. Each can be turned
-// off to see what it does; the log says how long the graphics card takes with each. A game does
-// nothing for them but list the renderer in dream.toml.
+// Graphics for PCs (docs/guides/pc-graphics.md): the `forward_hd` renderer, which draws what
+// `forward_plus` does and adds ambient occlusion, which darkens creases and where things stand, and
+// temporal anti-aliasing, which smooths edges by adding up frames (ADR 0163); light that shows in
+// the fog (ADR 0164); decals, here soot and damp, and a lamp that shines through a picture (ADR
+// 0165); and color grading (ADR 0166). Each can be turned off to see what it does; the log says how
+// long the graphics card takes with each. A game lists the renderer in dream.toml, and the rest is
+// in the scene, assets/scenes/yard.toml.
 //
-// Controls: 1, or a gamepad's west button, turns ambient occlusion on and off, and 2, or north,
-// anti-aliasing. Space, or south, stops what moves. Turn and zoom with A/D and W/S, the arrows, a
-// gamepad's left stick and triggers, or by dragging the mouse. Escape quits.
+// Controls: these turn an effect on and off: 1, or a gamepad's west button, ambient occlusion; 2,
+// or north, anti-aliasing; 3 light in the fog; 4 decals; 5 the lamp's picture; and 6 color grading.
+// Space, or south, stops what moves. Turn and zoom with A/D and W/S, the arrows, a gamepad's left
+// stick and triggers, or by dragging the mouse. Escape quits.
 
 #include "dream/core/log.h"
 #include "dream/renderer/scene_renderer.h"
@@ -25,6 +28,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace dream;
 using core::Vec3;
@@ -62,6 +67,16 @@ public:
         m_camera.auto_turn = static_cast<float>(config.get_float("demo.turn").value_or(0.0));
         m_quality.ambient_occlusion = config.get_bool("demo.occlusion").value_or(true);
         m_quality.temporal_anti_aliasing = config.get_bool("demo.anti_aliasing").value_or(true);
+        m_quality.volumetric_fog = config.get_bool("demo.fog_light").value_or(true);
+        if (!config.get_bool("demo.decals").value_or(true)) {
+            toggle_decals();
+        }
+        if (!config.get_bool("demo.pattern").value_or(true)) {
+            toggle_pattern();
+        }
+        if (!config.get_bool("demo.grading").value_or(true)) {
+            toggle_grading();
+        }
         apply();
         m_measured = app.events().subscribe<runtime::GpuFrameMeasured>(
             [this](const runtime::GpuFrameMeasured& frame) {
@@ -85,6 +100,22 @@ public:
         }
         if (app.input().was_pressed("anti_aliasing")) {
             m_quality.temporal_anti_aliasing = !m_quality.temporal_anti_aliasing;
+            apply();
+        }
+        if (app.input().was_pressed("fog_light")) {
+            m_quality.volumetric_fog = !m_quality.volumetric_fog;
+            apply();
+        }
+        if (app.input().was_pressed("decals")) {
+            toggle_decals();
+            apply();
+        }
+        if (app.input().was_pressed("pattern")) {
+            toggle_pattern();
+            apply();
+        }
+        if (app.input().was_pressed("grading")) {
+            toggle_grading();
             apply();
         }
         if (app.input().was_pressed("pause")) {
@@ -113,9 +144,7 @@ public:
 
     void on_stop(runtime::App& /*app*/) override {
         const std::string report =
-            std::format("frames={} draws={} occlusion={} anti_aliasing={}", m_frames,
-                        m_renderer.last_draw_count(), on_or_off(m_quality.ambient_occlusion),
-                        on_or_off(m_quality.temporal_anti_aliasing));
+            std::format("frames={} draws={} {}", m_frames, m_renderer.last_draw_count(), effects());
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }
@@ -126,11 +155,50 @@ private:
         if (renderer::SceneRenderer* const backend = m_renderer.backend()) {
             backend->set_quality(m_quality);
         }
-        DREAM_LOG_INFO("Ambient occlusion is {}, and anti-aliasing {}",
-                       on_or_off(m_quality.ambient_occlusion),
-                       on_or_off(m_quality.temporal_anti_aliasing));
+        DREAM_LOG_INFO("{}", effects());
         m_gpu_seconds = 0.0;
         m_gpu_frames = 0;
+    }
+
+    std::string effects() const {
+        return std::format(
+            "occlusion={} anti_aliasing={} fog_light={} decals={} pattern={} "
+            "grading={}",
+            on_or_off(m_quality.ambient_occlusion), on_or_off(m_quality.temporal_anti_aliasing),
+            on_or_off(m_quality.volumetric_fog), on_or_off(m_hidden_decals.empty()),
+            on_or_off(m_hidden_pattern == nullptr), on_or_off(!m_hidden_grading.has_value()));
+    }
+
+    // Decals, a light's picture and color grading are parts of the scene, which a game adds,
+    // changes and removes as any other. These take them out of it, and put them back.
+    void toggle_decals() {
+        entt::registry& registry = m_world->registry();
+        if (m_hidden_decals.empty()) {
+            for (const auto [entity, decal] : registry.view<runtime::Decal>().each()) {
+                m_hidden_decals.emplace_back(entity, decal);
+            }
+            registry.clear<runtime::Decal>();
+        } else {
+            for (const auto& [entity, decal] : m_hidden_decals) {
+                registry.emplace<runtime::Decal>(entity, decal);
+            }
+            m_hidden_decals.clear();
+        }
+    }
+    void toggle_pattern() {
+        std::swap(m_world->registry().get<runtime::SpotLight>(m_world->find("lamp")).pattern,
+                  m_hidden_pattern);
+    }
+    void toggle_grading() {
+        entt::registry& registry = m_world->registry();
+        const runtime::Entity look = m_world->find("look");
+        if (m_hidden_grading.has_value()) {
+            registry.emplace<runtime::ColorGrading>(look, *m_hidden_grading);
+            m_hidden_grading.reset();
+        } else {
+            m_hidden_grading = registry.get<runtime::ColorGrading>(look);
+            registry.remove<runtime::ColorGrading>(look);
+        }
     }
 
     runtime::Renderer m_renderer;
@@ -139,6 +207,10 @@ private:
     samples::SampleCamera m_camera;
     runtime::Entity m_ball = runtime::k_no_entity;
     renderer::Quality m_quality;
+    // What is turned off, to turn on again.
+    std::vector<std::pair<runtime::Entity, runtime::Decal>> m_hidden_decals;
+    runtime::AssetRef<runtime::TextureAsset> m_hidden_pattern;
+    std::optional<runtime::ColorGrading> m_hidden_grading;
     double m_time = 0.0;
     std::optional<double> m_step;
     bool m_moving = true;

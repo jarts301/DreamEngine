@@ -14,14 +14,6 @@ static const float k_pi = 3.14159265;
 static const int k_lines = 2;
 static const int k_steps = 5;
 
-float3 unfolded(float2 p) {
-    float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
-    const float under = saturate(-n.z);
-    n.x += n.x >= 0.0 ? -under : under;
-    n.y += n.y >= 0.0 ? -under : under;
-    return normalize(n);
-}
-
 // The highest that anything rises along one side of a line, as a cosine from the way to the camera.
 float horizon(float2 uv, float2 toward, float jitter, float3 position, float3 to_camera,
               float lowest) {

@@ -31,6 +31,7 @@ ConstantBuffer<ScreenUniforms> screen : register(b0);
 [[vk::binding(2, 0)]]
 Texture2D<float> scene_depth : register(t1);
 
+#if !defined(DREAM_OWN_VERTICES)
 struct VertexInput {
     [[vk::location(0)]] float2 position : POSITION;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
@@ -48,6 +49,18 @@ VertexOutput vertex_main(VertexInput input) {
     output.uv = input.uv;
     return output;
 }
+#endif
+
+// The normal that hd_prepass.slang folded into a square, on whichever side of its mark for decals.
+float3 unfolded(float2 p) {
+    p.x -= p.x > 2.0 ? 4.0 : 0.0;
+    float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
+    const float under = saturate(-n.z);
+    n.x += n.x >= 0.0 ? -under : under;
+    n.y += n.y >= 0.0 ? -under : under;
+    return normalize(n);
+}
+
 
 // The scene's texel at a place on screen.
 int2 texel_at(float2 uv) {

@@ -38,6 +38,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -177,6 +178,47 @@ struct ToneMapConstants {
     Vec4 settings;
     Vec4 bloom_texel;
 };
+
+// forward_hd's, with the scene's color grading (ADR 0166), as tonemap.slang has it with DREAM_HD.
+struct GradingConstants {
+    ToneMapConstants tone_map;
+    Vec4 balance;
+    Vec4 lift_contrast;
+    Vec4 gamma_saturation;
+    Vec4 gain_table;
+};
+static_assert(sizeof(GradingConstants) <= rhi::k_max_push_constant_size);
+
+// The factors that show light of one color as white, from -1 to 1 for each (ADR 0166): blue taken
+// for red or the other way, and green for both. White keeps its brightness.
+[[maybe_unused]] Vec3 white_balance(float temperature, float tint) {
+    const Vec3 balance{std::exp2(0.5f * temperature + 0.15f * tint), std::exp2(-0.3f * tint),
+                       std::exp2(-0.5f * temperature + 0.15f * tint)};
+    return balance * (1.0f / (0.2126f * balance.x + 0.7152f * balance.y + 0.0722f * balance.z));
+}
+
+[[maybe_unused]] GradingConstants grading_constants(const ToneMapConstants& tone_map,
+                                                    const std::optional<ColorGrading>& wanted) {
+    GradingConstants constants{.tone_map = tone_map};
+    if (!wanted.has_value()) {
+        return constants;
+    }
+    const ColorGrading& grading = *wanted;
+    const Vec3 balance =
+        white_balance(grading.temperature, grading.tint) * std::exp2(grading.exposure);
+    const auto power = [](float gamma) { return 1.0f / std::max(gamma, 0.01f); };
+    constants.balance = Vec4{balance.x, balance.y, balance.z, 1.0f};
+    constants.lift_contrast =
+        Vec4{grading.lift.x, grading.lift.y, grading.lift.z, std::max(grading.contrast, 0.0f)};
+    constants.gamma_saturation = Vec4{power(grading.gamma.x), power(grading.gamma.y),
+                                      power(grading.gamma.z), std::max(grading.saturation, 0.0f)};
+    constants.gain_table = Vec4{grading.gain.x, grading.gain.y, grading.gain.z,
+                                grading.table.is_valid() && grading.table_size > 1
+                                    ? std::clamp(grading.table_strength, 0.0f, 1.0f)
+                                    : 0.0f};
+    constants.tone_map.bloom_texel.z = static_cast<float>(grading.table_size);
+    return constants;
+}
 
 // The rows of color_filter.slang's matrix (ADR 0103).
 struct ColorFilterConstants {
@@ -326,15 +368,71 @@ static_assert(sizeof(ScreenUniforms) <= rhi::k_max_uniform_size);
 // ambient occlusion in the lit pass, and the frames before in the anti-aliasing's.
 constexpr std::uint32_t k_motion_slot = 3;
 constexpr std::uint32_t k_screen_slot = 8;
-static_assert(k_screen_slot < rhi::k_texture_slots);
+// Where its lit shaders read decals, the patterns lights shine through and the fog (ADR 0164,
+// 0165).
+constexpr std::uint32_t k_decal_color_slot = 9;
+constexpr std::uint32_t k_decal_surface_slot = 10;
+constexpr std::uint32_t k_pattern_slot = 11;
+constexpr std::uint32_t k_fog_slot = 12;
+static_assert(k_fog_slot < rhi::k_texture_slots);
 // Motion and normals, and the frames added up: both need more than 8 bits.
 constexpr rhi::TextureFormat k_motion_format = rhi::TextureFormat::Rgba16Float;
 constexpr rhi::TextureFormat k_history_format = rhi::TextureFormat::Rgba16Float;
 constexpr rhi::TextureFormat k_occlusion_format = rhi::TextureFormat::Rgba8Unorm;
 // Where nothing is drawn, no motion is this large, by which hd_temporal.slang tells it.
 constexpr float k_no_motion = 1000.0f;
+
+// The fog's boxes, as fog_volume.slang has them (ADR 0164): 160x90, 64 deep, in 8 rows of 8 slices.
+constexpr platform::SurfaceSize k_fog_boxes_size{160 * 8, 90 * 8};
+constexpr rhi::TextureFormat k_fog_format = rhi::TextureFormat::Rgba16Float;
+// How much of a box's light is the frames' before.
+constexpr float k_fog_kept = 0.9f;
+
+// The block of the passes that fill them, as fog_boxes.slang has it.
+struct FogUniforms {
+    Mat4 clip_to_world;
+    Mat4 world_to_last;
+    // The camera's forward direction, and how far the boxes reach along it.
+    Vec4 forward;
+    // Where in each box this frame looks, and how much of the last one's light it keeps.
+    Vec4 place;
+    // How much light the fog sends on, how much of it goes straight on, and whether there are
+    // lamps.
+    Vec4 scattering;
+};
+
+// The pictures that lights shine through, in one texture (ADR 0165), as shadows.slang has them:
+// four across and four down.
+constexpr std::uint32_t k_patterns_across = 4;
+constexpr std::uint32_t k_pattern_size = 256;
+constexpr std::size_t k_max_patterns = std::size_t{k_patterns_across} * k_patterns_across;
+constexpr rhi::TextureFormat k_pattern_format = rhi::TextureFormat::Rgba16Float;
+
+// One decal, as hd_decal_color.slang reads it per instance (ADR 0165).
+struct DecalInstance {
+    std::array<Vec4, 3> to_world;
+    std::array<Vec4, 3> to_box;
+    Vec4 color;
+    // Its roughness, how strongly its normals tilt the surface, and the cosines of the angles at
+    // which it has faded away and starts to.
+    Vec4 look;
+};
+constexpr std::size_t k_max_decals = 1024;
+constexpr rhi::TextureFormat k_decal_format = rhi::TextureFormat::Rgba16Float;
+
+// The box around a decal, whose far faces are drawn, so that it shows from inside it too.
+constexpr std::array<Vec3, 8> k_box_corners{Vec3{-0.5f, -0.5f, -0.5f}, Vec3{0.5f, -0.5f, -0.5f},
+                                            Vec3{0.5f, 0.5f, -0.5f},   Vec3{-0.5f, 0.5f, -0.5f},
+                                            Vec3{-0.5f, -0.5f, 0.5f},  Vec3{0.5f, -0.5f, 0.5f},
+                                            Vec3{0.5f, 0.5f, 0.5f},    Vec3{-0.5f, 0.5f, 0.5f}};
+constexpr std::array<std::uint32_t, 36> k_box_indices{4, 5, 6, 4, 6, 7, 1, 0, 3, 1, 3, 2,
+                                                      5, 1, 2, 5, 2, 6, 0, 4, 7, 0, 7, 3,
+                                                      7, 6, 2, 7, 2, 3, 0, 1, 5, 0, 5, 4};
+
 // How many places in a pixel temporal anti-aliasing draws from before it starts again.
 constexpr std::uint32_t k_jitter_cycle = 16;
+// A camera that moves farther than this from one frame to the next is taken to have cut elsewhere.
+constexpr float k_jump_meters = 10.0f;
 
 // The n-th number of Halton's sequence in a base: spread evenly from 0 to 1, however many are
 // taken.
@@ -629,6 +727,9 @@ struct Settings {
     float occlusion_radius = 0.6f;
     float occlusion_strength = 1.0f;
     bool temporal = k_hd;
+    // Whether frames may have decals, and lights show in the fog (ADR 0164, 0165).
+    bool decals = k_hd;
+    bool volumetric_fog = k_hd;
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -916,12 +1017,23 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
                             anti_aliasing));
         }
         settings.temporal = anti_aliasing == "temporal";
-        if ((settings.temporal || settings.ambient_occlusion) &&
-            !(settings.hdr_format.has_value() && usable(k_motion_format))) {
-            DREAM_LOG_WARNING("The graphics device can't draw what ambient occlusion and temporal "
-                              "anti-aliasing need, so the scene is drawn without them");
+        for (const auto& [name, setting] :
+             {std::pair{"renderer.decals", &settings.decals},
+              std::pair{"renderer.volumetric_fog", &settings.volumetric_fog}}) {
+            if (const std::optional<bool> on = config.get_bool(name)) {
+                *setting = *on;
+            } else if (config.contains(name)) {
+                return setting_error(std::format("Setting '{}' must be true or false", name));
+            }
+        }
+        if (!(settings.hdr_format.has_value() && usable(k_motion_format))) {
+            DREAM_LOG_WARNING("The graphics device can't draw what ambient occlusion, temporal "
+                              "anti-aliasing, decals and light in fog need, so the scene is drawn "
+                              "without them");
             settings.temporal = false;
             settings.ambient_occlusion = false;
+            settings.decals = false;
+            settings.volumetric_fog = false;
         }
     }
     if (!settings.hdr_format.has_value()) {
@@ -967,6 +1079,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     settings.render_scale = std::clamp(quality.render_scale, 0.25f, 1.0f);
     settings.ambient_occlusion = project.ambient_occlusion && quality.ambient_occlusion;
     settings.temporal = project.temporal && quality.temporal_anti_aliasing;
+    settings.volumetric_fog = project.volumetric_fog && quality.volumetric_fog;
     return settings;
 }
 
@@ -1134,6 +1247,8 @@ std::array<Vec4, 4> fog_uniforms(const Fog& fog, const View& camera, bool sun) {
             Vec4{std::max(fog.density, 0.0f) * std::exp(-thinner), std::max(fog.start, 0.0f),
                  falloff, 0.0f},
             extend(sun ? fog.sun_color : Vec3{}, 0.0f),
+            // How far light shows in it, which only forward_hd's shaders read: filled in with the
+            // boxes (ADR 0164).
             Vec4{camera.z_far, std::clamp(fog.sky, 0.0f, 1.0f), 0.0f, 0.0f}};
 }
 
@@ -1404,6 +1519,13 @@ struct Pipelines {
     OwnedPipeline occlusion;
     OwnedPipeline occlusion_blur;
     OwnedPipeline temporal;
+    // The fog's boxes lit, then added up (ADR 0164), decals' color and surface, and a picture
+    // copied for lights to shine through (ADR 0165).
+    OwnedPipeline fog_light;
+    OwnedPipeline fog_sum;
+    OwnedPipeline decal_color;
+    OwnedPipeline decal_surface;
+    OwnedPipeline light_pattern;
     // The frame onto the window through a color matrix (ADR 0103).
     OwnedPipeline color_filter;
     std::vector<WindowPipeline> window;
@@ -1548,6 +1670,13 @@ public:
         m_half_occlusion.reset();
         m_occlusion.reset();
         m_history = {};
+        m_fog_light = {};
+        m_fog_sum.reset();
+        m_decal_color.reset();
+        m_decal_surface.reset();
+        m_patterns.reset();
+        m_box_corners.reset();
+        m_box_indices.reset();
     }
 
     core::Result<void> start(rhi::Device& device) override {
@@ -1558,7 +1687,8 @@ public:
         }
         m_settings = settings.value();
         // Even where a lower quality has turned both off: the scene's pipelines are made for it.
-        m_prepass = k_hd && (m_settings.ambient_occlusion || m_settings.temporal);
+        m_prepass_always = k_hd && (m_settings.ambient_occlusion || m_settings.temporal);
+        m_prepass = m_prepass_always || (k_hd && m_settings.decals);
 
         if constexpr (k_sprites_only) {
             // No 3D scene: the window is drawn into directly, without HDR, shadows or lights.
@@ -1681,6 +1811,21 @@ private:
             return made;
         }
 
+        if constexpr (k_hd) {
+            const core::Result<rhi::BufferHandle> corners = device.create_buffer(
+                rhi::BufferUsage::Vertex, std::as_bytes(std::span(k_box_corners)));
+            if (!corners.has_value()) {
+                return corners.error();
+            }
+            m_box_corners = OwnedBuffer(device, corners.value());
+            const core::Result<rhi::BufferHandle> indices = device.create_buffer(
+                rhi::BufferUsage::Index, std::as_bytes(std::span(k_box_indices)));
+            if (!indices.has_value()) {
+                return indices.error();
+            }
+            m_box_indices = OwnedBuffer(device, indices.value());
+        }
+
         // The lights' texture, rewritten each frame, with the frame's joints below the lights.
         // Without it, only the sun lights the scene, and skinned parts aren't drawn.
         const std::uint32_t light_rows = light_texture_rows(m_settings.max_skinned_joints);
@@ -1775,6 +1920,9 @@ private:
                     ? std::format("; ambient occlusion within {} m", m_settings.occlusion_radius)
                     : std::string("; no ambient occlusion");
             description += m_settings.temporal ? "; temporal anti-aliasing" : "; no anti-aliasing";
+            description += m_settings.decals ? "; decals" : "; no decals";
+            description += m_settings.volumetric_fog ? "; fog that lights shine into"
+                                                     : "; fog without light in it";
         }
         description += m_settings.soft_particles > 0.0f
                            ? std::format("; particles fade over {} m before surfaces",
@@ -1867,6 +2015,22 @@ private:
     void draw_screen(rhi::CommandList& commands, rhi::PipelineHandle pipeline,
                      rhi::TextureHandle target, platform::SurfaceSize size,
                      const std::function<void()>& bind_textures);
+    // Makes one of forward_hd's targets, or nothing, which is logged.
+    [[nodiscard]] OwnedTexture make_target(platform::SurfaceSize size, rhi::TextureFormat format);
+    // Makes the fog's boxes if they aren't yet, and says whether there are any.
+    bool make_fog_boxes();
+    // Lights the fog's boxes and adds them up, for the scene's passes to read (ADR 0164).
+    // `uniforms` is the scene's.
+    void draw_fog(rhi::CommandList& commands, const Frame& frame, FrameUniforms uniforms,
+                  bool shadow_map);
+    // The frame's decals that are in view, ready to draw, and whether there are any and their
+    // targets (ADR 0165).
+    bool prepare_decals(const Frame& frame);
+    void draw_decals(rhi::CommandList& commands, const Mat4& view_projection);
+    // The place of a picture that a light shines through in the texture of them all, or nothing
+    // when it is full. draw_patterns copies there what wasn't yet (ADR 0165).
+    [[nodiscard]] std::optional<std::uint32_t> pattern_place(rhi::TextureHandle picture);
+    void draw_patterns(rhi::CommandList& commands);
     // Adds the scene drawn to the frames before, and returns the sum's image, which the rest of the
     // frame reads in the scene's place. The scene's own without temporal anti-aliasing.
     rhi::TextureHandle draw_temporal(rhi::CommandList& commands);
@@ -2064,6 +2228,8 @@ private:
     // normals; ambient occlusion at half size, then whole; and the frames added up, one of which
     // each frame writes while it reads the other.
     bool m_prepass = false;
+    // Whether every frame draws it, or only those with decals.
+    bool m_prepass_always = false;
     OwnedTexture m_motion;
     OwnedTexture m_half_occlusion;
     OwnedTexture m_occlusion;
@@ -2090,6 +2256,51 @@ private:
     std::vector<Vec4> m_last_joints;
     // What the first pass reads for each part.
     std::vector<InstanceData> m_prepass_instances;
+
+    // The fog's boxes (ADR 0164): the light in each, one of which each frame writes while it reads
+    // the other, and those added up. Made for the first frame whose fog lights shine into.
+    std::array<OwnedTexture, 2> m_fog_light;
+    OwnedTexture m_fog_sum;
+    std::size_t m_newest_fog = 0;
+    bool m_fog_failed = false;
+    // Whether this frame's fog has them, and what the last frame's saw, if it had them.
+    bool m_fog_boxes_in_frame = false;
+    struct LastFog {
+        LastCamera camera;
+        float reach = 0.0f;
+        std::uint64_t frame = 0;
+    };
+    std::optional<LastFog> m_last_fog;
+
+    // Decals (ADR 0165): what they leave on the screen, made for the first frame with some, and the
+    // frame's, one draw for each run of them that shares its textures.
+    OwnedTexture m_decal_color;
+    OwnedTexture m_decal_surface;
+    bool m_decals_failed = false;
+    OwnedBuffer m_box_corners;
+    OwnedBuffer m_box_indices;
+    std::vector<DecalInstance> m_decal_instances;
+    struct DecalRun {
+        rhi::TextureHandle texture;
+        rhi::TextureHandle normal_texture;
+        std::size_t first = 0;
+        std::size_t count = 0;
+    };
+    std::vector<DecalRun> m_decal_runs;
+    bool m_warned_decals = false;
+
+    // The pictures lights shine through (ADR 0165), copied into one texture as lights first use
+    // them, and which are to be copied this frame.
+    struct Pattern {
+        rhi::TextureHandle picture;
+        std::uint64_t last_used = 0;
+        bool copied = false;
+    };
+    OwnedTexture m_patterns;
+    std::array<Pattern, k_max_patterns> m_pattern_places{};
+    bool m_patterns_fresh = true;
+    bool m_patterns_failed = false;
+    bool m_warned_patterns = false;
 };
 
 core::Result<OwnedPipeline> ForwardRenderer::make_pipeline(const rhi::PipelineDesc& desc,
@@ -2303,8 +2514,7 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
     };
     for (std::size_t index = 0; index < k_fog_shaders; ++index) {
         const std::string_view file = k_fog_shader_files[index];
-        auto code = read_file(std::format("assets:/shaders/{}{}{}",
-                                          file.starts_with("forward") ? k_lit_shaders : "", file,
+        auto code = read_file(std::format("assets:/shaders/{}{}{}", k_lit_shaders, file,
                                           device.shader_file_suffix()));
         if (!code.has_value()) {
             return code.error();
@@ -2690,12 +2900,12 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
 
     if (hdr.has_value()) {
         const core::Result<rhi::ShaderHandle> tone_vertex =
-            shader("tonemap.vert", rhi::ShaderStage::Vertex);
+            shader(std::format("{}tonemap.vert", k_lit_shaders), rhi::ShaderStage::Vertex);
         if (!tone_vertex.has_value()) {
             return tone_vertex.error();
         }
         const core::Result<rhi::ShaderHandle> tone_fragment =
-            shader("tonemap.frag", rhi::ShaderStage::Fragment);
+            shader(std::format("{}tonemap.frag", k_lit_shaders), rhi::ShaderStage::Fragment);
         if (!tone_fragment.has_value()) {
             return tone_fragment.error();
         }
@@ -2780,7 +2990,7 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
         return sky.error();
     }
     made.sky = std::move(sky).value();
-    if (m_prepass) {
+    if constexpr (k_hd) {
         if (const core::Result<void> hd_made = make_hd_pipelines(read_file, made);
             !hd_made.has_value()) {
             return hd_made.error();
@@ -2832,6 +3042,9 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
           std::tuple{"hd_prepass_masked", false, &first.masked},
           std::tuple{"hd_prepass_skinned", true, &first.forward_skinned},
           std::tuple{"hd_prepass_masked_skinned", true, &first.masked_skinned}}) {
+        if (!m_prepass) {
+            break;
+        }
         const std::array<OwnedPipeline*, 2> out{&sided->one_sided, &sided->double_sided};
         const core::Result<void> created = pipeline(
             name,
@@ -2859,7 +3072,11 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
                      &made.occlusion},
           std::tuple{"hd_ambient_occlusion_blur", m_project.ambient_occlusion, k_occlusion_format,
                      &made.occlusion_blur},
-          std::tuple{"hd_temporal", m_project.temporal, k_history_format, &made.temporal}}) {
+          std::tuple{"hd_temporal", m_project.temporal, k_history_format, &made.temporal},
+          std::tuple{"hd_fog_light", m_project.volumetric_fog, k_fog_format, &made.fog_light},
+          std::tuple{"hd_fog_sum", m_project.volumetric_fog, k_fog_format, &made.fog_sum},
+          std::tuple{"hd_light_pattern", m_device->supports_render_target(k_pattern_format),
+                     k_pattern_format, &made.light_pattern}}) {
         if (!wanted) {
             continue;
         }
@@ -2871,6 +3088,40 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
                                                         .depth_test = false,
                                                         .cull = rhi::CullMode::None,
                                                         .color_target = format,
+                                                    },
+                                                    out);
+        if (!created.has_value()) {
+            return created;
+        }
+    }
+
+    static constexpr std::array k_box_attributes{
+        rhi::VertexAttribute{0, rhi::VertexFormat::Float3, 0}};
+    static constexpr std::array k_decal_attributes = [] {
+        std::array<rhi::VertexAttribute, sizeof(DecalInstance) / sizeof(Vec4)> attributes{};
+        for (std::uint32_t index = 0; index < attributes.size(); ++index) {
+            attributes[index] =
+                rhi::VertexAttribute{index + 1, rhi::VertexFormat::Float4,
+                                     index * static_cast<std::uint32_t>(sizeof(Vec4))};
+        }
+        return attributes;
+    }();
+    for (const auto& [name, kept] : {std::pair{"hd_decal_color", &made.decal_color},
+                                     std::pair{"hd_decal_surface", &made.decal_surface}}) {
+        if (!m_project.decals) {
+            break;
+        }
+        const std::array<OwnedPipeline*, 1> out{kept};
+        const core::Result<void> created = pipeline(name,
+                                                    rhi::PipelineDesc{
+                                                        .vertex_stride = sizeof(Vec3),
+                                                        .attributes = k_box_attributes,
+                                                        .instance_stride = sizeof(DecalInstance),
+                                                        .instance_attributes = k_decal_attributes,
+                                                        .blend = rhi::BlendMode::PremultipliedAlpha,
+                                                        .depth_test = false,
+                                                        .cull = rhi::CullMode::Front,
+                                                        .color_target = k_decal_format,
                                                     },
                                                     out);
         if (!created.has_value()) {
@@ -3297,6 +3548,25 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
         m_light_data[at + 2] = extend(spot ? core::normalized(light.direction) : Vec3{},
                                       std::cos(std::max(light.outer_angle, light.inner_angle)));
         m_light_data[at + 3] = Vec4{std::cos(light.inner_angle), 0.0f, 0.0f, 0.0f};
+        if constexpr (k_hd) {
+            if (spot && light.pattern.is_valid()) {
+                if (const std::optional<std::uint32_t> place = pattern_place(light.pattern)) {
+                    // How far its right is turned from the one the shader works out, as a share of
+                    // a full turn, in the fraction.
+                    const Vec3 toward = core::normalized(light.direction);
+                    const Vec3 up = std::abs(toward.y) > 0.99f ? Vec3{0.0f, 0.0f, 1.0f}
+                                                               : Vec3{0.0f, 1.0f, 0.0f};
+                    const Vec3 right = core::normalized(core::cross(toward, up));
+                    const float turn =
+                        std::atan2(core::dot(light.right, core::cross(right, toward)),
+                                   core::dot(light.right, right)) /
+                        (2.0f * std::numbers::pi_v<float>);
+                    m_light_data[at + 3].w =
+                        static_cast<float>(*place + 1) +
+                        std::clamp(turn < 0.0f ? turn + 1.0f : turn, 0.0f, 0.999f);
+                }
+            }
+        }
         if (!light.casts_shadows) {
             continue;
         }
@@ -4575,41 +4845,46 @@ FrameStats ForwardRenderer::render(rhi::CommandList& commands, const Frame& fram
     }
 }
 
+OwnedTexture ForwardRenderer::make_target(platform::SurfaceSize size, rhi::TextureFormat format) {
+    const core::Result<rhi::TextureHandle> texture = m_device->create_texture(
+        rhi::TextureDesc{
+            .width = size.width, .height = size.height, .format = format, .render_target = true},
+        {});
+    if (!texture.has_value()) {
+        DREAM_LOG_ERROR("Could not make one of the renderer's targets: {}",
+                        texture.error().message);
+        return {};
+    }
+    return OwnedTexture(*m_device, texture.value());
+}
+
 void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
     m_motion.reset();
     m_half_occlusion.reset();
     m_occlusion.reset();
     m_history = {};
     m_history_usable = false;
+    // Made again by the next frame with decals.
+    m_decal_color.reset();
+    m_decal_surface.reset();
     if (!m_prepass) {
         return;
     }
-    const auto make = [&](platform::SurfaceSize of, rhi::TextureFormat format) -> OwnedTexture {
-        const core::Result<rhi::TextureHandle> texture = m_device->create_texture(
-            rhi::TextureDesc{
-                .width = of.width, .height = of.height, .format = format, .render_target = true},
-            {});
-        if (!texture.has_value()) {
-            DREAM_LOG_ERROR("Could not make one of the renderer's targets: {}",
-                            texture.error().message);
-            return {};
-        }
-        return OwnedTexture(*m_device, texture.value());
-    };
-    m_motion = make(size, k_motion_format);
+    m_motion = make_target(size, k_motion_format);
     if (!m_motion.exists()) {
         return;
     }
     if (m_settings.ambient_occlusion) {
-        m_half_occlusion = make({(size.width + 1) / 2, (size.height + 1) / 2}, k_occlusion_format);
-        m_occlusion = make(size, k_occlusion_format);
+        m_half_occlusion =
+            make_target({(size.width + 1) / 2, (size.height + 1) / 2}, k_occlusion_format);
+        m_occlusion = make_target(size, k_occlusion_format);
         if (!m_half_occlusion.exists() || !m_occlusion.exists()) {
             m_occlusion.reset();
         }
     }
     if (m_settings.temporal) {
         for (OwnedTexture& history : m_history) {
-            history = make(size, k_history_format);
+            history = make_target(size, k_history_format);
         }
         if (!m_history[0].exists() || !m_history[1].exists()) {
             m_history = {};
@@ -4680,7 +4955,8 @@ void ForwardRenderer::prepare_motion(rhi::CommandList& commands, const Frame& fr
         const InstanceData& lit = m_instances[index];
         InstanceData& first = m_prepass_instances[index];
         first.model = lit.model;
-        first.model[3].w = mesh.material.base_color.w;
+        const float alpha = mesh.material.base_color.w;
+        first.model[3].w = mesh.takes_decals ? alpha : -1.0f - alpha;
         const std::array<Vec4, 4>& columns = last_model.columns;
         first.normals = {Vec4{columns[0].x, columns[1].x, columns[2].x, columns[3].x},
                          Vec4{columns[0].y, columns[1].y, columns[2].y, columns[3].y},
@@ -4728,7 +5004,6 @@ void ForwardRenderer::draw_prepass(rhi::CommandList& commands, const Frame& fram
         core::normalized(Vec3{middle.x, middle.y, middle.z} * (1.0f / middle.w) - plain.eye);
 
     // Where the camera is somewhere else at once, as after a cut, what it saw before is of no use.
-    constexpr float k_jump_meters = 10.0f;
     if (m_last_camera.has_value() &&
         (core::length(m_last_camera->eye - plain.eye) > k_jump_meters ||
          core::dot(m_last_camera->forward, forward) < 0.5f)) {
@@ -4788,6 +5063,251 @@ void ForwardRenderer::draw_prepass(rhi::CommandList& commands, const Frame& fram
     }
 }
 
+bool ForwardRenderer::make_fog_boxes() {
+    if (m_fog_failed || !m_pipelines->fog_light.exists() || !m_pipelines->fog_sum.exists()) {
+        return false;
+    }
+    if (!m_fog_sum.exists()) {
+        m_fog_sum = make_target(k_fog_boxes_size, k_fog_format);
+        for (OwnedTexture& light : m_fog_light) {
+            light = make_target(k_fog_boxes_size, k_fog_format);
+        }
+        m_fog_failed = !m_fog_sum.exists() || !m_fog_light[0].exists() || !m_fog_light[1].exists();
+        m_last_fog.reset();
+    }
+    return !m_fog_failed;
+}
+
+void ForwardRenderer::draw_fog(rhi::CommandList& commands, const Frame& frame,
+                               FrameUniforms uniforms, bool shadow_map) {
+    DREAM_PROFILE_ZONE("Light in the fog");
+    const View& view = *frame.view;
+    const Fog& fog = *frame.fog;
+    const Mat4 clip_to_world = core::inverse(view.view_projection).value_or(Mat4{});
+    const Vec4 middle = clip_to_world * Vec4{0.0f, 0.0f, 0.0f, 1.0f};
+    const Vec3 forward =
+        core::normalized(Vec3{middle.x, middle.y, middle.z} * (1.0f / middle.w) - view.eye);
+
+    // Where the camera was elsewhere at once, or the boxes were of other sizes, what they held is
+    // of no use.
+    const bool follows = m_last_fog.has_value() && m_last_fog->frame + 1 == m_frame_number &&
+                         m_last_fog->reach == uniforms.view_or_fog[3].z &&
+                         core::length(m_last_fog->camera.eye - view.eye) < k_jump_meters &&
+                         core::dot(m_last_fog->camera.forward, forward) > 0.5f;
+    const auto place = static_cast<std::uint32_t>(m_frame_number % k_jitter_cycle);
+    const FogUniforms boxes{
+        .clip_to_world = clip_to_world,
+        .world_to_last = follows ? m_last_fog->camera.view_projection : view.view_projection,
+        .forward = extend(forward, uniforms.view_or_fog[3].z),
+        .place = follows ? Vec4{halton(place, 2) - 0.5f, halton(place, 3) - 0.5f,
+                                halton(place, 5) - 0.5f, k_fog_kept}
+                         : Vec4{},
+        .scattering =
+            Vec4{std::max(fog.scattering, 0.0f), std::clamp(fog.forwardness, -0.95f, 0.95f),
+                 m_light_texture.exists() ? 1.0f : 0.0f, 0.0f}};
+    m_last_fog = LastFog{.camera = {view.view_projection, view.eye, forward},
+                         .reach = uniforms.view_or_fog[3].z,
+                         .frame = m_frame_number};
+    // One sample of each shadow: the frames add up to many.
+    uniforms.direction_to_light.w = 1.0f + 16.0f;
+
+    const auto draw = [&](rhi::PipelineHandle pipeline, rhi::TextureHandle target,
+                          rhi::TextureHandle read, bool lit) {
+        commands.begin_render_pass(
+            rhi::RenderTargets{.color = target, .clear_depth = std::nullopt});
+        commands.bind_pipeline(pipeline);
+        commands.set_uniforms(std::as_bytes(std::span(&uniforms, 1)));
+        commands.set_draw_uniforms(std::as_bytes(std::span(&boxes, 1)));
+        if (read.is_valid()) {
+            commands.bind_texture(k_fog_slot, read);
+        }
+        if (lit) {
+            if (shadow_map) {
+                commands.bind_texture(rhi::k_shadow_slot, m_shadow_map.get());
+            }
+            if (m_light_texture.exists()) {
+                commands.bind_texture(k_light_slot, m_light_texture.get());
+            }
+            if (m_patterns.exists()) {
+                commands.bind_texture(k_pattern_slot, m_patterns.get());
+            }
+        }
+        commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
+                               static_cast<std::uint32_t>(k_screen_triangle.size()));
+        commands.end_render_pass();
+    };
+    const std::size_t older = m_newest_fog;
+    m_newest_fog = 1 - older;
+    draw(m_pipelines->fog_light.get(), m_fog_light[m_newest_fog].get(),
+         follows ? m_fog_light[older].get() : rhi::TextureHandle{}, true);
+    draw(m_pipelines->fog_sum.get(), m_fog_sum.get(), m_fog_light[m_newest_fog].get(), false);
+}
+
+bool ForwardRenderer::prepare_decals(const Frame& frame) {
+    m_decal_instances.clear();
+    m_decal_runs.clear();
+    if (frame.decals.empty() || m_decals_failed || !m_pipelines->decal_color.exists() ||
+        !m_pipelines->decal_surface.exists()) {
+        return false;
+    }
+    DREAM_PROFILE_ZONE("Prepare decals");
+    const core::Frustum bounds = core::frustum_from(frame.view->view_projection);
+    const core::Aabb cube{Vec3{-0.5f, -0.5f, -0.5f}, Vec3{0.5f, 0.5f, 0.5f}};
+    const auto rows = [](const Mat4& matrix) {
+        const std::array<Vec4, 4>& columns = matrix.columns;
+        return std::array<Vec4, 3>{Vec4{columns[0].x, columns[1].x, columns[2].x, columns[3].x},
+                                   Vec4{columns[0].y, columns[1].y, columns[2].y, columns[3].y},
+                                   Vec4{columns[0].z, columns[1].z, columns[2].z, columns[3].z}};
+    };
+    for (const Decal& decal : frame.decals) {
+        const std::optional<Mat4> to_box = core::inverse(decal.box);
+        if (!to_box.has_value() || !(decal.color.w > 0.0f) ||
+            !core::intersects(bounds, core::transformed(decal.box, cube))) {
+            continue;
+        }
+        if (m_decal_instances.size() == k_max_decals) {
+            if (!m_warned_decals) {
+                DREAM_LOG_WARNING("More than {} decals are in view, so the last aren't drawn",
+                                  k_max_decals);
+                m_warned_decals = true;
+            }
+            break;
+        }
+        if (m_decal_runs.empty() || m_decal_runs.back().texture != decal.texture ||
+            m_decal_runs.back().normal_texture != decal.normal_texture) {
+            m_decal_runs.push_back(DecalRun{.texture = decal.texture,
+                                            .normal_texture = decal.normal_texture,
+                                            .first = m_decal_instances.size()});
+        }
+        ++m_decal_runs.back().count;
+        // From a fifth nearer to facing it, it starts to fade.
+        const float gone = std::cos(std::clamp(decal.fade_angle, 0.01f, 1.57f));
+        m_decal_instances.push_back(
+            DecalInstance{.to_world = rows(decal.box),
+                          .to_box = rows(*to_box),
+                          .color = decal.color,
+                          .look = Vec4{std::clamp(decal.roughness, 0.0f, 1.0f),
+                                       decal.normal_texture.is_valid() ? decal.normal_scale : 0.0f,
+                                       gone, gone + (1.0f - gone) * 0.2f}});
+    }
+    if (m_decal_instances.empty()) {
+        return false;
+    }
+    if (!m_decal_color.exists() || !m_decal_surface.exists()) {
+        m_decal_color = make_target(m_hdr_size, k_decal_format);
+        m_decal_surface = make_target(m_hdr_size, k_decal_format);
+        if (!m_decal_color.exists() || !m_decal_surface.exists()) {
+            m_decals_failed = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+void ForwardRenderer::draw_decals(rhi::CommandList& commands, const Mat4& view_projection) {
+    DREAM_PROFILE_ZONE("Decals");
+    for (const auto& [pipeline, target] :
+         {std::pair{m_pipelines->decal_color.get(), m_decal_color.get()},
+          std::pair{m_pipelines->decal_surface.get(), m_decal_surface.get()}}) {
+        commands.begin_render_pass(
+            rhi::RenderTargets{.color = target,
+                               .clear_color = rhi::ClearColor{0.0f, 0.0f, 0.0f, 0.0f},
+                               .clear_depth = std::nullopt});
+        commands.bind_pipeline(pipeline);
+        commands.set_uniforms(std::as_bytes(std::span(&m_screen, 1)));
+        commands.push_constants(std::as_bytes(std::span(&view_projection, 1)));
+        commands.bind_texture(rhi::k_depth_read_slot, m_hdr_depth.get());
+        commands.bind_texture(k_screen_slot, m_motion.get());
+        commands.bind_vertex_buffer(m_box_corners.get());
+        commands.bind_index_buffer(m_box_indices.get(), rhi::IndexFormat::UInt32);
+        for (const DecalRun& run : m_decal_runs) {
+            commands.bind_texture(run.texture);
+            commands.bind_texture(k_normal_slot, run.normal_texture.is_valid()
+                                                     ? run.normal_texture
+                                                     : m_flat_normal.get());
+            if (!commands.bind_instances(
+                    std::as_bytes(std::span(m_decal_instances).subspan(run.first, run.count)))) {
+                break;
+            }
+            commands.draw_indexed_instanced(0, static_cast<std::uint32_t>(k_box_indices.size()),
+                                            static_cast<std::uint32_t>(run.count));
+        }
+        commands.end_render_pass();
+    }
+}
+
+std::optional<std::uint32_t> ForwardRenderer::pattern_place(rhi::TextureHandle picture) {
+    if (m_patterns_failed || !m_pipelines->light_pattern.exists()) {
+        return std::nullopt;
+    }
+    if (!m_patterns.exists()) {
+        m_patterns =
+            make_target({k_patterns_across * k_pattern_size, k_patterns_across * k_pattern_size},
+                        k_pattern_format);
+        m_patterns_fresh = true;
+        if (!m_patterns.exists()) {
+            m_patterns_failed = true;
+            return std::nullopt;
+        }
+    }
+    auto found = std::ranges::find(m_pattern_places, picture, &Pattern::picture);
+    if (found == m_pattern_places.end()) {
+        // The place used longest ago, unless a light of this frame has it.
+        found = std::ranges::min_element(m_pattern_places, {}, &Pattern::last_used);
+        if (found->last_used == m_frame_number) {
+            if (!m_warned_patterns) {
+                DREAM_LOG_WARNING(
+                    "More than {} pictures for lights to shine through are in use, so "
+                    "some lights shine without",
+                    k_max_patterns);
+                m_warned_patterns = true;
+            }
+            return std::nullopt;
+        }
+        *found = Pattern{.picture = picture};
+    }
+    found->last_used = m_frame_number;
+    return static_cast<std::uint32_t>(found - m_pattern_places.begin());
+}
+
+void ForwardRenderer::draw_patterns(rhi::CommandList& commands) {
+    const auto wanted = [this](const Pattern& pattern) {
+        return pattern.last_used == m_frame_number && !pattern.copied;
+    };
+    if (!m_patterns.exists() || std::ranges::none_of(m_pattern_places, wanted)) {
+        return;
+    }
+    commands.begin_render_pass(rhi::RenderTargets{
+        .color = m_patterns.get(),
+        .clear_color = m_patterns_fresh ? std::optional(rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f})
+                                        : std::nullopt,
+        .clear_depth = std::nullopt});
+    m_patterns_fresh = false;
+    commands.bind_pipeline(m_pipelines->light_pattern.get());
+    constexpr float k_share = 1.0f / static_cast<float>(k_patterns_across);
+    for (std::uint32_t index = 0; index < k_max_patterns; ++index) {
+        Pattern& pattern = m_pattern_places[index];
+        if (!wanted(pattern)) {
+            continue;
+        }
+        const std::uint32_t across = index % k_patterns_across;
+        const std::uint32_t down = index / k_patterns_across;
+        const Vec4 place{static_cast<float>(across) * k_share, static_cast<float>(down) * k_share,
+                         k_share, k_share};
+        commands.set_scissor(
+            rhi::ScissorRect{.x = static_cast<std::int32_t>(across * k_pattern_size),
+                             .y = static_cast<std::int32_t>(down * k_pattern_size),
+                             .width = k_pattern_size,
+                             .height = k_pattern_size});
+        commands.push_constants(std::as_bytes(std::span(&place, 1)));
+        commands.bind_texture(pattern.picture);
+        commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
+                               static_cast<std::uint32_t>(k_screen_triangle.size()));
+        pattern.copied = true;
+    }
+    commands.end_render_pass();
+}
+
 rhi::TextureHandle ForwardRenderer::draw_temporal(rhi::CommandList& commands) {
     if (!m_history[0].exists() || !m_motion.exists()) {
         return m_hdr_color.get();
@@ -4824,8 +5344,14 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         fit_hdr_targets({scaled(given.size.width), scaled(given.size.height)});
     }
     // forward_hd's first pass, whose depth the scene's pipelines are made to draw against.
-    const bool prepass = m_prepass && hdr && m_hdr_color.exists() && m_motion.exists();
     ++m_frame_number;
+    const bool can_prepass = m_prepass && hdr && m_hdr_color.exists() && m_motion.exists();
+    const bool decals = can_prepass && prepare_decals(given);
+    const bool prepass = can_prepass && (m_prepass_always || decals);
+    m_fog_boxes_in_frame = k_hd && m_fog_in_frame && hdr && m_hdr_color.exists() &&
+                           m_settings.volumetric_fog && given.fog->scattering > 0.0f &&
+                           make_fog_boxes();
+    stats.decals = decals ? static_cast<std::uint32_t>(m_decal_instances.size()) : 0;
     if (!prepass) {
         m_last_camera.reset();
         m_history_usable = false;
@@ -4893,9 +5419,15 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             // hd_forward.slang reads the ambient occlusion (ADR 0163).
             values.direction_to_light.w += 256.0f;
         }
+        if (decals) {
+            values.direction_to_light.w += 512.0f;
+        }
         if (m_fog_in_frame) {
             values.view_or_fog = fog_uniforms(*frame.fog, camera, frame.sun.has_value());
             clear_color = fogged_background(clear_color, values.view_or_fog);
+            if (m_fog_boxes_in_frame) {
+                values.view_or_fog[3].z = std::clamp(frame.fog->reach, 1.0f, 1000.0f);
+            }
         }
         uniforms = values;
     }
@@ -4922,6 +5454,9 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             m_light_texture.get(), 0,
             std::as_bytes(std::span(m_light_data).first(std::size_t{m_light_rows_used} *
                                                         k_light_texture_width)));
+        if constexpr (k_hd) {
+            draw_patterns(commands);
+        }
     }
     // The frame's poses, once for every pass that draws them. Without a view nothing 3D is drawn.
     if (!frame.view.has_value()) {
@@ -5026,6 +5561,16 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         if (prepass && m_occlusion.exists()) {
             commands.bind_texture(k_screen_slot, m_occlusion.get());
         }
+        if (decals) {
+            commands.bind_texture(k_decal_color_slot, m_decal_color.get());
+            commands.bind_texture(k_decal_surface_slot, m_decal_surface.get());
+        }
+        if (m_patterns.exists()) {
+            commands.bind_texture(k_pattern_slot, m_patterns.get());
+        }
+        if (m_fog_boxes_in_frame) {
+            commands.bind_texture(k_fog_slot, m_fog_sum.get());
+        }
         // Without a lights' texture the slot keeps its default, which reads as no lights.
         if (m_light_texture.exists()) {
             commands.bind_texture(k_light_slot, m_light_texture.get());
@@ -5052,6 +5597,12 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         if (prepass) {
             draw_prepass(commands, given, *uniforms, camera_bounds ? &*camera_bounds : nullptr);
         }
+        if (decals) {
+            draw_decals(commands, uniforms->view_projection);
+        }
+        if (m_fog_boxes_in_frame) {
+            draw_fog(commands, given, *uniforms, shadows || light_shadows);
+        }
         commands.begin_render_pass(
             rhi::RenderTargets{.color = m_hdr_color.get(),
                                .depth = m_hdr_depth.get(),
@@ -5065,6 +5616,9 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                                                           .clear_depth = std::nullopt});
             // A pass starts without the scene's uniforms on some backends.
             commands.set_uniforms(uniform_bytes());
+            if (m_fog_boxes_in_frame) {
+                commands.bind_texture(k_fog_slot, m_fog_sum.get());
+            }
             draw_particles(commands, frame, stats, true);
             commands.end_render_pass();
         }
@@ -5095,7 +5649,15 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             if (bloom) {
                 commands.bind_texture(3, m_bloom[0].get());
             }
-            commands.push_constants(std::as_bytes(std::span(&constants, 1)));
+            if constexpr (k_hd) {
+                const GradingConstants graded = grading_constants(constants, frame.grading);
+                if (graded.gain_table.w > 0.0f) {
+                    commands.bind_texture(k_screen_slot, frame.grading->table);
+                }
+                commands.push_constants(std::as_bytes(std::span(&graded, 1)));
+            } else {
+                commands.push_constants(std::as_bytes(std::span(&constants, 1)));
+            }
             commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
                                    static_cast<std::uint32_t>(k_screen_triangle.size()));
         }

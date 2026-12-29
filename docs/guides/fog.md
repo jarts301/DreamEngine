@@ -36,6 +36,9 @@ sun_color = [0.3, 0.2, 0.1]
 | `most` | 1 | The most it hides, from 0 to 1 |
 | `sky` | 0.5 | How much of it covers the sky straight up. At the horizon it covers the sky as it does what is furthest away |
 | `sun_color` | none | Added to the color when looking toward the sun |
+| `scattering` | 0 | With `forward_hd`: how much of the lights' light shows in it, as beams and glows ([Graphics for PCs](pc-graphics.md#light-in-the-fog)) |
+| `forwardness` | 0.4 | With `scattering`: 0 shows alike from all sides, near 1 mostly toward the light |
+| `reach` | 64 | With `scattering`: how many meters from the camera the light shows |
 
 The world's first `fog` is used. In code it is `runtime::Fog`, which a game can change at any time:
 
@@ -81,6 +84,7 @@ check it with the camera at its furthest.
 
 - One fog for the whole scene, not patches of it. For a patch, use soft
   [particles](particles.md).
-- Light doesn't show in it: no shafts of light, nor halos around lamps.
+- Light shows in it, as beams and glows, only with `forward_hd` on PCs
+  ([Graphics for PCs](pc-graphics.md#light-in-the-fog)).
 - Lamps and reflections aren't dimmed by the fog on their way to a surface.
 - Debug lines, 2D sprites and the interface have none.

@@ -235,25 +235,29 @@ enum class PrimitiveTopology : std::uint8_t { Triangles, Lines };
 // space. Shadow maps often cull the front faces, so the back ones cast the shadow.
 enum class CullMode : std::uint8_t { None, Back, Front };
 
-// How many textures a draw can read, each at a slot with its own sampler (ADR 0027, ADR 0033):
+// How many textures a draw can read, each at a slot with its own sampler (ADR 0027, ADR 0033).
+// clang-format off
 //
-// | Slot | Sampler | Vulkan | DirectX | OpenGL |
-// |---|---|---|---|---|
-// | 0 | linear, mipmaps, repeating | set 0, binding 1 | t0, s0 | texture unit 1 |
-// | 1 | linear, clamped to the edge | set 0, binding 2 | t1, s1 | texture unit 2 |
-// | 2 | depth comparison, less or equal, linear, clamped | set 0, binding 3 | t2, s2 | texture unit
-// 3 | | 3 to 6 | linear, mipmaps, repeating | set 0, bindings 4 to 7 | t3 to t6, s3 to s6 | texture
-// units 4 to 7 | | 7 | linear, mipmaps, repeating | set 0, binding 9 | t7, s7 | texture unit 9 | |
-// 8 | linear, clamped to the edge | set 0, binding 14 | t12, s8 | texture unit 14 |
+// | Slots    | Sampler                                          | Vulkan, and OpenGL's texture units | DirectX              |
+// |----------|--------------------------------------------------|------------------------------------|----------------------|
+// | 0        | linear, mipmaps, repeating                       | set 0, binding 1                   | t0, s0               |
+// | 1        | linear, clamped to the edge                      | set 0, binding 2                   | t1, s1               |
+// | 2        | depth comparison, less or equal, linear, clamped | set 0, binding 3                   | t2, s2               |
+// | 3 to 6   | linear, mipmaps, repeating                       | set 0, bindings 4 to 7             | t3 to t6, s3 to s6   |
+// | 7        | linear, mipmaps, repeating                       | set 0, binding 9                   | t7, s7               |
+// | 8 to 12  | linear, clamped to the edge                      | set 0, bindings 14 to 18           | t12 to t16, s8 to s12 |
 //
+// clang-format on
 // Slot 2 takes a Depth32Float texture, read with a shader's shadow sampler: Sampler2DShadow in
 // Slang. Slot 1 can also take one, such as the scene's depth for soft particles (ADR 0058): it is
 // then read without filtering, as phones can't filter depth, so read it at texel centers. Slots 3
 // to 6 are for a material's other textures, such as its normal map. Slot 7 is for the scene's
-// environment (ADR 0040); binding 8 was already the per-draw block's, so it skips it. Slot 8 is for
-// an image of the screen that lit surfaces read, such as ambient occlusion (ADR 0163); bindings 10
-// to 13, and registers t8 to t11, were already the storage buffers', so it skips those.
-inline constexpr std::uint32_t k_texture_slots = 9;
+// environment (ADR 0040); binding 8 was already the per-draw block's, so it skips it. Slots 8 to 12
+// are for what a renderer draws for its lit surfaces to read, such as ambient occlusion, decals and
+// fog (ADR 0163, 0164); bindings 10 to 13, and registers t8 to t11, were already the storage
+// buffers', so they skip those. With all of them, a shader stays within the 16 textures that every
+// device takes.
+inline constexpr std::uint32_t k_texture_slots = 13;
 inline constexpr std::uint32_t k_shadow_slot = 2;
 inline constexpr std::uint32_t k_depth_read_slot = 1;
 
@@ -292,7 +296,7 @@ enum class SlotSampler : std::uint8_t { Repeat, Clamp, ShadowCompare };
     if (slot == k_shadow_slot) {
         return SlotSampler::ShadowCompare;
     }
-    return slot == 1 || slot == 8 ? SlotSampler::Clamp : SlotSampler::Repeat;
+    return slot == 1 || slot >= 8 ? SlotSampler::Clamp : SlotSampler::Repeat;
 }
 
 // How drawn colors combine with what is already there. Alpha uses the color's alpha as its
@@ -348,7 +352,7 @@ struct PipelineDesc {
 
     // Whether drawing updates the depth buffer. Ignored without depth_test.
     bool depth_write = true;
-    // What passes the depth test: nearer than what is there, or as near too, or anything, as for
+    // What passes the depth test: nearer than what is there, or anything, as for
     // overwriting part of a depth target that a pass keeps (ADR 0061).
     DepthCompare depth_compare = DepthCompare::Less;
 

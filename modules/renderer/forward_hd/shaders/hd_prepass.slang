@@ -4,7 +4,9 @@
 //
 //   x, y: from this pixel to where its surface was a frame ago, in texture coordinates, with
 //         neither frame's jitter. 1000 where nothing was drawn, from the target's clear color.
-//   z, w: the mesh's normal, on the side seen, folded into a square.
+//   z, w: the mesh's normal, on the side seen, folded into a square. 4 is added to z where decals
+//         don't show (ADR 0165): on skinned parts, which would slide under them, and on others that
+//         ask for none.
 //
 // The hd_prepass_masked file defines DREAM_ALPHA_MASK, for materials whose alpha cuts holes in
 // them, and the _skinned files DREAM_SKINNED, as forward.slang's do. The build also compiles these
@@ -55,7 +57,8 @@ struct VertexInput {
     [[vk::location(1)]] float3 normal : NORMAL;
     [[vk::location(2)]] float2 uv : TEXCOORD0;
     [[vk::location(3)]] float4 tangent : TANGENT;
-    // Each instance's: the columns of its model matrix, the last with the base color's alpha in w;
+    // Each instance's: the columns of its model matrix, the last with the base color's alpha in w,
+    // or -1 less the alpha where decals don't show;
     // the rows of its last frame's, a 3x4 matrix; and the columns of its normals' matrix, with the
     // alpha cutoff in the first's w.
     [[vk::location(4)]] float4 model_x : MODEL0;
@@ -83,6 +86,8 @@ struct VertexOutput {
     // Where the surface is, and was a frame ago, in clip space without jitter, less its depth.
     float3 now : TEXCOORD2;
     float3 before : TEXCOORD3;
+    // 4 where decals don't show, and 0 where they do.
+    nointerpolation float no_decals : DECALS0;
 #if defined(DREAM_ALPHA_MASK)
     float2 uv : TEXCOORD0;
     nointerpolation float2 alpha_and_cutoff : CUTOFF0;
@@ -153,9 +158,15 @@ VertexOutput vertex_main(VertexInput input) {
     output.to_camera = frame.camera_position.xyz - world.xyz;
     output.now = through(0, world.xyz);
     output.before = through(4, last_world);
+#if defined(DREAM_SKINNED)
+    output.no_decals = 4.0;
+#else
+    output.no_decals = input.model_w.w < 0.0 ? 4.0 : 0.0;
+#endif
 #if defined(DREAM_ALPHA_MASK)
     output.uv = input.uv;
-    output.alpha_and_cutoff = float2(input.model_w.w, input.normal_x.w);
+    output.alpha_and_cutoff =
+        float2(input.model_w.w < 0.0 ? -1.0 - input.model_w.w : input.model_w.w, input.normal_x.w);
 #if defined(DREAM_MATERIAL)
     output.uv = vertex.uv;
     const float3 tangent = input.model_x.xyz * t.x + input.model_y.xyz * t.y +
@@ -233,5 +244,5 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float2 before = input.before.xy / max(input.before.z, 1e-4);
     // Kept to what the target's half floats hold, and away from the mark of an empty pixel.
     const float2 motion = clamp((before - now) * float2(0.5, -0.5), -8.0, 8.0);
-    return float4(motion, folded(normal));
+    return float4(motion, folded(normal) + float2(input.no_decals, 0.0));
 }

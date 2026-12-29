@@ -24,19 +24,26 @@ float4 fog_sun() {
     return fog_column(2);
 }
 
-// x: how far away the sky counts as. y: how much of the fog covers the sky overhead.
+// x: how far away the sky counts as. y: how much of the fog covers the sky overhead. z: in
+// 'forward_hd', how far along the view light shows in the fog, 0 when it doesn't (ADR 0164).
 float4 fog_sky() {
     return fog_column(3);
 }
 
-// How much of what is `along` from the camera the fog hides.
-float fog_amount(float3 along) {
+// How much fog there is on the way to what is `along` from the camera: each 1 of it lets 37% of
+// the light through.
+float fog_thickness(float3 along) {
     // The fog's density changes with height as exp(-height), so its mean on the way there is that of
     // exp(-x t) for t from 0 to 1.
     const float x = clamp(along.y * fog_shape().z, -60.0, 60.0);
     const float mean = abs(x) > 0.01 ? (1.0 - exp(-x)) / x : 1.0 - 0.5 * x;
     const float path = max(length(along) - fog_shape().y, 0.0);
-    return (1.0 - exp(-path * fog_shape().x * mean)) * fog_color().w;
+    return path * fog_shape().x * mean;
+}
+
+// How much of what is `along` from the camera the fog hides.
+float fog_amount(float3 along) {
+    return (1.0 - exp(-fog_thickness(along))) * fog_color().w;
 }
 
 // The fog's color in a direction from the camera, with length 1.
@@ -47,9 +54,34 @@ float3 fog_light(float3 direction) {
     return fog_color().rgb + fog_sun().rgb * (toward_sun * toward_sun);
 }
 
+#if defined(DREAM_HD)
+#include "../../forward_hd/shaders/fog_volume.slang"
+
+// The fog in front of what is `along` from the camera, with the light that shines into it: from the
+// boxes of the view as far as those reach, and past them as without lights, of which `cover` is
+// shown.
+float4 fog_in_volume(float3 along, float cover) {
+    const float4 clip = mul(frame.view_projection, float4(frame.camera_position.xyz + along, 1.0));
+    const float depth = max(clip.w, 1e-4);
+    const float2 uv = float2(0.5, -0.5) * (clip.xy / depth) + 0.5;
+    const float4 near = fog_up_to(uv, depth, fog_sky().z);
+    const float share = min(fog_sky().z / depth, 1.0);
+    const float rest =
+        (1.0 - exp(fog_thickness(along * share) - fog_thickness(along))) * cover * (1.0 - near.a);
+    const float hidden = near.a + rest;
+    const float3 light = near.rgb + fog_light(along / max(length(along), 1e-4)) * rest;
+    return float4(light / max(hidden, 1e-5), hidden * fog_color().w);
+}
+#endif
+
 // The fog in front of a point in the world: its color, and in w how much of the point it hides.
 float4 fog_before(float3 world_position) {
     const float3 along = world_position - frame.camera_position.xyz;
+#if defined(DREAM_HD)
+    if (fog_sky().z > 0.0) {
+        return fog_in_volume(along, 1.0);
+    }
+#endif
     return float4(fog_light(along / max(length(along), 1e-4)), fog_amount(along));
 }
 

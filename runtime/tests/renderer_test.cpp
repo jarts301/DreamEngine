@@ -2,6 +2,7 @@
 #include "dream/runtime/renderer.h"
 
 #include "dream/runtime/app.h"
+#include "dream/runtime/screenshot.h"
 #include "fake_device.h"
 #include "fake_platform.h"
 #include "fake_renderer.h"
@@ -470,6 +471,9 @@ falloff = 0.4
 most = 0.9
 sky = 0.25
 sun_color = [0.6, 0.5, 0.4]
+scattering = 1.5
+forwardness = -0.2
+reach = 30.0
 )";
     in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
         auto world = app.scenes().parse(scene);
@@ -479,8 +483,8 @@ sun_color = [0.6, 0.5, 0.4]
         CHECK(app.scenes().parse("[entities.plain.fog]\n").has_value());
 
         for (const std::string_view mistake :
-             {"density = -1.0", "start = -1.0", "falloff = -0.1", "most = 1.5", "sky = -0.5",
-              "color = 3", "colour = [1, 1, 1]"}) {
+             {"scattering = -1.0", "reach = -1.0", "density = -1.0", "start = -1.0",
+              "falloff = -0.1", "most = 1.5", "sky = -0.5", "color = 3", "colour = [1, 1, 1]"}) {
             CAPTURE(mistake);
             CHECK_FALSE(
                 app.scenes().parse(std::format("[entities.a.fog]\n{}\n", mistake)).has_value());
@@ -496,6 +500,156 @@ sun_color = [0.6, 0.5, 0.4]
     CHECK(fog->most == Approx(0.9f));
     CHECK(fog->sky == Approx(0.25f));
     CHECK(fog->sun_color.x == Approx(0.6f));
+    CHECK(fog->scattering == Approx(1.5f));
+    CHECK(fog->forwardness == Approx(-0.2f));
+    CHECK(fog->reach == Approx(30.0f));
+}
+
+TEST_CASE_FIXTURE(RenderFixture, "Renderer gives decals in their order, each from its box") {
+    state.assets["data/bumps.png"] =
+        encode_png(ImageData{.width = 2, .height = 2, .pixels = std::vector<std::byte>(16)});
+    const std::string_view scene = R"(
+[entities.cam.camera]
+target = [0.0, 0.0, -1.0]
+
+[entities.above.decal]
+order = 2
+
+[entities.stain.transform]
+position = [1.0, 2.0, 3.0]
+rotation = [0.0, 90.0, 0.0]
+
+[entities.stain.decal]
+normal_texture = "assets:/data/bumps.png"
+normal_scale = 0.5
+size = [4.0, 2.0, 1.0]
+color = [0.1, 0.2, 0.3]
+opacity = 0.4
+roughness = 0.6
+fade_angle = 60.0
+order = -1
+)";
+    in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
+        auto world = app.scenes().parse(scene);
+        REQUIRE(world.has_value());
+        world.value()->update_transforms();
+        renderer.render(*world.value(), commands, k_size);
+
+        for (const std::string_view mistake :
+             {"size = [1.0, 0.0, 1.0]", "opacity = 2.0", "roughness = -1.0", "fade_angle = 90.0",
+              "order = 0.5", "texture = \"assets:/none.png\"", "picture = 1"}) {
+            CAPTURE(mistake);
+            CHECK_FALSE(
+                app.scenes().parse(std::format("[entities.a.decal]\n{}\n", mistake)).has_value());
+        }
+    });
+    const std::vector<renderer::Decal>& decals = last_frame().decals;
+    REQUIRE(decals.size() == 2);
+    const renderer::Decal& stain = decals[0];
+    // The picture's right edge, half of its 4 meters along +X, which the turn has made -Z.
+    const core::Vec4 right = stain.box * core::Vec4{0.5f, 0.0f, 0.0f, 1.0f};
+    CHECK(right.x == Approx(1.0f));
+    CHECK(right.y == Approx(2.0f));
+    CHECK(right.z == Approx(1.0f));
+    CHECK(stain.color.z == Approx(0.3f));
+    CHECK(stain.color.w == Approx(0.4f));
+    CHECK_FALSE(stain.texture.is_valid());
+    CHECK(stain.normal_texture.is_valid());
+    CHECK(stain.normal_scale == Approx(0.5f));
+    CHECK(stain.roughness == Approx(0.6f));
+    CHECK(stain.fade_angle == Approx(core::radians(60.0f)));
+    CHECK(decals[1].color.w == Approx(1.0f));
+}
+
+TEST_CASE_FIXTURE(RenderFixture, "Renderer gives the color grading, with a table that is one") {
+    const auto png = [](std::uint32_t width, std::uint32_t height) {
+        return encode_png(ImageData{.width = width,
+                                    .height = height,
+                                    .pixels = std::vector<std::byte>(4 * width * height)});
+    };
+    state.assets["data/night.png"] = png(16, 4);
+    state.assets["data/photo.png"] = png(16, 8);
+    // An image the build compressed as colors, which isn't there as a PNG.
+    state.assets["textures/night.ktx2"] = std::vector<std::byte>(4);
+    const std::string_view scene = R"(
+[entities.cam.camera]
+target = [0.0, 0.0, -1.0]
+
+[entities.look.color_grading]
+exposure = 1.0
+temperature = -0.5
+tint = 0.25
+contrast = 1.5
+saturation = 0.5
+lift = [0.1, 0.0, 0.0]
+gamma = [1.0, 2.0, 1.0]
+gain = [1.0, 1.0, 3.0]
+table = "assets:/data/night.png"
+table_strength = 0.75
+)";
+    in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
+        auto world = app.scenes().parse(scene);
+        REQUIRE(world.has_value());
+        world.value()->update_transforms();
+        renderer.render(*world.value(), commands, k_size);
+
+        for (const std::string_view mistake :
+             {"contrast = -1.0", "saturation = -1.0", "gamma = [1.0, 0.0, 1.0]",
+              "table = \"assets:/data/photo.png\"", "table = \"assets:/data/none.png\"",
+              "warmth = 1.0"}) {
+            CAPTURE(mistake);
+            CHECK_FALSE(app.scenes()
+                            .parse(std::format("[entities.a.color_grading]\n{}\n", mistake))
+                            .has_value());
+        }
+        const auto compressed = app.scenes().parse(
+            "[entities.a.color_grading]\ntable = \"assets:/textures/night.png\"\n");
+        REQUIRE_FALSE(compressed.has_value());
+        CHECK(compressed.error().message.find("textures") != std::string::npos);
+        CHECK(compressed.error().message.find("numbers, not colors") != std::string::npos);
+    });
+    const std::optional<renderer::ColorGrading> grading = last_frame().grading;
+    REQUIRE(grading.has_value());
+    CHECK(grading->exposure == Approx(1.0f));
+    CHECK(grading->temperature == Approx(-0.5f));
+    CHECK(grading->tint == Approx(0.25f));
+    CHECK(grading->contrast == Approx(1.5f));
+    CHECK(grading->saturation == Approx(0.5f));
+    CHECK(grading->lift.x == Approx(0.1f));
+    CHECK(grading->gamma.y == Approx(2.0f));
+    CHECK(grading->gain.z == Approx(3.0f));
+    CHECK(grading->table.is_valid());
+    CHECK(grading->table_size == 4);
+    CHECK(grading->table_strength == Approx(0.75f));
+}
+
+TEST_CASE_FIXTURE(RenderFixture, "Renderer gives a spot light its picture, turned with it") {
+    state.assets["data/slide.png"] =
+        encode_png(ImageData{.width = 2, .height = 2, .pixels = std::vector<std::byte>(16)});
+    const std::string_view scene = R"(
+[entities.cam.camera]
+target = [0.0, 0.0, -1.0]
+
+[entities.lamp.transform]
+rotation = [0.0, 0.0, 90.0]
+
+[entities.lamp.spot_light]
+pattern = "assets:/data/slide.png"
+)";
+    in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
+        auto world = app.scenes().parse(scene);
+        REQUIRE(world.has_value());
+        world.value()->update_transforms();
+        renderer.render(*world.value(), commands, k_size);
+        CHECK_FALSE(app.scenes()
+                        .parse("[entities.a.spot_light]\npattern = \"assets:/none.png\"\n")
+                        .has_value());
+    });
+    REQUIRE(last_frame().lights.size() == 1);
+    CHECK(last_frame().lights[0].pattern.is_valid());
+    CHECK(last_frame().lights[0].right.y == Approx(1.0f));
+    CHECK_FALSE(last_frame().grading.has_value());
+    CHECK(last_frame().decals.empty());
 }
 
 TEST_CASE_FIXTURE(RenderFixture, "Renderer gives no fog in a world without one") {
