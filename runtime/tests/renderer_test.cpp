@@ -1,4 +1,6 @@
 #include "dream/core/math/quaternion.h"
+#include "dream/core/module_project.h"
+#include "dream/core/module_registry.h"
 #include "dream/runtime/renderer.h"
 
 #include "dream/runtime/app.h"
@@ -112,6 +114,36 @@ struct StartOnly final : Game {
     }
     void on_update(App&, const core::FrameTime&) override {}
 };
+
+// How often the upscaler below loaded its shaders.
+int g_upscaler_loads = 0;
+
+class CountingUpscaler final : public upscaler::Upscaler {
+public:
+    core::Result<void> start(rhi::Device&) override {
+        return {};
+    }
+    core::Result<void> load_shaders(const upscaler::FileReader&) override {
+        ++g_upscaler_loads;
+        return {};
+    }
+    bool upscale(rhi::CommandList&, const upscaler::Picture&, platform::SurfaceSize) override {
+        return false;
+    }
+    void draw(rhi::CommandList&, std::optional<rhi::TextureFormat>) override {}
+    std::string_view describe() const override {
+        return "counting";
+    }
+};
+
+core::Result<void> register_counting_upscaler(core::ModuleRegistry& registry) {
+    return registry.add(core::ModuleDescriptor<upscaler::Upscaler>{
+        .name = "counting",
+        .create = [](const core::Config&) -> core::Result<std::unique_ptr<upscaler::Upscaler>> {
+            return std::unique_ptr<upscaler::Upscaler>{std::make_unique<CountingUpscaler>()};
+        },
+    });
+}
 
 } // namespace
 
@@ -404,6 +436,28 @@ TEST_CASE("Renderer passes on why its module can't load its shaders") {
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().message.find("fake_renderer.txt") != std::string::npos);
     CHECK(game.renderer.backend() == nullptr);
+}
+
+TEST_CASE("Renderer gives the project's upscaler to a renderer that uses one") {
+    const auto project = core::ModuleProject::load(core::ModuleProjectDefinition{
+        "test", "[app]\nmax_fps = 0\n[modules.test]\nupscaler = [\"counting\"]\n",
+        &register_counting_upscaler});
+    REQUIRE(project.has_value());
+    for (const bool takes : {true, false}) {
+        FakeState state;
+        state.assets["shaders/fake_renderer.txt"] = std::vector<std::byte>(4);
+        FakeDeviceState device_state;
+        FakeRendererState renderer_state{.takes_upscaler = takes};
+        state.script = {k_end_of_frame};
+        g_upscaler_loads = 0;
+        App app(std::make_unique<FakePlatform>(state), project.value().config(),
+                std::make_unique<FakeDevice>(device_state), &project.value());
+        StartOnly game;
+        game.backend = std::make_unique<FakeRenderer>(renderer_state);
+        REQUIRE(app.run(game).has_value());
+        CHECK(renderer_state.upscaler != nullptr);
+        CHECK(g_upscaler_loads == (takes ? 1 : 0));
+    }
 }
 
 TEST_CASE("Renderer needs a graphics device") {

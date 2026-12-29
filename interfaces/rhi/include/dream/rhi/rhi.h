@@ -517,6 +517,20 @@ struct MemoryUsage {
     std::uint64_t budget_bytes = 0;
 };
 
+// What a graphics card has beyond what every device here does, as far as the backend can tell, so
+// games offer only what works on it (ADR 0169).
+struct DeviceFeatures {
+    // The card's own memory, all of it. 0 when unknown, and little or 0 for one that uses the
+    // computer's.
+    std::uint64_t video_memory_bytes = 0;
+    // Whether shaders of any kind can trace rays, and whether there are mesh shaders. No renderer
+    // here uses either yet.
+    bool ray_tracing = false;
+    bool mesh_shaders = false;
+
+    friend bool operator==(const DeviceFeatures&, const DeviceFeatures&) = default;
+};
+
 // A finished frame read back from the GPU: width * height pixels of four bytes, red, green, blue
 // and alpha, row by row from the top, with colors as the screen shows them. Alpha is always 255.
 struct CapturedFrame {
@@ -548,6 +562,27 @@ public:
     // whether the hardware is the one something was measured on (ADR 0105). Empty by default, for a
     // backend without one.
     [[nodiscard]] virtual std::string_view gpu_name() const {
+        return {};
+    }
+
+    // Never changes during a run. By default nothing is known.
+    [[nodiscard]] virtual DeviceFeatures features() const {
+        return {};
+    }
+
+    // An optional capability (ADR 0168): starts from what pipeline_cache gave in an earlier run, so
+    // pipelines made then are made faster now, or from nothing with empty bytes. Call it before
+    // making any pipeline. Bytes from another card, driver or backend are left aside. They must be
+    // ones this backend made and nothing has changed since, as drivers trust them. Returns whether
+    // the device keeps pipelines, which by default it doesn't: drivers of the other backends' APIs
+    // keep their own.
+    virtual bool use_pipeline_cache(std::span<const std::byte> saved) {
+        (void)saved;
+        return false;
+    }
+
+    // What to keep for the next run, or nothing. It may take some milliseconds.
+    [[nodiscard]] virtual std::vector<std::byte> pipeline_cache() const {
         return {};
     }
 

@@ -382,6 +382,10 @@ public:
     [[nodiscard]] std::uint32_t last_draw_count() const noexcept {
         return m_last_stats.draws;
     }
+    // Whether an upscaler made the last frame's scene as large as the window (ADR 0167).
+    [[nodiscard]] bool was_upscaled() const noexcept {
+        return m_last_stats.upscaled;
+    }
 
     // How many point and spot lights the last frame was lit with, and how many in view were left
     // out for being more than the renderer module takes (ADR 0037).
@@ -468,6 +472,8 @@ private:
 
     App* m_app = nullptr;
     std::optional<double> m_material_time;
+    // Before the backend, which draws with it, so it goes last.
+    std::unique_ptr<upscaler::Upscaler> m_upscaler;
     std::unique_ptr<renderer::SceneRenderer> m_backend;
     // Makes simpler versions of models as they load, when the project lists one.
     std::unique_ptr<mesh_simplifier::MeshSimplifier> m_simplifier;

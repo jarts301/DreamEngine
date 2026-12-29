@@ -1,11 +1,12 @@
 # Graphics for PCs: the `forward_hd` renderer
 
 `forward_hd` draws what `forward_plus` does, with up to 256 lights, and adds smooth edges, soft
-darkness in creases, light that shows in the fog, decals, pictures that lights shine through, and
-color grading. It is for PCs, Macs and consoles; phones keep `forward_plus` or `forward`, which draw
+darkness in creases, light that shows in the fog, decals, pictures that lights shine through, color
+grading and upscaling, for slower graphics cards. It is for PCs, Macs and consoles; phones keep `forward_plus` or `forward`, which draw
 the same scenes without them. The [graphics_hd](../../samples/graphics_hd) sample shows it all, and
 the design is in ADR [0163](../adr/0163-forward-hd-renderer.md), [0164](../adr/0164-light-in-fog.md),
-[0165](../adr/0165-decals-and-light-patterns.md) and [0166](../adr/0166-color-grading.md).
+[0165](../adr/0165-decals-and-light-patterns.md), [0166](../adr/0166-color-grading.md) and
+[0167](../adr/0167-upscaling.md).
 
 ## Setting up
 
@@ -14,6 +15,7 @@ List it first where the game runs on a PC. Nothing changes in the game's code, s
 ```toml
 [modules.windows]
 renderer = ["forward_hd", "forward_plus", "forward", "null"]
+upscaler = ["fsr", "null"]          # Optional: see Upscaling below.
 
 [modules.android]
 renderer = ["forward_plus", "forward", "null"]
@@ -150,6 +152,38 @@ downward, and blue from square to square. To make one:
    curves, balance and colors only. Blur, grain and local changes can't be kept in a table.
 3. Do the same steps to the neutral table, and save it as a PNG without an embedded color profile.
 
+## Upscaling
+
+A slow graphics card draws a game much faster at fewer pixels. `render_scale` in a
+[quality preset](#a-players-choice) draws the scene smaller than the window, and with `upscaler`
+listed, AMD's FidelityFX Super Resolution 1 makes it larger again, with sharp edges where stretching
+blurs them. The interface is always drawn at the window's full size.
+
+```toml
+[modules.windows]
+upscaler = ["fsr", "null"]
+
+[upscaler]
+sharpness = 0.8        # From 0, soft, to 1.
+
+[quality.low]
+render_scale = 0.67    # Across and down: 1280 x 720 in a window of 1920 x 1080.
+```
+
+| `render_scale` | Pixels drawn | Looks |
+|---|---|---|
+| 0.77 | 59% | Close to full size |
+| 0.67 | 45% | A little softer |
+| 0.5 | 25% | Thin things break up; for when nothing else is enough |
+
+- **It works on every graphics card and API**, with `forward_hd` only. Other renderers stretch.
+- **Keep temporal anti-aliasing on.** The upscaler makes jagged edges larger too.
+- At a `render_scale` of 1 it does nothing and costs nothing.
+- `Renderer::was_upscaled()` says whether it made the last frame.
+- **Credits:** its shaders are AMD's, under the MIT license. Put the notice at the top of
+  [fsr_enlarge.slang](../../modules/upscaler/fsr/shaders/fsr_enlarge.slang) with the game's other
+  third-party licenses.
+
 ## Where pictures go
 
 | Picture | Folder | Why |
@@ -172,6 +206,33 @@ volumetric_fog = false
 They can only turn off what `[renderer]` has on. Without `GraphicsQuality`, set them with
 `Renderer::backend()->set_quality`.
 
+A settings menu with a switch for each effect shows only those that work, which the renderer says:
+
+```cpp
+const dream::renderer::Features can = m_renderer.backend()->features();
+if (can.ambient_occlusion) {
+    // Show its switch.
+}
+```
+
+`app.device()->features()` says what the graphics card has: its own memory, ray tracing and mesh
+shaders ([ADR 0169](../adr/0169-what-the-graphics-card-can-do.md)). No renderer uses the last two yet.
+The log says it at each start.
+
+## Shorter starts
+
+The driver compiles each shader for the player's card, which takes time at the first start and can
+show as a pause when something is first seen. To keep the result for the next run:
+
+```toml
+[rhi]
+pipeline_cache = true
+```
+
+It works with Vulkan and Direct3D 12, and writes `cache/pipelines.spv` or `cache/pipelines.dxbc` in
+the player's folder. Deleting it is safe. Many drivers keep the same by themselves, as NVIDIA's do, so compare the
+times after "Started in" in the log ([ADR 0168](../adr/0168-pipeline-cache.md)).
+
 ## What it costs
 
 Measured in the sample at 3840 x 2160 with Vulkan, on an NVIDIA RTX 5080:
@@ -187,6 +248,15 @@ Measured in the sample at 3840 x 2160 with Vulkan, on an NVIDIA RTX 5080:
 | and both, with the three decals | 1.44 ms |
 | and both, with color grading, without a table | 1.37 ms |
 | and all of them | 1.62 ms |
+
+Smaller scenes and the upscaler, with all effects on, measured on another day:
+
+| Scene, in a window of 3840 x 2160 | GPU time a frame |
+|---|---|
+| Full size | 1.50 ms |
+| `render_scale` 0.67, stretched | 0.83 ms |
+| `render_scale` 0.67, with `fsr` | 0.97 ms |
+| `render_scale` 0.5, with `fsr` | 0.72 ms |
 
 With its effects off, it costs about what `forward_plus` does: 0.41 ms to 0.39 ms, in the sample as it
 was before it had fog and shadowed lamps. Ambient occlusion and anti-aliasing cost by the pixel, so
@@ -208,11 +278,14 @@ pass draws every opaque part a second time, so it costs more in scenes with many
 | Beams look blocky | `reach` is long | Shorten it |
 | A decal doesn't show | Its box doesn't reach the surface, or it points away from it | Turn the entity so that -Z points into the surface, and make `size`'s third number larger |
 | An image "holds numbers, not colors" | A normal map or table lies in a `textures` folder | Move it to another folder |
+| The picture is soft at a `render_scale` below 1 | No `upscaler` is listed, or another renderer is in use | List it, and look for "Upscaler:" in the log |
+| Grain or bright rims at a low `render_scale` | Too much sharpening | Lower `sharpness` in `[upscaler]` |
 | A trail behind something | It moves in a way that the renderer isn't told, as in a material shader | Move the entity instead, or lessen the movement |
 
 ## Limits
 
-- Upscaling isn't there yet; it is next in
+- The upscaler works from one finished frame. FSR 2 and later, which add up frames as they enlarge,
+  and NVIDIA's DLSS come later in
   [Phase 18](../roadmap.md#phase-18-third-person-games-in-rich-places).
 - Blended surfaces, such as glass, neither get ambient occlusion nor give it, and take no decals.
 - One fog and one color grading for the whole view, and no patches or drifting wisps in the fog.

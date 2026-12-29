@@ -66,6 +66,9 @@ struct FakeRendererState {
     std::vector<FakeFrame> frames;
     // Whether it draws presets differently, and each one it was given (ADR 0105).
     bool takes_quality = false;
+    // Whether it uses an upscaler, and the one it was given (ADR 0167).
+    bool takes_upscaler = false;
+    upscaler::Upscaler* upscaler = nullptr;
     std::vector<renderer::Quality> qualities;
     // The material shaders it can load, by name, each load asked for, and each way of drawing one
     // it was told to prepare (ADR 0143).
@@ -97,6 +100,11 @@ public:
     bool set_quality(const renderer::Quality& quality) override {
         m_state.qualities.push_back(quality);
         return m_state.takes_quality;
+    }
+
+    bool set_upscaler(upscaler::Upscaler& upscaler) override {
+        m_state.upscaler = &upscaler;
+        return m_state.takes_upscaler;
     }
 
     bool draws_material_shaders() const override {

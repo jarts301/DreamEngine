@@ -322,6 +322,7 @@ public:
             vkDestroyPipelineLayout(m_device, m_pipeline_layout, nullptr);
             vkDestroyDescriptorSetLayout(m_device, m_descriptor_layout, nullptr);
             vmaDestroyAllocator(m_allocator);
+            vkDestroyPipelineCache(m_device, m_pipeline_cache, nullptr);
             vkDestroyDevice(m_device, nullptr);
         }
         if (m_instance != VK_NULL_HANDLE) {
@@ -438,6 +439,45 @@ public:
 
     std::string_view gpu_name() const override {
         return m_gpu_name;
+    }
+
+    DeviceFeatures features() const override {
+        return m_features;
+    }
+
+    bool use_pipeline_cache(std::span<const std::byte> saved) override {
+        vkDestroyPipelineCache(m_device, m_pipeline_cache, nullptr);
+        m_pipeline_cache = VK_NULL_HANDLE;
+        // The driver leaves aside what its header says is from another card or driver.
+        VkPipelineCacheCreateInfo info{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+            .initialDataSize = saved.size(),
+            .pInitialData = saved.empty() ? nullptr : saved.data(),
+        };
+        VkResult result = vkCreatePipelineCache(m_device, &info, nullptr, &m_pipeline_cache);
+        if (result != VK_SUCCESS && !saved.empty()) {
+            info.initialDataSize = 0;
+            info.pInitialData = nullptr;
+            result = vkCreatePipelineCache(m_device, &info, nullptr, &m_pipeline_cache);
+        }
+        if (result != VK_SUCCESS) {
+            m_pipeline_cache = VK_NULL_HANDLE;
+        }
+        return result == VK_SUCCESS;
+    }
+
+    std::vector<std::byte> pipeline_cache() const override {
+        std::size_t size = 0;
+        if (m_pipeline_cache == VK_NULL_HANDLE ||
+            vkGetPipelineCacheData(m_device, m_pipeline_cache, &size, nullptr) != VK_SUCCESS) {
+            return {};
+        }
+        std::vector<std::byte> data(size);
+        if (vkGetPipelineCacheData(m_device, m_pipeline_cache, &size, data.data()) != VK_SUCCESS) {
+            return {};
+        }
+        data.resize(size);
+        return data;
     }
 
     std::string_view shader_file_suffix() const override {
@@ -650,7 +690,7 @@ public:
             .layout = m_pipeline_layout,
         };
         PipelineResource resource{.compute = true};
-        if (const VkResult result = vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &info,
+        if (const VkResult result = vkCreateComputePipelines(m_device, m_pipeline_cache, 1, &info,
                                                              nullptr, &resource.pipeline);
             result != VK_SUCCESS) {
             return vulkan_error("Creating a compute pipeline", result);
@@ -842,7 +882,7 @@ public:
                                       fragment != nullptr && fragment->reads_storage,
                                   .color_target = desc.color_target,
                                   .depth_target = desc.depth_target};
-        if (const VkResult result = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info,
+        if (const VkResult result = vkCreateGraphicsPipelines(m_device, m_pipeline_cache, 1, &info,
                                                               nullptr, &resource.pipeline);
             result != VK_SUCCESS) {
             return vulkan_error("Creating a pipeline", result);
@@ -1338,8 +1378,43 @@ private:
                        VK_API_VERSION_MAJOR(properties.apiVersion),
                        VK_API_VERSION_MINOR(properties.apiVersion),
                        VK_API_VERSION_PATCH(properties.apiVersion));
+        find_features(properties);
         choose_depth_texture_format();
         return {};
+    }
+
+    void find_features(const VkPhysicalDeviceProperties& properties) {
+        // The rest's memory is the computer's.
+        if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+            VkPhysicalDeviceMemoryProperties memory{};
+            vkGetPhysicalDeviceMemoryProperties(m_physical_device, &memory);
+            for (std::uint32_t index = 0; index < memory.memoryHeapCount; ++index) {
+                const VkMemoryHeap& heap = memory.memoryHeaps[index];
+                if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+                    m_features.video_memory_bytes =
+                        std::max<std::uint64_t>(m_features.video_memory_bytes, heap.size);
+                }
+            }
+        }
+        // A driver may list an extension whose feature the card lacks, so both are asked.
+        const bool may_trace =
+            has_extension(m_physical_device, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+            has_extension(m_physical_device, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+        const bool may_mesh = has_extension(m_physical_device, VK_EXT_MESH_SHADER_EXTENSION_NAME);
+        VkPhysicalDeviceMeshShaderFeaturesEXT mesh{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
+        VkPhysicalDeviceRayQueryFeaturesKHR rays{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+        VkPhysicalDeviceFeatures2 asked{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        if (may_mesh) {
+            mesh.pNext = std::exchange(asked.pNext, &mesh);
+        }
+        if (may_trace) {
+            rays.pNext = std::exchange(asked.pNext, &rays);
+        }
+        vkGetPhysicalDeviceFeatures2(m_physical_device, &asked);
+        m_features.ray_tracing = rays.rayQuery == VK_TRUE;
+        m_features.mesh_shaders = mesh.meshShader == VK_TRUE;
     }
 
     // Depth textures, such as shadow maps, are read with filtered comparisons, which blend the
@@ -3137,6 +3212,9 @@ private:
     VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
     VkPhysicalDevice m_physical_device = VK_NULL_HANDLE;
     std::string m_gpu_name;
+    DeviceFeatures m_features;
+    // Null until use_pipeline_cache, and then no pipelines are kept (ADR 0168).
+    VkPipelineCache m_pipeline_cache = VK_NULL_HANDLE;
     // Whether the device turned on BC or ASTC textures.
     bool m_has_bc = false;
     bool m_has_astc = false;

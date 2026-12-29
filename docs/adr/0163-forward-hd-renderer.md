@@ -65,4 +65,5 @@ graphics API.
   same time each frame.
 - Light in fog ([ADR 0164](0164-light-in-fog.md)), decals and patterns in spot lights
   ([ADR 0165](0165-decals-and-light-patterns.md)) and color grading
-  ([ADR 0166](0166-color-grading.md)) came after it. Upscaling comes next (step 2 of [Phase 18](../roadmap.md#phase-18-third-person-games-in-rich-places)).
+  ([ADR 0166](0166-color-grading.md)) came after it. Upscaling came last
+  ([ADR 0167](0167-upscaling.md)).

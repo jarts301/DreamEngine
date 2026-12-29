@@ -43,6 +43,10 @@ struct FakeDeviceState {
     bool vsync_can_stop = true;
     std::optional<bool> vsync;
     std::string gpu_name;
+    // What pipeline_cache gives, or nothing for a device that keeps none, and what the device was
+    // given to start from.
+    std::optional<std::vector<std::byte>> pipeline_cache;
+    std::optional<std::vector<std::byte>> given_cache;
 };
 
 class FakeDevice final : public rhi::Device, private rhi::CommandList {
@@ -59,6 +63,15 @@ public:
         }
         m_state.calls.push_back(std::format("attach {}x{}", size.width, size.height));
         return {};
+    }
+
+    bool use_pipeline_cache(std::span<const std::byte> saved) override {
+        m_state.given_cache.emplace(saved.begin(), saved.end());
+        return m_state.pipeline_cache.has_value();
+    }
+
+    std::vector<std::byte> pipeline_cache() const override {
+        return m_state.pipeline_cache.value_or(std::vector<std::byte>{});
     }
 
     void detach_surface() override {

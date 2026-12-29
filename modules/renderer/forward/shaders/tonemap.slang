@@ -12,7 +12,8 @@
 
 struct ToneMapConstants {
     // x: exposure, a factor on the scene's colors. y: 1 for PBR Neutral, 0 to only clamp. z: how
-    // much of the bloom to add, 0 without it.
+    // much of the bloom to add, 0 without it. w: with DREAM_HD, 1 to encode the colors as sRGB has
+    // them, for a target that doesn't, as an upscaler reads them (ADR 0167).
     float4 settings;
     // xy: one texel of the bloom image, in texture coordinates. z: with a color table, how many
     // steps of each color it has.
@@ -132,6 +133,12 @@ float3 graded(float3 light) {
 }
 #endif
 
+#if defined(DREAM_HD)
+float4 shown(float3 light) {
+    return float4(constants.settings.w > 0.5 ? encoded(light) : light, 1.0);
+}
+#endif
+
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target {
     float3 color = scene.Sample(input.uv).rgb;
@@ -150,8 +157,10 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float3 mapped = constants.settings.y > 0.5 ? pbr_neutral(color) : color;
 #if defined(DREAM_HD)
     if (grades) {
-        return float4(graded(saturate(mapped)), 1.0);
+        return shown(graded(saturate(mapped)));
     }
-#endif
+    return shown(saturate(mapped));
+#else
     return float4(saturate(mapped), 1.0);
+#endif
 }

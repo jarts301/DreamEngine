@@ -348,6 +348,11 @@ public:
         return m_gpu_name;
     }
 
+    // Direct3D 11 has neither ray tracing nor mesh shaders.
+    DeviceFeatures features() const override {
+        return DeviceFeatures{.video_memory_bytes = m_video_memory_bytes};
+    }
+
     std::string_view shader_file_suffix() const override {
         return ".dxbc";
     }
@@ -740,6 +745,7 @@ private:
         adapter->GetDesc(&adapter_desc);
         const auto level_bits = static_cast<unsigned>(level);
         m_gpu_name = to_utf8(adapter_desc.Description);
+        m_video_memory_bytes = adapter_desc.DedicatedVideoMemory;
         DREAM_LOG_INFO("Direct3D device: {} (feature level {}.{})", m_gpu_name,
                        (level_bits >> 12) & 0xF,
                        (level_bits >> 8) & 0xF);
@@ -1814,6 +1820,7 @@ private:
     // outlives the device.
     ComPtr<IDXGIAdapter3> m_adapter;
     std::string m_gpu_name;
+    std::uint64_t m_video_memory_bytes = 0;
     ComPtr<ID3D11Device> m_device;
     ComPtr<ID3D11DeviceContext> m_context;
     ComPtr<ID3D11InfoQueue> m_info_queue;

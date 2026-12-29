@@ -320,6 +320,19 @@ public:
         return m_gpu_name;
     }
 
+    // Apple's GPUs share the computer's memory, so they have none of their own.
+    DeviceFeatures features() const override {
+        DeviceFeatures features;
+        if (@available(macOS 11.0, iOS 14.0, *)) {
+            features.ray_tracing = m_device.supportsRaytracing;
+        }
+        if (@available(macOS 13.0, iOS 16.0, *)) {
+            features.mesh_shaders = [m_device supportsFamily:MTLGPUFamilyApple7] ||
+                                    [m_device supportsFamily:MTLGPUFamilyMac2];
+        }
+        return features;
+    }
+
     std::string_view shader_file_suffix() const override {
         return ".msl";
     }

@@ -45,7 +45,9 @@ the scene besides the sun; list `renderer = ["forward_plus", "forward", "null"]`
 or with `forward_hd` first on PCs ([ADR 0037](../docs/adr/0037-point-and-spot-lights.md), and the
 [lighting guide](../docs/guides/lighting.md)). With `forward_hd`, a `Decal` lays a picture over
 surfaces, a `ColorGrading` sets the view's colors, a `SpotLight` shines through its `pattern`, and
-`scattering` in the `Fog` shows light in it ([Graphics for PCs](../docs/guides/pc-graphics.md)).
+`scattering` in the `Fog` shows light in it. With `upscaler` listed, a scene drawn smaller than the
+window is made larger, and with `[rhi] pipeline_cache = true` the app keeps compiled pipelines
+between runs ([Graphics for PCs](../docs/guides/pc-graphics.md)).
 `runtime::Particles` moves particle effects on
 entities with a `ParticleEmitter`, which needs `particles` listed
 ([ADR 0038](../docs/adr/0038-particles.md), and the [particles guide](../docs/guides/particles.md)).

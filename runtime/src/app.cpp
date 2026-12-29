@@ -9,6 +9,7 @@
 #include "dream/runtime/screenshot.h"
 
 #include "memory_guard.h"
+#include "pipeline_cache.h"
 #include "resource_monitor.h"
 
 #if defined(__APPLE__)
@@ -129,6 +130,15 @@ std::string megabytes(const std::optional<std::uint64_t>& bytes) {
     return bytes.has_value()
                ? std::format("{:.1f} MB", static_cast<double>(*bytes) / (1024.0 * 1024.0))
                : "unknown";
+}
+
+void log_features(const rhi::DeviceFeatures& features) {
+    if (features == rhi::DeviceFeatures{}) {
+        return;
+    }
+    DREAM_LOG_INFO("The graphics card's own memory: {}; ray tracing: {}; mesh shaders: {}",
+                   megabytes(features.video_memory_bytes), features.ray_tracing ? "yes" : "no",
+                   features.mesh_shaders ? "yes" : "no");
 }
 
 } // namespace
@@ -310,6 +320,10 @@ core::Result<void> App::run(Game& game) {
     // Before the game starts, because loading in on_start is when memory is most likely to run
     // out. The game can read the first check's result there, through memory_pressure().
     MemoryGuard memory(memory_settings.value());
+    PipelineCache pipelines;
+    // A phone may end the app while it is in the background.
+    const Subscription keep_pipelines = m_events.subscribe<platform::AppPaused>(
+        [&](const platform::AppPaused&) { pipelines.save(m_files); });
     if (const std::optional<MemoryPressureChanged> change = memory.check(core::now())) {
         handle_memory_pressure(game, *change, false);
     }
@@ -373,6 +387,15 @@ core::Result<void> App::run(Game& game) {
 
         if (core::Result<void> sourced = start_asset_source(); !sourced.has_value()) {
             return sourced;
+        }
+
+        if (m_device != nullptr) {
+            log_features(m_device->features());
+            // Before the game makes its first pipeline.
+            if (core::Result<void> kept = pipelines.start(m_config, m_device.get(), m_files);
+                !kept.has_value()) {
+                return kept;
+            }
         }
 
         // Gamepads are optional: a game without them still runs.
@@ -638,6 +661,7 @@ core::Result<void> App::run(Game& game) {
         DREAM_PROFILE_ZONE("Stop");
         game.on_stop(*this);
     }
+    pipelines.save(m_files);
     return outcome;
 }
 
