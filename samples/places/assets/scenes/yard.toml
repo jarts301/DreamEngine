@@ -1,0 +1,99 @@
+# The last area, which loads as the hero comes to the store.
+
+[entities.floor.transform]
+position = [0.0, -0.1, -24.0]
+scale = [6.0, 0.1, 6.0]
+
+[entities.floor.mesh]
+model = "assets:/models/block.glb"
+tint = [0.35, 0.5, 0.3]
+
+[entities.floor.rigid_body]
+motion = "static"
+half_extents = [6.0, 0.1, 6.0]
+layers = ["level"]
+
+[entities.wall_west.transform]
+position = [-6.1, 1.5, -24.0]
+scale = [0.1, 1.5, 6.0]
+
+[entities.wall_west.mesh]
+model = "assets:/models/block.glb"
+tint = [0.45, 0.5, 0.45]
+
+[entities.wall_west.rigid_body]
+motion = "static"
+half_extents = [0.1, 1.5, 6.0]
+layers = ["level"]
+
+[entities.wall_east.transform]
+position = [6.1, 1.5, -24.0]
+scale = [0.1, 1.5, 6.0]
+
+[entities.wall_east.mesh]
+model = "assets:/models/block.glb"
+tint = [0.45, 0.5, 0.45]
+
+[entities.wall_east.rigid_body]
+motion = "static"
+half_extents = [0.1, 1.5, 6.0]
+layers = ["level"]
+
+[entities.wall_north.transform]
+position = [0.0, 1.5, -30.1]
+scale = [6.0, 1.5, 0.1]
+
+[entities.wall_north.mesh]
+model = "assets:/models/block.glb"
+tint = [0.45, 0.5, 0.45]
+
+[entities.wall_north.rigid_body]
+motion = "static"
+half_extents = [6.0, 1.5, 0.1]
+layers = ["level"]
+
+[entities.post_0.transform]
+position = [-3.0, 0.5, -26.0]
+scale = [0.4, 0.5, 0.4]
+
+[entities.post_0.mesh]
+model = "assets:/models/block.glb"
+tint = [0.7, 0.68, 0.6]
+
+[entities.post_0.rigid_body]
+motion = "static"
+half_extents = [0.4, 0.5, 0.4]
+layers = ["level"]
+
+[entities.post_1.transform]
+position = [0.0, 0.9, -26.0]
+scale = [0.4, 0.9, 0.4]
+
+[entities.post_1.mesh]
+model = "assets:/models/block.glb"
+tint = [0.7, 0.68, 0.6]
+
+[entities.post_1.rigid_body]
+motion = "static"
+half_extents = [0.4, 0.9, 0.4]
+layers = ["level"]
+
+[entities.post_2.transform]
+position = [3.0, 1.4, -26.0]
+scale = [0.4, 1.4, 0.4]
+
+[entities.post_2.mesh]
+model = "assets:/models/block.glb"
+tint = [0.7, 0.68, 0.6]
+
+[entities.post_2.rigid_body]
+motion = "static"
+half_extents = [0.4, 1.4, 0.4]
+layers = ["level"]
+
+[entities.prize.transform]
+position = [0.0, 2.2, -26.0]
+scale = [0.35, 0.35, 0.35]
+
+[entities.prize.mesh]
+model = "assets:/models/gold_ball.glb"

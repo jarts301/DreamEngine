@@ -455,8 +455,8 @@ TextureData prefilter_environment(const HdrImage& image) {
 
 void register_environment(SceneLoader& scenes, AssetManager& assets, rhi::Device& device) {
     rhi::Device* const target = &device;
-    assets.register_loader<EnvironmentAsset>(
-        [target](AssetLoadContext& context) -> core::Result<EnvironmentAsset> {
+    assets.register_background_loader<EnvironmentAsset>(
+        [target](AssetPrepareContext& context) -> core::Result<AssetFinisher<EnvironmentAsset>> {
             const auto file = context.files.read(context.path);
             if (!file.has_value()) {
                 return file.error();
@@ -465,14 +465,19 @@ void register_environment(SceneLoader& scenes, AssetManager& assets, rhi::Device
             if (!image.has_value()) {
                 return image.error();
             }
-            const TextureData data = prefilter_environment(image.value());
-            const core::Result<rhi::TextureHandle> texture =
-                target->create_texture(data.desc, data.pixels);
-            if (!texture.has_value()) {
-                return texture.error();
-            }
-            return EnvironmentAsset{.radiance = GpuTexture(*target, texture.value()),
-                                    .levels = data.desc.mip_levels};
+            return AssetFinisher<EnvironmentAsset>(
+                [target,
+                 data = std::make_shared<const TextureData>(prefilter_environment(image.value()))](
+                    AssetLoadContext&) -> core::Result<std::optional<EnvironmentAsset>> {
+                    const core::Result<rhi::TextureHandle> texture =
+                        target->create_texture(data->desc, data->pixels);
+                    if (!texture.has_value()) {
+                        return texture.error();
+                    }
+                    return std::optional<EnvironmentAsset>(
+                        EnvironmentAsset{.radiance = GpuTexture(*target, texture.value()),
+                                         .levels = data->desc.mip_levels});
+                });
         });
     scenes.register_component(
         "environment", &read_environment,

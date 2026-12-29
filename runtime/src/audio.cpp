@@ -146,20 +146,25 @@ core::Result<void> Audio::initialize(App& app, std::unique_ptr<audio::AudioDevic
     }
 
     audio::AudioDevice* const device = m_device.get();
-    app.assets().register_loader<SoundAsset>(
-        [device](AssetLoadContext& context) -> core::Result<SoundAsset> {
-            const auto file = context.files.read(context.path);
+    app.assets().register_background_loader<SoundAsset>(
+        [device](AssetPrepareContext& context) -> core::Result<AssetFinisher<SoundAsset>> {
+            auto file = context.files.read(context.path);
             if (!file.has_value()) {
                 return file.error();
             }
-            const bool stream = file.value().size() > k_stream_threshold_bytes;
-            const core::Result<audio::SoundHandle> sound =
-                device->create_sound(file.value(), stream);
-            if (!sound.has_value()) {
-                return core::Error{sound.error().code, std::format("'{}': {}", context.path,
-                                                                   sound.error().message)};
-            }
-            return SoundAsset(*device, sound.value());
+            return AssetFinisher<SoundAsset>(
+                [device,
+                 data = std::make_shared<const std::vector<std::byte>>(std::move(file).value())](
+                    AssetLoadContext& loading) -> core::Result<std::optional<SoundAsset>> {
+                    const bool stream = data->size() > k_stream_threshold_bytes;
+                    const core::Result<audio::SoundHandle> sound =
+                        device->create_sound(*data, stream);
+                    if (!sound.has_value()) {
+                        return core::Error{sound.error().code, std::format("'{}': {}", loading.path,
+                                                                           sound.error().message)};
+                    }
+                    return std::optional<SoundAsset>(SoundAsset(*device, sound.value()));
+                });
         });
     app.scenes().register_component("audio_source", &read_audio_source);
     app.scenes().register_component("audio_listener", &read_audio_listener);

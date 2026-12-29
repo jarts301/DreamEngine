@@ -54,11 +54,14 @@ core::Result<MotionType> read_motion(const ComponentData& data) {
 }
 
 // A model's triangles, for convex and mesh shapes, without what only drawing needs.
-struct CollisionModel {
+struct ConvexModel {
+    std::shared_ptr<const TriangleMesh> mesh;
+};
+struct MeshModel {
     std::shared_ptr<const TriangleMesh> mesh;
 };
 
-core::Result<CollisionModel> load_collision_model(AssetLoadContext& context) {
+core::Result<std::shared_ptr<const TriangleMesh>> read_triangles(AssetPrepareContext& context) {
     const auto file = context.files.read(context.path);
     if (!file.has_value()) {
         return file.error();
@@ -91,7 +94,32 @@ core::Result<CollisionModel> load_collision_model(AssetLoadContext& context) {
         const auto first = model.value().indices.begin() + part.first_index;
         mesh->indices.insert(mesh->indices.end(), first, first + part.index_count);
     }
-    return CollisionModel{std::move(mesh)};
+    return std::shared_ptr<const TriangleMesh>(std::move(mesh));
+}
+
+Shape shape_of(const ConvexModel& model) {
+    // Shares the mesh's vertices, and keeps the mesh alive for them.
+    return ConvexShape{std::shared_ptr<const std::vector<Vec3>>(model.mesh, &model.mesh->vertices)};
+}
+
+Shape shape_of(const MeshModel& model) {
+    return MeshShape{model.mesh};
+}
+
+// Reads the model and has the backend work its shape out, which takes long for a level's.
+template <typename Model> AssetPreparer<Model> collision_loader(const PhysicsWorld& backend) {
+    return [&backend](AssetPrepareContext& context) -> core::Result<AssetFinisher<Model>> {
+        core::Result<std::shared_ptr<const TriangleMesh>> mesh = read_triangles(context);
+        if (!mesh.has_value()) {
+            return mesh.error();
+        }
+        const Model model{std::move(mesh).value()};
+        backend.prepare_shape(shape_of(model));
+        return AssetFinisher<Model>(
+            [model](AssetLoadContext&) -> core::Result<std::optional<Model>> {
+                return std::optional<Model>(model);
+            });
+    };
 }
 
 core::Result<Shape> read_model_shape(ComponentContext& context, bool convex) {
@@ -99,16 +127,14 @@ core::Result<Shape> read_model_shape(ComponentContext& context, bool convex) {
     if (!path.has_value()) {
         return path.error();
     }
-    const auto model = context.assets.load<CollisionModel>(path.value());
-    if (!model.has_value()) {
-        return model.error();
-    }
-    const std::shared_ptr<const TriangleMesh>& mesh = model.value()->mesh;
-    if (!convex) {
-        return Shape{MeshShape{mesh}};
-    }
-    // Shares the mesh's vertices, and keeps the mesh alive for them.
-    return Shape{ConvexShape{std::shared_ptr<const std::vector<Vec3>>(mesh, &mesh->vertices)}};
+    const auto shape = [](const auto& model) -> core::Result<Shape> {
+        if (!model.has_value()) {
+            return model.error();
+        }
+        return shape_of(*model.value());
+    };
+    return convex ? shape(context.assets.load<ConvexModel>(path.value()))
+                  : shape(context.assets.load<MeshModel>(path.value()));
 }
 
 // A step from `from` toward `to`, of at most `most`.
@@ -306,7 +332,7 @@ core::Result<void> read_joint(ComponentContext& context) {
         if (!name.has_value()) {
             return name.error();
         }
-        joint.connected = context.world.find(name.value());
+        joint.connected = context.find(name.value());
         if (joint.connected == k_no_entity) {
             return scene_error(std::format("no entity named '{}'", name.value()));
         }
@@ -375,7 +401,8 @@ core::Result<void> Physics3D::initialize(App& app, std::unique_ptr<PhysicsWorld>
     clear();
     m_backend = std::move(backend);
     m_events = &app.events();
-    app.assets().register_loader<CollisionModel>(&load_collision_model);
+    app.assets().register_background_loader(collision_loader<ConvexModel>(*m_backend));
+    app.assets().register_background_loader(collision_loader<MeshModel>(*m_backend));
     app.scenes().register_component("rigid_body", [layers = m_layers](ComponentContext& context) {
         return read_rigid_body(context, layers);
     });

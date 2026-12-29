@@ -729,7 +729,7 @@ void warn_about_missing_tangents(const ModelData& data, std::string_view path) {
 }
 
 // A file's text, or nothing when there is no such file.
-std::string read_text(AssetLoadContext& context, const std::string& path) {
+std::string read_text(AssetPrepareContext& context, const std::string& path) {
     const auto file = context.files.read(path);
     return file.has_value() ? std::string(reinterpret_cast<const char*>(file.value().data()),
                                           file.value().size())
@@ -738,7 +738,7 @@ std::string read_text(AssetLoadContext& context, const std::string& path) {
 
 // Gives a model's materials the shaders that its material files name (ADR 0143). Read as the model
 // loads, so that changing a file reloads it. A mistake leaves the materials as the model has them.
-void read_materials(AssetLoadContext& context, ModelData& data) {
+void read_materials(AssetPrepareContext& context, ModelData& data) {
     const std::string own_path = materials_path(context.path);
     const std::string own = read_text(context, own_path);
     const std::string folder = read_text(context, folder_materials_path(context.path));
@@ -814,6 +814,39 @@ std::vector<ModelMaterialShader> load_material_shaders(AssetLoadContext& context
         }
     }
     return shaders;
+}
+
+// A PNG as a texture's one level, whose smaller ones the device makes.
+core::Result<TextureData> decode_plain_texture(std::span<const std::byte> file,
+                                               rhi::TextureFormat format) {
+    core::Result<ImageData> image = decode_image(file);
+    if (!image.has_value()) {
+        return image.error();
+    }
+    return TextureData{.desc = rhi::TextureDesc{.width = image.value().width,
+                                                .height = image.value().height,
+                                                .format = format},
+                       .pixels = std::move(image.value().pixels)};
+}
+
+// Leaves creating a decoded texture to the main thread.
+template <typename Asset = TextureAsset> core::Result<AssetFinisher<Asset>>
+create_texture_later(rhi::Device& device, core::Result<TextureData> decoded) {
+    if (!decoded.has_value()) {
+        return decoded.error();
+    }
+    return AssetFinisher<Asset>(
+        [&device, data = std::make_shared<const TextureData>(std::move(decoded).value())](
+            AssetLoadContext&) -> core::Result<std::optional<Asset>> {
+            const core::Result<rhi::TextureHandle> texture =
+                device.create_texture(data->desc, data->pixels);
+            if (!texture.has_value()) {
+                return texture.error();
+            }
+            return std::optional<Asset>(Asset{.texture = GpuTexture(device, texture.value()),
+                                              .width = data->desc.width,
+                                              .height = data->desc.height});
+        });
 }
 
 } // namespace
@@ -1198,30 +1231,16 @@ core::Result<void> Renderer::initialize(App& app,
     }
 
     // Textures drawn in the world, such as particles': the cooked one when the build made it.
-    app.assets().register_loader<TextureAsset>(
+    app.assets().register_background_loader<TextureAsset>(
         [device, decoder = m_texture_decoder.get()](
-            AssetLoadContext& context) -> core::Result<TextureAsset> {
-            const auto from_cooked =
-                [&](std::span<const std::byte> cooked) -> core::Result<TextureAsset> {
-                core::Result<TextureData> loaded = decode_cooked_texture(
-                    decoder, cooked, *device, context.path);
-                if (!loaded.has_value()) {
-                    return loaded.error();
-                }
-                const core::Result<rhi::TextureHandle> texture =
-                    device->create_texture(loaded.value().desc, loaded.value().pixels);
-                if (!texture.has_value()) {
-                    return texture.error();
-                }
-                return TextureAsset{.texture = GpuTexture(*device, texture.value()),
-                                    .width = loaded.value().desc.width,
-                                    .height = loaded.value().desc.height};
-            };
+            AssetPrepareContext& context) -> core::Result<AssetFinisher<TextureAsset>> {
             const std::string path(context.path);
             if (decoder != nullptr && !path.ends_with(".ktx2")) {
                 if (const auto cooked = context.files.read(cooked_texture_path(path));
                     cooked.has_value()) {
-                    return from_cooked(cooked.value());
+                    return create_texture_later(
+                        *device,
+                        decode_cooked_texture(decoder, cooked.value(), *device, context.path));
                 }
             }
             const auto file = context.files.read(path);
@@ -1229,61 +1248,37 @@ core::Result<void> Renderer::initialize(App& app,
                 return file.error();
             }
             if (is_ktx2(file.value())) {
-                return from_cooked(file.value());
+                return create_texture_later(
+                    *device, decode_cooked_texture(decoder, file.value(), *device, context.path));
             }
-            const core::Result<ImageData> image = decode_image(file.value());
-            if (!image.has_value()) {
-                return image.error();
-            }
-            const core::Result<rhi::TextureHandle> texture = device->create_texture(
-                rhi::TextureDesc{.width = image.value().width,
-                                 .height = image.value().height,
-                                 .format = rhi::TextureFormat::Rgba8Srgb},
-                image.value().pixels);
-            if (!texture.has_value()) {
-                return texture.error();
-            }
-            return TextureAsset{.texture = GpuTexture(*device, texture.value()),
-                                .width = image.value().width,
-                                .height = image.value().height};
+            return create_texture_later(
+                *device, decode_plain_texture(file.value(), rhi::TextureFormat::Rgba8Srgb));
         });
 
     // Images of numbers, as they are in their files.
-    app.assets().register_loader<DataTextureAsset>([device](AssetLoadContext& context)
-                                                       -> core::Result<DataTextureAsset> {
-        const auto file = context.files.read(context.path);
-        if (!file.has_value()) {
-            if (context.files.read(cooked_texture_path(std::string(context.path))).has_value()) {
-                return core::Error{file.error().code,
-                                   std::format("'{}' holds numbers, not colors, so it can't be "
-                                               "in a \"textures\" folder, whose images the "
-                                               "build compresses as colors",
-                                               context.path)};
+    app.assets().register_background_loader<DataTextureAsset>(
+        [device](AssetPrepareContext& context) -> core::Result<AssetFinisher<DataTextureAsset>> {
+            const auto file = context.files.read(context.path);
+            if (!file.has_value()) {
+                if (context.files.read(cooked_texture_path(std::string(context.path)))
+                        .has_value()) {
+                    return core::Error{file.error().code,
+                                       std::format("'{}' holds numbers, not colors, so it can't "
+                                                   "be in a \"textures\" folder, whose images the "
+                                                   "build compresses as colors",
+                                                   context.path)};
+                }
+                return file.error();
             }
-            return file.error();
-        }
-        const core::Result<ImageData> image = decode_image(file.value());
-        if (!image.has_value()) {
-            return image.error();
-        }
-        const core::Result<rhi::TextureHandle> texture =
-            device->create_texture(rhi::TextureDesc{.width = image.value().width,
-                                                    .height = image.value().height,
-                                                    .format = rhi::TextureFormat::Rgba8Unorm},
-                                   image.value().pixels);
-        if (!texture.has_value()) {
-            return texture.error();
-        }
-        return DataTextureAsset{.texture = GpuTexture(*device, texture.value()),
-                                .width = image.value().width,
-                                .height = image.value().height};
-    });
+            return create_texture_later<DataTextureAsset>(
+                *device, decode_plain_texture(file.value(), rhi::TextureFormat::Rgba8Unorm));
+        });
 
-    app.assets().register_loader<ModelAsset>(
+    app.assets().register_background_loader<ModelAsset>(
         [device, simplifier = m_simplifier.get(), tangents = m_tangents.get(),
          decoder = m_texture_decoder.get(), options = lod_options.value(), drawing,
-         said_no_shaders =
-             std::make_shared<bool>(false)](AssetLoadContext& context) -> core::Result<ModelAsset> {
+         said_no_shaders = std::make_shared<bool>(false)](
+            AssetPrepareContext& context) -> core::Result<AssetFinisher<ModelAsset>> {
             const auto file = context.files.read(context.path);
             if (!file.has_value()) {
                 return file.error();
@@ -1369,22 +1364,42 @@ core::Result<void> Renderer::initialize(App& app,
                 }
             }
             read_materials(context, data.value());
-            core::Result<ModelAsset> asset = create_model_asset(*device, data.value(), decoder);
-            if (asset.has_value()) {
-                asset.value().material_shaders =
-                    load_material_shaders(context, data.value(), *drawing);
-                if (!drawing->draws_material_shaders() && !*said_no_shaders &&
-                    std::ranges::any_of(data.value().materials,
-                                        [](const ModelMaterialData& material) {
-                                            return !material.shader.empty();
-                                        })) {
-                    *said_no_shaders = true;
-                    DREAM_LOG_INFO(
-                        "The renderer module draws no material shaders, so the materials "
-                        "that name one look standard");
-                }
+            core::Result<PreparedModel> prepared = prepare_model(*device, data.value(), decoder);
+            if (!prepared.has_value()) {
+                return prepared.error();
             }
-            return asset;
+            struct Work {
+                ModelData data;
+                PreparedModel prepared;
+                ModelUpload upload;
+            };
+            const auto work = std::make_shared<Work>(Work{
+                .data = std::move(data).value(),
+                .prepared = std::move(prepared).value(),
+                .upload = ModelUpload(*device),
+            });
+            return AssetFinisher<ModelAsset>(
+                [work, drawing, said_no_shaders](
+                    AssetLoadContext& loading) -> core::Result<std::optional<ModelAsset>> {
+                    core::Result<std::optional<ModelAsset>> asset =
+                        work->upload.step(work->data, work->prepared);
+                    if (!asset.has_value() || !asset.value().has_value()) {
+                        return asset;
+                    }
+                    asset.value()->material_shaders =
+                        load_material_shaders(loading, work->data, *drawing);
+                    if (!drawing->draws_material_shaders() && !*said_no_shaders &&
+                        std::ranges::any_of(work->data.materials,
+                                            [](const ModelMaterialData& material) {
+                                                return !material.shader.empty();
+                                            })) {
+                        *said_no_shaders = true;
+                        DREAM_LOG_INFO(
+                            "The renderer module draws no material shaders, so the materials "
+                            "that name one look standard");
+                    }
+                    return asset;
+                });
         });
 
     register_components(app.scenes());

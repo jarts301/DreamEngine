@@ -402,6 +402,11 @@ public:
     // Characters' bodies count too.
     [[nodiscard]] virtual std::size_t body_count() const = 0;
 
+    // Works a convex or mesh shape out ahead, which takes long for a large one, so that creating
+    // bodies with it doesn't. Any thread may call it, at any time (ADR 0170). It is kept while the
+    // points or the mesh are; a shape that isn't valid is left for create_body to refuse.
+    virtual void prepare_shape(const Shape& /*shape*/) const {}
+
     // --- Optional, for backends whose features() say so (ADR 0158) ---
 
     [[nodiscard]] virtual Features features() const {

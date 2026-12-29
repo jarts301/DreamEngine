@@ -69,6 +69,12 @@ struct AppStarting {};
 // it runs out. When the pressure rises, Game::on_low_memory is called, and every change is
 // published as MemoryPressureChanged. See docs/reports/memory-budgets.md.
 //
+// What loads in the background (ADR 0170) takes this much of each frame:
+//
+//     [loading]
+//     threads = 2         # Loading threads. Defaults to 2, or 1 on a PC with up to 4 cores.
+//     milliseconds = 2.0  # How long a frame may spend on what only the main thread can do.
+//
 // The frame it is on goes into crash reports, and [crash_report] simulate crashes it on purpose
 // (see CrashReportConfig).
 //

@@ -354,7 +354,13 @@ struct Retired {
     ComPtr<ID3D12PipelineState> pipeline;
     std::optional<UINT> descriptor;
     ComPtr<ID3D12DescriptorHeap> heap;
+    // How much of the staging memory that waits for the GPU this is.
+    UINT64 staging_bytes = 0;
 };
+
+// Uploads run beside the frames, and their staging memory waits for the GPU. Past this much, as
+// while a game starts, the next upload waits for it.
+constexpr UINT64 k_most_staging_bytes = 64 * 1024 * 1024;
 
 // A graphics device on Direct3D 12, feature level 11.0, presenting with the DXGI flip model. Unlike
 // Direct3D 11, it leaves memory, synchronization and mipmaps to the program, which is why the
@@ -371,6 +377,7 @@ public:
             wait_for_gpu();
         }
         m_retired.clear();
+        m_frame_retired.clear();
         log_debug_messages();
     }
 
@@ -654,6 +661,7 @@ public:
         if (!copied.has_value()) {
             return copied.error();
         }
+        retire_staging(std::move(staging).value());
         return handle_cast<BufferTag>(m_buffers.create(std::move(resource)));
     }
 
@@ -1244,12 +1252,9 @@ private:
             result = m_list->Close();
         }
         if (SUCCEEDED(result)) {
-            result = m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                                      IID_PPV_ARGS(&m_upload_allocator));
-        }
-        if (SUCCEEDED(result)) {
+            // Closed at once, so the frame's allocator is free again.
             result = m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                                 m_upload_allocator.Get(), nullptr,
+                                                 m_frames[0].allocator.Get(), nullptr,
                                                  IID_PPV_ARGS(&m_upload_list));
         }
         if (SUCCEEDED(result)) {
@@ -1375,13 +1380,35 @@ private:
         return buffer;
     }
 
-    // Records copy commands, runs them, and waits for them. Uploads go on the same queue as the
-    // frames, so a resource made while a frame is recorded is ready before that frame runs.
+    // Keeps upload memory until the GPU has copied from it.
+    void retire_staging(UploadBuffer staging) {
+        m_staging_bytes += staging.size;
+        m_retired.push_back(Retired{.fence_value = m_fence_value,
+                                    .resource = std::move(staging.resource),
+                                    .staging_bytes = staging.size});
+        if (m_staging_bytes > k_most_staging_bytes) {
+            wait_for_gpu();
+        }
+    }
+
+    // Records copy commands and runs them, without waiting for them. Uploads go on the same queue
+    // as the frames, so a resource made while a frame is recorded is ready before that frame runs.
     template <typename Record>
     core::Result<void> run_upload(Record&& record) {
-        HRESULT result = m_upload_allocator->Reset();
+        // An allocator can be used again once the GPU has run what it holds.
+        ComPtr<ID3D12CommandAllocator> allocator;
+        HRESULT result = S_OK;
+        if (!m_upload_allocators.empty() &&
+            m_upload_allocators.front().fence_value <= m_fence->GetCompletedValue()) {
+            allocator = std::move(m_upload_allocators.front().allocator);
+            m_upload_allocators.pop_front();
+            result = allocator->Reset();
+        } else {
+            result = m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                      IID_PPV_ARGS(&allocator));
+        }
         if (SUCCEEDED(result)) {
-            result = m_upload_list->Reset(m_upload_allocator.Get(), nullptr);
+            result = m_upload_list->Reset(allocator.Get(), nullptr);
         }
         if (FAILED(result)) {
             return directx_error("Starting an upload", result);
@@ -1394,7 +1421,8 @@ private:
         }
         ID3D12CommandList* const lists[] = {m_upload_list.Get()};
         m_queue->ExecuteCommandLists(1, lists);
-        wait_for_fence(signal());
+        const UINT64 value = signal();
+        m_upload_allocators.push_back(UploadAllocator{value, std::move(allocator)});
         return {};
     }
 
@@ -1419,16 +1447,27 @@ private:
     }
 
     void retire(Retired retired) {
+        // The frame being recorded may use it, and has no fence value yet.
+        if (m_in_frame) {
+            m_frame_retired.push_back(std::move(retired));
+            return;
+        }
         retired.fence_value = m_fence_value;
         m_retired.push_back(std::move(retired));
     }
 
     void release_retired() {
+        if (!m_in_frame) {
+            for (Retired& retired : std::exchange(m_frame_retired, {})) {
+                retire(std::move(retired));
+            }
+        }
         const UINT64 completed = m_fence->GetCompletedValue();
         while (!m_retired.empty() && m_retired.front().fence_value <= completed) {
             if (m_retired.front().descriptor.has_value()) {
                 m_free_descriptors.push_back(*m_retired.front().descriptor);
             }
+            m_staging_bytes -= m_retired.front().staging_bytes;
             m_retired.pop_front();
         }
     }
@@ -1767,6 +1806,7 @@ private:
         if (!copied.has_value()) {
             return copied.error();
         }
+        retire_staging(std::move(staging).value());
 
         texture.descriptor = m_free_descriptors.back();
         m_free_descriptors.pop_back();
@@ -2627,11 +2667,18 @@ private:
     UINT m_target_descriptor_size = 0;
     std::vector<UINT> m_free_descriptors;
     std::deque<Retired> m_retired;
+    std::vector<Retired> m_frame_retired;
 
     std::array<FrameSlot, k_frames_in_flight> m_frames;
     std::size_t m_frame_index = 0;
     ComPtr<ID3D12GraphicsCommandList> m_list;
-    ComPtr<ID3D12CommandAllocator> m_upload_allocator;
+    // Each upload's, with the fence value it waits for, oldest first.
+    struct UploadAllocator {
+        UINT64 fence_value = 0;
+        ComPtr<ID3D12CommandAllocator> allocator;
+    };
+    std::deque<UploadAllocator> m_upload_allocators;
+    UINT64 m_staging_bytes = 0;
     ComPtr<ID3D12GraphicsCommandList> m_upload_list;
     TextureResource m_white_texture;
     TextureResource m_far_depth_texture;

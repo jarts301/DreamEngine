@@ -1,0 +1,48 @@
+# Narrow and dark, while the store beyond it loads.
+
+[entities.floor.transform]
+position = [0.0, -0.1, -4.0]
+scale = [1.5, 0.1, 4.0]
+
+[entities.floor.mesh]
+model = "assets:/models/block.glb"
+tint = [0.4, 0.38, 0.36]
+
+[entities.floor.rigid_body]
+motion = "static"
+half_extents = [1.5, 0.1, 4.0]
+layers = ["level"]
+
+[entities.wall_west.transform]
+position = [-1.6, 1.5, -4.0]
+scale = [0.1, 1.5, 4.0]
+
+[entities.wall_west.mesh]
+model = "assets:/models/block.glb"
+tint = [0.42, 0.4, 0.45]
+
+[entities.wall_west.rigid_body]
+motion = "static"
+half_extents = [0.1, 1.5, 4.0]
+layers = ["level"]
+
+[entities.wall_east.transform]
+position = [1.6, 1.5, -4.0]
+scale = [0.1, 1.5, 4.0]
+
+[entities.wall_east.mesh]
+model = "assets:/models/block.glb"
+tint = [0.42, 0.4, 0.45]
+
+[entities.wall_east.rigid_body]
+motion = "static"
+half_extents = [0.1, 1.5, 4.0]
+layers = ["level"]
+
+[entities.lamp.transform]
+position = [0, 2.6, -4.0]
+
+[entities.lamp.point_light]
+color = [0.6, 0.75, 1.0]
+intensity = 3.0
+range = 9.0

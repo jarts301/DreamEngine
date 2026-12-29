@@ -4,8 +4,13 @@
 
 #include <doctest/doctest.h>
 
+#include <format>
+#include <memory>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string.
+#include <span>
 #include <string>
+#include <string_view>
 
 using namespace dream;
 using namespace dream::runtime;
@@ -213,4 +218,176 @@ TEST_CASE_FIXTURE(Fixture, "Scene files that changed since they loaded are repor
     state.asset_versions["scenes/a.toml"] = 2;
     CHECK(scenes.changed_scenes() == std::vector<std::string>{"assets:/scenes/a.toml"});
     CHECK(scenes.changed_scenes().empty());
+}
+
+namespace {
+
+struct Picture {
+    std::string text;
+};
+
+// A component that needs an asset, one that needs another entity whole, and one that counts how
+// often its reader ran.
+struct Frame {
+    AssetRef<Picture> picture;
+};
+struct Tied {
+    Entity to = k_no_entity;
+    bool was_whole = false;
+};
+
+struct BackgroundFixture : Fixture {
+    BackgroundFixture() {
+        assets.register_background_loader<Picture>(
+            [](AssetPrepareContext& context) -> core::Result<AssetFinisher<Picture>> {
+                const auto file = context.files.read(context.path);
+                if (!file.has_value()) {
+                    return file.error();
+                }
+                const std::string text(reinterpret_cast<const char*>(file.value().data()),
+                                       file.value().size());
+                return AssetFinisher<Picture>(
+                    [text](AssetLoadContext&) -> core::Result<std::optional<Picture>> {
+                        return std::optional<Picture>(Picture{text});
+                    });
+            });
+        scenes.register_component("frame", [](ComponentContext& context) -> core::Result<void> {
+            const auto path = context.data.text("picture");
+            if (!path.has_value()) {
+                return path.error();
+            }
+            auto picture = context.assets.load<Picture>(path.value());
+            if (!picture.has_value()) {
+                return picture.error();
+            }
+            context.world.registry().emplace<Frame>(context.entity, std::move(picture).value());
+            return {};
+        });
+        scenes.register_component("tied", [](ComponentContext& context) -> core::Result<void> {
+            const Entity to = context.find(context.data.text("to").value());
+            context.world.registry().emplace<Tied>(
+                context.entity, to, context.world.registry().all_of<Spin, Label>(to));
+            return {};
+        });
+        add("picture.txt", "a view");
+    }
+
+    void add(const char* path, std::string_view text) {
+        const auto view = std::as_bytes(std::span(text));
+        state.assets[path] = {view.begin(), view.end()};
+    }
+
+    // As a game does, frame by frame. Returns how many it took.
+    int finish(SceneLoad& load, double seconds = 1.0) {
+        int frames = 1;
+        while (!load.update(seconds)) {
+            assets.finish_background_loads();
+            ++frames;
+            REQUIRE(frames < 1000);
+        }
+        return frames;
+    }
+};
+
+} // namespace
+
+TEST_CASE_FIXTURE(BackgroundFixture, "A scene loads in the background into a world of its own") {
+    add("room.toml", R"(
+[entities.wall.transform]
+position = [1, 2, 3]
+[entities.wall.frame]
+picture = "assets:/picture.txt"
+[entities.lamp]
+parent = "wall"
+)");
+    const auto load = scenes.load_in_background("assets:/room.toml");
+    CHECK_FALSE(load->done());
+    finish(*load);
+    REQUIRE_FALSE(load->error().has_value());
+    CHECK(load->entities().size() == 2);
+    const std::unique_ptr<World> world = load->take_world();
+    REQUIRE(world != nullptr);
+    const Entity wall = world->find("wall");
+    CHECK(world->registry().get<Frame>(wall).picture->text == "a view");
+    // Its place is worked out already.
+    const Entity lamp = world->find("lamp");
+    CHECK(world->registry().get<WorldTransform>(lamp).matrix.columns[3].y == Approx(2.0f));
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture,
+                  "A scene joins a world that has others, a few entities a frame") {
+    World world;
+    const Entity other = world.create_entity("target");
+    // It names its own "target", which is whole before what needs it.
+    add("room.toml", R"(
+[entities.a_first.tied]
+to = "target"
+[entities.target.label]
+text = "own"
+[entities.target.spin]
+speed = 2.0
+)");
+    const auto load = scenes.load_in_background("assets:/room.toml", &world);
+    CHECK(finish(*load, 0.0) > 3);
+    REQUIRE_FALSE(load->error().has_value());
+    CHECK(load->take_world() == nullptr);
+    CHECK(world.registry().valid(other));
+    CHECK(load->entities().size() == 2);
+    const Tied& tied = world.registry().get<Tied>(world.find("a_first"));
+    CHECK(tied.to != other);
+    CHECK(tied.was_whole);
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "A scene that fails in the background leaves nothing behind") {
+    World world;
+    const auto fails = [&](std::string_view text, const char* expected) {
+        add("bad.toml", text);
+        const auto load = scenes.load_in_background("assets:/bad.toml", &world);
+        finish(*load);
+        REQUIRE(load->error().has_value());
+        CAPTURE(load->error()->message);
+        CHECK(load->error()->message.starts_with("Scene 'assets:/bad.toml': "));
+        CHECK(load->error()->message.find(expected) != std::string::npos);
+        CHECK(load->entities().empty());
+        CHECK(world.registry().view<Transform>().empty());
+    };
+    fails("[entities.a.frame]\npicture = \"assets:/none.txt\"\n", "Could not load");
+    fails("[entities.a.nothing]\n", "unknown component 'nothing'");
+    fails("[entities.a]\nparent = \"b\"\n", "no entity named 'b'");
+    fails("[entities.a.spin]\nspeed = \"fast\"\n", "speed");
+    fails("not toml", "");
+
+    const auto missing = scenes.load_in_background("assets:/none.toml", &world);
+    finish(*missing);
+    CHECK(missing->error().has_value());
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "Letting go of a scene half built takes it away again") {
+    World world;
+    const Entity stays = world.create_entity("stays");
+    std::string text;
+    for (int index = 0; index < 20; ++index) {
+        text += std::format("[entities.e{}.spin]\nspeed = 1.0\n", index);
+    }
+    add("room.toml", text);
+    {
+        const auto load = scenes.load_in_background("assets:/room.toml", &world);
+        for (int frame = 0; frame < 1000 && world.registry().view<Spin>().empty(); ++frame) {
+            REQUIRE_FALSE(load->update(0.0));
+            assets.finish_background_loads();
+        }
+        CHECK(world.registry().view<Spin>().size() < 20);
+    }
+    CHECK(world.registry().view<Spin>().empty());
+    CHECK(world.registry().view<Transform>().size() == 1);
+    CHECK(world.registry().valid(stays));
+}
+
+TEST_CASE_FIXTURE(BackgroundFixture, "A scene's world may go while it loads") {
+    add("room.toml", "[entities.a.spin]\n");
+    auto world = std::make_unique<World>();
+    const auto load = scenes.load_in_background("assets:/room.toml", world.get());
+    world.reset();
+    CHECK(load->update(1.0));
+    CHECK(load->error().has_value());
 }

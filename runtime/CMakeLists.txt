@@ -24,6 +24,7 @@ add_library(dream_runtime STATIC
     src/hot_reload.cpp
     src/input_actions.cpp
     src/leaderboards.cpp
+    src/level.cpp
     src/display.cpp
     src/graphics_quality.cpp
     src/settings_menu.cpp
@@ -94,6 +95,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_anti_cheat
     dream::interface_vibration
     dream::interface_camera_rig
+    dream::interface_level_streaming
     dream::interface_animation_graph
     dream::interface_hit_detection
     dream::interface_upscaler
@@ -140,6 +142,7 @@ if(DREAM_BUILD_TESTS)
             tests/physics_test.cpp
             tests/follow_camera_test.cpp
             tests/hits_test.cpp
+            tests/level_test.cpp
             tests/profiling_test.cpp
             tests/renderer_test.cpp
             tests/scene_document_test.cpp

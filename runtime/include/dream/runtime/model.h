@@ -9,6 +9,7 @@
 #include "dream/renderer/scene_renderer.h"
 #include "dream/rhi/rhi.h"
 #include "dream/runtime/material_shader.h"
+#include "dream/runtime/texture.h"
 #include "dream/tangent_generator/tangent_generator.h"
 #include "dream/texture_decoder/texture_decoder.h"
 
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -365,5 +367,33 @@ struct ModelAsset {
 [[nodiscard]] core::Result<ModelAsset>
 create_model_asset(rhi::Device& device, const ModelData& data,
                    texture_decoder::TextureDecoder* decoder = nullptr);
+
+// create_model_asset in parts, for loading in the background (ADR 0170). First what any thread may
+// do: the cooked images decoded, and each part's bounds.
+struct PreparedModel {
+    // One for each image, empty for one that isn't cooked.
+    std::vector<TextureData> images;
+    std::vector<ModelPart> parts;
+};
+[[nodiscard]] core::Result<PreparedModel>
+prepare_model(const rhi::Device& device, const ModelData& data,
+              texture_decoder::TextureDecoder* decoder = nullptr);
+
+// Then what the main thread does, a buffer or a texture at a time. The same `data` and `prepared`
+// go to every step, which frees the images it has used.
+class ModelUpload {
+public:
+    explicit ModelUpload(rhi::Device& device) : m_device(device) {}
+
+    // The model once it is all on the GPU, and nothing before.
+    [[nodiscard]] core::Result<std::optional<ModelAsset>> step(const ModelData& data,
+                                                               PreparedModel& prepared);
+
+private:
+    rhi::Device& m_device;
+    std::optional<GpuBuffer> m_vertices;
+    std::optional<GpuBuffer> m_indices;
+    std::vector<GpuTexture> m_textures;
+};
 
 } // namespace dream::runtime

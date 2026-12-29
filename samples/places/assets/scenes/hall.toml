@@ -1,0 +1,103 @@
+# Where the hero starts.
+
+[entities.floor.transform]
+position = [0.0, -0.1, 5.0]
+scale = [5.0, 0.1, 5.0]
+
+[entities.floor.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.5, 0.45]
+
+[entities.floor.rigid_body]
+motion = "static"
+half_extents = [5.0, 0.1, 5.0]
+layers = ["level"]
+
+[entities.wall_west.transform]
+position = [-5.1, 1.5, 5.0]
+scale = [0.1, 1.5, 5.0]
+
+[entities.wall_west.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_west.rigid_body]
+motion = "static"
+half_extents = [0.1, 1.5, 5.0]
+layers = ["level"]
+
+[entities.wall_east.transform]
+position = [5.1, 1.5, 5.0]
+scale = [0.1, 1.5, 5.0]
+
+[entities.wall_east.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_east.rigid_body]
+motion = "static"
+half_extents = [0.1, 1.5, 5.0]
+layers = ["level"]
+
+[entities.wall_south.transform]
+position = [0.0, 1.5, 10.1]
+scale = [5.0, 1.5, 0.1]
+
+[entities.wall_south.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_south.rigid_body]
+motion = "static"
+half_extents = [5.0, 1.5, 0.1]
+layers = ["level"]
+
+[entities.lamp.transform]
+position = [3.5, 2.4, 3.0]
+
+[entities.lamp.point_light]
+color = [1.0, 0.8, 0.5]
+intensity = 6.0
+range = 9.0
+
+[entities.crate_0.transform]
+position = [-3.5, 0.5, 2.0]
+scale = [0.5, 0.5, 0.5]
+
+[entities.crate_0.mesh]
+model = "assets:/models/crate.glb"
+tint = [1.0, 1.0, 1.0]
+
+[entities.crate_0.rigid_body]
+motion = "dynamic"
+half_extents = [0.5, 0.5, 0.5]
+mass = 20.0
+layers = ["props"]
+
+[entities.crate_1.transform]
+position = [-3.4, 1.5, 2.1]
+scale = [0.5, 0.5, 0.5]
+
+[entities.crate_1.mesh]
+model = "assets:/models/crate.glb"
+tint = [1.0, 1.0, 1.0]
+
+[entities.crate_1.rigid_body]
+motion = "dynamic"
+half_extents = [0.5, 0.5, 0.5]
+mass = 20.0
+layers = ["props"]
+
+[entities.crate_2.transform]
+position = [-2.2, 0.5, 1.6]
+scale = [0.5, 0.5, 0.5]
+
+[entities.crate_2.mesh]
+model = "assets:/models/crate.glb"
+tint = [1.0, 1.0, 1.0]
+
+[entities.crate_2.rigid_body]
+motion = "dynamic"
+half_extents = [0.5, 0.5, 0.5]
+mass = 20.0
+layers = ["props"]

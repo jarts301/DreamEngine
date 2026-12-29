@@ -65,6 +65,10 @@ needs `camera_rig` listed, follows it ([ADR 0160](../docs/adr/0160-camera-rigs.m
 [characters guide](../docs/guides/characters.md). `runtime::Hits`, which needs `hit_detection` listed,
 finds what a `Weapon` hits ([ADR 0162](../docs/adr/0162-hit-detection.md), and the
 [fighting guide](../docs/guides/fighting.md)).
+`AssetManager::load_in_background` and `SceneLoader::load_in_background` load while the game runs
+([ADR 0170](../docs/adr/0170-loading-in-the-background.md)), and `runtime::Level`, which needs
+`level_streaming` listed, loads and unloads a level's areas around the player
+([ADR 0171](../docs/adr/0171-level-streaming.md), and the [levels guide](../docs/guides/levels.md)).
 [samples/arcade_demo](../samples/arcade_demo/src/arcade_demo.cpp) adds `runtime::Audio`,
 `runtime::UserInterface` and `runtime::DebugOverlay`, which need `audio`, `ui` and `debug_ui`
 listed the same way.

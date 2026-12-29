@@ -12,6 +12,7 @@
 #include <format>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -37,6 +38,7 @@ public:
         if (bundle == k_base) {
             return m_platform->read_file(platform::FileRoot::Assets, path);
         }
+        const std::lock_guard lock(m_mutex);
         const auto found = m_mounted.find(bundle);
         if (found == m_mounted.end()) {
             return core::Error{core::ErrorCode::NotFound,
@@ -85,11 +87,13 @@ public:
                 return opened.error();
             }
         }
+        const std::lock_guard lock(m_mutex);
         m_mounted.emplace(std::string(bundle), std::move(archive));
         return {};
     }
 
     void unmount(std::string_view bundle) override {
+        const std::lock_guard lock(m_mutex);
         if (const auto found = m_mounted.find(bundle); found != m_mounted.end()) {
             m_mounted.erase(found);
         }
@@ -102,7 +106,9 @@ public:
 private:
     platform::Platform* m_platform = nullptr;
     const core::AssetDatabase* m_database = nullptr;
-    // Each mounted bundle, with its archive where the build packed one.
+    // Each mounted bundle, with its archive where the build packed one. Only the main thread
+    // changes them, while loading threads read (ADR 0170), so it locks only to change them.
+    std::mutex m_mutex;
     std::map<std::string, std::optional<core::ArchiveReader>, std::less<>> m_mounted;
 };
 

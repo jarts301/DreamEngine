@@ -83,10 +83,16 @@ core::Result<std::vector<std::byte>> VirtualFileSystem::read(std::string_view pa
     if (m_read_observer) {
         m_read_observer(path);
     }
+    return read_on_any_thread(path);
+}
+
+core::Result<std::vector<std::byte>>
+VirtualFileSystem::read_on_any_thread(std::string_view path) const {
     const core::Result<ParsedPath> parsed = parse_path(path);
     if (!parsed.has_value()) {
         return parsed.error();
     }
+    const std::lock_guard lock(m_reading);
     if (parsed.value().root == FileRoot::Assets && !m_asset_folders.empty()) {
         if (const std::optional<std::filesystem::path> file =
                 in_asset_folders(parsed.value().relative)) {
@@ -139,6 +145,7 @@ core::Result<void> VirtualFileSystem::write(std::string_view path,
     if (parsed.value().root != FileRoot::User) {
         return invalid_path(path, "assets are read-only");
     }
+    const std::lock_guard lock(m_reading);
     return m_platform.write_user_file(parsed.value().relative, data);
 }
 
