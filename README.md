@@ -27,6 +27,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Levels](docs/guides/levels.md) | Large places made of areas that load around the player behind doors, aren't drawn while out of sight and remember what happened in them; things to use; and loading anything else in the background |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
 | [Enemies](docs/guides/enemies.md) | Walking around walls to where they are told, seeing and hearing the player, and deciding what to do |
+| [Sound](docs/guides/sound.md) | Sounds that come through doors and echo as the room does, groups to muffle and pause, music in layers that follows the game, and what to ask a musician for |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, limits on new connections, and testing under a bad network |
@@ -726,6 +727,18 @@ give up. The level needs no map of ways: they come from its static bodies, also 
 [0177](docs/adr/0177-navigation.md), [0178](docs/adr/0178-perception.md) and
 [0179](docs/adr/0179-behavior.md) record the design.
 
+## Sound
+
+With `acoustics = ["rooms"]` listed, a sound in the next room is heard from the doorway, grows dull as
+the door closes, and echoes as the room around the player does. The rooms are boxes in the scene. With
+`music = ["layers"]`, music is made of parts that come in as the game grows tense, and one piece gives
+way to another on a bar. Sounds can be put in groups, to pause, fade or muffle the world at once.
+
+`samples/acoustics` has a radio behind a door and a clock in a hall that echoes.
+[Sound](docs/guides/sound.md) explains how to use it, and what to ask a musician and a sound designer
+for. ADRs [0180](docs/adr/0180-sound-groups-effects-and-echo.md),
+[0181](docs/adr/0181-acoustics.md) and [0182](docs/adr/0182-layered-music.md) record the design.
+
 ## Input and gamepads
 
 Games read named actions, which `[input.actions]` in `dream.toml` binds to keys, mouse buttons,
@@ -1149,8 +1162,10 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `navigation` | `recast`, `null` | all | all | Finds ways through the level for characters, with Recast and Detour, on a thread of its own; `null` finds none. Optional; see [Enemies](docs/guides/enemies.md). |
 | `perception` | `senses`, `null` | all | all | What enemies see and hear, how sure they are and what they remember; `null` notices nobody. Optional; see [Enemies](docs/guides/enemies.md#seeing-and-hearing). |
 | `behavior` | `tree`, `null` | all | all | Decides what enemies do: `tree` by behavior trees in files; `null` nothing. Optional; see [Enemies](docs/guides/enemies.md#deciding). |
+| `acoustics` | `rooms`, `null` | all | all | Where sounds in other rooms are heard from, how walls and doors muffle them and how rooms echo; `null` leaves them as they are. Optional, and needs `miniaudio`; see [Sound](docs/guides/sound.md#rooms-and-doors). |
+| `music` | `layers`, `null` | all | all | Music that follows the game: `layers` by scores in files; `null` plays none. Optional; see [Sound](docs/guides/sound.md#music-that-follows-the-game). |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |
-| `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output. |
+| `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output, and no groups, effects or echo ([Sound](docs/guides/sound.md)). |
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library, without `box-shadow` ([ADR 0148](docs/adr/0148-box-shadows.md)). |
 | `debug_ui` | `imgui`, `null` | all | all | |
 | `editor_panel` | `hierarchy`, `prefabs`, `inspector` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |

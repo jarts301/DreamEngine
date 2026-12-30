@@ -13,10 +13,13 @@ using namespace audio;
 
 struct Sound {};
 
+struct Group {};
+
 struct Voice {
     core::Handle<Sound> sound;
     bool looping = false;
     bool positioned = false;
+    core::Handle<Group> group;
 };
 
 // Plays nothing, for automated runs and machines without audio. Voices that don't loop finish at
@@ -54,8 +57,13 @@ public:
         if (desc.bus >= Bus::Count) {
             return core::Error{core::ErrorCode::InvalidArgument, "Playing on a bus that doesn't exist"};
         }
-        return handle_cast<VoiceTag>(m_voices.create(
-            Voice{handle_cast<Sound>(sound), desc.looping, desc.position.has_value()}));
+        if (desc.group.is_valid() && !m_groups.contains(handle_cast<Group>(desc.group))) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "Playing in a group that doesn't exist"};
+        }
+        return handle_cast<VoiceTag>(
+            m_voices.create(Voice{handle_cast<Sound>(sound), desc.looping,
+                                  desc.position.has_value(), handle_cast<Group>(desc.group)}));
     }
 
     void stop(VoiceHandle voice) override {
@@ -96,9 +104,33 @@ public:
         return m_voices.size();
     }
 
+    // Groups are there to be used, so that games run the same. Nothing is heard of them.
+    Features features() const override {
+        return {.groups = true};
+    }
+    core::Result<GroupHandle> create_group(Bus bus) override {
+        if (bus >= Bus::Count) {
+            return core::Error{core::ErrorCode::InvalidArgument,
+                               "A group on a bus that doesn't exist"};
+        }
+        return handle_cast<GroupTag>(m_groups.create());
+    }
+    void destroy_group(GroupHandle group) override {
+        const auto handle = handle_cast<Group>(group);
+        if (!m_groups.destroy(handle)) {
+            return;
+        }
+        m_voices.for_each([&](core::Handle<Voice> voice, const Voice& value) {
+            if (value.group == handle) {
+                m_voices.destroy(voice);
+            }
+        });
+    }
+
 private:
     core::HandlePool<Sound> m_sounds;
     core::HandlePool<Voice> m_voices;
+    core::HandlePool<Group> m_groups;
     std::array<float, static_cast<std::size_t>(Bus::Count)> m_bus_volumes{1.0f, 1.0f, 1.0f};
 };
 

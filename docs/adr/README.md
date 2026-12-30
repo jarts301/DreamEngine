@@ -197,3 +197,6 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0177](0177-navigation.md) | A `navigation` interface with `recast`: ways around walls for each kind of walker, worked out on a thread from the static bodies as areas come and go; `Navigator` walks along them |
 | [0178](0178-perception.md) | A `perception` interface with `senses`: watchers that see and hear, grow surer of someone and remember where they were |
 | [0179](0179-behavior.md) | A `behavior` interface with `tree`: behavior trees in files that choose among actions the runtime and the game carry out |
+| [0180](0180-sound-groups-effects-and-echo.md) | Groups of voices, muffling, one echo for the place, and starting on the same sample, in `audio` with `miniaudio`; other modules may lack them |
+| [0181](0181-acoustics.md) | An `acoustics` interface with `rooms`: sounds come through doors, are muffled by walls and echo as the room does |
+| [0182](0182-layered-music.md) | A `music` interface with `layers`: scores in files whose layers follow the game's values, and pieces that change on a bar |

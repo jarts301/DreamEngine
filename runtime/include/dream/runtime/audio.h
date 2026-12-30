@@ -10,14 +10,19 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace dream::runtime {
 
+class Acoustics;
 class App;
 
 // A sound file loaded through the AssetManager. Files over 256 KB, such as music, are streamed.
@@ -61,7 +66,7 @@ struct AudioListener {};
 // Plays sounds through the audio module listed in the project configuration. Typical use:
 //
 //     on_start:   audio.initialize(app);
-//     on_update:  audio.update(world.get());   // After World::update_transforms.
+//     on_update:  audio.update(world.get(), seconds);   // After World::update_transforms.
 //
 // It suspends output while the program is in the background. Scene files get the components
 // "audio_source" and "audio_listener":
@@ -69,6 +74,7 @@ struct AudioListener {};
 //     [entities.radio.audio_source]
 //     sound = "assets:/sounds/song.wav"
 //     bus = "music"                 # "effects" (the default), "music" or "interface".
+//     group = "world"               # In place of a bus: one of audio.groups.
 //     volume = 1.0                  # The rest are optional too.
 //     pitch = 1.0
 //     loop = false
@@ -87,6 +93,12 @@ struct AudioListener {};
 //     interface_volume = 1.0
 //     muted = false                 # Silences every bus, as the samples' test configs do.
 //
+//     [audio.groups.world]          # Sounds to fade, muffle or pause together (ADR 0180).
+//     bus = "effects"               # The default.
+//     volume = 0.8                  # 1 by default.
+//
+//     audio.pause_group(audio.group("world"), true);   // While a menu is open.
+//
 // While muted, every bus plays at 0, but set_bus_volume and bus_volume still keep and report the
 // volumes the game sets, so a game that saves its player's volumes doesn't save silence.
 class Audio {
@@ -103,8 +115,8 @@ public:
 
     // Moves the listener, starts sources and follows them, stops the voices of sources that are
     // gone, and releases finished voices. `world` may be null. Passing another world stops the
-    // previous world's sources.
-    void update(const World* world);
+    // previous world's sources. Acoustics needs `seconds`, those since the last call.
+    void update(const World* world, float seconds = 0.0f);
 
     // The voice an entity's AudioSource is playing, if it started.
     [[nodiscard]] audio::VoiceHandle source_voice(Entity entity) const;
@@ -117,6 +129,18 @@ public:
                                audio::PlayDesc desc = {});
 
     void stop(audio::VoiceHandle voice);
+    // For a voice from play_at whose place changes.
+    void move(audio::VoiceHandle voice, core::Vec3 position);
+
+    // One of `audio.groups`, for PlayDesc::group and those below. Not valid, which they all ignore,
+    // for one that isn't there or an audio module without groups.
+    [[nodiscard]] audio::GroupHandle group(std::string_view name) const;
+    // On top of the volume in the settings.
+    void fade_group(audio::GroupHandle group, float level, float seconds);
+    // Such as Effect{.low_pass = 500.0f} for the world as heard from under water.
+    void set_group_effect(audio::GroupHandle group, const audio::Effect& effect);
+    void pause_group(audio::GroupHandle group, bool paused);
+
     void set_bus_volume(audio::Bus bus, float volume);
     [[nodiscard]] float bus_volume(audio::Bus bus) const;
 
@@ -131,7 +155,27 @@ public:
     }
 
 private:
+    friend class Acoustics;
+
+    // A voice heard from a place, and where that is.
+    struct Placed {
+        audio::VoiceHandle voice;
+        core::Vec3 position;
+    };
+    struct Group {
+        audio::GroupHandle handle;
+        audio::Bus bus = audio::Bus::Effects;
+        float volume = 1.0f;
+    };
+
+    [[nodiscard]] core::Result<void> create_groups(const App& app);
+    [[nodiscard]] core::Result<audio::VoiceHandle> start(audio::SoundHandle sound,
+                                                         audio::PlayDesc desc);
+
     std::unique_ptr<audio::AudioDevice> m_device;
+    std::map<std::string, Group, std::less<>> m_groups;
+    std::vector<Placed> m_placed;
+    Acoustics* m_acoustics = nullptr;
     std::vector<Subscription> m_subscriptions;
     std::unordered_map<Entity, audio::VoiceHandle> m_source_voices;
     const World* m_last_world = nullptr;

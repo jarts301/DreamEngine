@@ -124,3 +124,36 @@ TEST_CASE("Audio buses keep their volumes") {
     device->suspend();
     device->resume();
 }
+
+TEST_CASE("Audio takes what a module may lack, with or without it") {
+    using namespace conformance;
+    const auto device = make_device();
+    const SoundHandle sound = device->create_sound(make_wav(0.5f), false).value();
+    const VoiceHandle voice =
+        device->play(sound, PlayDesc{.looping = true, .effect = Effect{.low_pass = 500.0f}})
+            .value();
+    device->set_echo(Echo{.seconds = 2.0f});
+    device->set_effect(voice, Effect{.volume = 0.5f, .echo = 0.3f});
+    device->fade(voice, 0.5f, 0.1f);
+    CHECK(device->is_playing(voice));
+    const auto group = device->create_group(Bus::Effects);
+    CHECK(group.has_value() == device->features().groups);
+    if (group.has_value()) {
+        const VoiceHandle inside =
+            device->play(sound, PlayDesc{.looping = true, .group = group.value()}).value();
+        device->fade_group(group.value(), 0.5f, 0.1f);
+        device->destroy_group(group.value());
+        CHECK_FALSE(device->is_playing(inside));
+    }
+    device->stop_at(voice, 0.0, 0.0f);
+    CHECK_FALSE(device->is_playing(voice));
+
+    // What is gone is ignored.
+    device->fade(voice, 1.0f, 0.0f);
+    device->stop_at(voice, 0.0, 0.0f);
+    device->set_effect(voice, Effect{});
+    device->fade_group(GroupHandle{}, 1.0f, 0.0f);
+    device->set_group_effect(GroupHandle{}, Effect{});
+    device->set_group_paused(GroupHandle{}, true);
+    device->destroy_group(GroupHandle{});
+}

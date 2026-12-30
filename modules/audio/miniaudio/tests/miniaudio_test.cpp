@@ -121,3 +121,195 @@ TEST_CASE("miniaudio makes far sounds quieter") {
     peak(*device, 0.1f);
     CHECK(peak(*device, 0.1f) < near_peak * 0.25f);
 }
+
+namespace {
+
+// The strength of the next `seconds` of mixed output.
+float strength(dream::audio::AudioDevice& device, float seconds) {
+    std::vector<float> samples(static_cast<std::size_t>(seconds * 48000.0f) * 2);
+    REQUIRE(dream::modules::miniaudio_read_frames(device, samples) == samples.size() / 2);
+    float sum = 0.0f;
+    for (const float sample : samples) {
+        sum += sample * sample;
+    }
+    return std::sqrt(sum / static_cast<float>(samples.size()));
+}
+
+} // namespace
+
+TEST_CASE("miniaudio starts voices on the same sample, and stops them after a fade") {
+    using namespace conformance;
+    const auto device = make_device();
+    CHECK(device->features().timing);
+    const SoundHandle sound = device->create_sound(make_wav(1.0f), false).value();
+    const auto play = [&](double at) {
+        return device->play(sound, PlayDesc{.looping = true, .start_at = at}).value();
+    };
+    const VoiceHandle first = play(0.2);
+    CHECK(peak(*device, 0.1f) == 0.0f);
+    CHECK(device->time() == doctest::Approx(0.1));
+    CHECK(device->is_playing(first));
+    const VoiceHandle second = play(0.2);
+    CHECK(peak(*device, 0.1f) == 0.0f);
+    // Twice as strong as one, so neither is ahead of the other.
+    const float both = strength(*device, 0.5f);
+    device->stop(second);
+    CHECK(strength(*device, 0.5f) == doctest::Approx(both * 0.5f).epsilon(0.02));
+
+    device->stop_at(first, device->time() + 0.4, 0.2f);
+    CHECK(strength(*device, 0.2f) == doctest::Approx(both * 0.5f).epsilon(0.05));
+    CHECK(strength(*device, 0.1f) < both * 0.45f);
+    CHECK(device->is_playing(first));
+    strength(*device, 0.1f);
+    CHECK(peak(*device, 0.05f) < 0.001f);
+    CHECK_FALSE(device->is_playing(first));
+    device->update();
+    CHECK(device->voice_count() == 0);
+}
+
+TEST_CASE("miniaudio fades voices from the level that they start with") {
+    using namespace conformance;
+    const auto device = make_device();
+    const SoundHandle sound = device->create_sound(make_wav(1.0f), true).value();
+    const VoiceHandle voice = device->play(sound, PlayDesc{.looping = true, .level = 0.0f}).value();
+    CHECK(peak(*device, 0.2f) == 0.0f);
+    device->fade(voice, 1.0f, 0.2f);
+    const float rising = strength(*device, 0.1f);
+    peak(*device, 0.1f);
+    const float full = strength(*device, 0.1f);
+    CHECK(rising > 0.01f);
+    CHECK(rising < full * 0.6f);
+    device->fade(voice, 0.5f, 0.0f);
+    peak(*device, 0.05f);
+    CHECK(strength(*device, 0.1f) == doctest::Approx(full * 0.5f).epsilon(0.03));
+}
+
+TEST_CASE("miniaudio muffles high tones more than low ones, and lets go of them again") {
+    using namespace conformance;
+    for (const float frequency : {150.0f, 5000.0f}) {
+        CAPTURE(frequency);
+        const auto device = make_device();
+        const SoundHandle sound = device->create_sound(make_wav(1.0f, frequency), false).value();
+        const VoiceHandle voice = device->play(sound, PlayDesc{.looping = true}).value();
+        const float open = strength(*device, 0.2f);
+        // One with nothing to it changes nothing.
+        device->set_effect(voice, Effect{});
+        strength(*device, 0.2f);
+        CHECK(strength(*device, 0.2f) == doctest::Approx(open).epsilon(0.03));
+        device->set_effect(voice, Effect{.low_pass = 600.0f});
+        strength(*device, 0.3f);
+        const float muffled = strength(*device, 0.2f);
+        CHECK((frequency < 1000.0f ? muffled > open * 0.85f : muffled < open * 0.05f));
+        device->set_effect(voice, Effect{.volume = 0.5f});
+        strength(*device, 0.3f);
+        CHECK(strength(*device, 0.2f) == doctest::Approx(open * 0.5f).epsilon(0.03));
+        // From its first sample on.
+        device->stop(voice);
+        CHECK(device->play(sound, PlayDesc{.effect = Effect{.volume = 0.0f}}).has_value());
+        // Each of miniaudio's groups keeps back the last sample of the one before.
+        std::vector<float> kept(2 * 4);
+        CHECK(dream::modules::miniaudio_read_frames(*device, kept) == 4);
+        CHECK(peak(*device, 0.1f) < 1e-6f);
+    }
+}
+
+TEST_CASE("miniaudio's echo goes on after a sound, as long as the place has it do") {
+    using namespace conformance;
+    const auto after = [](float seconds, float echo) {
+        const auto device = make_device();
+        device->set_echo(Echo{.seconds = seconds, .softness = 0.2f});
+        const SoundHandle sound = device->create_sound(make_wav(0.1f), false).value();
+        CHECK(device->play(sound, PlayDesc{.effect = Effect{.echo = echo}}).has_value());
+        const float loudest = peak(*device, 0.3f);
+        CHECK(loudest < 1.0f);
+        const float then = strength(*device, 0.2f);
+        // It dies away, rather than ring on.
+        strength(*device, seconds);
+        CHECK(strength(*device, 0.2f) <= then * 0.05f + 1e-6f);
+        strength(*device, 0.5f);
+        CHECK(peak(*device, 0.1f) < 1e-6f);
+        return then;
+    };
+    CHECK(after(2.0f, 0.0f) < 1e-6f);
+    const float hall = after(3.0f, 0.5f);
+    const float room = after(0.4f, 0.5f);
+    CHECK(hall > 0.001f);
+    CHECK(hall > room * 3.0f);
+
+    // It is turned down with the effects.
+    const auto device = make_device();
+    device->set_bus_volume(Bus::Effects, 0.0f);
+    const SoundHandle sound = device->create_sound(make_wav(0.1f), false).value();
+    CHECK(device->play(sound, PlayDesc{.effect = Effect{.echo = 1.0f}}).has_value());
+    CHECK(peak(*device, 0.5f) < 1e-6f);
+}
+
+TEST_CASE("miniaudio fades, muffles and pauses the voices of a group together") {
+    using namespace conformance;
+    const auto device = make_device();
+    const SoundHandle sound = device->create_sound(make_wav(1.0f, 4000.0f), false).value();
+    const GroupHandle world = device->create_group(Bus::Effects).value();
+    CHECK_FALSE(device->create_group(Bus::Count).has_value());
+    const VoiceHandle inside =
+        device->play(sound, PlayDesc{.looping = true, .group = world}).value();
+    const float open = strength(*device, 0.2f);
+    CHECK(open > 0.1f);
+
+    device->set_group_effect(world, Effect{.low_pass = 300.0f});
+    strength(*device, 0.3f);
+    CHECK(strength(*device, 0.1f) < open * 0.05f);
+    device->set_group_effect(world, Effect{});
+    device->fade_group(world, 0.5f, 0.1f);
+    strength(*device, 0.3f);
+    CHECK(strength(*device, 0.1f) == doctest::Approx(open * 0.5f).epsilon(0.03));
+
+    // What isn't in it goes on.
+    device->set_group_paused(world, true);
+    strength(*device, 0.05f);
+    CHECK(peak(*device, 0.1f) < 1e-6f);
+    device->update();
+    CHECK(device->is_playing(inside));
+    const VoiceHandle outside = device->play(sound, PlayDesc{.looping = true}).value();
+    CHECK(strength(*device, 0.1f) == doctest::Approx(open).epsilon(0.03));
+    device->stop(outside);
+    device->set_group_paused(world, false);
+    strength(*device, 0.05f);
+    CHECK(strength(*device, 0.1f) == doctest::Approx(open * 0.5f).epsilon(0.03));
+
+    device->destroy_group(world);
+    device->destroy_group(world);
+    CHECK(device->voice_count() == 0);
+    CHECK_FALSE(device->play(sound, PlayDesc{.group = world}).has_value());
+}
+
+TEST_CASE("miniaudio turns down what a group's voices have echo along with them") {
+    using namespace conformance;
+    // What is left of a voice that only echoes, once `change` was made to its group or bus.
+    const auto after = [](auto change) {
+        const auto device = make_device();
+        device->set_echo(Echo{.seconds = 0.2f});
+        const SoundHandle sound = device->create_sound(make_wav(1.0f, 4000.0f), false).value();
+        const GroupHandle world = device->create_group(Bus::Music).value();
+        // Too quiet to hear itself, next to its echo.
+        const PlayDesc desc{
+            .looping = true, .group = world, .effect = Effect{.volume = 0.01f, .echo = 100.0f}};
+        CHECK(device->play(sound, desc).has_value());
+        strength(*device, 0.5f);
+        change(*device, world);
+        strength(*device, 1.0f);
+        return strength(*device, 0.2f);
+    };
+    const float as_it_is = after([](AudioDevice&, GroupHandle) {});
+    CHECK(as_it_is > 0.1f);
+    CHECK(after([](AudioDevice& device, GroupHandle world) {
+              device.set_group_paused(world, true);
+          }) < 1e-6f);
+    CHECK(after([](AudioDevice& device, GroupHandle world) {
+              device.fade_group(world, 0.0f, 0.1f);
+          }) < 1e-6f);
+    CHECK(after([](AudioDevice& device, GroupHandle) { device.set_bus_volume(Bus::Music, 0.0f); }) <
+          1e-6f);
+    CHECK(after([](AudioDevice& device, GroupHandle world) {
+              device.set_group_effect(world, Effect{.low_pass = 300.0f});
+          }) < as_it_is * 0.05f);
+}

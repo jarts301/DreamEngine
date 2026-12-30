@@ -1,14 +1,16 @@
 #include "dream/runtime/audio.h"
 
 #include "dream/runtime/app.h"
+#include "fake_audio.h"
 #include "fake_platform.h"
 
 #include <doctest/doctest.h>
 
-#include <map>
+#include <format>
 #include <memory>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace dream;
@@ -16,84 +18,6 @@ using namespace dream::runtime;
 using namespace dream::runtime::tests;
 
 namespace {
-
-// Records what the runtime asks of an audio device.
-struct FakeAudioState {
-    std::map<std::uint32_t, bool> sounds; // Index to whether it streams.
-    std::map<std::uint32_t, audio::PlayDesc> voices;
-    std::vector<core::Vec3> positions;
-    core::Vec3 listener;
-    float music_volume = 1.0f;
-    int suspends = 0;
-    int resumes = 0;
-    int updates = 0;
-};
-
-class FakeAudio final : public audio::AudioDevice {
-public:
-    explicit FakeAudio(FakeAudioState& state) : m_state(state) {}
-
-    core::Result<audio::SoundHandle> create_sound(std::span<const std::byte> file,
-                                                  bool stream) override {
-        if (file.empty()) {
-            return core::Error{core::ErrorCode::InvalidArgument, "empty"};
-        }
-        m_state.sounds[++m_next] = stream;
-        return audio::SoundHandle{.index = m_next, .generation = 1};
-    }
-    void destroy_sound(audio::SoundHandle sound) override {
-        m_state.sounds.erase(sound.index);
-    }
-    std::optional<float> sound_length(audio::SoundHandle) const override {
-        return std::nullopt;
-    }
-    core::Result<audio::VoiceHandle> play(audio::SoundHandle sound,
-                                          const audio::PlayDesc& desc) override {
-        if (!m_state.sounds.contains(sound.index)) {
-            return core::Error{core::ErrorCode::InvalidArgument, "no sound"};
-        }
-        m_state.voices[++m_next] = desc;
-        return audio::VoiceHandle{.index = m_next, .generation = 1};
-    }
-    void stop(audio::VoiceHandle voice) override {
-        m_state.voices.erase(voice.index);
-    }
-    bool is_playing(audio::VoiceHandle voice) const override {
-        return m_state.voices.contains(voice.index);
-    }
-    void set_volume(audio::VoiceHandle, float) override {}
-    void set_pitch(audio::VoiceHandle, float) override {}
-    void set_position(audio::VoiceHandle, core::Vec3 position) override {
-        m_state.positions.push_back(position);
-    }
-    void set_listener(core::Vec3 position, core::Vec3, core::Vec3) override {
-        m_state.listener = position;
-    }
-    void set_bus_volume(audio::Bus bus, float volume) override {
-        if (bus == audio::Bus::Music) {
-            m_state.music_volume = volume;
-        }
-    }
-    float bus_volume(audio::Bus bus) const override {
-        return bus == audio::Bus::Music ? m_state.music_volume : 1.0f;
-    }
-    void suspend() override {
-        ++m_state.suspends;
-    }
-    void resume() override {
-        ++m_state.resumes;
-    }
-    void update() override {
-        ++m_state.updates;
-    }
-    std::size_t voice_count() const override {
-        return m_state.voices.size();
-    }
-
-private:
-    FakeAudioState& m_state;
-    std::uint32_t m_next = 0;
-};
 
 const core::Config k_config = core::Config::parse("[audio]\nmusic_volume = 0.4").value();
 
@@ -236,5 +160,63 @@ TEST_CASE_FIXTURE(AudioFixture, "Audio reports mistakes in scene files") {
          }) {
         CAPTURE(scene);
         CHECK_FALSE(app.scenes().parse(scene).has_value());
+    }
+}
+
+TEST_CASE("Audio makes the project's groups, and sources play in them") {
+    FakeState platform;
+    platform.assets["sounds/beep.wav"] = std::vector<std::byte>(100);
+    FakeAudioState state;
+    state.features.groups = true;
+    const core::Config config = core::Config::parse(R"(
+[audio.groups.world]
+volume = 0.5
+[audio.groups.radio]
+bus = "music"
+)")
+                                    .value();
+    App app{std::make_unique<FakePlatform>(platform), config};
+    Audio audio;
+    REQUIRE(audio.initialize(app, std::make_unique<FakeAudio>(state)).has_value());
+    const audio::GroupHandle world = audio.group("world");
+    CHECK(world.is_valid());
+    CHECK_FALSE(audio.group("moon").is_valid());
+
+    auto loaded = app.scenes().parse(R"(
+[entities.a.audio_source]
+sound = "assets:/sounds/beep.wav"
+group = "radio"
+)");
+    REQUIRE(loaded.has_value());
+    const auto& source = loaded.value()->registry().get<AudioSource>(loaded.value()->find("a"));
+    CHECK(source.desc.group == audio.group("radio"));
+    CHECK(source.desc.bus == audio::Bus::Music);
+    CHECK_FALSE(app.scenes()
+                    .parse("[entities.a.audio_source]\nsound = \"assets:/sounds/beep.wav\"\n"
+                           "group = \"moon\"")
+                    .has_value());
+
+    state.notes.clear();
+    audio.fade_group(world, 0.5f, 2.0f);
+    audio.pause_group(world, true);
+    CHECK(state.notes == std::vector<std::string>{std::format("group {} 0.25 2.0", world.index),
+                                                  std::format("pause {}", world.index)});
+}
+
+TEST_CASE("Audio goes on without groups, but not with a mistake in them") {
+    for (const auto& [text, good] :
+         {std::pair{"volume = 0.5", true}, std::pair{"volume = -1", false},
+          std::pair{"bus = \"road\"", false}, std::pair{"size = 1", false}}) {
+        CAPTURE(text);
+        FakeState platform;
+        FakeAudioState state;
+        const core::Config config =
+            core::Config::parse(std::string("[audio.groups.world]\n") + text).value();
+        App app{std::make_unique<FakePlatform>(platform), config};
+        Audio audio;
+        CHECK(audio.initialize(app, std::make_unique<FakeAudio>(state)).has_value() == good);
+        if (good) {
+            CHECK_FALSE(audio.group("world").is_valid());
+        }
     }
 }

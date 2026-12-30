@@ -3,9 +3,11 @@
 #include "dream/core/log.h"
 #include "dream/core/math/matrix.h"
 #include "dream/core/profile.h"
+#include "dream/runtime/acoustics.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/scene_loader.h"
 
+#include <algorithm>
 #include <format>
 #include <string>
 
@@ -14,11 +16,26 @@ namespace {
 
 constexpr std::size_t k_stream_threshold_bytes = 256 * 1024;
 
-core::Result<void> read_audio_source(ComponentContext& context) {
+// The bus of this name, or nothing.
+std::optional<audio::Bus> bus_named(std::string_view name) {
+    return name == "effects"     ? std::optional(audio::Bus::Effects)
+           : name == "music"     ? std::optional(audio::Bus::Music)
+           : name == "interface" ? std::optional(audio::Bus::Interface)
+                                 : std::nullopt;
+}
+
+struct NamedGroup {
+    std::string name;
+    audio::GroupHandle handle;
+    audio::Bus bus = audio::Bus::Effects;
+};
+
+core::Result<void> read_audio_source(ComponentContext& context,
+                                     const std::vector<NamedGroup>& groups) {
     const ComponentData& data = context.data;
     if (core::Result<void> known =
-            data.check_keys({"sound", "bus", "volume", "pitch", "loop", "autoplay", "spatial",
-                             "min_distance", "max_distance"});
+            data.check_keys({"sound", "bus", "group", "volume", "pitch", "loop", "autoplay",
+                             "spatial", "min_distance", "max_distance"});
         !known.has_value()) {
         return known;
     }
@@ -32,14 +49,23 @@ core::Result<void> read_audio_source(ComponentContext& context) {
     if (!bus.has_value()) {
         return bus.error();
     }
-    if (bus.value() == "effects") {
-        source.desc.bus = audio::Bus::Effects;
-    } else if (bus.value() == "music") {
-        source.desc.bus = audio::Bus::Music;
-    } else if (bus.value() == "interface") {
-        source.desc.bus = audio::Bus::Interface;
-    } else {
+    const std::optional<audio::Bus> known_bus = bus_named(bus.value());
+    if (!known_bus.has_value()) {
         return scene_error(std::format("unknown bus '{}'", bus.value()));
+    }
+    source.desc.bus = *known_bus;
+    if (data.has("group")) {
+        const core::Result<std::string> group = data.text("group");
+        if (!group.has_value()) {
+            return group.error();
+        }
+        const auto found = std::ranges::find(groups, group.value(), &NamedGroup::name);
+        if (found == groups.end()) {
+            return scene_error(
+                std::format("no group named '{}' in the setting 'audio.groups'", group.value()));
+        }
+        source.desc.bus = found->bus;
+        source.desc.group = found->handle;
     }
 
     const auto number = [&](std::string_view key, float& target) -> core::Result<void> {
@@ -89,11 +115,59 @@ core::Result<void> read_audio_listener(ComponentContext& context) {
 
 Audio::~Audio() {
     m_subscriptions.clear();
+    if (m_acoustics != nullptr) {
+        m_acoustics->m_audio = nullptr;
+    }
     if (m_device != nullptr) {
         for (const auto& [entity, voice] : m_source_voices) {
             m_device->stop(voice);
         }
     }
+}
+
+core::Result<void> Audio::create_groups(const App& app) {
+    m_groups.clear();
+    const core::Config& config = app.config();
+    bool lacking = false;
+    for (const std::string_view name : config.tables_in("audio.groups")) {
+        const std::string table = std::format("audio.groups.{}", name);
+        Group group;
+        for (const std::string_view key : config.keys_in(table)) {
+            const std::string full = std::format("{}.{}", table, key);
+            if (key == "bus") {
+                const auto bus = bus_named(config.get_string(full).value_or(""));
+                if (!bus.has_value()) {
+                    return core::Error{core::ErrorCode::InvalidArgument,
+                                       std::format("Setting '{}' must be \"effects\", \"music\" "
+                                                   "or \"interface\"",
+                                                   full)};
+                }
+                group.bus = *bus;
+            } else if (key == "volume") {
+                const auto volume = config.get_float(full);
+                if (!volume.has_value() || !(*volume >= 0.0)) {
+                    return core::Error{
+                        core::ErrorCode::InvalidArgument,
+                        std::format("Setting '{}' must be a number of 0 or more", full)};
+                }
+                group.volume = static_cast<float>(*volume);
+            } else {
+                return core::Error{core::ErrorCode::InvalidArgument,
+                                   std::format("There is no setting '{}'", full)};
+            }
+        }
+        if (const auto made = m_device->create_group(group.bus); made.has_value()) {
+            group.handle = made.value();
+            m_device->fade_group(group.handle, group.volume, 0.0f);
+        } else {
+            lacking = true;
+        }
+        m_groups.emplace(name, group);
+    }
+    if (lacking) {
+        DREAM_LOG_WARNING("Audio: this module has no groups, so what is in one plays on its bus");
+    }
+    return {};
 }
 
 core::Result<void> Audio::initialize(App& app) {
@@ -166,7 +240,16 @@ core::Result<void> Audio::initialize(App& app, std::unique_ptr<audio::AudioDevic
                     return std::optional<SoundAsset>(SoundAsset(*device, sound.value()));
                 });
         });
-    app.scenes().register_component("audio_source", &read_audio_source);
+    if (core::Result<void> groups = create_groups(app); !groups.has_value()) {
+        return groups;
+    }
+    std::vector<NamedGroup> named;
+    for (const auto& [name, group] : m_groups) {
+        named.push_back({name, group.handle, group.bus});
+    }
+    app.scenes().register_component("audio_source", [named](ComponentContext& context) {
+        return read_audio_source(context, named);
+    });
     app.scenes().register_component("audio_listener", &read_audio_listener);
 
     m_subscriptions.push_back(
@@ -180,7 +263,7 @@ core::Result<void> Audio::initialize(App& app, std::unique_ptr<audio::AudioDevic
     return {};
 }
 
-void Audio::update(const World* world) {
+void Audio::update(const World* world, float seconds) {
     if (m_device == nullptr) {
         return;
     }
@@ -223,7 +306,7 @@ void Audio::update(const World* world) {
             const auto playing = m_source_voices.find(entity);
             if (playing != m_source_voices.end()) {
                 if (source.spatial) {
-                    m_device->set_position(playing->second, position);
+                    move(playing->second, position);
                 }
                 continue;
             }
@@ -234,7 +317,7 @@ void Audio::update(const World* world) {
             if (source.spatial) {
                 desc.position = position;
             }
-            const core::Result<audio::VoiceHandle> voice = m_device->play(source.sound->get(), desc);
+            const core::Result<audio::VoiceHandle> voice = start(source.sound->get(), desc);
             if (voice.has_value()) {
                 m_source_voices.emplace(entity, voice.value());
             } else {
@@ -245,15 +328,81 @@ void Audio::update(const World* world) {
         }
     }
 
+    if (!m_placed.empty()) {
+        std::erase_if(m_placed,
+                      [&](const Placed& placed) { return !m_device->is_playing(placed.voice); });
+    }
+    if (m_acoustics != nullptr) {
+        m_acoustics->place(world, seconds);
+    }
     m_device->update();
     DREAM_PROFILE_VALUE("Audio voices", m_device->voice_count());
+}
+
+core::Result<audio::VoiceHandle> Audio::start(audio::SoundHandle sound, audio::PlayDesc desc) {
+    if (!desc.position.has_value()) {
+        return m_device->play(sound, desc);
+    }
+    const core::Vec3 position = *desc.position;
+    if (m_acoustics != nullptr) {
+        // From its first moment on, rather than from the next update.
+        m_acoustics->begin(desc);
+    }
+    core::Result<audio::VoiceHandle> voice = m_device->play(sound, desc);
+    if (voice.has_value()) {
+        m_placed.push_back({voice.value(), position});
+    }
+    return voice;
+}
+
+void Audio::move(audio::VoiceHandle voice, core::Vec3 position) {
+    if (m_device == nullptr) {
+        return;
+    }
+    const auto found = std::ranges::find(m_placed, voice, &Placed::voice);
+    if (found != m_placed.end()) {
+        found->position = position;
+    }
+    // Otherwise Acoustics says from where it is heard.
+    if (m_acoustics == nullptr) {
+        m_device->set_position(voice, position);
+    }
+}
+
+audio::GroupHandle Audio::group(std::string_view name) const {
+    const auto found = m_groups.find(name);
+    if (found == m_groups.end()) {
+        DREAM_LOG_WARNING("Audio: there is no group '{}' in the setting 'audio.groups'", name);
+        return {};
+    }
+    return found->second.handle;
+}
+
+void Audio::fade_group(audio::GroupHandle group, float level, float seconds) {
+    for (const auto& [name, known] : m_groups) {
+        if (known.handle == group && group.is_valid()) {
+            m_device->fade_group(group, known.volume * level, seconds);
+        }
+    }
+}
+
+void Audio::set_group_effect(audio::GroupHandle group, const audio::Effect& effect) {
+    if (m_device != nullptr) {
+        m_device->set_group_effect(group, effect);
+    }
+}
+
+void Audio::pause_group(audio::GroupHandle group, bool paused) {
+    if (m_device != nullptr) {
+        m_device->set_group_paused(group, paused);
+    }
 }
 
 audio::VoiceHandle Audio::play(const AssetRef<SoundAsset>& sound, const audio::PlayDesc& desc) {
     if (m_device == nullptr || sound == nullptr) {
         return {};
     }
-    const core::Result<audio::VoiceHandle> voice = m_device->play(sound->get(), desc);
+    const core::Result<audio::VoiceHandle> voice = start(sound->get(), desc);
     return voice.has_value() ? voice.value() : audio::VoiceHandle{};
 }
 
