@@ -999,7 +999,7 @@ the APK, the App Bundle that Google Play takes (also `<game>_aab`), and the libr
 bundle carries them for Play too. Release builds keep their symbols, apart from what ships.
 
 On Windows, a game runs from a folder with any name, also one with letters that the system's language
-lacks, from Windows 10 1903 on ([ADR 0187](docs/adr/0187-any-folder-name-on-windows.md)).
+lacks, from Windows 10 1903 on ([ADR 0189](docs/adr/0189-any-folder-name-on-windows.md)).
 
 Android releases are signed with the game's upload key, kept outside every repository:
 `dream upload-key <folder>` makes one, and `DREAM_ANDROID_SIGNING` names its `signing.properties`.

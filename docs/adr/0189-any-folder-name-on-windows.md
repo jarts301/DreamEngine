@@ -1,4 +1,4 @@
-# 0187. Windows gives programs their paths as UTF-8
+# 0189. Windows gives programs their paths as UTF-8
 
 - Status: Accepted
 - Date: 2026-12-30
