@@ -165,7 +165,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Networking | Players on one local network or a dedicated server: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with; worlds kept in sync, with interpolation and prediction; servers in a Linux container; every message encrypted, and a server's identity checked. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; analytics, once the player agrees; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
-| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the game's upload key for Google Play (ADR 0136); each with the game's icon, made from one image (ADR 0138). |
+| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, which runs wherever it is put, whatever the folder is called (ADR 0187), and an Android APK and App Bundle, signed with the game's upload key for Google Play (ADR 0136); each with the game's icon, made from one image (ADR 0138). |
 
 Good fits today: puzzle and physics games, arcade and casual mobile games, 2D platformers and
 pixel-art games, top-down 2D games, small 3D scenes with props and animated characters, games

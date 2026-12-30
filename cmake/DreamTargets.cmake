@@ -31,6 +31,9 @@ function(dream_configure_target target)
                 "$<IF:$<CONFIG:Release>,Embedded,${format}>")
         endif()
         get_target_property(type ${target} TYPE)
+        if(type STREQUAL "EXECUTABLE")
+            target_sources(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/utf8.manifest")
+        endif()
         if(DREAM_RELEASE_SYMBOLS AND
            (type STREQUAL "EXECUTABLE" OR type STREQUAL "SHARED_LIBRARY"))
             target_link_options(${target} PRIVATE

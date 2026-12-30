@@ -25,6 +25,19 @@ if(DREAM_BUILD_TESTS)
     dream_add_hello_test(dream_hello_game_sdl3 tests/sdl3.toml
         "Using module 'sdl3'.*frames=3 asset=Hello from the assets folder runs=[0-9]+")
 
+    # Started from a folder with letters that no single code page of Windows has, which must neither
+    # end it nor lose its assets.
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME dream_hello_game_any_folder
+            COMMAND ${CMAKE_COMMAND}
+                "-DPROGRAM=$<TARGET_FILE:dream_hello_game_sdl3>"
+                "-DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/any_folder"
+                -P "${PROJECT_SOURCE_DIR}/cmake/tests/check_any_folder.cmake")
+        set_tests_properties(dream_hello_game_any_folder PROPERTIES
+            PASS_REGULAR_EXPRESSION "frames=3 asset=Hello from the assets folder"
+            ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
+    endif()
+
     # The game with a crash_upload module of its own, from tests/modules (ADR 0093). On Android its
     # APK also carries the module's Java code, Android library, resources and manifest elements.
     dream_add_game(dream_hello_game_module SOURCES src/hello_game.cpp CONFIG tests/module.toml
