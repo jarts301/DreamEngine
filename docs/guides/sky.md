@@ -92,9 +92,11 @@ The sky's strength goes with the light's `intensity` here too.
 
 ## Cost
 
-A sky takes about 0.15 s of one processor core on a Ryzen 9 9950X, in an optimized build, and several
-times that on slow ones. A world's first one is made as the scene starts, and later ones on another
-thread, so the game goes on meanwhile. A new one is made when the sun has moved by 0.2 degrees or the
+A world's first sky is made as the scene starts, and later ones on other threads, so the game goes on
+meanwhile. They use at most about half of the processor's threads, and never more than seven. On a Ryzen 9
+9950X a sky takes about 0.03 s in an optimized build and 0.3 s in a debug build, and several times
+that on slow processors. The light's direction and color change at once, and the sky, its light and
+its reflections follow when the new one is ready. A new one is made when the sun has moved by 0.2 degrees or the
 air has changed, and only one at a time, so weather may change its haze slowly.
 
 Drawing it costs what an `environment` from a file does.

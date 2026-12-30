@@ -1,5 +1,6 @@
 #include "dream/runtime/skies.h"
 
+#include "dream/core/job_system.h"
 #include "dream/core/log.h"
 #include "dream/core/profile.h"
 #include "dream/runtime/app.h"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -25,6 +27,7 @@ constexpr float k_to_radians = k_pi / 180.0f;
 // As prefilter_environment's first level.
 constexpr std::uint32_t k_width = 256;
 constexpr std::uint32_t k_height = 128;
+constexpr std::uint32_t k_most_workers = 6;
 // How far the sun goes, as the cosine of 0.2 degrees, before the sky is made again.
 constexpr float k_same_sun = 0.999994f;
 // How much brighter the sun's disc is than a white surface that it lights. The real one is some
@@ -106,6 +109,12 @@ core::Result<void> Skies::initialize(App& app, std::unique_ptr<sky::Skies> modul
     m_next = {};
     m_module = std::move(module);
     m_device = app.device();
+    if (m_jobs == nullptr) {
+        // Threads of their own, as a frame's jobs mustn't wait behind a sky, and no more than half
+        // of the processor's.
+        m_jobs = std::make_unique<core::JobSystem>(
+            std::clamp(core::JobSystem::default_worker_count() / 2, 1u, k_most_workers));
+    }
 
     using core::FieldInfo;
     using core::FieldKind;
@@ -138,8 +147,8 @@ core::Result<void> Skies::initialize(App& app, std::unique_ptr<sky::Skies> modul
     return {};
 }
 
-core::Result<Skies::Picture> Skies::make(sky::Skies& module, std::shared_ptr<const sky::Sky> sky,
-                                         const Asked& asked) {
+core::Result<Skies::Picture> Skies::make(sky::Skies& module, core::JobSystem& jobs,
+                                         std::shared_ptr<const sky::Sky> sky, const Asked& asked) {
     if (sky == nullptr) {
         auto made = module.create(asked.air);
         if (!made.has_value()) {
@@ -150,11 +159,11 @@ core::Result<Skies::Picture> Skies::make(sky::Skies& module, std::shared_ptr<con
     Picture picture;
     picture.sky = std::move(sky);
     picture.air = asked.air;
-    paint(asked, picture);
+    paint(jobs, asked, picture);
     return picture;
 }
 
-void Skies::paint(const Asked& asked, Picture& picture) {
+void Skies::paint(core::JobSystem& jobs, const Asked& asked, Picture& picture) {
     DREAM_PROFILE_ZONE("Make a sky");
     std::vector<Vec3> ways;
     ways.reserve(std::size_t{k_width} * k_height);
@@ -169,7 +178,10 @@ void Skies::paint(const Asked& asked, Picture& picture) {
         }
     }
     std::vector<Vec3> light(ways.size());
-    picture.sky->look(asked.to_sun, ways, light);
+    jobs.parallel_for(ways.size(), std::size_t{k_width} * 4, [&](std::size_t from, std::size_t to) {
+        picture.sky->look(asked.to_sun, std::span<const Vec3>(ways).subspan(from, to - from),
+                          std::span<Vec3>(light).subspan(from, to - from));
+    });
     for (Vec3& texel : light) {
         texel = {std::max(texel.x, asked.night.x), std::max(texel.y, asked.night.y),
                  std::max(texel.z, asked.night.z)};
@@ -199,7 +211,7 @@ void Skies::paint(const Asked& asked, Picture& picture) {
     for (const Vec3& texel : light) {
         image.pixels.insert(image.pixels.end(), {texel.x, texel.y, texel.z});
     }
-    picture.texture = prefilter_environment(image);
+    picture.texture = prefilter_environment(image, &jobs);
 }
 
 core::Result<void> Skies::show(core::Result<Picture> made) {
@@ -244,11 +256,12 @@ core::Result<void> Skies::renew(const Asked& now, bool starts) {
         sky = m_sky;
     }
     if (starts) {
-        return show(make(*m_module, std::move(sky), now));
+        return show(make(*m_module, *m_jobs, std::move(sky), now));
     }
-    m_next = std::async(std::launch::async, [module = m_module.get(), sky = std::move(sky), now] {
-        return make(*module, sky, now);
-    });
+    m_next = std::async(std::launch::async,
+                        [module = m_module.get(), jobs = m_jobs.get(), sky = std::move(sky), now] {
+                            return make(*module, *jobs, sky, now);
+                        });
     return {};
 }
 

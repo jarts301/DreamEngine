@@ -38,7 +38,10 @@ class PlainSky final : public sky::Sky {
 public:
     explicit PlainSky(Counts& counts) : m_counts(counts) {}
     void look(Vec3 to_sun, std::span<const Vec3> directions, std::span<Vec3> light) const override {
-        ++m_counts.looks;
+        // A sky is looked at in parts, from several threads. Only the first begins straight up.
+        if (directions.front().y > 0.9999f) {
+            ++m_counts.looks;
+        }
         for (std::size_t index = 0; index < light.size(); ++index) {
             const float much = directions[index].z < 0.0f ? 2.0f : 1.0f;
             light[index] = Vec3{1.0f, 1.0f, 1.0f} * (std::max(to_sun.y, 0.0f) * much);

@@ -561,7 +561,7 @@ explains finding images, brightness and tuning bloom, and
 
 With `sky = ["atmosphere"]` listed, a `sky` in the scene takes the picture's place. It is worked out from
 where the sun is, so a game only turns its light, and the sky, the light on everything, the sun's color
-and the fog's follow, from noon to night. `samples/skies` shows it, [Skies](docs/guides/sky.md) explains
+and the fog's follow, from noon to night. New skies are made beside the game, on threads of their own. `samples/skies` shows it, [Skies](docs/guides/sky.md) explains
 it, and [ADR 0185](docs/adr/0185-skies.md) records the design.
 
 ## Fog
