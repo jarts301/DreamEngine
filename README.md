@@ -27,6 +27,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Levels](docs/guides/levels.md) | Large places made of areas that load around the player behind doors, aren't drawn while out of sight and remember what happened in them; things to use; and loading anything else in the background |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
 | [Enemies](docs/guides/enemies.md) | Walking around walls to where they are told, seeing and hearing the player, and deciding what to do |
+| [Bodies that fit the ground](docs/guides/bodies.md) | Feet on stairs and slopes, heads that look at things, and bodies that fall limp and get up again |
 | [Sound](docs/guides/sound.md) | Sounds that come through doors and echo as the room does, groups to muffle and pause, music in layers that follows the game, and what to ask a musician for |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
@@ -727,6 +728,16 @@ give up. The level needs no map of ways: they come from its static bodies, also 
 [0177](docs/adr/0177-navigation.md), [0178](docs/adr/0178-perception.md) and
 [0179](docs/adr/0179-behavior.md) record the design.
 
+## Bodies that fit the ground
+
+With `inverse_kinematics = ["analytic"]` listed, feet stand on the steps and slopes under them, whatever
+clip plays, and heads turn to look at things. With `ragdoll = ["jointed"]`, a body falls limp from the
+pose it is in, down the stairs if there are any, and gets up again when the game says so.
+
+`samples/bodies` has people on stairs and a slope, who can be shoved.
+[Bodies that fit the ground](docs/guides/bodies.md) explains how, and ADRs
+[0183](docs/adr/0183-inverse-kinematics.md) and [0184](docs/adr/0184-ragdolls.md) record the design.
+
 ## Sound
 
 With `acoustics = ["rooms"]` listed, a sound in the next room is heard from the doorway, grows dull as
@@ -1162,6 +1173,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `navigation` | `recast`, `null` | all | all | Finds ways through the level for characters, with Recast and Detour, on a thread of its own; `null` finds none. Optional; see [Enemies](docs/guides/enemies.md). |
 | `perception` | `senses`, `null` | all | all | What enemies see and hear, how sure they are and what they remember; `null` notices nobody. Optional; see [Enemies](docs/guides/enemies.md#seeing-and-hearing). |
 | `behavior` | `tree`, `null` | all | all | Decides what enemies do: `tree` by behavior trees in files; `null` nothing. Optional; see [Enemies](docs/guides/enemies.md#deciding). |
+| `inverse_kinematics` | `analytic`, `null` | all | all | Bends poses to fit the ground and to look at things; `null` leaves them to their clips. Optional; see [Bodies that fit the ground](docs/guides/bodies.md#feet). |
+| `ragdoll` | `jointed`, `null` | all | all | Bodies that fall limp; `null` leaves them standing. Optional, and best with `jolt`; see [Bodies that fit the ground](docs/guides/bodies.md#falling). |
 | `acoustics` | `rooms`, `null` | all | all | Where sounds in other rooms are heard from, how walls and doors muffle them and how rooms echo; `null` leaves them as they are. Optional, and needs `miniaudio`; see [Sound](docs/guides/sound.md#rooms-and-doors). |
 | `music` | `layers`, `null` | all | all | Music that follows the game: `layers` by scores in files; `null` plays none. Optional; see [Sound](docs/guides/sound.md#music-that-follows-the-game). |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |

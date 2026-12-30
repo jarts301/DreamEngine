@@ -1,0 +1,111 @@
+# What a person looks like, and how its body fits the ground, looks at things and falls. Its scene
+# gives it a character.
+
+# It faces +Z in its own file.
+[entities.body.transform]
+rotation = [0.0, 180.0, 0.0]
+
+[entities.body.mesh]
+model = "assets:/models/walker.glb"
+tint = [1.0, 0.6, 0.35]
+
+[entities.body.animator]
+root_motion = "delta"
+
+[entities.body.animator_graph]
+graph = "assets:/graphs/person.graph.toml"
+
+[entities.body.legs]
+joints = ["thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r"]
+
+# The game says at what.
+[entities.body.look_at]
+joints = ["chest", "head"]
+shares = [0.3, 0.7]
+eyes = [0.0, 0.1, 0.1]
+
+[entities.body.ragdoll]
+mass = 75.0
+
+# Each bone is named after its joint. Knees and elbows only bend one way.
+[entities.body.ragdoll.bones.hips]
+to = "spine"
+radius = 0.12
+
+[entities.body.ragdoll.bones.spine]
+to = "chest"
+radius = 0.12
+swing = 25.0
+twist = 15.0
+
+[entities.body.ragdoll.bones.chest]
+to = "head"
+radius = 0.14
+swing = 20.0
+twist = 15.0
+
+[entities.body.ragdoll.bones.head]
+end = [0.0, 0.22, 0.0]
+radius = 0.1
+swing = 40.0
+twist = 40.0
+
+[entities.body.ragdoll.bones.upper_arm_l]
+to = "lower_arm_l"
+radius = 0.05
+swing = 85.0
+twist = 40.0
+
+[entities.body.ragdoll.bones.lower_arm_l]
+end = [0.0, -0.28, 0.0]
+radius = 0.045
+hinge = [1.0, 0.0, 0.0]
+least = -130.0
+
+[entities.body.ragdoll.bones.thigh_l]
+to = "shin_l"
+radius = 0.075
+swing = 55.0
+twist = 20.0
+
+[entities.body.ragdoll.bones.shin_l]
+to = "foot_l"
+radius = 0.055
+hinge = [1.0, 0.0, 0.0]
+most = 130.0
+
+[entities.body.ragdoll.bones.foot_l]
+end = [0.0, 0.0, 0.14]
+radius = 0.045
+swing = 25.0
+twist = 10.0
+
+[entities.body.ragdoll.bones.upper_arm_r]
+to = "lower_arm_r"
+radius = 0.05
+swing = 85.0
+twist = 40.0
+
+[entities.body.ragdoll.bones.lower_arm_r]
+end = [0.0, -0.28, 0.0]
+radius = 0.045
+hinge = [1.0, 0.0, 0.0]
+least = -130.0
+
+[entities.body.ragdoll.bones.thigh_r]
+to = "shin_r"
+radius = 0.075
+swing = 55.0
+twist = 20.0
+
+[entities.body.ragdoll.bones.shin_r]
+to = "foot_r"
+radius = 0.055
+hinge = [1.0, 0.0, 0.0]
+most = 130.0
+
+[entities.body.ragdoll.bones.foot_r]
+end = [0.0, 0.0, 0.14]
+radius = 0.045
+swing = 25.0
+twist = 10.0

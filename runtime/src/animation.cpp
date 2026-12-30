@@ -5,6 +5,7 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/renderer.h"
 #include "dream/runtime/scene_loader.h"
+#include "pose_tools.h"
 
 #include <algorithm>
 #include <cmath>
@@ -208,10 +209,6 @@ core::Vec3 turned_about_up(core::Vec3 v, float radians) {
     return {v.x * c + v.z * s, v.y, v.z * c - v.x * s};
 }
 
-core::Vec3 position_of(const core::Mat4& m) {
-    return {m.columns[3].x, m.columns[3].y, m.columns[3].z};
-}
-
 // A track's value at a time, between its keys as the animation module plays them: linearly, and
 // rotations along the shortest arc. An empty track keeps the rest value.
 template <typename Value, typename Mix>
@@ -241,12 +238,6 @@ core::Quat mix_rotations(core::Quat a, core::Quat b, float t) {
     }
     return core::normalized(core::Quat{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
                                        a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t});
-}
-
-std::int32_t joint_named(const ModelSkeleton& skeleton, std::string_view name) {
-    const auto found = std::ranges::find(skeleton.names, name);
-    return found == skeleton.names.end() ? -1
-                                         : static_cast<std::int32_t>(found - skeleton.names.begin());
 }
 
 } // namespace
@@ -719,6 +710,11 @@ void Animation::move_attached(Registry& registry) {
     }
 }
 
+void Animation::add_adjuster(const std::shared_ptr<PoseAdjuster>& adjuster) {
+    std::erase_if(m_adjusters, [](const auto& kept) { return kept.expired(); });
+    m_adjusters.emplace_back(adjuster);
+}
+
 void Animation::update(World& world, double seconds) {
     m_events.clear();
     if (m_system == nullptr) {
@@ -839,6 +835,19 @@ void Animation::update(World& world, double seconds) {
                 }
             }
         }
+        if (!m_adjusters.empty()) {
+            Pose pose{.world = world,
+                      .entity = entity,
+                      .skeleton = model.skeleton,
+                      .rest = built->rest_model,
+                      .joints = m_model_space,
+                      .seconds = step};
+            for (const std::weak_ptr<PoseAdjuster>& kept : m_adjusters) {
+                if (const std::shared_ptr<PoseAdjuster> adjuster = kept.lock()) {
+                    adjuster->adjust(pose);
+                }
+            }
+        }
         if (const auto held = m_held.find(entity); held != m_held.end()) {
             held->second.model = &model;
             held->second.model_space = m_model_space;
@@ -849,6 +858,11 @@ void Animation::update(World& world, double seconds) {
         }
     }
 
+    for (const std::weak_ptr<PoseAdjuster>& kept : m_adjusters) {
+        if (const std::shared_ptr<PoseAdjuster> adjuster = kept.lock()) {
+            adjuster->done(world);
+        }
+    }
     move_attached(registry);
 
     // Players of entities no longer animated in this world go, and those of destroyed worlds.

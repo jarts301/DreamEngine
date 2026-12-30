@@ -187,8 +187,11 @@ public:
 
     // Bodies of any shape in any layer, as nothing collides, and queries find nothing.
     Features features() const override {
-        return Features{
-            .level_shapes = true, .layers = true, .shape_casts = true, .characters = true};
+        return Features{.level_shapes = true,
+                        .layers = true,
+                        .shape_casts = true,
+                        .characters = true,
+                        .swing_twist = true};
     }
 
     // A character goes where it is told, always as if it stood on something, so that games that

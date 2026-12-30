@@ -176,6 +176,28 @@ struct AnimationEvent {
     float time = 0.0f; // where it is in the clip, in seconds
 };
 
+// An entity's pose as its clips made it, for a PoseAdjuster.
+struct Pose {
+    World& world;
+    Entity entity = k_no_entity;
+    const ModelSkeleton& skeleton;
+    // Each joint in the model's space: at rest, and now.
+    std::span<const core::Mat4> rest;
+    std::span<core::Mat4> joints;
+    float seconds = 0.0f;
+};
+
+// Changes poses after the clips have made them and before they are drawn, such as feet that fit
+// the ground (InverseKinematics) or a body that falls (Ragdolls).
+class PoseAdjuster {
+public:
+    virtual ~PoseAdjuster() = default;
+    // For each animator, each update, after its root motion.
+    virtual void adjust(Pose& pose) = 0;
+    // After the last of them each update, for one that keeps something for each entity.
+    virtual void done(World& /*world*/) {}
+};
+
 class Animation {
 public:
     Animation();
@@ -195,6 +217,9 @@ public:
     // Plays AnimatorGraphs with a given module. initialize(app) does it by itself with the one the
     // project lists.
     void set_graphs(std::unique_ptr<animation_graph::AnimationGraphs> graphs);
+
+    // Has `adjuster` change every pose for as long as its owner keeps it, after those added before.
+    void add_adjuster(const std::shared_ptr<PoseAdjuster>& adjuster);
 
     // Moves every animator of the world on by `seconds`, and poses its model.
     void update(World& world, double seconds);
@@ -313,6 +338,7 @@ private:
     };
     std::map<Entity, Held> m_held;
     std::vector<animation::Layer> m_layers;
+    std::vector<std::weak_ptr<PoseAdjuster>> m_adjusters;
     std::vector<core::Mat4> m_model_space;
     std::vector<AnimationEvent> m_events;
 };

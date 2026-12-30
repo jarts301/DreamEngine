@@ -242,3 +242,18 @@ TEST_CASE("rotation_of reads back how a matrix turns, whatever its scale") {
         }
     }
 }
+
+TEST_CASE("rotation_between turns one direction into another the short way") {
+    const Vec3 right{2.0f, 0.0f, 0.0f};
+    const Vec3 up{0.0f, 3.0f, 0.0f};
+    const Vec3 turned = rotate(rotation_between(right, up), Vec3{1.0f, 0.0f, 0.0f});
+    CHECK(turned.x == Approx(0.0f).epsilon(0.001));
+    CHECK(turned.y == Approx(1.0f));
+    // Opposite ones too, and nothing for the same one or for none.
+    for (const Vec3 from :
+         {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, -1.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f}}) {
+        CHECK(dot(rotate(rotation_between(from, -from), from), from) == Approx(-1.0f));
+    }
+    CHECK(rotation_between(right, right).w == Approx(1.0f));
+    CHECK(rotation_between(right, Vec3{}).w == Approx(1.0f));
+}

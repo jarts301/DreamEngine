@@ -68,6 +68,10 @@ finds what a `Weapon` hits ([ADR 0162](../docs/adr/0162-hit-detection.md), and t
 need `navigation`, `perception` and `behavior` listed, have enemies walk around walls, see, hear and
 decide (ADRs [0177](../docs/adr/0177-navigation.md), [0178](../docs/adr/0178-perception.md) and
 [0179](../docs/adr/0179-behavior.md), and the [enemies guide](../docs/guides/enemies.md)).
+`runtime::InverseKinematics` and `runtime::Ragdolls`, which need `inverse_kinematics` and `ragdoll`
+listed, change poses after their clips: feet that stand on the ground, heads that look at things and
+bodies that fall limp (ADRs [0183](../docs/adr/0183-inverse-kinematics.md) and
+[0184](../docs/adr/0184-ragdolls.md), and the [bodies guide](../docs/guides/bodies.md)).
 `runtime::Acoustics` and `runtime::Music`, which need `acoustics` and `music` listed and go with
 `runtime::Audio`, have sounds come through doors and echo, and music follow the game (ADRs
 [0181](../docs/adr/0181-acoustics.md) and [0182](../docs/adr/0182-layered-music.md), and the

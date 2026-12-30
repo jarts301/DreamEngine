@@ -440,9 +440,11 @@ many there are (ADR 0071). For crowds:
 
 Each of these is a later step on the roadmap:
 
-- Inverse kinematics, and layers that add to those under them.
+- Layers that add to those under them.
 - Morph targets (shape keys), for faces.
-- Ragdolls.
+
+Feet that fit the ground, heads that look at things and bodies that fall limp are in
+[Bodies that fit the ground](bodies.md).
 
 ## How it works inside
 

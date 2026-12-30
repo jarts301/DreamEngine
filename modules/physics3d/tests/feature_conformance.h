@@ -510,3 +510,56 @@ TEST_CASE("Physics3D a character passes through the layers it doesn't collide wi
     walker.walk({3.0f, 0.0f, 0.0f}, 90);
     CHECK(walker.state().position.x > 4.0f);
 }
+
+TEST_CASE("Physics3D a swing-twist joint bends as far as its limits") {
+    using namespace conformance;
+    const auto world = make_world();
+    REQUIRE(world->features().swing_twist);
+    // Two rods in a row along +X from the origin, which their joint is at. The first is held.
+    const auto rod = [&](float x, MotionType motion) {
+        return world
+            ->create_body(BodyDesc{.shape = BoxShape{{0.4f, 0.05f, 0.05f}},
+                                   .motion = motion,
+                                   .position = {x, 5.0f, 0.0f}})
+            .value();
+    };
+    const auto angle_after = [&](const SwingTwistJoint& type, core::Vec3 spin) {
+        const BodyHandle held = rod(-0.5f, MotionType::Static);
+        const BodyHandle loose = rod(0.5f, MotionType::Dynamic);
+        const auto joint =
+            world->create_joint(JointDesc{.body_a = loose, .body_b = held, .type = type});
+        REQUIRE(joint.has_value());
+        world->set_angular_velocity(loose, spin);
+        for (int i = 0; i < 240; ++i) {
+            world->step(k_step);
+        }
+        const core::Quat rotation = world->body_state(loose)->rotation;
+        world->destroy_body(loose);
+        world->destroy_body(held);
+        return rotation;
+    };
+    const auto droop = [](core::Quat rotation) {
+        return std::asin(-core::rotate(rotation, Vec3{1.0f, 0.0f, 0.0f}).y);
+    };
+
+    // It hangs down by its own weight as far as it swings.
+    SwingTwistJoint ball{.anchor = {0.0f, 5.0f, 0.0f}, .swing_radians = 0.5f};
+    CHECK(droop(angle_after(ball, {})) == doctest::Approx(0.5f).epsilon(0.1));
+
+    // As a hinge about the axis across it, whose frames have their X along Z. Turned a little
+    // already as it is made, it still ends where its limit is from the middle.
+    const core::Quat across = core::quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -core::k_pi / 2.0f);
+    SwingTwistJoint hinge{.anchor = {0.0f, 5.0f, 0.0f},
+                          .frame_a = across,
+                          .frame_b = across,
+                          .swing_radians = 0.0f,
+                          .min_twist_radians = -0.8f,
+                          .max_twist_radians = 0.0f};
+    CHECK(droop(angle_after(hinge, {})) == doctest::Approx(0.8f).epsilon(0.1));
+    hinge.frame_a = core::quat_from_axis_angle({0.0f, 0.0f, 1.0f}, -0.3f) * across;
+    CHECK(droop(angle_after(hinge, {})) == doctest::Approx(0.5f).epsilon(0.1));
+
+    ball.swing_radians = -1.0f;
+    const BodyHandle one = rod(0.5f, MotionType::Dynamic);
+    CHECK_FALSE(world->create_joint(JointDesc{.body_a = one, .type = ball}).has_value());
+}

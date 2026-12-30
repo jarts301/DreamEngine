@@ -177,6 +177,8 @@ public:
         } else if (const auto* hinge = std::get_if<HingeJoint>(&desc.type)) {
             def.type = impulse::HingeJoint{to_impulse(hinge->anchor), to_impulse(hinge->axis),
                                            hinge->min_angle_radians, hinge->max_angle_radians};
+        } else if (std::holds_alternative<SwingTwistJoint>(desc.type)) {
+            return invalid("This physics backend has no swing-twist joints");
         } else {
             const auto& distance = std::get<DistanceJoint>(desc.type);
             def.type =

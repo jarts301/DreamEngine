@@ -1,0 +1,17 @@
+# What everyone's clips do (docs/guides/animation.md). The game sets `speed` and `pace`.
+
+[parameters]
+speed = 0.0      # Meters a second over the ground.
+pace = 1.0       # How much faster than its clip it walks, so that its feet don't slide.
+
+[graph]
+layers = ["body"]
+
+[body]
+start = "move"
+
+[body.states.move]
+blend = "speed"
+clips = ["idle", "walk"]
+at = [0.0, 1.2]
+rate = "pace"
