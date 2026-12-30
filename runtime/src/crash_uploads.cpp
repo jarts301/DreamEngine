@@ -29,10 +29,13 @@ std::optional<std::vector<std::byte>> read_file(const std::filesystem::path& pat
 // The reports Core saved: each crash-*.txt in the folder, oldest first.
 std::vector<std::filesystem::path> saved_reports(const std::filesystem::path& directory) {
     std::vector<std::filesystem::path> reports;
+    // The calls that take no error end the program at one, as nothing catches it.
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(directory, error)) {
-        const std::filesystem::path& path = entry.path();
-        if (entry.is_regular_file(error) && path.extension() == ".txt" &&
+    for (std::filesystem::directory_iterator entry(directory, error), end; !error && entry != end;
+         entry.increment(error)) {
+        const std::filesystem::path& path = entry->path();
+        std::error_code unknown;
+        if (entry->is_regular_file(unknown) && path.extension() == ".txt" &&
             path.filename().string().starts_with("crash-")) {
             reports.push_back(path);
         }
@@ -43,11 +46,11 @@ std::vector<std::filesystem::path> saved_reports(const std::filesystem::path& di
 }
 
 void move_to_sent(const std::filesystem::path& file) {
-    if (!std::filesystem::exists(file)) {
+    std::error_code error;
+    if (!std::filesystem::exists(file, error)) {
         return;
     }
     const std::filesystem::path sent = file.parent_path() / "sent";
-    std::error_code error;
     std::filesystem::create_directories(sent, error);
     std::filesystem::rename(file, sent / file.filename(), error);
     if (error) {
