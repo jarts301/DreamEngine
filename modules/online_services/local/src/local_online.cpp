@@ -426,10 +426,12 @@ public:
         }
         const std::string other(player_id);
         state.players[m_player].friends.erase(other);
-        auto& theirs = state.players[other].friends;
-        if (const auto them = theirs.find(m_player);
-            them != theirs.end() && them->second != FriendState::Blocked) {
-            theirs.erase(them);
+        if (const auto player = state.players.find(other); player != state.players.end()) {
+            auto& theirs = player->second.friends;
+            if (const auto them = theirs.find(m_player);
+                them != theirs.end() && them->second != FriendState::Blocked) {
+                theirs.erase(them);
+            }
         }
         m_friends_told = false;
     }
@@ -446,10 +448,12 @@ public:
             return;
         }
         state.players[m_player].friends[other] = FriendState::Blocked;
-        auto& theirs = state.players[other].friends;
-        if (const auto them = theirs.find(m_player);
-            them != theirs.end() && them->second != FriendState::Blocked) {
-            theirs.erase(them);
+        if (const auto player = state.players.find(other); player != state.players.end()) {
+            auto& theirs = player->second.friends;
+            if (const auto them = theirs.find(m_player);
+                them != theirs.end() && them->second != FriendState::Blocked) {
+                theirs.erase(them);
+            }
         }
         m_friends_told = false;
     }
@@ -1334,6 +1338,11 @@ private:
             failed("Starting the match", "Only the lobby's owner starts it");
             return nullptr;
         }
+        end_old_match(*lobby);
+        if (lobby->match.has_value()) {
+            failed("Starting the match", "The lobby's match has started");
+            return nullptr;
+        }
         if (lobby->lobby.members.size() < 2) {
             failed("Starting the match", "A match needs two players or more");
             return nullptr;
@@ -1344,6 +1353,18 @@ private:
             return nullptr;
         }
         return lobby;
+    }
+
+    // A match given long enough is over: the lobby may start another once everyone is ready again.
+    static void end_old_match(LobbyState& lobby) {
+        if (!lobby.match.has_value() || now_seconds() - lobby.match_at <= k_lobby_match_seconds) {
+            return;
+        }
+        lobby.match.reset();
+        for (LobbyMember& member : lobby.lobby.members) {
+            member.ready = false;
+        }
+        ++lobby.version;
     }
 
     LobbyState* my_lobby(Shared& state, std::string_view what) {
@@ -1447,13 +1468,7 @@ private:
             return;
         }
         LobbyState& lobby = found->second;
-        if (lobby.match.has_value() && now_seconds() - lobby.match_at > k_lobby_match_seconds) {
-            lobby.match.reset();
-            for (LobbyMember& member : lobby.lobby.members) {
-                member.ready = false;
-            }
-            ++lobby.version;
-        }
+        end_old_match(lobby);
         if (!m_in_lobby || lobby.version != m_lobby_version) {
             m_in_lobby = true;
             m_lobby_version = lobby.version;

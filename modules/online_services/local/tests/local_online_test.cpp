@@ -337,6 +337,15 @@ TEST_CASE("A lobby gathers friends, and starts them together on a free server") 
     REQUIRE(ben.find(EventKind::MatchFound) != nullptr);
     CHECK(ben.find(EventKind::MatchFound)->match.port == 27200);
 
+    // Its players are on their way there: it isn't started again, on a server or the relay.
+    ana.service->start_lobby();
+    ana.service->start_lobby_on_relay("K7QX2", {});
+    ana.take();
+    ben.take();
+    REQUIRE(ana.find(EventKind::Failed) != nullptr);
+    CHECK(ana.find(EventKind::Failed)->message.find("has started") != std::string::npos);
+    CHECK(ben.find(EventKind::MatchFound) == nullptr);
+
     // The owner leaves: Ben owns it.
     ana.service->leave_lobby();
     ana.take();

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -105,6 +106,15 @@ const CurlApi& curl() {
         }
         if (api.global_init(k_global_default) != 0) {
             api.missing = "libcurl couldn't start";
+        }
+        // Writing to a connection the server has closed raises SIGPIPE, which ends the program:
+        // OpenSSL writes that way, and with CURLOPT_NOSIGNAL libcurl leaves it to the program. A
+        // program that handles it itself keeps doing so.
+        struct sigaction action = {};
+        if (sigaction(SIGPIPE, nullptr, &action) == 0 && (action.sa_flags & SA_SIGINFO) == 0 &&
+            action.sa_handler == SIG_DFL) {
+            action.sa_handler = SIG_IGN;
+            sigaction(SIGPIPE, &action, nullptr);
         }
     });
     return api;
