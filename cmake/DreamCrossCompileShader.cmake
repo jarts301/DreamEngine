@@ -16,8 +16,8 @@ string(REPLACE "|" ";" options "${OPTIONS}")
 set(spirv "${OUTPUT}.spv")
 execute_process(
     COMMAND "${SLANGC}" "${SOURCE}" -target spirv -profile spirv_1_3 -DDREAM_SPIRV=1
-        -matrix-layout-column-major -warnings-disable 39001 ${options}
-        -entry ${STAGE}_main -stage ${STAGE} -o "${spirv}"
+        -capability spvImageGatherExtended -matrix-layout-column-major
+        -warnings-disable 39001 ${options} -entry ${STAGE}_main -stage ${STAGE} -o "${spirv}"
     RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "slangc could not compile ${SOURCE} (${STAGE}).")
