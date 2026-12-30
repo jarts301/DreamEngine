@@ -51,7 +51,11 @@ core::Result<void> read_wind(ComponentContext& context);
 core::Result<void> read_point_light(ComponentContext& context);
 core::Result<void> read_spot_light(ComponentContext& context);
 core::Result<void> read_decal(ComponentContext& context);
+core::Result<void> read_fog_patch(ComponentContext& context);
 core::Result<void> read_color_grading(ComponentContext& context);
+
+// What a decal and a fog patch fill, before they are placed and scaled.
+constexpr core::Aabb k_unit_box{{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
 
 // The renderer's components, with their fields described for tools (ADR 0046).
 void register_components(SceneLoader& scenes) {
@@ -174,7 +178,68 @@ void register_components(SceneLoader& scenes) {
                    .fallback = 64.0,
                    .minimum = 1.0f,
                    .maximum = 500.0f,
-                   .help = "Meters from the camera that light shows in it"}});
+                   .help = "Meters from the camera that light shows in it"},
+         FieldInfo{.name = "patchiness",
+                   .kind = FieldKind::Number,
+                   .fallback = 0.0,
+                   .minimum = 0.0f,
+                   .maximum = 1.0f,
+                   .help = "How much it gathers in patches, with forward_hd"},
+         FieldInfo{.name = "patch_size",
+                   .kind = FieldKind::Number,
+                   .fallback = 6.0,
+                   .minimum = 0.1f,
+                   .maximum = 100.0f,
+                   .help = "How wide its patches are, in meters"},
+         FieldInfo{.name = "drift",
+                   .kind = FieldKind::Vec3,
+                   .fallback = vec3(0, 0, 0),
+                   .help = "How its patches move, in meters each second"}});
+    scenes.register_component("fog_patch", &read_fog_patch,
+                              {FieldInfo{.name = "size",
+                                         .kind = FieldKind::Vec3,
+                                         .fallback = vec3(4, 2, 4),
+                                         .help = "In meters, before the entity's scale"},
+                               FieldInfo{.name = "round",
+                                         .kind = FieldKind::Flag,
+                                         .fallback = true,
+                                         .help = "A ball that fills its size, or a box"},
+                               FieldInfo{.name = "color",
+                                         .kind = FieldKind::Color,
+                                         .fallback = vec3(1, 1, 1),
+                                         .help = "Over the color of the scene's fog"},
+                               FieldInfo{.name = "glow",
+                                         .kind = FieldKind::Color,
+                                         .fallback = vec3(0, 0, 0),
+                                         .help = "The light it sends out by itself"},
+                               FieldInfo{.name = "density",
+                                         .kind = FieldKind::Number,
+                                         .fallback = 0.3,
+                                         .minimum = 0.0f,
+                                         .maximum = 5.0f,
+                                         .help = "How much it thickens with each meter"},
+                               FieldInfo{.name = "edge",
+                                         .kind = FieldKind::Number,
+                                         .fallback = 0.6,
+                                         .minimum = 0.0f,
+                                         .maximum = 1.0f,
+                                         .help = "How much of the way to its middle it thins out"},
+                               FieldInfo{.name = "patchiness",
+                                         .kind = FieldKind::Number,
+                                         .fallback = 0.0,
+                                         .minimum = 0.0f,
+                                         .maximum = 1.0f,
+                                         .help = "How much it gathers in wisps"},
+                               FieldInfo{.name = "patch_size",
+                                         .kind = FieldKind::Number,
+                                         .fallback = 2.0,
+                                         .minimum = 0.1f,
+                                         .maximum = 100.0f,
+                                         .help = "How wide its wisps are, in meters"},
+                               FieldInfo{.name = "drift",
+                                         .kind = FieldKind::Vec3,
+                                         .fallback = vec3(0, 0, 0),
+                                         .help = "How its wisps move, in meters each second"}});
     scenes.register_component("wind", &read_wind,
                               {FieldInfo{.name = "direction",
                                          .kind = FieldKind::Vec3,
@@ -465,13 +530,15 @@ core::Result<void> read_directional_light(ComponentContext& context) {
 core::Result<void> read_fog(ComponentContext& context) {
     const ComponentData& data = context.data;
     if (auto known = data.check_keys({"color", "density", "start", "height", "falloff", "most",
-                                      "sky", "sun_color", "scattering", "forwardness", "reach"});
+                                      "sky", "sun_color", "scattering", "forwardness", "reach",
+                                      "patchiness", "patch_size", "drift"});
         !known.has_value()) {
         return known;
     }
     Fog fog;
     for (const auto& [name, value] :
-         {std::pair{"color", &fog.color}, std::pair{"sun_color", &fog.sun_color}}) {
+         {std::pair{"color", &fog.color}, std::pair{"sun_color", &fog.sun_color},
+          std::pair{"drift", &fog.drift}}) {
         const core::Result<Vec3> read = data.vec3(name, *value);
         if (!read.has_value()) {
             return read.error();
@@ -491,7 +558,9 @@ core::Result<void> read_fog(ComponentContext& context) {
           Number{"falloff", &fog.falloff, 0.0f, k_any}, Number{"most", &fog.most, 0.0f, 1.0f},
           Number{"sky", &fog.sky, 0.0f, 1.0f}, Number{"scattering", &fog.scattering, 0.0f, k_any},
           Number{"forwardness", &fog.forwardness, -k_any, k_any},
-          Number{"reach", &fog.reach, 0.0f, k_any}}) {
+          Number{"reach", &fog.reach, 0.0f, k_any},
+          Number{"patchiness", &fog.patchiness, 0.0f, 1.0f},
+          Number{"patch_size", &fog.patch_size, 0.01f, k_any}}) {
         const core::Result<float> read = data.number(number.name, *number.value);
         if (!read.has_value()) {
             return read.error();
@@ -501,11 +570,45 @@ core::Result<void> read_fog(ComponentContext& context) {
                                std::format("A fog's {} must be {}", number.name,
                                            number.highest == 1.0f  ? "from 0 to 1"
                                            : number.lowest == 0.0f ? "0 or more"
+                                           : number.lowest > 0.0f  ? "above 0"
                                                                    : "a number")};
         }
         *number.value = read.value();
     }
     context.world.registry().emplace_or_replace<Fog>(context.entity, fog);
+    return {};
+}
+
+core::Result<void> read_fog_patch(ComponentContext& context) {
+    if (auto known = context.data.check_keys({"size", "round", "color", "glow", "density", "edge",
+                                              "patchiness", "patch_size", "drift"});
+        !known.has_value()) {
+        return known;
+    }
+    FogPatch patch;
+    SettingReader read(context.data);
+    read.vec3("size", patch.size);
+    read.flag("round", patch.round);
+    read.vec3("color", patch.color);
+    read.vec3("glow", patch.glow);
+    read.number("density", patch.density);
+    read.number("edge", patch.edge);
+    read.number("patchiness", patch.patchiness);
+    read.number("patch_size", patch.patch_size);
+    read.vec3("drift", patch.drift);
+    if (!(patch.size.x > 0.0f && patch.size.y > 0.0f && patch.size.z > 0.0f &&
+          patch.patch_size > 0.0f)) {
+        read.fail("A fog patch's size and patch_size must be above 0");
+    }
+    if (!(patch.density >= 0.0f) || !(patch.edge >= 0.0f && patch.edge <= 1.0f) ||
+        !(patch.patchiness >= 0.0f && patch.patchiness <= 1.0f)) {
+        read.fail("A fog patch's density can't be negative, and its edge and patchiness must be "
+                  "from 0 to 1");
+    }
+    if (auto done = read.result(); !done.has_value()) {
+        return done;
+    }
+    context.world.registry().emplace_or_replace<FogPatch>(context.entity, patch);
     return {};
 }
 
@@ -1496,12 +1599,15 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         if (const Entity sky = environments.front(); sky != k_no_entity) {
             const EnvironmentLight& light = environments.get<const EnvironmentLight>(sky);
             if (light.map) {
-                frame.environment = renderer::Environment{
-                    .radiance = light.map->radiance.get(),
-                    .levels = light.map->levels,
-                    .intensity = light.intensity,
-                    .rotation = core::radians(light.rotation_degrees),
-                    .background = light.background};
+                frame.environment =
+                    renderer::Environment{.radiance = light.map->radiance.get(),
+                                          .levels = light.map->levels,
+                                          .intensity = light.intensity,
+                                          .rotation = core::radians(light.rotation_degrees),
+                                          .background = light.background,
+                                          .to_sun = light.sun.toward,
+                                          .sun_light = light.sun.light,
+                                          .sun_radius = light.sun.radius};
             }
         }
 
@@ -1528,8 +1634,29 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                                       .sun_color = fog.sun_color,
                                       .scattering = fog.scattering,
                                       .forwardness = fog.forwardness,
-                                      .reach = fog.reach};
+                                      .reach = fog.reach,
+                                      .patchiness = fog.patchiness,
+                                      .patch_size = fog.patch_size,
+                                      .drift = fog.drift};
         }
+        m_fog_patches.clear();
+        for (const auto [entity, transform, patch] :
+             world.registry().view<const WorldTransform, const FogPatch>().each()) {
+            const Mat4 box = transform.matrix * core::scaling(patch.size);
+            if (!(patch.density > 0.0f) || hidden(core::transformed(box, k_unit_box))) {
+                continue;
+            }
+            m_fog_patches.push_back({.box = box,
+                                     .round = patch.round,
+                                     .color = patch.color,
+                                     .glow = patch.glow,
+                                     .density = patch.density,
+                                     .edge = patch.edge,
+                                     .patchiness = patch.patchiness,
+                                     .patch_size = patch.patch_size,
+                                     .drift = patch.drift});
+        }
+        frame.fog_patches = m_fog_patches;
 
         const auto gradings = world.registry().view<const ColorGrading>();
         if (const Entity look = gradings.front(); look != k_no_entity) {
@@ -1688,8 +1815,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         for (const auto [entity, transform, decal] :
              world.registry().view<const WorldTransform, const Decal>().each()) {
             const Mat4 box = transform.matrix * core::scaling(decal.size);
-            if (hidden(core::transformed(box,
-                                         core::Aabb{{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}}))) {
+            if (hidden(core::transformed(box, k_unit_box))) {
                 continue;
             }
             m_ordered_decals.emplace_back(

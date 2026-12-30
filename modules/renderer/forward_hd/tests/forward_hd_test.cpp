@@ -271,6 +271,67 @@ TEST_CASE("forward_hd lights the fog in two passes, when it catches light") {
     CHECK(without.target_passes() == 5);
 }
 
+TEST_CASE("forward_hd gathers the fog in patches, and in places of its own (ADR 0186)") {
+    Hd hd(k_no_bloom);
+    const std::array meshes{part(1, {})};
+    // The block's numbers after its two matrices and three rows.
+    const auto sent = [&](std::size_t index) {
+        float value = 0.0f;
+        REQUIRE(hd.state.last_draw_uniforms.size() >= (44 + index + 1) * sizeof(float));
+        std::memcpy(&value, hd.state.last_draw_uniforms.data() + (44 + index) * sizeof(float),
+                    sizeof(float));
+        return value;
+    };
+    const auto boxes = [&] { return std::ranges::count(hd.state.calls, "vertices 3"); };
+    hd.draw(meshes);
+    const auto without = boxes();
+
+    // Patches need no light in the fog.
+    hd.more.fog = Fog{.patchiness = 0.5f, .patch_size = 2.0f, .drift = {1.0f, 0.0f, 0.0f}};
+    hd.more.material_time = 515.0f; // 3 meters after they came again, at 512.
+    hd.draw(meshes);
+    CHECK(boxes() == without + 2);
+    CHECK(sent(0) == Approx(3.0f));
+    CHECK(sent(3) == Approx(0.5f));
+    CHECK(sent(4) == Approx(0.5f));
+    CHECK(sent(5) == Approx(0.0f));
+
+    // A place of its own needs no fog around it. One without an inside is left out.
+    const std::array places{FogPatch{.box = core::scaling(Vec3{2.0f, 1.0f, 1.0f}),
+                                     .color = {2.0f, 1.0f, 1.0f},
+                                     .glow = {0.25f, 0.0f, 0.0f},
+                                     .density = 0.7f,
+                                     .edge = 0.4f},
+                            FogPatch{.box = core::scaling(Vec3{2.0f, 0.0f, 1.0f})}};
+    hd.more.fog.reset();
+    hd.more.fog_patches = places;
+    hd.draw(meshes);
+    CHECK(boxes() == without + 2);
+    CHECK(sent(5) == Approx(1.0f));
+    CHECK(sent(8) == Approx(0.5f));
+    // Its color over a plain fog's, and its glow.
+    CHECK(sent(8 + 12) == Approx(2.0f * 0.75f + 0.25f));
+    CHECK(sent(8 + 15) == Approx(0.7f));
+    CHECK(sent(8 + 16) == Approx(0.4f));
+    CHECK(sent(8 + 17) == Approx(1.0f));
+
+    // The nearest, when there are too many.
+    std::vector<FogPatch> many;
+    for (int index = 0; index < 40; ++index) {
+        many.push_back(
+            FogPatch{.box = core::translation(Vec3{0.0f, 0.0f, -static_cast<float>(40 - index)}),
+                     .density = static_cast<float>(40 - index)});
+    }
+    hd.more.fog_patches = many;
+    hd.draw(meshes);
+    CHECK(sent(5) == Approx(32.0f));
+    CHECK(sent(8 + 15) == Approx(1.0f));
+
+    CHECK(hd.renderer->set_quality(Quality{.volumetric_fog = false}));
+    hd.draw(meshes);
+    CHECK(boxes() == without);
+}
+
 TEST_CASE("forward_hd draws the decals in view over the first pass, in runs") {
     Hd hd(k_no_bloom);
     const std::array meshes{part(1, {})};

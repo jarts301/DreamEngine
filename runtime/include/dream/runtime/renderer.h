@@ -108,7 +108,11 @@ struct DirectionalLight {
 //     forwardness = 0.4             # From 0, seen alike from all sides, to near 1, toward the
 //     light. reach = 64.0                  # How many meters from the camera it shows.
 //
-// The last three only where the renderer draws light in fog, such as `forward_hd`.
+//     patchiness = 0.0              # 0 is even; at 1 some places have none (ADR 0186).
+//     patch_size = 6.0              # In meters.
+//     drift = [0.4, 0.0, 0.1]       # How the patches move, in meters each second.
+//
+// The last six only where the renderer draws light in fog, such as `forward_hd`.
 struct Fog {
     core::Vec3 color{0.75f, 0.82f, 0.9f};
     float density = 0.03f;
@@ -121,6 +125,35 @@ struct Fog {
     float scattering = 0.0f;
     float forwardness = 0.4f;
     float reach = 64.0f;
+    float patchiness = 0.0f;
+    float patch_size = 6.0f;
+    core::Vec3 drift{0.0f, 0.0f, 0.0f};
+};
+
+// Fog in one place, around its entity (ADR 0186): mist in a hollow, smoke under a ceiling, or
+// something that comes closer. It turns, moves and scales with the entity. Only where the renderer
+// draws light in fog, such as `forward_hd`, and only as far as the scene's fog has its `reach`.
+//
+//     [entities.hollow.fog_patch]   # Every setting is optional.
+//     size = [4.0, 2.0, 4.0]        # In meters.
+//     round = true                  # A ball that fills the size, or a box.
+//     color = [1.0, 1.0, 1.0]       # Over the color of the scene's fog, if it has one.
+//     glow = [0.0, 0.0, 0.0]        # The light it sends out by itself.
+//     density = 0.3                 # How much it thickens with each meter.
+//     edge = 0.6                    # How much of the way to its middle it thins out.
+//     patchiness = 0.0              # As the fog's.
+//     patch_size = 2.0
+//     drift = [0.0, 0.0, 0.0]
+struct FogPatch {
+    core::Vec3 size{4.0f, 2.0f, 4.0f};
+    bool round = true;
+    core::Vec3 color{1.0f, 1.0f, 1.0f};
+    core::Vec3 glow{0.0f, 0.0f, 0.0f};
+    float density = 0.3f;
+    float edge = 0.6f;
+    float patchiness = 0.0f;
+    float patch_size = 2.0f;
+    core::Vec3 drift{0.0f, 0.0f, 0.0f};
 };
 
 // The scene's wind (ADR 0147), for the game's material shaders: leaves, grass, flags and water that
@@ -518,6 +551,7 @@ private:
     std::vector<renderer::Light> m_lights;
     std::vector<std::pair<std::int32_t, renderer::Decal>> m_ordered_decals;
     std::vector<renderer::Decal> m_decals;
+    std::vector<renderer::FogPatch> m_fog_patches;
     std::vector<renderer::ParticleBatch> m_particles;
     std::vector<renderer::TrailBatch> m_trails;
     std::vector<renderer::SpriteQuad> m_sprite_quads;

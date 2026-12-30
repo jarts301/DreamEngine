@@ -25,10 +25,13 @@ ConstantBuffer<FrameUniforms> frame : register(b0);
 struct SkyConstants {
     // From clip space to world space: the inverse of the camera's view-projection, as columns.
     float4 clip_to_world[4];
-    // The camera's position.
+    // The camera's position, and in w the square of the sun's half width, in radians (ADR 0185).
     float4 eye;
     // x: the environment's intensity. z and w: its rotation's cosine and sine.
     float4 environment;
+    // The way to the sun, and how bright its disc is.
+    float4 to_sun;
+    float4 sun_light;
 };
 
 [[vk::push_constant]]
@@ -58,8 +61,14 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float4 world = constants.clip_to_world[0] * clip.x + constants.clip_to_world[1] * clip.y +
                          constants.clip_to_world[2] * clip.z + constants.clip_to_world[3] * clip.w;
     const float3 direction = world.xyz / world.w - constants.eye.xyz;
-    const float3 light =
+    float3 light =
         environment_light(direction, constants.environment.zw, 0.0) * constants.environment.x;
+    if (constants.eye.w > 0.0) {
+        // By the way between the two, as cosines this near 1 are too coarse.
+        const float3 off = normalize(direction) - constants.to_sun.xyz;
+        light += constants.sun_light.rgb *
+                 (1.0 - smoothstep(0.7 * constants.eye.w, constants.eye.w, dot(off, off)));
+    }
 #if defined(DREAM_FOG)
     // The fog (ADR 0146), as before something as far as the camera sees, so what is furthest away
     // meets the sky at the horizon. Overhead it may cover less.

@@ -202,3 +202,5 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0182](0182-layered-music.md) | A `music` interface with `layers`: scores in files whose layers follow the game's values, and pieces that change on a bar |
 | [0183](0183-inverse-kinematics.md) | An `inverse_kinematics` interface with `analytic`: feet that stand on stairs and slopes and heads that look at things, after the clips |
 | [0184](0184-ragdolls.md) | A `ragdoll` interface with `jointed`: bodies that fall limp from how they stood and get up again, and a swing-twist joint in `physics3d` with `jolt` |
+| [0185](0185-skies.md) | A `sky` interface with `atmosphere`: a sky, its light and the sun's color worked out from where the sun is |
+| [0186](0186-fog-in-patches.md) | Fog that gathers in patches and drifts, and fog in places of its own, in `forward_hd` |

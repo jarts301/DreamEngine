@@ -45,7 +45,9 @@ struct FakeFrame {
     // Each mesh's shader_parameters, copied (ADR 0143).
     std::vector<std::vector<std::byte>> shader_parameters;
     float material_time = 0.0f;
+    std::optional<renderer::Environment> environment;
     std::optional<renderer::Fog> fog;
+    std::vector<renderer::FogPatch> fog_patches;
     std::optional<renderer::Wind> wind;
     std::vector<renderer::Light> lights;
     std::vector<renderer::Decal> decals;
@@ -136,7 +138,9 @@ public:
                        .meshes = {frame.meshes.begin(), frame.meshes.end()},
                        .shader_parameters = {},
                        .material_time = frame.material_time,
+                       .environment = frame.environment,
                        .fog = frame.fog,
+                       .fog_patches = {frame.fog_patches.begin(), frame.fog_patches.end()},
                        .wind = frame.wind,
                        .lights = {frame.lights.begin(), frame.lights.end()},
                        .decals = {frame.decals.begin(), frame.decals.end()},

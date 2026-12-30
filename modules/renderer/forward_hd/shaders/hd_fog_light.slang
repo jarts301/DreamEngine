@@ -7,6 +7,7 @@
 
 #include "fog_volume.slang"
 #include "fog_boxes.slang"
+#include "fog_patches.slang"
 #include "../../forward/shaders/fog.slang"
 
 [[vk::binding(3, 0)]]
@@ -108,14 +109,21 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float per_meter = length(ray);
     const float started = saturate((far * per_meter - fog_shape().y) /
                                    max((far - near) * per_meter, 1e-5));
-    const float density =
+    const float even =
         fog_shape().x * exp(-clamp(along.y * fog_shape().z, -60.0, 60.0)) * started;
+    const float own = even > 0.0 ? even * gathered(world, fog.drift, fog.gathers.x) : 0.0;
 
     // Its own color, and what it is given toward the sun, in the sun's light; then what it catches
     // of the lights. A light of 1 makes a white matte surface shine as 1, by which fog that sends
     // all of it on, every way alike, shines a quarter as much.
     const float sun = sunlight(world, float3(0.0, 0.0, 0.0), float2(0.0, 0.0));
     float3 light = fog_color().rgb + (fog_light(view) - fog_color().rgb) * sun;
+    float density = own;
+    if (fog.gathers.y > 0.5) {
+        const float4 both = with_patches(float4(light * own, own), world);
+        light = both.rgb / max(both.w, 1e-6);
+        density = both.w;
+    }
     const float strength = fog.scattering.x * 0.25;
     light += frame.light_color_and_ambient.rgb *
              (sun * strength * sent(dot(frame.direction_to_light.xyz, view)));

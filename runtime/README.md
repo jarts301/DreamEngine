@@ -68,6 +68,8 @@ finds what a `Weapon` hits ([ADR 0162](../docs/adr/0162-hit-detection.md), and t
 need `navigation`, `perception` and `behavior` listed, have enemies walk around walls, see, hear and
 decide (ADRs [0177](../docs/adr/0177-navigation.md), [0178](../docs/adr/0178-perception.md) and
 [0179](../docs/adr/0179-behavior.md), and the [enemies guide](../docs/guides/enemies.md)).
+`runtime::Skies`, which needs `sky` listed, makes the scene's surroundings from where its sun is
+([ADR 0185](../docs/adr/0185-skies.md), and the [sky guide](../docs/guides/sky.md)).
 `runtime::InverseKinematics` and `runtime::Ragdolls`, which need `inverse_kinematics` and `ragdoll`
 listed, change poses after their clips: feet that stand on the ground, heads that look at things and
 bodies that fall limp (ADRs [0183](../docs/adr/0183-inverse-kinematics.md) and

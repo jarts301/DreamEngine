@@ -1,0 +1,80 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample.
+[app]
+window = "hidden"
+title = "Dream Skies Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+# Each frame moves the scene on by this many seconds, however long it took, so that the mist has
+# drifted as far everywhere.
+step = 0.016667
+hour = 17.3
+quit_after_frames = @QUIT_AFTER@
+
+[input.actions]
+quit = ["key:escape"]
+orbit_left = ["key:a"]
+orbit_right = ["key:d"]
+zoom_in = ["key:w"]
+zoom_out = ["key:s"]
+drag = ["mouse:left"]
+earlier = ["key:q"]
+later = ["key:e"]
+haze = ["key:1"]
+mist = ["key:2"]
+pause = ["key:space"]
+
+[renderer]
+bloom = true
+bloom_intensity = 0.5
+bloom_threshold = 1.5
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+texture_decoder = ["ktx", "null"]
+
+[audio]
+muted = true
