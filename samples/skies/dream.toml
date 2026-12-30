@@ -1,0 +1,75 @@
+[app]
+organization = "DreamEngine"
+name = "DreamSkies"
+title = "Dream Skies"
+width = 1280
+height = 720
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+earlier = ["key:q", "gamepad:left_shoulder"]
+later = ["key:e", "gamepad:right_shoulder"]
+haze = ["key:1", "gamepad:west"]
+mist = ["key:2", "gamepad:north"]
+pause = ["key:space", "gamepad:south"]
+orbit_left = ["key:a", "key:left", "gamepad:left_stick_left", "gamepad:dpad_left"]
+orbit_right = ["key:d", "key:right", "gamepad:left_stick_right", "gamepad:dpad_right"]
+zoom_in = ["key:w", "key:up", "gamepad:left_stick_up", "gamepad:right_trigger"]
+zoom_out = ["key:s", "key:down", "gamepad:left_stick_down", "gamepad:left_trigger"]
+drag = ["mouse:left", "touch"]
+
+# Keeps what the driver makes of the shaders, so later runs start sooner (ADR 0168).
+[rhi]
+pipeline_cache = true
+
+[renderer]
+bloom = true
+bloom_intensity = 0.5
+bloom_threshold = 1.5
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+sky = ["atmosphere", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+sky = ["atmosphere", "null"]
+texture_decoder = ["ktx", "null"]
+
+# What the editor opens (ADR 0046): dream_editor samples/skies
+[editor]
+scene = "assets:/scenes/field.toml"
+game = "dream_skies"
+assets = ["assets", "../assets", "../assets_3d"]
+build = "../../build/windows-debug"

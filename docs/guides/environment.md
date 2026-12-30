@@ -1,5 +1,7 @@
 # Environment lighting and bloom
 
+> For a sky that follows the sun, without an image, see [Skies](sky.md). It lights the scene the same way.
+
 This guide explains how to light a scene with an HDR image of its surroundings, so metals and glass
 reflect the world and surfaces get sky light from above, and how to tune the glow around bright
 light. The design is in [ADR 0040](../adr/0040-environment-lighting-and-bloom.md); the sun, point

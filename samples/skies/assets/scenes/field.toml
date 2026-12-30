@@ -1,0 +1,168 @@
+# A field at the end of the day (docs/guides/sky.md, docs/guides/fog.md). The sky is worked out from
+# where the sun is, and lights everything. Mist drifts over the ground in patches, lies thick in one
+# place, and a wisp of it goes around the stones, past a lantern. The game moves the sun.
+
+[entities.camera.transform]
+position = [2.5, 2.2, 15.0]
+
+[entities.camera.camera]
+vertical_fov = 50.0
+target = [0.0, 1.9, 0.0]
+
+[entities.sun.directional_light]
+direction = [0.2, -0.4, 1.0]
+intensity = 1.5
+
+[entities.above.sky]
+haze = 1.6
+ground = [0.09, 0.1, 0.07]
+night = [0.0015, 0.002, 0.004]
+tints_fog = true
+
+# The game turns its exposure up once the sun is gone, as eyes get used to the dark.
+[entities.look.color_grading]
+exposure = 0.0
+
+[entities.mist.fog]
+density = 0.06
+falloff = 0.9
+sky = 0.0
+scattering = 0.8
+forwardness = 0.6
+reach = 60.0
+patchiness = 0.9
+patch_size = 7.0
+drift = [0.5, 0.0, 0.15]
+
+[entities.hollow.transform]
+position = [-5.5, 0.3, 2.0]
+
+[entities.hollow.fog_patch]
+size = [8.0, 2.4, 6.0]
+density = 0.7
+patchiness = 0.8
+patch_size = 2.0
+drift = [0.2, 0.05, 0.0]
+
+# The game moves it.
+[entities.wisp.transform]
+position = [2.0, 1.2, 4.0]
+
+[entities.wisp.fog_patch]
+size = [1.6, 2.6, 1.6]
+glow = [0.02, 0.06, 0.07]
+density = 2.2
+edge = 0.9
+patchiness = 1.0
+patch_size = 0.6
+drift = [0.0, 0.5, 0.0]
+
+[entities.lantern.transform]
+position = [3.6, 0.9, 3.4]
+scale = [0.2, 0.2, 0.2]
+
+[entities.lantern.mesh]
+model = "assets:/models/lamp.glb"
+casts_shadows = false
+
+[entities.lantern.point_light]
+color = [1.0, 0.5, 0.2]
+intensity = 2.0
+range = 7.0
+casts_shadows = true
+
+[entities.ground.transform]
+position = [0.0, -1.0, 0.0]
+scale = [120.0, 1.0, 120.0]
+
+[entities.ground.mesh]
+model = "assets:/models/block.glb"
+tint = [0.2, 0.22, 0.14]
+
+[entities.ball.transform]
+position = [-1.6, 0.7, 5.5]
+scale = [0.7, 0.7, 0.7]
+
+[entities.ball.mesh]
+model = "assets:/models/metal_0.glb"
+
+[entities.stone_0.transform]
+position = [1.04, 1.60, -7.91]
+rotation = [3.0, -10.0, -2.0]
+scale = [0.55, 1.70, 0.32]
+
+[entities.stone_0.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]
+
+[entities.stone_1.transform]
+position = [4.60, 2.00, -5.86]
+rotation = [-4.0, -50.0, 3.0]
+scale = [0.55, 2.10, 0.32]
+
+[entities.stone_1.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]
+
+[entities.stone_2.transform]
+position = [6.00, 1.40, -2.00]
+rotation = [2.0, -90.0, 5.0]
+scale = [0.55, 1.50, 0.32]
+
+[entities.stone_2.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]
+
+[entities.stone_3.transform]
+position = [4.60, 2.30, 1.86]
+rotation = [5.0, -130.0, 0.0]
+scale = [0.55, 2.40, 0.32]
+
+[entities.stone_3.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]
+
+[entities.stone_4.transform]
+position = [1.04, 1.80, 3.91]
+rotation = [-2.0, -170.0, -4.0]
+scale = [0.55, 1.90, 0.32]
+
+[entities.stone_4.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]
+
+[entities.stone_5.transform]
+position = [-3.00, 1.20, 3.20]
+rotation = [0.0, -210.0, 2.0]
+scale = [0.55, 1.30, 0.32]
+
+[entities.stone_5.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]
+
+[entities.stone_6.transform]
+position = [-5.64, 2.10, 0.05]
+rotation = [-3.0, -250.0, 3.0]
+scale = [0.55, 2.20, 0.32]
+
+[entities.stone_6.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]
+
+[entities.stone_7.transform]
+position = [-5.64, 1.70, -4.05]
+rotation = [4.0, -290.0, -1.0]
+scale = [0.55, 1.80, 0.32]
+
+[entities.stone_7.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]
+
+[entities.stone_8.transform]
+position = [-3.00, 1.90, -7.20]
+rotation = [1.0, -330.0, -3.0]
+scale = [0.55, 2.00, 0.32]
+
+[entities.stone_8.mesh]
+model = "assets:/models/block.glb"
+tint = [0.55, 0.55, 0.58]

@@ -600,6 +600,27 @@ sun_color = [0.6, 0.5, 0.4]
 scattering = 1.5
 forwardness = -0.2
 reach = 30.0
+patchiness = 0.75
+patch_size = 3.0
+drift = [0.5, 0.0, -1.0]
+
+[entities.ghost.transform]
+position = [0.0, 0.0, -5.0]
+scale = [2.0, 1.0, 1.0]
+
+[entities.ghost.fog_patch]
+size = [1.0, 2.0, 3.0]
+round = false
+color = [0.4, 0.5, 0.6]
+glow = [0.0, 0.3, 0.0]
+density = 0.8
+edge = 0.25
+patchiness = 0.5
+patch_size = 0.7
+drift = [0.0, 0.2, 0.0]
+
+[entities.clear.fog_patch]
+density = 0.0
 )";
     in_frame([&](App& app, Renderer& renderer, rhi::CommandList& commands) {
         auto world = app.scenes().parse(scene);
@@ -610,10 +631,20 @@ reach = 30.0
 
         for (const std::string_view mistake :
              {"scattering = -1.0", "reach = -1.0", "density = -1.0", "start = -1.0",
-              "falloff = -0.1", "most = 1.5", "sky = -0.5", "color = 3", "colour = [1, 1, 1]"}) {
+              "falloff = -0.1", "most = 1.5", "sky = -0.5", "color = 3", "colour = [1, 1, 1]",
+              "patchiness = 1.5", "patch_size = 0.0", "drift = 1.0"}) {
             CAPTURE(mistake);
             CHECK_FALSE(
                 app.scenes().parse(std::format("[entities.a.fog]\n{}\n", mistake)).has_value());
+        }
+        CHECK(app.scenes().parse("[entities.plain.fog_patch]\n").has_value());
+        for (const std::string_view mistake :
+             {"size = [1.0, 0.0, 1.0]", "density = -1.0", "edge = 2.0", "patchiness = -0.1",
+              "patch_size = 0.0", "shape = 1"}) {
+            CAPTURE(mistake);
+            CHECK_FALSE(app.scenes()
+                            .parse(std::format("[entities.a.fog_patch]\n{}\n", mistake))
+                            .has_value());
         }
     });
     const std::optional<renderer::Fog> fog = last_frame().fog;
@@ -629,6 +660,25 @@ reach = 30.0
     CHECK(fog->scattering == Approx(1.5f));
     CHECK(fog->forwardness == Approx(-0.2f));
     CHECK(fog->reach == Approx(30.0f));
+    CHECK(fog->patchiness == Approx(0.75f));
+    CHECK(fog->patch_size == Approx(3.0f));
+    CHECK(fog->drift.z == Approx(-1.0f));
+
+    // Fog in one place, as large as it and its entity make it, and none for a clear one.
+    REQUIRE(last_frame().fog_patches.size() == 1);
+    const renderer::FogPatch& patch = last_frame().fog_patches[0];
+    CHECK(patch.box.columns[0].x == Approx(2.0f));
+    CHECK(patch.box.columns[1].y == Approx(2.0f));
+    CHECK(patch.box.columns[2].z == Approx(3.0f));
+    CHECK(patch.box.columns[3].z == Approx(-5.0f));
+    CHECK_FALSE(patch.round);
+    CHECK(patch.color.y == Approx(0.5f));
+    CHECK(patch.glow.y == Approx(0.3f));
+    CHECK(patch.density == Approx(0.8f));
+    CHECK(patch.edge == Approx(0.25f));
+    CHECK(patch.patchiness == Approx(0.5f));
+    CHECK(patch.patch_size == Approx(0.7f));
+    CHECK(patch.drift.y == Approx(0.2f));
 }
 
 TEST_CASE_FIXTURE(RenderFixture, "Renderer gives decals in their order, each from its box") {

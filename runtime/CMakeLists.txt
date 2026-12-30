@@ -31,6 +31,7 @@ add_library(dream_runtime STATIC
     src/level.cpp
     src/shape_surface.cpp
     src/sight.cpp
+    src/skies.cpp
     src/world_memory.cpp
     src/display.cpp
     src/graphics_quality.cpp
@@ -113,6 +114,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_interaction
     dream::interface_inverse_kinematics
     dream::interface_ragdoll
+    dream::interface_sky
     dream::interface_acoustics
     dream::interface_music
     dream::interface_navigation
@@ -167,6 +169,7 @@ if(DREAM_BUILD_TESTS)
             tests/interactions_test.cpp
             tests/inverse_kinematics_test.cpp
             tests/ragdolls_test.cpp
+            tests/skies_test.cpp
             tests/acoustics_test.cpp
             tests/music_test.cpp
             tests/navigation_test.cpp

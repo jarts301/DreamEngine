@@ -195,6 +195,11 @@ struct Environment {
     float rotation = 0.0f;
     // Whether it is drawn behind the scene, where nothing else is, in place of the clear color.
     bool background = true;
+    // The sun's disc over it (ADR 0185): the way to it, with length 1, how bright it is, in the
+    // sun's units, and half its width in radians, 0 for none.
+    core::Vec3 to_sun{0.0f, 1.0f, 0.0f};
+    core::Vec3 sun_light{0.0f, 0.0f, 0.0f};
+    float sun_radius = 0.0f;
 };
 
 // Fog over the 3D scene (ADR 0146): it hides what is far, and with a falloff lies low, as mist in a
@@ -226,6 +231,35 @@ struct Fog {
     float forwardness = 0.4f;
     // How far from the camera light shows in it, in meters. Nearer is finer.
     float reach = 64.0f;
+    // How much it gathers in patches, with thinner air between them (ADR 0186): 0 is even, and at 1
+    // some places have none. They are about `patch_size` meters wide, and drift by as many meters
+    // each second, by Frame::material_time. Only as far as `reach`, and only some renderers draw
+    // it, such as 'forward_hd'.
+    float patchiness = 0.0f;
+    float patch_size = 6.0f;
+    core::Vec3 drift{0.0f, 0.0f, 0.0f};
+};
+
+// Fog in one place, such as mist in a hollow, smoke or a ghost (ADR 0186), over the scene's own. It
+// catches the lights as that does, and shows only as far as that one's reach. Only some renderers
+// draw it, such as 'forward_hd'.
+struct FogPatch {
+    // From a cube from -0.5 to 0.5 to the world.
+    core::Mat4 box;
+    // A ball that fills the box, or the box itself.
+    bool round = true;
+    // Over the color of the scene's fog, whose light it is in, or of a default Fog without one.
+    core::Vec3 color{1.0f, 1.0f, 1.0f};
+    // The light it sends out by itself.
+    core::Vec3 glow{0.0f, 0.0f, 0.0f};
+    // How much it thickens with each meter, inside.
+    float density = 0.3f;
+    // How much of the way to its middle it thins out toward its edge, from 0 to 1.
+    float edge = 0.6f;
+    // As Fog's.
+    float patchiness = 0.0f;
+    float patch_size = 2.0f;
+    core::Vec3 drift{0.0f, 0.0f, 0.0f};
 };
 
 // The scene's wind, which the game's material shaders read (ADR 0147). It moves nothing by itself.
@@ -481,6 +515,8 @@ struct Frame {
     std::span<const Decal> decals{};
     // Without one, the scene's colors are shown as they are.
     std::optional<ColorGrading> grading{};
+    // The nearest are drawn when there are more than a renderer takes. They need no `fog`.
+    std::span<const FogPatch> fog_patches{};
 };
 
 // What one frame drew, for profiling and tests.

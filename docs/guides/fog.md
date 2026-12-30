@@ -38,7 +38,10 @@ sun_color = [0.3, 0.2, 0.1]
 | `sun_color` | none | Added to the color when looking toward the sun |
 | `scattering` | 0 | With `forward_hd`: how much of the lights' light shows in it, as beams and glows ([Graphics for PCs](pc-graphics.md#light-in-the-fog)) |
 | `forwardness` | 0.4 | With `scattering`: 0 shows alike from all sides, near 1 mostly toward the light |
-| `reach` | 64 | With `scattering`: how many meters from the camera the light shows |
+| `reach` | 64 | With `scattering` or `patchiness`: how many meters from the camera they show |
+| `patchiness` | 0 | With `forward_hd`: how much it gathers in patches. 0 is even, and at 1 some places have none |
+| `patch_size` | 6 | About how wide they are, in meters |
+| `drift` | none | How they move, in meters each second |
 
 The world's first `fog` is used. In code it is `runtime::Fog`, which a game can change at any time:
 
@@ -50,6 +53,49 @@ fog.density = 0.03f + 0.05f * storm;
 Remove the component to have none. The first frame with fog makes the shaders' pipelines for it,
 which took a Redmi Note 10S about 0.3 s in the sample, so a game that brings fog in later, such as
 with the weather, does best to start with a very thin one while it loads: `density = 0.0001`.
+
+## Mist that drifts, and fog in one place
+
+These need the `forward_hd` renderer ([Graphics for PCs](pc-graphics.md)). The others draw the scene's
+fog even, and no `fog_patch`. The [skies](../../samples/skies) sample shows both.
+
+**Patches** make mist look alive:
+
+```toml
+[entities.mist.fog]
+density = 0.06
+falloff = 0.9        # Low over the ground.
+patchiness = 0.9
+patch_size = 7.0
+drift = [0.5, 0.0, 0.15]
+reach = 60.0
+```
+
+**A `fog_patch`** is fog around its entity, and turns, moves and scales with it:
+
+```toml
+[entities.hollow.fog_patch]   # Every setting is optional.
+size = [8.0, 2.4, 6.0]        # In meters. Default [4, 2, 4].
+round = true                  # A ball that fills the size, or a box.
+color = [1.0, 1.0, 1.0]       # Over the color of the scene's fog.
+glow = [0.0, 0.0, 0.0]        # The light it sends out by itself.
+density = 0.7                 # Default 0.3.
+edge = 0.6                    # How much of the way to its middle it thins out.
+patchiness = 0.8              # As the fog's; default 0.
+patch_size = 2.0
+drift = [0.2, 0.05, 0.0]
+```
+
+- **A ghost or a wisp:** a small one with `patchiness = 1`, a `patch_size` of a third of its width, a
+  `drift` upward and some `glow`. The game moves its entity.
+- **Steam or poison in a room:** `round = false`, as large as the room.
+- **Without fog around it:** it needs no `fog` in the scene. To light it with lamps, give the scene a
+  `fog` with `density = 0` and some `scattering`.
+- **It fades in and out** as the game changes its `density`.
+
+At most 32 show at once, the nearest, and only within the scene's fog's `reach`, or 64 meters without
+one. They drift by the time that material shaders read, so `Renderer::set_material_time` stops them in a
+pause menu.
 
 ## Starting points
 
@@ -82,8 +128,8 @@ check it with the camera at its furthest.
 
 ## Limits
 
-- One fog for the whole scene, not patches of it. For a patch, use soft
-  [particles](particles.md).
+- One fog for the whole scene. Patches of it, and fog in one place, need `forward_hd`. With other
+  renderers, use soft [particles](particles.md).
 - Light shows in it, as beams and glows, only with `forward_hd` on PCs
   ([Graphics for PCs](pc-graphics.md#light-in-the-fog)).
 - Lamps and reflections aren't dimmed by the fog on their way to a surface.

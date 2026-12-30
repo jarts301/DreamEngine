@@ -343,7 +343,10 @@ struct SkyConstants {
     std::array<Vec4, 4> clip_to_world;
     Vec4 eye;
     Vec4 environment;
+    Vec4 to_sun;
+    Vec4 sun_light;
 };
+static_assert(sizeof(SkyConstants) <= rhi::k_max_push_constant_size);
 
 // The block of forward_hd's passes over the whole screen (ADR 0163), as screen.slang has it.
 struct ScreenUniforms {
@@ -387,6 +390,10 @@ constexpr platform::SurfaceSize k_fog_boxes_size{160 * 8, 90 * 8};
 constexpr rhi::TextureFormat k_fog_format = rhi::TextureFormat::Rgba16Float;
 // How much of a box's light is the frames' before.
 constexpr float k_fog_kept = 0.9f;
+// How many places may have fog of their own (ADR 0186), and after how many of the fog's patches
+// they come again, as fog_patches.slang has it.
+constexpr std::size_t k_max_fog_patches = 32;
+constexpr float k_fog_repeats = 256.0f;
 
 // The block of the passes that fill them, as fog_boxes.slang has it.
 struct FogUniforms {
@@ -399,7 +406,19 @@ struct FogUniforms {
     // How much light the fog sends on, how much of it goes straight on, and whether there are
     // lamps.
     Vec4 scattering;
+    // How far the fog's patches have drifted, and 1 over their size.
+    Vec4 drift;
+    // How much it gathers in them, and how many places have fog of their own, which follow.
+    Vec4 gathers;
+    struct Patch {
+        std::array<Vec4, 3> to_box;
+        Vec4 color;
+        Vec4 shape;
+        Vec4 drift;
+    };
+    std::array<Patch, k_max_fog_patches> patches;
 };
+static_assert(sizeof(FogUniforms) <= rhi::k_max_draw_uniform_size);
 
 // The pictures that lights shine through, in one texture (ADR 0165), as shadows.slang has them:
 // four across and four down.
@@ -1252,6 +1271,60 @@ std::array<Vec4, 4> fog_uniforms(const Fog& fog, const View& camera, bool sun) {
             // How far light shows in it, which only forward_hd's shaders read: filled in with the
             // boxes (ADR 0164).
             Vec4{camera.z_far, std::clamp(fog.sky, 0.0f, 1.0f), 0.0f, 0.0f}};
+}
+
+// Whether light, patches or places of its own show in the frame's fog, which takes boxes.
+bool needs_fog_boxes(const Frame& frame) {
+    return !frame.fog_patches.empty() || (frame.fog.has_value() && (frame.fog->scattering > 0.0f ||
+                                                                    frame.fog->patchiness > 0.0f));
+}
+
+// How far patches of `size` have drifted at a time, started over where they come again, so that it
+// stays exact, and 1 over their size.
+Vec4 fog_drift(Vec3 drift, float size, float time) {
+    const float wide = std::max(size, 0.01f);
+    const float repeats = wide * k_fog_repeats;
+    return Vec4{std::fmod(drift.x * time, repeats), std::fmod(drift.y * time, repeats),
+                std::fmod(drift.z * time, repeats), 1.0f / wide};
+}
+
+// The places with fog of their own, the nearest when there are too many. Returns how many.
+std::size_t place_fog_patches(const Frame& frame,
+                              std::array<FogUniforms::Patch, k_max_fog_patches>& out) {
+    std::vector<std::pair<float, const FogPatch*>> nearest;
+    for (const FogPatch& patch : frame.fog_patches) {
+        const Vec4& middle = patch.box.columns[3];
+        nearest.emplace_back(core::length(Vec3{middle.x, middle.y, middle.z} - frame.view->eye),
+                             &patch);
+    }
+    if (nearest.size() > k_max_fog_patches) {
+        std::ranges::stable_sort(nearest, {}, &std::pair<float, const FogPatch*>::first);
+    }
+    std::size_t count = 0;
+    for (const auto& [distance, patch] : nearest) {
+        if (count == k_max_fog_patches) {
+            break;
+        }
+        // One that is flat has no inside.
+        const std::optional<Mat4> to_box = core::inverse(patch->box);
+        if (!to_box.has_value()) {
+            continue;
+        }
+        FogUniforms::Patch& placed = out[count++];
+        const std::array<Vec4, 4>& columns = to_box->columns;
+        placed.to_box = {Vec4{columns[0].x, columns[1].x, columns[2].x, columns[3].x},
+                         Vec4{columns[0].y, columns[1].y, columns[2].y, columns[3].y},
+                         Vec4{columns[0].z, columns[1].z, columns[2].z, columns[3].z}};
+        const Vec3 around = frame.fog->color;
+        placed.color = extend(
+            Vec3{patch->color.x * around.x, patch->color.y * around.y, patch->color.z * around.z} +
+                patch->glow,
+            std::max(patch->density, 0.0f));
+        placed.shape = Vec4{std::clamp(patch->edge, 0.0f, 1.0f), patch->round ? 1.0f : 0.0f,
+                            std::clamp(patch->patchiness, 0.0f, 1.0f), 0.0f};
+        placed.drift = fog_drift(patch->drift, patch->patch_size, frame.material_time);
+    }
+    return count;
 }
 
 // The time and the wind as material shaders read them (ADR 0147): MaterialBlock::clock.
@@ -3282,9 +3355,11 @@ bool ForwardRenderer::draw_sky(rhi::CommandList& commands, const Frame& frame,
     const Environment& environment = *frame.environment;
     const SkyConstants constants{
         .clip_to_world = clip_to_world->columns,
-        .eye = extend(frame.view->eye, 1.0f),
+        .eye = extend(frame.view->eye, environment.sun_radius * environment.sun_radius),
         .environment = Vec4{environment.intensity, 0.0f, std::cos(environment.rotation),
-                            std::sin(environment.rotation)}};
+                            std::sin(environment.rotation)},
+        .to_sun = extend(environment.to_sun, 0.0f),
+        .sun_light = extend(environment.sun_light, 0.0f)};
     bind(commands, m_pipelines->sky.get());
     if (m_fog_in_frame) {
         commands.set_uniforms(uniforms);
@@ -4782,8 +4857,10 @@ void ForwardRenderer::make_fog_twin(rhi::PipelineHandle plain) {
 }
 
 bool ForwardRenderer::prepare_fog(const Frame& frame) {
-    if (!frame.view.has_value() || !frame.fog.has_value() || !(frame.fog->density > 0.0f) ||
-        !(frame.fog->most > 0.0f)) {
+    // Places with fog of their own show in a scene whose own is clear (ADR 0186).
+    const bool places = k_hd && m_settings.volumetric_fog && !frame.fog_patches.empty();
+    if (!frame.view.has_value() || !frame.fog.has_value() ||
+        !(frame.fog->density > 0.0f || places) || !(frame.fog->most > 0.0f)) {
         return false;
     }
     m_fog_used = true;
@@ -4914,6 +4991,14 @@ FrameStats ForwardRenderer::render(rhi::CommandList& commands, const Frame& fram
         commands.begin_render_pass(frame.clear_color);
         commands.end_render_pass();
         return stats;
+    }
+    if constexpr (k_hd) {
+        if (!frame.fog.has_value() && !frame.fog_patches.empty() && m_settings.volumetric_fog) {
+            // Clear, for the places with fog of their own to be in (ADR 0186).
+            Frame clear = frame;
+            clear.fog = Fog{.density = 0.0f};
+            return render(commands, clear);
+        }
     }
     // Before the filter's, which makes a twin of every pipeline that draws into the window.
     m_fog_in_frame = !k_sprites_only && prepare_fog(frame);
@@ -5175,7 +5260,7 @@ void ForwardRenderer::draw_fog(rhi::CommandList& commands, const Frame& frame,
                          core::length(m_last_fog->camera.eye - view.eye) < k_jump_meters &&
                          core::dot(m_last_fog->camera.forward, forward) > 0.5f;
     const auto place = static_cast<std::uint32_t>(m_frame_number % k_jitter_cycle);
-    const FogUniforms boxes{
+    FogUniforms boxes{
         .clip_to_world = clip_to_world,
         .world_to_last = follows ? m_last_fog->camera.view_projection : view.view_projection,
         .forward = extend(forward, uniforms.view_or_fog[3].z),
@@ -5184,7 +5269,11 @@ void ForwardRenderer::draw_fog(rhi::CommandList& commands, const Frame& frame,
                          : Vec4{},
         .scattering =
             Vec4{std::max(fog.scattering, 0.0f), std::clamp(fog.forwardness, -0.95f, 0.95f),
-                 m_light_texture.exists() ? 1.0f : 0.0f, 0.0f}};
+                 m_light_texture.exists() && fog.scattering > 0.0f ? 1.0f : 0.0f, 0.0f},
+        .drift = fog_drift(fog.drift, fog.patch_size, frame.material_time),
+        .gathers = Vec4{std::clamp(fog.patchiness, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f},
+        .patches = {}};
+    boxes.gathers.y = static_cast<float>(place_fog_patches(frame, boxes.patches));
     m_last_fog = LastFog{.camera = {view.view_projection, view.eye, forward},
                          .reach = uniforms.view_or_fog[3].z,
                          .frame = m_frame_number};
@@ -5429,8 +5518,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     const bool decals = can_prepass && prepare_decals(given);
     const bool prepass = can_prepass && (m_prepass_always || decals);
     m_fog_boxes_in_frame = k_hd && m_fog_in_frame && hdr && m_hdr_color.exists() &&
-                           m_settings.volumetric_fog && given.fog->scattering > 0.0f &&
-                           make_fog_boxes();
+                           m_settings.volumetric_fog && needs_fog_boxes(given) && make_fog_boxes();
     stats.decals = decals ? static_cast<std::uint32_t>(m_decal_instances.size()) : 0;
     if (!prepass) {
         m_last_camera.reset();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dream/core/math/vector.h"
 #include "dream/core/result.h"
 #include "dream/rhi/rhi.h"
 #include "dream/runtime/asset_manager.h"
@@ -49,10 +50,21 @@ struct EnvironmentAsset {
 //     rotation = 0.0        # Degrees around +Y.
 //     background = true     # Drawn behind the scene, in place of the clear color.
 struct EnvironmentLight {
+    // The sun's disc, drawn over the background where nothing hides it (ADR 0185). `toward` points
+    // to it, and its light isn't multiplied by the intensity. A radius of 0, in radians, draws
+    // none.
+    struct Sun {
+        core::Vec3 toward{0.0f, 1.0f, 0.0f};
+        core::Vec3 light;
+        float radius = 0.0f;
+    };
+
     AssetRef<EnvironmentAsset> map;
     float intensity = 1.0f;
     float rotation_degrees = 0.0f;
     bool background = true;
+    // For code only, such as Skies.
+    Sun sun{};
 };
 
 class SceneLoader;

@@ -17,7 +17,8 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Material shaders](docs/guides/material-shaders.md) | Your own looks for Blender materials: wind, dissolving, water or a toon look, on top of the engine's lighting |
 | [Lighting](docs/guides/lighting.md) | The sun, point lights and spot lights: placing them, their shadows, and how bright to make them |
 | [Environment lighting and bloom](docs/guides/environment.md) | Light from the surroundings, from environment images, and bloom |
-| [Fog](docs/guides/fog.md) | A haze over what is far, mist lying in a valley, and a glow toward the sun |
+| [Skies](docs/guides/sky.md) | A sky that follows the sun, through day, dusk and night, and lights the scene |
+| [Fog](docs/guides/fog.md) | A haze over what is far, mist lying in a valley or drifting in patches, and a glow toward the sun |
 | [Particles](docs/guides/particles.md) | Emitters and their settings, flipbooks, trails and effect files, on the CPU or the GPU, and how to make common effects |
 | [Compute shaders](docs/guides/compute.md) | Work on the GPU that isn't drawing: storage buffers, dispatches, reading results in a draw |
 | [2D games](docs/guides/sprites.md) | Sprites, sprite sheets and their animation, tile maps from Tiled, parallax backgrounds and atlases |
@@ -558,6 +559,11 @@ night. [Environment lighting and bloom](docs/guides/environment.md)
 explains finding images, brightness and tuning bloom, and
 [ADR 0040](docs/adr/0040-environment-lighting-and-bloom.md) records the design.
 
+With `sky = ["atmosphere"]` listed, a `sky` in the scene takes the picture's place. It is worked out from
+where the sun is, so a game only turns its light, and the sky, the light on everything, the sun's color
+and the fog's follow, from noon to night. `samples/skies` shows it, [Skies](docs/guides/sky.md) explains
+it, and [ADR 0185](docs/adr/0185-skies.md) records the design.
+
 ## Fog
 
 A `fog` hides what is far from the camera, or lies low as mist, over the scene's models, sky,
@@ -570,6 +576,9 @@ density = 0.09
 start = 9.0
 falloff = 0.3
 ```
+
+With `forward_hd`, fog also gathers in patches that drift, and a `fog_patch` is fog in one place, such as
+mist in a hollow or a ghost ([ADR 0186](docs/adr/0186-fog-in-patches.md)).
 
 `samples/fog` changes between a mist, a haze, a low sun and none. [Fog](docs/guides/fog.md) explains
 its settings, and [ADR 0146](docs/adr/0146-fog.md) records the design.
@@ -1173,6 +1182,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `navigation` | `recast`, `null` | all | all | Finds ways through the level for characters, with Recast and Detour, on a thread of its own; `null` finds none. Optional; see [Enemies](docs/guides/enemies.md). |
 | `perception` | `senses`, `null` | all | all | What enemies see and hear, how sure they are and what they remember; `null` notices nobody. Optional; see [Enemies](docs/guides/enemies.md#seeing-and-hearing). |
 | `behavior` | `tree`, `null` | all | all | Decides what enemies do: `tree` by behavior trees in files; `null` nothing. Optional; see [Enemies](docs/guides/enemies.md#deciding). |
+| `sky` | `atmosphere`, `null` | all | all | The sky and its light from where the sun is; `null` is gray. Optional; see [Skies](docs/guides/sky.md). |
 | `inverse_kinematics` | `analytic`, `null` | all | all | Bends poses to fit the ground and to look at things; `null` leaves them to their clips. Optional; see [Bodies that fit the ground](docs/guides/bodies.md#feet). |
 | `ragdoll` | `jointed`, `null` | all | all | Bodies that fall limp; `null` leaves them standing. Optional, and best with `jolt`; see [Bodies that fit the ground](docs/guides/bodies.md#falling). |
 | `acoustics` | `rooms`, `null` | all | all | Where sounds in other rooms are heard from, how walls and doors muffle them and how rooms echo; `null` leaves them as they are. Optional, and needs `miniaudio`; see [Sound](docs/guides/sound.md#rooms-and-doors). |

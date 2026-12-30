@@ -30,6 +30,15 @@ struct FogUniforms {
     // x: how much of the light that shines on the fog it sends on. y: how much more of it goes
     // straight on than back, from -1 to 1. z: 1 when there are point and spot lights.
     float4 scattering;
+    // How the fog gathers in patches (ADR 0186). xyz: how far they have drifted. w: 1 over their
+    // size.
+    float4 drift;
+    // x: how much it does, from 0 to 1. y: how many places have fog of their own.
+    float4 gathers;
+    // Six for each of those: the rows of the matrix from the world to its box, from -0.5 to 0.5; its
+    // color and density; how much of it is edge, whether it is round, and how much it gathers in
+    // patches; and their drift.
+    float4 patches[192];
 };
 
 [[vk::binding(8, 0)]]

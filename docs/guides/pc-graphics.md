@@ -75,6 +75,9 @@ reach = 24.0                  # Meters from the camera. Past it, the fog is as w
 - A light that goes out leaves its glow for a moment, so prefer fading lights to flickering ones
   where the mist is thick.
 
+The fog can also gather in patches that drift, and lie in single places: see
+[Fog](fog.md#mist-that-drifts-and-fog-in-one-place).
+
 ## Decals
 
 A `decal` lays a picture over whatever is in its box: stains, cracks, posters, puddles, footprints.
@@ -288,5 +291,5 @@ pass draws every opaque part a second time, so it costs more in scenes with many
   and NVIDIA's DLSS come later in
   [Phase 18](../roadmap.md#phase-18-third-person-games-in-rich-places).
 - Blended surfaces, such as glass, neither get ambient occlusion nor give it, and take no decals.
-- One fog and one color grading for the whole view, and no patches or drifting wisps in the fog.
+- One color grading for the whole view.
 - At most 1024 decals in view, and 16 pictures for spot lights at once. Point lights have none.
