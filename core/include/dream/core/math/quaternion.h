@@ -59,6 +59,26 @@ struct Quat {
 }
 
 // Interpolates along the shortest path. Expects normalized quaternions.
+// The shortest turn from one direction to another, whatever their lengths. None if either has none.
+[[nodiscard]] inline Quat rotation_between(Vec3 from, Vec3 to) noexcept {
+    constexpr float k_tiny = 1e-6f;
+    if (length(from) < k_tiny || length(to) < k_tiny) {
+        return Quat{};
+    }
+    const Vec3 a = normalized(from);
+    const Vec3 across = cross(a, normalized(to));
+    const float sine = length(across);
+    const float angle = std::atan2(sine, dot(a, normalized(to)));
+    if (angle < k_tiny) {
+        return Quat{};
+    }
+    // Opposite directions have no axis of their own, and any across them does.
+    const Vec3 axis = sine > k_tiny ? across
+                                    : cross(a, std::abs(a.x) < 0.7f ? Vec3{1.0f, 0.0f, 0.0f}
+                                                                    : Vec3{0.0f, 1.0f, 0.0f});
+    return quat_from_axis_angle(normalized(axis), angle);
+}
+
 [[nodiscard]] inline Quat slerp(Quat a, Quat b, float t) noexcept {
     float cos_angle = dot(a, b);
     if (cos_angle < 0.0f) {

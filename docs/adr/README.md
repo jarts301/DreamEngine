@@ -200,3 +200,5 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0180](0180-sound-groups-effects-and-echo.md) | Groups of voices, muffling, one echo for the place, and starting on the same sample, in `audio` with `miniaudio`; other modules may lack them |
 | [0181](0181-acoustics.md) | An `acoustics` interface with `rooms`: sounds come through doors, are muffled by walls and echo as the room does |
 | [0182](0182-layered-music.md) | A `music` interface with `layers`: scores in files whose layers follow the game's values, and pieces that change on a bar |
+| [0183](0183-inverse-kinematics.md) | An `inverse_kinematics` interface with `analytic`: feet that stand on stairs and slopes and heads that look at things, after the clips |
+| [0184](0184-ragdolls.md) | A `ragdoll` interface with `jointed`: bodies that fall limp from how they stood and get up again, and a swing-twist joint in `physics3d` with `jolt` |

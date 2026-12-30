@@ -172,9 +172,9 @@ pixel-art games, top-down 2D games, small 3D scenes with props and animated char
 played with a gamepad, games for players on one local network, prototypes and game jams.
 
 Not yet possible without writing engine code first:
-- **Characters:** inverse kinematics, facial morph targets and ragdolls (skeletal animation with
-  fades between clips, animation graphs that blend them, root motion, animation events, crowds and
-  clips built at build time exist).
+- **Characters:** facial morph targets, and moving hair and cloth (skeletal animation with fades
+  between clips, animation graphs that blend them, root motion, animation events, crowds, clips built
+  at build time, feet that fit the ground, heads that look at things and ragdolls exist).
 - **Rendering:** reflection probes for interiors (one environment lights the whole scene),
   visual effects beyond particles, very large open worlds (culling, instancing and LODs exist, and
   levels that load in areas, but no spatial structures or streaming of textures).
@@ -300,9 +300,9 @@ anti-aliasing, light in fog, decals, pictures that lights shine through, color g
 upscaling. So is its third, connected places: areas
 load in the background around the player, rooms out of sight aren't drawn, places remember what
 happened in them, there are things to use, and the editor has handles, copying and prefabs to fill
-them. Of its fourth, enemies are done: they walk around walls, see, hear and decide. So is
-sound: it comes through doors, echoes as the room does, and music follows the game. Bodies that fall and
-feet that fit the ground are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+them. So is its fourth: enemies walk around walls, see, hear and decide; sound comes through doors and
+echoes as the room does, and music follows the game; feet stand on stairs and slopes, heads look at
+things, and bodies fall limp. Light and nature are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -344,7 +344,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, and sound that goes from room to room, with music in layers | Ragdolls and inverse kinematics, next; lighting, cinematics, ray tracing and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, and bodies that fit the ground and fall limp | Light and nature, next; cinematics, ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -415,7 +415,7 @@ the same games. Met.
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | Characters | Inverse kinematics and morph targets, which Phase 18 has in its plan (blend trees came with its [step 1](adr/0161-animation-graphs.md)) | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0069](adr/0069-animation-events.md), [0071](adr/0071-joints-once-per-frame.md), [0072](adr/0072-clips-built-at-build-time.md) |
+| 1 | Characters | Morph targets, which Phase 18 has in its plan (blend trees came with its [step 1](adr/0161-animation-graphs.md), and [inverse kinematics](adr/0183-inverse-kinematics.md) with step 4) | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0069](adr/0069-animation-events.md), [0071](adr/0071-joints-once-per-frame.md), [0072](adr/0072-clips-built-at-build-time.md) |
 | 2 | Mali phones | `gpu` particles on Mali GPUs with OpenGL ES, whose trails still read their points in the vertex shader; the particles are read as instances. Timings with OpenGL ES on Mali GPUs from before ADR 0082, which made the lights sample about five times faster there, are to be measured again | ADR [0066](adr/0066-gpu-particles.md), [0079](adr/0079-lighter-gpu-particles-on-mali.md), [0080](adr/0080-gpu-particles-as-instances.md), [0082](adr/0082-buffer-writes-on-mali-opengl-es.md) |
 | 3 | Materials and environment | Reflection probes for interiors, environments prepared at build time, order-independent transparency, antialiased cut-outs; for material shaders, textures of their own, and reading what is behind a surface | ADR [0033](adr/0033-pbr-materials-and-normal-maps.md), [0034](adr/0034-transparency.md), [0040](adr/0040-environment-lighting-and-bloom.md), [0143](adr/0143-material-shaders.md) |
 | 4 | Effects | Sorted blended particles in the `gpu` module, and soft particles cheap enough for Mali phones | ADR [0038](adr/0038-particles.md), [0058](adr/0058-soft-particles.md), [0066](adr/0066-gpu-particles.md), [0067](adr/0067-gpu-trails.md) |
@@ -430,7 +430,7 @@ the same games. Met.
   lights, and the slower phone's GPU is its slow part (ADR [0065](adr/0065-light-sorting-stays-on-the-cpu.md)).
 - Every sample there was on 2026-12-07 was checked that day on the Galaxy A52s's Adreno 642L, the
   Redmi Note 10S's Mali-G76 and the Galaxy A57's Xclipse 550; they draw the same.
-- Not yet given a place in any phase, though sections 2 and 3 name them: ragdolls, lit sprites,
+- Not yet given a place in any phase, though sections 2 and 3 name them: lit sprites,
   visual effects beyond particles, and very large worlds, with spatial structures and streaming.
 
 **Pass condition:** every feature that can be seen has a sample whose picture matches on the five
@@ -707,12 +707,12 @@ memory, and use what new ones have.
 | Filling places | Prefabs, groups of entities that scenes copy, with changes for one copy; handles, snapping, copying and prefabs in the editor | ADR [0175](adr/0175-prefabs.md), [0176](adr/0176-editor-tools.md), [The editor](guides/editor.md) | `places` |
 | Enemies | `navigation` with `recast`, for ways worked out on a thread as areas come and go; `perception` with `senses`, for sight, hearing and memory; `behavior` with `tree`, for behavior trees in files; and `null` for each. `Navigation`, `Perception` and `Behaviors` in the runtime, and `navigator`, `navigation_blocker`, `watcher`, `noticeable` and `behavior` in scenes | ADR [0177](adr/0177-navigation.md), [0178](adr/0178-perception.md), [0179](adr/0179-behavior.md), [Enemies](guides/enemies.md) | `enemies` |
 | Sound | Groups, muffling, echo and starting on the same sample in `audio`, with `miniaudio`; `acoustics` with `rooms`, for sound through doors and walls; `music` with `layers`, for scores that follow the game; and `null` for each. `Acoustics` and `Music` in the runtime, and `sound_room` and `sound_opening` in scenes | ADR [0180](adr/0180-sound-groups-effects-and-echo.md), [0181](adr/0181-acoustics.md), [0182](adr/0182-layered-music.md), [Sound](guides/sound.md) | `acoustics` |
+| Bodies that fit the ground | `inverse_kinematics` with `analytic`, for feet on stairs and slopes and heads that look at things; `ragdoll` with `jointed`, for bodies that fall limp and get up; `null` for each; and a swing-twist joint in `physics3d`, with `jolt`. `InverseKinematics` and `Ragdolls` in the runtime, and `legs`, `look_at` and `ragdoll` in scenes | ADR [0183](adr/0183-inverse-kinematics.md), [0184](adr/0184-ragdolls.md), [Bodies that fit the ground](guides/bodies.md) | `bodies` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 4 | Bodies that fit the ground | Ragdolls, feet that fit slopes and stairs, and heads that look at things | Steps 1 and 3 |
 | 5 | Light and nature | `light_baker` with `path_traced`, reflection probes and reflections from the screen, `sky` with `atmosphere`, water, `vegetation` with `instanced`, drawing decided on the GPU, `texture_streaming` with `mips`, fog in patches and wisps that drift, and mesh shaders where the card has them | Step 2 |
 | 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
 | 7 | New graphics cards | Ray-traced shadows, reflections and indirect light, upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
@@ -781,6 +781,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 18 | [places](../samples/places) | Rooms that load and unload behind doors while the game runs, aren't drawn while out of sight, and stay as they were left | Bundles (13), characters and cameras (18) |
 | 18 | [combat](../samples/combat) | Animation graphs with a layer for the arms, a sword held by a joint, and what it hits | Characters and cameras (18) |
 | 18 | [enemies](../samples/enemies) | Guards who walk around walls, see, hear, chase, search and give up | Animation graphs and characters (18) |
+| 18 | [bodies](../samples/bodies) | Feet on stairs and slopes, heads that follow a ball, and people who fall limp and get up | Animation graphs and characters (18) |
 | 18 | [acoustics](../samples/acoustics) | A radio behind a door, a hall that echoes, and music that follows the game | Animation graphs and characters (18) |
 | 18 | [graphics_hd](../samples/graphics_hd) | Ambient occlusion, temporal anti-aliasing, light in fog, decals, a lamp that shines through a picture, color grading and upscaling, each with a key that turns it off | Environment lighting and animation (12) |
 
@@ -839,7 +840,8 @@ has ambient occlusion, temporal anti-aliasing, light in fog, decals, color gradi
 a level's areas load around the player without a loading screen and remember what happened in them.
 The editor fills such places with handles and prefabs, and enemies find their way through them, see, hear
 and decide what to do. Sound comes through doors and echoes as the room does, and music follows the
-game. Bodies that fall and feet that fit the ground come next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
+game. Feet stand on stairs and slopes, heads look at things, and bodies fall limp. Light and nature
+come next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

@@ -91,6 +91,10 @@ struct Character3D {
     float air_acceleration = 8.0f;
     float gravity_scale = 1.0f;
 
+    // Without it, it isn't in the physics and stays where it is, such as while its body lies limp
+    // (Ragdolls). It is made again where its Transform is then.
+    bool enabled = true;
+
     // Set by Physics3D each step. `velocity` is how it really moved, for its animations.
     core::Vec3 velocity;
     physics3d::CharacterState::Ground ground = physics3d::CharacterState::Ground::InAir;
@@ -130,6 +134,15 @@ struct QueryFilter3D {
     std::uint32_t layers = physics3d::k_all_layers;
     // An entity not to find, such as the one that looks or shoots.
     Entity ignore = k_no_entity;
+};
+
+class Physics3D;
+
+// Published on the App's event bus from each Physics3D::step, once bodies have moved and before its
+// contacts, for what keeps bodies of its own in the backend.
+struct PhysicsStepped3D {
+    const Physics3D* physics = nullptr;
+    float seconds = 0.0f;
 };
 
 // The interpolation state Physics3D keeps on each moving entity.
@@ -280,6 +293,16 @@ public:
 
     void set_gravity(core::Vec3 gravity);
 
+    // Has rays and overlaps find an entity by a body made with the backend and not by this, such
+    // as a part of a ragdoll, until it is disclaimed or another world is attached.
+    void claim(physics3d::BodyHandle body, Entity entity);
+    void disclaim(physics3d::BodyHandle body);
+
+    // How far between the last two steps update_transforms last showed the world.
+    [[nodiscard]] float alpha() const noexcept {
+        return m_alpha;
+    }
+
     // Null until initialized.
     [[nodiscard]] physics3d::PhysicsWorld* backend() noexcept {
         return m_backend.get();
@@ -299,6 +322,7 @@ private:
     std::unique_ptr<physics3d::PhysicsWorld> m_backend;
     EventBus* m_events = nullptr;
     World* m_world = nullptr;
+    float m_alpha = 1.0f;
 
     std::unordered_map<Entity, physics3d::BodyHandle> m_bodies;
     std::unordered_map<std::uint64_t, Entity> m_entities;

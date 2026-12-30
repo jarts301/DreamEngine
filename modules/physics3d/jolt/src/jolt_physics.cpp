@@ -29,6 +29,7 @@
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -787,8 +788,11 @@ public:
     }
 
     Features features() const override {
-        return Features{
-            .level_shapes = true, .layers = true, .shape_casts = true, .characters = true};
+        return Features{.level_shapes = true,
+                        .layers = true,
+                        .shape_casts = true,
+                        .characters = true,
+                        .swing_twist = true};
     }
 
     core::Result<CharacterHandle> create_character(const CharacterDesc& desc) override {
@@ -1159,6 +1163,29 @@ private:
             settings->mNormalAxis1 = settings->mNormalAxis2 = perpendicular(axis);
             settings->mLimitsMin = lowest;
             settings->mLimitsMax = highest;
+            return JPH::Ref<JPH::TwoBodyConstraintSettings>(settings);
+        }
+        if (const auto* limb = std::get_if<SwingTwistJoint>(&type)) {
+            if (!(limb->swing_radians >= 0.0f && limb->swing_radians <= core::k_pi &&
+                  limb->min_twist_radians >= -core::k_pi && limb->min_twist_radians <= 0.0f &&
+                  limb->max_twist_radians >= 0.0f && limb->max_twist_radians <= core::k_pi &&
+                  limb->friction >= 0.0f)) {
+                return invalid("A swing-twist joint's limits must be within pi, around zero");
+            }
+            auto settings = new JPH::SwingTwistConstraintSettings();
+            const JPH::Quat a = to_jolt(limb->frame_a).Normalized();
+            const JPH::Quat b = to_jolt(limb->frame_b).Normalized();
+            // Jolt's first body is body_b, as in create_joint.
+            settings->mPosition1 = settings->mPosition2 = JPH::RVec3(to_jolt(limb->anchor));
+            settings->mTwistAxis1 = b.RotateAxisX();
+            settings->mTwistAxis2 = a.RotateAxisX();
+            settings->mPlaneAxis1 = b.RotateAxisY();
+            settings->mPlaneAxis2 = a.RotateAxisY();
+            settings->mNormalHalfConeAngle = limb->swing_radians;
+            settings->mPlaneHalfConeAngle = limb->swing_radians;
+            settings->mTwistMinAngle = limb->min_twist_radians;
+            settings->mTwistMaxAngle = limb->max_twist_radians;
+            settings->mMaxFrictionTorque = limb->friction;
             return JPH::Ref<JPH::TwoBodyConstraintSettings>(settings);
         }
         const auto& distance = std::get<DistanceJoint>(type);

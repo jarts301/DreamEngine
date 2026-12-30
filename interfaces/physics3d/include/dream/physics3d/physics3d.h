@@ -151,7 +151,24 @@ struct DistanceJoint {
     float max_distance = 1.0f;
 };
 
-using JointType = std::variant<FixedJoint, PointJoint, HingeJoint, DistanceJoint>;
+// Keeps a point of both bodies together, and lets body_a swing and twist against body_b only so
+// far, such as an arm in its shoulder. Each body has a frame, whose X axis is the one it twists
+// around, such as along the arm. The joint is in its middle where both frames agree, which needn't
+// be how the bodies are when it is created. Only for backends with Features::swing_twist.
+struct SwingTwistJoint {
+    core::Vec3 anchor;
+    core::Quat frame_a;
+    core::Quat frame_b;
+    // How far the X axes may part. 0 only twists, as an elbow does around the axis across it.
+    float swing_radians = 0.5f;
+    // By the right-hand rule around X, from -pi to 0 and from 0 to pi.
+    float min_twist_radians = -0.3f;
+    float max_twist_radians = 0.3f;
+    // How hard it is to move, in newton-meters, so that a limp body comes to rest.
+    float friction = 0.0f;
+};
+
+using JointType = std::variant<FixedJoint, PointJoint, HingeJoint, DistanceJoint, SwingTwistJoint>;
 
 // Anchors and axes are in world space, at the moment the joint is created.
 struct JointDesc {
@@ -185,6 +202,7 @@ struct Features {
     bool layers = false;       // BodyDesc::layers and collides_with, and QueryFilter::layers.
     bool shape_casts = false;  // cast_shape, and QueryFilter in cast_ray_filtered.
     bool characters = false;   // create_character and the functions after it.
+    bool swing_twist = false;  // SwingTwistJoint.
 };
 
 // A person or a creature that walks: an upright capsule that goes where it is told, slides along

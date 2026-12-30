@@ -468,7 +468,8 @@ void Physics3D::remove_stale() {
     for (auto it = m_characters.begin(); it != m_characters.end();) {
         const Character3D* const character =
             registry.valid(it->first) ? registry.try_get<Character3D>(it->first) : nullptr;
-        if (character == nullptr || character->character != it->second.character) {
+        if (character == nullptr || !character->enabled ||
+            character->character != it->second.character) {
             m_backend->destroy_character(it->second.character);
             m_entities.erase(key_of(it->second.body));
             it = m_characters.erase(it);
@@ -535,6 +536,12 @@ void Physics3D::create_characters() {
     Registry& registry = m_world->registry();
     for (const auto [entity, character, transform] :
          registry.view<Character3D, const Transform>().each()) {
+        if (!character.enabled) {
+            character.character = {};
+            character.velocity = {};
+            character.jump = 0.0f;
+            continue;
+        }
         if (character.failed || m_characters.contains(entity)) {
             continue;
         }
@@ -743,13 +750,23 @@ void Physics3D::step(float step_seconds) {
         }
     }
     if (m_events != nullptr) {
+        m_events->publish(PhysicsStepped3D{this, step_seconds});
         for (const Contact3D& contact : contacts) {
             m_events->publish(contact);
         }
     }
 }
 
+void Physics3D::claim(BodyHandle body, Entity entity) {
+    m_entities.insert_or_assign(key_of(body), entity);
+}
+
+void Physics3D::disclaim(BodyHandle body) {
+    m_entities.erase(key_of(body));
+}
+
 void Physics3D::update_transforms(float alpha) {
+    m_alpha = std::clamp(alpha, 0.0f, 1.0f);
     if (m_world == nullptr) {
         return;
     }
@@ -763,7 +780,10 @@ void Physics3D::update_transforms(float alpha) {
         if (!m_world->registry().valid(entity)) {
             continue;
         }
-        if (Transform* const transform = m_world->registry().try_get<Transform>(entity)) {
+        // One that is off is moved by others from now on.
+        const Character3D* const character = m_world->registry().try_get<Character3D>(entity);
+        Transform* const transform = m_world->registry().try_get<Transform>(entity);
+        if (transform != nullptr && (character == nullptr || character->enabled)) {
             transform->position = core::lerp(tracked.previous_position, tracked.position, t);
         }
     }
