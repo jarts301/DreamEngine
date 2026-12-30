@@ -360,6 +360,9 @@ struct ModelAsset {
     std::vector<std::vector<core::Mat4>> rest_skinning{};
     // The game's shader for each material, or empty when the model uses none.
     std::vector<ModelMaterialShader> material_shaders{};
+    // The file it came from, for reading it again, such as to work out the light of rooms
+    // (ADR 0187). Empty for a model made by code.
+    std::string path{};
 };
 
 // Puts a model on the GPU. Its cooked images, if any, are read with `decoder`, the project's

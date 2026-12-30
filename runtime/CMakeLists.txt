@@ -12,6 +12,7 @@ add_library(dream_runtime STATIC
     src/ads.cpp
     src/analytics.cpp
     src/audio.cpp
+    src/baked_light.cpp
     src/behaviors.cpp
     src/billing.cpp
     src/cloud_saves.cpp
@@ -28,6 +29,7 @@ add_library(dream_runtime STATIC
     src/interactions.cpp
     src/inverse_kinematics.cpp
     src/leaderboards.cpp
+    src/light_baking.cpp
     src/level.cpp
     src/shape_surface.cpp
     src/sight.cpp
@@ -109,6 +111,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_vibration
     dream::interface_camera_rig
     dream::interface_level_streaming
+    dream::interface_light_baker
     dream::interface_visibility
     dream::interface_world_state
     dream::interface_interaction
@@ -138,6 +141,7 @@ if(DREAM_BUILD_TESTS)
             tests/color_filter_test.cpp
             tests/crash_reports_test.cpp
             tests/crash_uploads_test.cpp
+            tests/baked_light_test.cpp
             tests/environment_test.cpp
             tests/event_bus_test.cpp
             tests/gamepad_test.cpp
@@ -170,6 +174,7 @@ if(DREAM_BUILD_TESTS)
             tests/inverse_kinematics_test.cpp
             tests/ragdolls_test.cpp
             tests/skies_test.cpp
+            tests/light_baking_test.cpp
             tests/acoustics_test.cpp
             tests/music_test.cpp
             tests/navigation_test.cpp

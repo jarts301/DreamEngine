@@ -171,7 +171,7 @@ struct Target {
 // The best format the device takes for a texture of this size and color space. ASTC 4x4 comes
 // first, for GPUs that read both, as Apple's do (ADR 0086): UASTC is made of ASTC 4x4 blocks, so it
 // becomes ASTC unchanged, and BC7 nearly so. PCs' GPUs read only BC7, and phones' only ASTC.
-Target choose_target(const rhi::Device& device, std::uint32_t width, std::uint32_t height,
+Target choose_target(const rhi::Device* device, std::uint32_t width, std::uint32_t height,
                      bool srgb) {
     const bool whole_blocks = width % 4 == 0 && height % 4 == 0;
     const std::array<Target, 2> compressed{
@@ -180,9 +180,9 @@ Target choose_target(const rhi::Device& device, std::uint32_t width, std::uint32
         Target{srgb ? rhi::TextureFormat::Bc7Srgb : rhi::TextureFormat::Bc7Unorm,
                KTX_TTF_BC7_RGBA},
     };
-    if (whole_blocks) {
+    if (whole_blocks && device != nullptr) {
         for (const Target& target : compressed) {
-            if (device.supports_texture_format(target.format)) {
+            if (device->supports_texture_format(target.format)) {
                 return target;
             }
         }
@@ -204,7 +204,8 @@ KTX_error_code transcode(ktxTexture2& texture, ktx_transcode_fmt_e format) {
     return result;
 }
 
-core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::Device& device) {
+// Without a device, as Rgba8.
+core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::Device* device) {
     if (!is_ktx2(file)) {
         return texture_error("The file is not a KTX2 texture");
     }
@@ -302,10 +303,13 @@ class KtxDecoder final : public TextureDecoder {
 public:
     core::Result<Decoded> decode(std::span<const std::byte> file,
                                  const rhi::Device& device) override {
-        return decode_ktx2(file, device);
+        return decode_ktx2(file, &device);
+    }
+    core::Result<Decoded> decode_plain(std::span<const std::byte> file) override {
+        return decode_ktx2(file, nullptr);
     }
     rhi::TextureFormat color_format(const rhi::Device& device) const override {
-        return choose_target(device, 4, 4, true).format;
+        return choose_target(&device, 4, 4, true).format;
     }
 };
 

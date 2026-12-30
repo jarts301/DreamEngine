@@ -30,10 +30,12 @@
 #include "dream/runtime/animation.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/game.h"
+#include "dream/runtime/light_baking.h"
 #include "dream/runtime/model.h"
 #include "dream/runtime/particles.h"
 #include "dream/runtime/program.h"
 #include "dream/runtime/renderer.h"
+#include "dream/runtime/skies.h"
 #include "dream/runtime/ui.h"
 #include "dream/runtime/world.h"
 
@@ -289,6 +291,19 @@ public:
         if (core::Result<void> ready = m_overlay.initialize(app, m_renderer); !ready.has_value()) {
             return ready;
         }
+        // The sky of scenes that have one worked out, which also lights their rooms as they bake.
+        if (app.has_module<sky::Skies>()) {
+            if (core::Result<void> ready = m_skies.initialize(app); !ready.has_value()) {
+                return ready;
+            }
+            m_has_skies = true;
+        }
+        if (app.has_module<light_baker::LightBaker>()) {
+            if (core::Result<void> ready = m_baking.initialize(app); !ready.has_value()) {
+                return ready;
+            }
+            m_bakes = true;
+        }
         m_panels = app.create_modules<editor_panel::EditorPanel>();
         if (app.has_module<editor_tool::EditorTool>()) {
             auto tool = app.create_module<editor_tool::EditorTool>();
@@ -386,6 +401,10 @@ public:
         use_pointer(app);
         // A change may have built another.
         world = prepare_world();
+        if (m_has_skies) {
+            m_skies.update(*world);
+        }
+        update_baking(*world);
         if (m_particles.system() != nullptr) {
             m_particles.update(*world, time.delta_seconds);
         }
@@ -694,6 +713,7 @@ private:
                 ui.tooltip("Reads the scene file again, dropping unsaved changes");
                 ui.same_line();
                 draw_play(ui);
+                draw_baking(ui);
                 if (m_scene->can_go_back()) {
                     ui.same_line();
                     if (ui.button("Back")) {
@@ -716,6 +736,50 @@ private:
             }
         }
         ui.end_window();
+    }
+
+    // "Bake light", for a scene with a room that has a baked_light (ADR 0187).
+    void draw_baking(debug_ui::DebugUi& ui) {
+        runtime::World* const world = m_scene->world();
+        if (!m_bakes || !m_project.has_value() || world == nullptr ||
+            world->registry().view<const runtime::BakedLight>().empty()) {
+            return;
+        }
+        ui.same_line();
+        if (m_baking.busy()) {
+            if (ui.button("Stop baking")) {
+                m_baking.stop();
+                m_status = "Stopped baking the light";
+            } else {
+                m_status = std::format("Baking the light: {:.0f}%", m_baking.progress() * 100.0f);
+            }
+        } else if (ui.button("Bake light")) {
+            const core::Result<void> started = m_baking.start(*world);
+            m_status = started.has_value() ? "Baking the light" : started.error().message;
+        }
+        ui.tooltip("Works out the light of the rooms with a baked_light, and writes their files");
+    }
+
+    void update_baking(runtime::World& world) {
+        const bool baking = m_baking.busy();
+        if (!m_baking.update(world)) {
+            if (baking && !m_baking.busy()) {
+                m_status = "The light couldn't be baked: see the log";
+            }
+            return;
+        }
+        // Into the project's folder that has the scene, or its first one.
+        fs::path folder = m_project->assets.empty() ? fs::path() : m_project->assets.front();
+        for (const fs::path& assets : m_project->assets) {
+            const fs::path within = m_scene->file().lexically_relative(assets);
+            if (!within.empty() && *within.begin() != "..") {
+                folder = assets;
+            }
+        }
+        const core::Result<std::size_t> saved = m_baking.save(folder);
+        m_status = saved.has_value() ? std::format("Baked the light of {} rooms into {}",
+                                                   saved.value(), folder.string())
+                                     : saved.error().message;
     }
 
     void draw_play(debug_ui::DebugUi& ui) {
@@ -1184,6 +1248,12 @@ private:
         const std::set<runtime::Entity> selected = selected_entities();
         for (const auto [entity, name] : world.registry().view<const runtime::Name>().each()) {
             const std::vector<core::Aabb> boxes = boxes_of(world, entity);
+            const auto* const room = world.registry().try_get<runtime::BakedLight>(entity);
+            const auto* const at = world.registry().try_get<runtime::WorldTransform>(entity);
+            if (room != nullptr && at != nullptr) {
+                lines.box(position_of(world, entity), core::rotation_of(at->matrix),
+                          room->size * 0.5f, Vec4{0.9f, 0.6f, 1.0f, 1.0f});
+            }
             const bool is_selected = is_inside(world, entity, selected);
             const Vec4 color = is_selected ? Vec4{1.0f, 0.75f, 0.1f, 1.0f}
                                            : Vec4{0.6f, 0.8f, 1.0f, 1.0f};
@@ -1210,6 +1280,11 @@ private:
     runtime::Renderer m_renderer;
     runtime::Particles m_particles;
     runtime::Animation m_animation;
+    // Only where the configuration lists their modules.
+    runtime::Skies m_skies;
+    runtime::LightBaking m_baking;
+    bool m_has_skies = false;
+    bool m_bakes = false;
     runtime::DebugOverlay m_overlay;
     std::vector<std::unique_ptr<editor_panel::EditorPanel>> m_panels;
     // Null without an editor_tool in the configuration.

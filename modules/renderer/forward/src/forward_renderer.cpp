@@ -377,7 +377,10 @@ constexpr std::uint32_t k_decal_color_slot = 9;
 constexpr std::uint32_t k_decal_surface_slot = 10;
 constexpr std::uint32_t k_pattern_slot = 11;
 constexpr std::uint32_t k_fog_slot = 12;
-static_assert(k_fog_slot < rhi::k_texture_slots);
+// The light of rooms, and the last frame's picture (ADR 0187, 0188).
+constexpr std::uint32_t k_room_slot = 13;
+constexpr std::uint32_t k_last_scene_slot = 14;
+static_assert(k_last_scene_slot < rhi::k_texture_slots);
 // Motion and normals, and the frames added up: both need more than 8 bits.
 constexpr rhi::TextureFormat k_motion_format = rhi::TextureFormat::Rgba16Float;
 constexpr rhi::TextureFormat k_history_format = rhi::TextureFormat::Rgba16Float;
@@ -640,6 +643,14 @@ constexpr std::uint32_t k_light_texture_width = 256;
 constexpr std::uint32_t k_light_texture_height = 32;
 constexpr std::uint32_t k_light_header_texels = 3;
 constexpr std::uint32_t k_texels_per_light = 5;
+// After forward_hd's lights, what room_light.slang and screen_reflections.slang read of each room
+// with light of its own (ADR 0187) and of the last frame's picture (ADR 0188).
+constexpr std::uint32_t k_most_rooms = 16;
+constexpr std::uint32_t k_texels_per_room = 7;
+constexpr std::uint32_t k_last_scene_texels = 6;
+// How many rows of rooms' light go to the graphics card in one frame: half a megabyte, as an
+// update must fit Direct3D 12's upload chunks and Vulkan's memory for a frame.
+constexpr std::uint32_t k_room_rows_a_frame = 128;
 // Where forward.slang reads the lights: the slot the tone-mapping pass reads its input from, which
 // the scene's pass doesn't use.
 constexpr std::uint32_t k_light_slot = 1;
@@ -699,8 +710,13 @@ constexpr float k_lit_depth_bias = k_hd ? -8.0f : 0.0f;
 constexpr std::uint32_t light_texture_rows(std::uint32_t joints) {
     return k_light_texture_height + joint_rows(joints) * (k_hd ? 2 : 1);
 }
-static_assert(k_light_header_texels + k_max_lights * k_texels_per_light +
-                  (k_clusters[0] * k_clusters[1] * k_clusters[2] + 1) / 2 <
+// Where the rooms' texels start. room_light.slang has it too.
+constexpr std::uint32_t k_first_room_texel =
+    k_light_header_texels + k_max_lights * k_texels_per_light;
+static_assert(!k_hd || k_first_room_texel == 1283);
+constexpr std::uint32_t k_first_cluster_texel =
+    k_first_room_texel + (k_hd ? k_most_rooms * k_texels_per_room + k_last_scene_texels : 0);
+static_assert(k_first_cluster_texel + (k_clusters[0] * k_clusters[1] * k_clusters[2] + 1) / 2 <
               k_light_texture_width * k_light_texture_height);
 
 struct Settings {
@@ -757,6 +773,12 @@ struct Settings {
     // Whether frames may have decals, and lights show in the fog (ADR 0164, 0165).
     bool decals = k_hd;
     bool volumetric_fog = k_hd;
+    // Whether smooth surfaces mirror what is on screen, and how far they look for it, in meters
+    // (ADR 0188).
+    bool screen_reflections = false;
+    float reflection_distance = 20.0f;
+    // Room for the light of rooms, in rows of 4 KB, taken once there is any (ADR 0187).
+    std::uint32_t baked_light_rows = 4096;
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -1046,6 +1068,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
         settings.temporal = anti_aliasing == "temporal";
         for (const auto& [name, setting] :
              {std::pair{"renderer.decals", &settings.decals},
+              std::pair{"renderer.screen_reflections", &settings.screen_reflections},
               std::pair{"renderer.volumetric_fog", &settings.volumetric_fog}}) {
             if (const std::optional<bool> on = config.get_bool(name)) {
                 *setting = *on;
@@ -1053,6 +1076,19 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
                 return setting_error(std::format("Setting '{}' must be true or false", name));
             }
         }
+        const double looks_to = config.get_float("renderer.screen_reflection_distance")
+                                    .value_or(settings.reflection_distance);
+        if (!(looks_to >= 1.0 && looks_to <= 1000.0)) {
+            return setting_error(
+                "Setting 'renderer.screen_reflection_distance' must be from 1 to 1000 meters");
+        }
+        settings.reflection_distance = static_cast<float>(looks_to);
+        const std::int64_t rows =
+            config.get_int("renderer.baked_light_rows").value_or(settings.baked_light_rows);
+        if (!(rows >= 256 && rows <= 16384)) {
+            return setting_error("Setting 'renderer.baked_light_rows' must be from 256 to 16384");
+        }
+        settings.baked_light_rows = static_cast<std::uint32_t>(rows);
         if (!(settings.hdr_format.has_value() && usable(k_motion_format))) {
             DREAM_LOG_WARNING("The graphics device can't draw what ambient occlusion, temporal "
                               "anti-aliasing, decals and light in fog need, so the scene is drawn "
@@ -1061,6 +1097,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
             settings.ambient_occlusion = false;
             settings.decals = false;
             settings.volumetric_fog = false;
+            settings.screen_reflections = false;
         }
     }
     if (!settings.hdr_format.has_value()) {
@@ -1107,6 +1144,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     settings.ambient_occlusion = project.ambient_occlusion && quality.ambient_occlusion;
     settings.temporal = project.temporal && quality.temporal_anti_aliasing;
     settings.volumetric_fog = project.volumetric_fog && quality.volumetric_fog;
+    settings.screen_reflections = project.screen_reflections && quality.screen_reflections;
     return settings;
 }
 
@@ -1602,6 +1640,7 @@ struct Pipelines {
     OwnedPipeline occlusion;
     OwnedPipeline occlusion_blur;
     OwnedPipeline temporal;
+    OwnedPipeline last_scene;
     // The fog's boxes lit, then added up (ADR 0164), decals' color and surface, and a picture
     // copied for lights to shine through (ADR 0165).
     OwnedPipeline fog_light;
@@ -1771,7 +1810,8 @@ public:
         }
         m_settings = settings.value();
         // Even where a lower quality has turned both off: the scene's pipelines are made for it.
-        m_prepass_always = k_hd && (m_settings.ambient_occlusion || m_settings.temporal);
+        m_prepass_always = k_hd && (m_settings.ambient_occlusion || m_settings.temporal ||
+                                    m_settings.screen_reflections);
         m_prepass = m_prepass_always || (k_hd && m_settings.decals);
 
         if constexpr (k_sprites_only) {
@@ -1809,15 +1849,17 @@ public:
             return false;
         } else {
             const ShadowAtlas before = shadow_atlas(m_settings);
-            const auto targets =
-                std::tuple{m_settings.bloom, m_settings.ambient_occlusion, m_settings.temporal};
+            const auto wanted = [this] {
+                return std::tuple{m_settings.bloom, m_settings.ambient_occlusion,
+                                  m_settings.temporal, m_settings.screen_reflections};
+            };
+            const auto targets = wanted();
             m_settings = lowered(m_project, quality);
             const ShadowAtlas after = shadow_atlas(m_settings);
             if (before != after || (m_settings.shadow_resolution > 0 && !m_shadow_map.exists())) {
                 make_shadow_map();
             }
-            if (targets !=
-                std::tuple{m_settings.bloom, m_settings.ambient_occlusion, m_settings.temporal}) {
+            if (targets != wanted()) {
                 // Made again by the next frame, with bloom's images and the rest or without.
                 m_hdr_color.reset();
                 m_hdr_depth.reset();
@@ -1842,6 +1884,7 @@ public:
             return Features{.ambient_occlusion = m_project.ambient_occlusion,
                             .temporal_anti_aliasing = m_project.temporal,
                             .volumetric_fog = m_project.volumetric_fog,
+                            .screen_reflections = m_project.screen_reflections,
                             .upscaling = m_upscaler != nullptr};
         } else {
             return {};
@@ -1856,6 +1899,14 @@ public:
                                                           const FileReader& read_file) override;
     core::Result<void> prepare_material_shader(MaterialShaderId shader,
                                                const MaterialShaderUse& use) override;
+
+    bool draws_baked_light() const override {
+        return k_hd && m_light_texture.exists();
+    }
+    core::Result<BakedRoomId> load_baked_light(BakedRoom room) override;
+    void unload_baked_light(BakedRoomId room) override {
+        m_rooms.erase(room);
+    }
 
     std::string_view describe() const override {
         return m_description;
@@ -2173,6 +2224,11 @@ private:
     void prepare_meshes(const Frame& frame, bool boxes);
     // Fills the lights' texture for this frame's view, and says whether any light reaches it.
     bool prepare_lights(const Frame& frame, FrameStats& stats);
+    // Sends rooms' light on to the graphics card, a part each frame.
+    void upload_rooms(rhi::CommandList& commands);
+    // Writes the rooms in view and the last frame's picture after the lights.
+    void prepare_rooms(const Frame& frame, const core::Frustum& bounds, FrameStats& stats);
+    void keep_scene(rhi::CommandList& commands, rhi::TextureHandle scene, const Mat4& seen);
     // Writes each skinned part's joints below the lights, once for parts sharing a pose, and
     // tells each part's instance where they start (ADR 0071).
     void prepare_joints(std::span<const MeshDraw> meshes);
@@ -2366,6 +2422,24 @@ private:
     std::vector<Vec4> m_last_joints;
     // What the first pass reads for each part.
     std::vector<InstanceData> m_prepass_instances;
+
+    // The finished picture of the frame before, with its distances, and how its camera saw it
+    // (ADR 0188).
+    OwnedTexture m_last_scene;
+    std::optional<Mat4> m_last_scene_view;
+
+    // The light of rooms (ADR 0187), each in rows of its own of one texture.
+    struct Room {
+        BakedRoom light;
+        std::uint32_t first_row = 0;
+        std::uint32_t rows = 0;
+        // How many of them the graphics card has.
+        std::uint32_t uploaded = 0;
+    };
+    std::unordered_map<BakedRoomId, Room> m_rooms;
+    BakedRoomId m_last_room = 0;
+    OwnedTexture m_room_light;
+    std::vector<std::pair<float, std::uint32_t>> m_room_order;
 
     // The fog's boxes (ADR 0164): the light in each, one of which each frame writes while it reads
     // the other, and those added up. Made for the first frame whose fog lights shine into.
@@ -3199,6 +3273,8 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
           std::tuple{"hd_ambient_occlusion_blur", m_project.ambient_occlusion, k_occlusion_format,
                      &made.occlusion_blur},
           std::tuple{"hd_temporal", m_project.temporal, k_history_format, &made.temporal},
+          std::tuple{"hd_last_scene", m_project.screen_reflections, k_history_format,
+                     &made.last_scene},
           std::tuple{"hd_fog_light", m_project.volumetric_fog, k_fog_format, &made.fog_light},
           std::tuple{"hd_fog_sum", m_project.volumetric_fog, k_fog_format, &made.fog_sum},
           std::tuple{"hd_light_pattern", m_device->supports_render_target(k_pattern_format),
@@ -3592,7 +3668,7 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
     stats.lights_dropped = static_cast<std::uint32_t>(m_light_order.size()) - count;
 
     const std::uint32_t cluster_count = k_clusters[0] * k_clusters[1] * k_clusters[2];
-    const std::uint32_t cluster_start = k_light_header_texels + k_max_lights * k_texels_per_light;
+    const std::uint32_t cluster_start = k_first_cluster_texel;
     const std::uint32_t index_start = cluster_start + (cluster_count + 1) / 2;
     const float near = std::max(view.z_near, 0.001f);
     const float far = std::max(view.z_far, near * 2.0f);
@@ -3677,6 +3753,9 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
     m_light_data[1] = Vec4{near, slice_scale, static_cast<float>(cluster_start),
                            static_cast<float>(index_start)};
     m_light_data[2] = extend(forward, 0.0f);
+    if constexpr (k_hd) {
+        prepare_rooms(frame, bounds, stats);
+    }
     const ShadowAtlas atlas = shadow_atlas(m_settings);
     m_shadow_views.clear();
     stats.spot_shadows_dropped = 0;
@@ -5037,6 +5116,8 @@ void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
     m_occlusion.reset();
     m_history = {};
     m_history_usable = false;
+    m_last_scene.reset();
+    m_last_scene_view.reset();
     // Made again by the next frame with decals.
     m_decal_color.reset();
     m_decal_surface.reset();
@@ -5063,6 +5144,155 @@ void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
             m_history = {};
         }
     }
+    if (m_settings.screen_reflections) {
+        m_last_scene = make_target(size, k_history_format);
+    }
+}
+
+core::Result<BakedRoomId> ForwardRenderer::load_baked_light(BakedRoom room) {
+    if (!draws_baked_light()) {
+        return SceneRenderer::load_baked_light(std::move(room));
+    }
+    const auto& points = room.points;
+    const bool any = points[0] > 0 || points[1] > 0 || points[2] > 0;
+    if (any && std::ranges::any_of(points,
+                                   [](std::uint32_t count) { return count < 2 || count > 1024; })) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "A room's light has 2 to 1024 points along each axis, or none"};
+    }
+    const std::uint32_t rows = baked_point_rows(points) + (room.picture ? k_baked_picture_rows : 0);
+    constexpr std::size_t k_row_bytes = k_baked_width * k_baked_texel_bytes;
+    if (rows == 0 || room.texels == nullptr || room.texels->size() != rows * k_row_bytes) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           "A room's light has no texels, or not as many as its points take"};
+    }
+    // The first gap that is large enough.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> taken;
+    for (const auto& [id, other] : m_rooms) {
+        taken.emplace_back(other.first_row, other.rows);
+    }
+    std::ranges::sort(taken);
+    std::uint32_t first = 0;
+    for (const auto& [start, size] : taken) {
+        if (start - first >= rows) {
+            break;
+        }
+        first = start + size;
+    }
+    if (first + rows > m_settings.baked_light_rows) {
+        return core::Error{
+            core::ErrorCode::InvalidArgument,
+            std::format("There is no space for a room's light, which takes {} rows: raise "
+                        "'renderer.baked_light_rows', now {}, or have fewer rooms loaded",
+                        rows, m_settings.baked_light_rows)};
+    }
+    if (!m_room_light.exists()) {
+        const core::Result<rhi::TextureHandle> texture = m_device->create_texture(
+            rhi::TextureDesc{.width = k_baked_width,
+                             .height = m_settings.baked_light_rows,
+                             .format = rhi::TextureFormat::Rgba16Float,
+                             .generate_mipmaps = false,
+                             .dynamic = true},
+            std::vector<std::byte>(m_settings.baked_light_rows * k_row_bytes));
+        if (!texture.has_value()) {
+            return texture.error();
+        }
+        m_room_light = OwnedTexture(*m_device, texture.value());
+    }
+    m_rooms[++m_last_room] =
+        Room{.light = std::move(room), .first_row = first, .rows = rows, .uploaded = 0};
+    return m_last_room;
+}
+
+void ForwardRenderer::upload_rooms(rhi::CommandList& commands) {
+    std::uint32_t left = k_room_rows_a_frame;
+    for (auto& [id, room] : m_rooms) {
+        const std::uint32_t rows = std::min(room.rows - room.uploaded, left);
+        if (rows == 0) {
+            continue;
+        }
+        constexpr std::size_t k_row_bytes = k_baked_width * k_baked_texel_bytes;
+        commands.update_texture(
+            m_room_light.get(), room.first_row + room.uploaded,
+            std::span(*room.light.texels).subspan(room.uploaded * k_row_bytes, rows * k_row_bytes));
+        room.uploaded += rows;
+        left -= rows;
+        if (room.uploaded == room.rows) {
+            room.light.texels.reset();
+        }
+    }
+}
+
+void ForwardRenderer::prepare_rooms(const Frame& frame, const core::Frustum& bounds,
+                                    FrameStats& stats) {
+    // Those in view and ready, nearest first.
+    m_room_order.clear();
+    for (std::uint32_t index = 0; index < frame.baked_light.size(); ++index) {
+        const BakedLight& light = frame.baked_light[index];
+        const auto found = m_rooms.find(light.room);
+        if (found == m_rooms.end() || found->second.uploaded < found->second.rows) {
+            continue;
+        }
+        const std::optional<Mat4> to_world = core::inverse(light.to_room);
+        const Vec3 reach = light.half_size + Vec3{light.fade, light.fade, light.fade};
+        if (!to_world.has_value() ||
+            !core::intersects(bounds,
+                              core::transformed(*to_world, core::Aabb{reach * -1.0f, reach}))) {
+            continue;
+        }
+        const Vec3 eye = core::transform_point(light.to_room, frame.view->eye);
+        const Vec3 outside{std::max(std::abs(eye.x) - light.half_size.x, 0.0f),
+                           std::max(std::abs(eye.y) - light.half_size.y, 0.0f),
+                           std::max(std::abs(eye.z) - light.half_size.z, 0.0f)};
+        m_room_order.emplace_back(core::length(outside), index);
+    }
+    std::ranges::stable_sort(m_room_order, {}, &std::pair<float, std::uint32_t>::first);
+    const std::size_t count = std::min<std::size_t>(m_room_order.size(), k_most_rooms);
+    stats.baked_rooms = static_cast<std::uint32_t>(count);
+    m_light_data[2].w = static_cast<float>(count);
+    for (std::size_t place = 0; place < count; ++place) {
+        const BakedLight& light = frame.baked_light[m_room_order[place].second];
+        const Room& room = m_rooms.at(light.room);
+        Vec4* const texels = &m_light_data[k_first_room_texel + place * k_texels_per_room];
+        const std::array<Vec4, 4>& columns = light.to_room.columns;
+        texels[0] = {columns[0].x, columns[1].x, columns[2].x, columns[3].x};
+        texels[1] = {columns[0].y, columns[1].y, columns[2].y, columns[3].y};
+        texels[2] = {columns[0].z, columns[1].z, columns[2].z, columns[3].z};
+        texels[3] = extend(light.half_size, std::max(light.fade, 1e-3f));
+        texels[4] = {static_cast<float>(room.light.points[0]),
+                     static_cast<float>(room.light.points[1]),
+                     static_cast<float>(room.light.points[2]), light.inset};
+        const auto first = static_cast<float>(room.first_row);
+        texels[5] = {room.light.points[0] == 0 ? -1.0f
+                     : room.light.picture      ? first + static_cast<float>(k_baked_picture_rows)
+                                               : first,
+                     room.light.picture ? first : -1.0f, std::max(light.brightness, 0.0f),
+                     static_cast<float>(m_settings.baked_light_rows)};
+        texels[6] = extend(light.eye, 0.0f);
+    }
+    if (m_last_scene.exists() && m_last_scene_view.has_value()) {
+        Vec4* const texels =
+            &m_light_data[k_first_room_texel + std::size_t{k_most_rooms} * k_texels_per_room];
+        std::ranges::copy(m_last_scene_view->columns, texels);
+        // Without anti-aliasing to smooth it, the noise stands still.
+        const float turn = m_settings.temporal
+                               ? static_cast<float>(m_frame_number % k_jitter_cycle) * 0.61803399f
+                               : 0.0f;
+        texels[4] = {1.0f, turn - std::floor(turn), m_settings.reflection_distance, 0.0f};
+        texels[5] = {static_cast<float>(m_hdr_size.width), static_cast<float>(m_hdr_size.height),
+                     0.0f, 0.0f};
+    }
+}
+
+void ForwardRenderer::keep_scene(rhi::CommandList& commands, rhi::TextureHandle scene,
+                                 const Mat4& seen) {
+    if (!m_last_scene.exists() || !m_pipelines->last_scene.exists()) {
+        return;
+    }
+    DREAM_PROFILE_ZONE("Keep the scene for reflections");
+    draw_screen(commands, m_pipelines->last_scene.get(), m_last_scene.get(), m_hdr_size,
+                [&] { commands.bind_texture(scene); });
+    m_last_scene_view = seen;
 }
 
 View ForwardRenderer::scene_view(const Frame& frame) const {
@@ -5531,6 +5761,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     if (!prepass) {
         m_last_camera.reset();
         m_history_usable = false;
+        m_last_scene_view.reset();
     }
     // The scene is drawn as its camera moved a little sees it, and what is measured against other
     // frames, as the camera itself does.
@@ -5631,6 +5862,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             std::as_bytes(std::span(m_light_data).first(std::size_t{m_light_rows_used} *
                                                         k_light_texture_width)));
         if constexpr (k_hd) {
+            upload_rooms(commands);
             draw_patterns(commands);
         }
     }
@@ -5747,6 +5979,12 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         if (m_fog_boxes_in_frame) {
             commands.bind_texture(k_fog_slot, m_fog_sum.get());
         }
+        if (stats.baked_rooms > 0) {
+            commands.bind_texture(k_room_slot, m_room_light.get());
+        }
+        if (m_last_scene.exists() && m_last_scene_view.has_value()) {
+            commands.bind_texture(k_last_scene_slot, m_last_scene.get());
+        }
         // Without a lights' texture the slot keeps its default, which reads as no lights.
         if (m_light_texture.exists()) {
             commands.bind_texture(k_light_slot, m_light_texture.get());
@@ -5799,6 +6037,9 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             commands.end_render_pass();
         }
         const rhi::TextureHandle scene = k_hd ? draw_temporal(commands) : m_hdr_color.get();
+        if (prepass) {
+            keep_scene(commands, scene, given.view->view_projection);
+        }
         const bool bloom = m_settings.bloom && !m_bloom.empty() &&
                            m_pipelines->bloom_down.exists() && m_pipelines->bloom_up.exists();
         if (bloom) {

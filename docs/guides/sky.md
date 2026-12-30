@@ -118,5 +118,5 @@ Drawing it costs what an `environment` from a file does.
 - No clouds, stars or moon. They are pictures, which a person makes.
 - One sky in a world.
 - The horizon is soft. Put hills, trees or fog before it.
-- In rooms, the sky's light comes through the walls. Lower `brightness` there, until
-  [reflection probes](../roadmap.md#phase-18-third-person-games-in-rich-places) come.
+- In rooms, the sky's light comes through the walls. With `forward_hd`, give them
+  [light of their own](baked-light.md). Elsewhere, lower `brightness` there.

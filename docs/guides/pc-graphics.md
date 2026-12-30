@@ -27,9 +27,10 @@ ambient_occlusion_strength = 1.0    # From 0, for none, to 4.
 anti_aliasing = "temporal"          # Or "none".
 volumetric_fog = true               # Whether light may show in the fog.
 decals = true
+screen_reflections = false          # Smooth floors that mirror what is on the screen.
 ```
 
-The last two cost nothing until a scene has such fog or decals.
+`volumetric_fog` and `decals` cost nothing until a scene has such fog or decals.
 
 ## Ambient occlusion
 
@@ -53,6 +54,12 @@ entities, animated characters and the camera.
   frames.
 - **What a material shader moves**, and particles, can blur a little when they move fast.
 - **Screenshot tests** should move the game on by a fixed time each frame, as the sample's do.
+
+## Light for rooms, and reflections
+
+A `baked_light` gives a room the light that goes from wall to wall in it, worked out while you make the level,
+and `screen_reflections` mirrors what is on the screen in wet or polished surfaces. They have a guide of
+their own: [Light for rooms](baked-light.md).
 
 ## Light in the fog
 
@@ -196,14 +203,15 @@ render_scale = 0.67    # Across and down: 1280 x 720 in a window of 1920 x 1080.
 
 ## A player's choice
 
-[GraphicsQuality](../adr/0105-graphics-quality.md) handles ambient occlusion, anti-aliasing and light
-in the fog: the low preset leaves the first and the last out, and `dream.toml` can say otherwise:
+[GraphicsQuality](../adr/0105-graphics-quality.md) handles ambient occlusion, anti-aliasing, light
+in the fog and reflections from the screen: the low preset leaves out all but anti-aliasing, and `dream.toml` can say otherwise:
 
 ```toml
 [quality.medium]
 ambient_occlusion = true
 temporal_anti_aliasing = true
 volumetric_fog = false
+screen_reflections = false
 ```
 
 They can only turn off what `[renderer]` has on. Without `GraphicsQuality`, set them with

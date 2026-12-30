@@ -291,13 +291,17 @@ TEST_CASE_FIXTURE(QualityFixture, "The project sets the first run's quality and 
     SUBCASE("a preset, without keeping anything") {
         platform.user_files["settings/quality.toml"] = bytes("preset = \"high\"");
         make("[quality]\npreset = \"low\"\nkeep = false\n[quality.low]\nrender_scale = 0.5\n"
-             "max_shadow_resolution = 256\nbloom = true\n");
+             "max_shadow_resolution = 256\nbloom = true\n"
+             "[quality.medium]\nscreen_reflections = false\n");
         REQUIRE(start().has_value());
         CHECK_FALSE(quality.is_measuring());
         CHECK(quality.preset() == QualityPreset::Low);
         CHECK(quality.settings(QualityPreset::Low).render_scale == doctest::Approx(0.5f));
         CHECK(quality.settings(QualityPreset::Low).max_shadow_resolution == 256);
         CHECK(quality.settings(QualityPreset::Low).bloom);
+        CHECK_FALSE(quality.settings(QualityPreset::Low).screen_reflections);
+        CHECK_FALSE(quality.settings(QualityPreset::Medium).screen_reflections);
+        CHECK(quality.settings(QualityPreset::High).screen_reflections);
         quality.choose(QualityPreset::Medium);
         CHECK(saved() == "preset = \"high\"");
     }

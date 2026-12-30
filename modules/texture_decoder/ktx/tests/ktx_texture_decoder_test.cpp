@@ -170,6 +170,15 @@ TEST_CASE("The KTX decoder transcodes UASTC to the best format the device takes"
     }
 }
 
+TEST_CASE("The KTX decoder makes plain colors for reading, whatever a device takes") {
+    const std::vector<std::byte> file = make_ktx2(8, 8, true, true);
+    const core::Result<Decoded> texture = make_decoder()->decode_plain(file);
+    REQUIRE_MESSAGE(texture.has_value(), texture.error().message);
+    CHECK(texture.value().desc.format == rhi::TextureFormat::Rgba8Srgb);
+    CHECK(texture.value().pixels.size() == (64 + 16 + 4 + 1) * 4);
+    CHECK_FALSE(make_decoder()->decode_plain(std::span(file).first(20)).has_value());
+}
+
 TEST_CASE("The KTX decoder keeps sizes that aren't whole blocks uncompressed") {
     FakeDeviceState state;
     state.compressed_formats = {rhi::TextureFormat::Bc7Srgb};

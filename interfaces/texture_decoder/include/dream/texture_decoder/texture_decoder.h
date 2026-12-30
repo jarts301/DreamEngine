@@ -31,6 +31,14 @@ public:
     [[nodiscard]] virtual core::Result<Decoded> decode(std::span<const std::byte> file,
                                                        const rhi::Device& device) = 0;
 
+    // An optional capability: the same as Rgba8, for reading its colors in place of drawing them,
+    // such as for baking light (ADR 0187). By default it fails.
+    [[nodiscard]] virtual core::Result<Decoded> decode_plain(std::span<const std::byte> file) {
+        (void)file;
+        return core::Error{core::ErrorCode::NotFound,
+                           "The texture_decoder module doesn't make plain colors"};
+    }
+
     // What colors whose size is whole 4x4 blocks become on `device`, for the log.
     [[nodiscard]] virtual rhi::TextureFormat color_format(const rhi::Device& device) const = 0;
 };

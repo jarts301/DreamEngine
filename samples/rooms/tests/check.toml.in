@@ -1,0 +1,88 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample.
+[app]
+window = "hidden"
+title = "Dream Rooms Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+# Each frame moves the scene on by this many seconds, however long it took, so that the crate has
+# gone as far everywhere.
+step = 0.016667
+quit_after_frames = @QUIT_AFTER@
+
+[input.actions]
+quit = ["key:escape"]
+forward = ["key:w"]
+back = ["key:s"]
+left = ["key:a"]
+right = ["key:d"]
+turn_left = ["key:left"]
+turn_right = ["key:right"]
+look_up = ["key:up"]
+look_down = ["key:down"]
+baked = ["key:1"]
+reflections = ["key:2"]
+bake = ["key:b"]
+pause = ["key:space"]
+drag = ["mouse:left"]
+
+[renderer]
+bloom = true
+bloom_intensity = 0.4
+bloom_threshold = 1.5
+screen_reflections = true
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+light_baker = ["path_traced"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+light_baker = ["path_traced"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+light_baker = ["path_traced"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+light_baker = ["path_traced"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+light_baker = ["path_traced"]
+texture_decoder = ["ktx", "null"]
+
+[audio]
+muted = true

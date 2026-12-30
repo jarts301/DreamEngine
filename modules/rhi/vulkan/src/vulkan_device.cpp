@@ -1669,7 +1669,7 @@ private:
             }
         }
         // One layout for every pipeline: a uniform block, a texture per slot at bindings 1 to 7, 9
-        // and 14 to 18 (ADR 0027, 0033, 0040, 0163), the per-draw block at binding 8 (ADR 0036),
+        // and 14 to 20 (ADR 0027, 0033, 0040, 0163), the per-draw block at binding 8 (ADR 0036),
         // and push constants. Compute shaders see them too, and storage buffers are at bindings 10
         // to 13 (ADR 0064).
         constexpr VkShaderStageFlags k_all_stages =

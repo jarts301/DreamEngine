@@ -46,7 +46,12 @@ struct HdrImage {
 struct EnvironmentAsset {
     GpuTexture radiance;
     std::uint32_t levels = 0;
+    // The same, small, in ordinary memory, for working out the light of rooms (ADR 0187).
+    HdrImage surroundings{};
 };
+
+// An environment made small, 64 x 32, from what prefilter_environment gave.
+[[nodiscard]] HdrImage environment_surroundings(const TextureData& environment);
 
 // Lights the scene from its surroundings. The world's first one is used. Scene files write it as
 //

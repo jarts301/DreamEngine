@@ -49,6 +49,11 @@ scale together. Entities inside a selected one come along.
 A copy lands where the original is, already selected: drag it away. Copied together, entities that name
 each other, such as the two bodies of a joint, name each other's copies.
 
+## Light for rooms
+
+When the scene has a `baked_light`, whose box shows in the scene view, *Bake light* in the toolbar works out how
+light spreads in its rooms and writes the files into the project. See [Light for rooms](baked-light.md).
+
 ## Prefabs
 
 A prefab is a group of entities in a file of its own, used as often as you like. Change the file, and

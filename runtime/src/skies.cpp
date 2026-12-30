@@ -230,7 +230,8 @@ core::Result<void> Skies::show(core::Result<Picture> made) {
     m_toward_sun = picture.toward_sun;
     m_map = AssetRef<EnvironmentAsset>(std::make_shared<const EnvironmentAsset>(
         EnvironmentAsset{.radiance = GpuTexture(*m_device, texture.value()),
-                         .levels = picture.texture.desc.mip_levels}));
+                         .levels = picture.texture.desc.mip_levels,
+                         .surroundings = environment_surroundings(picture.texture)}));
     ++m_made;
     return {};
 }
