@@ -515,6 +515,11 @@ public:
             while (!m_device.empty() && (m_device.back() == '\n' || m_device.back() == '\r')) {
                 m_device.pop_back();
             }
+        } else if (!kept.has_value() && kept.error().code != core::ErrorCode::NotFound) {
+            // The player is still known by it: a new one would make them someone else for good.
+            return core::Error{kept.error().code,
+                               std::format("This device's player can't be read: {}",
+                                           kept.error().message)};
         } else {
             m_device = core::random_id();
             if (context.files.write) {

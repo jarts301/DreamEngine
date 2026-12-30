@@ -63,6 +63,16 @@ std::vector<Event> poll(OnlineService& service) {
 
 } // namespace
 
+TEST_CASE("A device's id that can't be read isn't replaced") {
+    Files files;
+    core::UserFiles held = files.user_files();
+    held.read = [](std::string_view) -> core::Result<std::string> {
+        return core::Error{core::ErrorCode::IoError, "in use"};
+    };
+    CHECK_FALSE(make()->start({.files = held}).has_value());
+    CHECK(files.stored.empty());
+}
+
 TEST_CASE("Signing in keeps the device's id, so the player is the same next time") {
     Files files;
     std::string first;

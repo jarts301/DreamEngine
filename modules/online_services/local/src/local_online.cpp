@@ -237,6 +237,8 @@ public:
                                                    core::ErrorCode::NotFound, "no files"}};
         if (kept.has_value() && !kept.value().empty()) {
             m_device = kept.value();
+        } else if (!kept.has_value() && kept.error().code != core::ErrorCode::NotFound) {
+            return kept.error();
         } else {
             m_device = core::random_id();
             if (context.files.write) {

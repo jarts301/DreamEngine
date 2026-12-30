@@ -416,8 +416,12 @@ public:
             std::ofstream out(backup, std::ios::binary | std::ios::trunc);
             const std::string text = m_scene->text();
             out.write(text.data(), static_cast<std::streamsize>(text.size()));
+            out.close();
             if (out) {
                 DREAM_LOG_WARNING("The scene had unsaved changes, kept in '{}'", backup.string());
+            } else {
+                DREAM_LOG_ERROR("The scene's unsaved changes are lost: '{}' can't be written",
+                                backup.string());
             }
         }
         m_game.stop();

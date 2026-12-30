@@ -52,6 +52,7 @@ int main(int argc, char** argv) {
                                 static_cast<char>(word >> 24 & 0xff)};
         out.write(little, 4);
     }
+    out.close();
     if (!out) {
         std::fprintf(stderr, "dream_shader_relax: can't write %s\n", argv[2]);
         return 1;

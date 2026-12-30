@@ -39,7 +39,14 @@ core::Result<OptOut> read_rules(const core::Config& config) {
 Consent::Answers read_answers(App& app) {
     const core::Result<std::vector<std::byte>> kept = app.files().read(Consent::k_answers_path);
     if (!kept.has_value()) {
-        return {};
+        Consent::Answers answers{};
+        if (kept.error().code != core::ErrorCode::NotFound) {
+            // They may hold a refusal, so nothing is allowed until they can be read.
+            DREAM_LOG_WARNING("The kept consent can't be read, so nothing is allowed this time: {}",
+                              kept.error().message);
+            answers.fill(Consent::Answer::Denied);
+        }
+        return answers;
     }
     return Consent::parse(std::string_view(reinterpret_cast<const char*>(kept.value().data()),
                                            kept.value().size()));

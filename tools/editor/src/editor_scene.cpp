@@ -103,7 +103,11 @@ core::Result<void> write_file(const std::filesystem::path& file, const std::stri
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        // What a full disk has no room for may fail only here.
+        out.close();
         if (!out) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
             return core::Error{core::ErrorCode::IoError,
                                std::format("'{}' can't be written", temporary.string())};
         }

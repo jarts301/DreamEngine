@@ -243,6 +243,7 @@ std::optional<std::string> read_text(const fs::path& path) {
 bool write_text(const fs::path& path, std::string_view text) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();
     return static_cast<bool>(out);
 }
 

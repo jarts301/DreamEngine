@@ -349,6 +349,26 @@ TEST_CASE("Signing in gives the player's id from the session") {
     CHECK(body.starts_with("{\"id\":\""));
 }
 
+TEST_CASE("A device's id that can't be read isn't replaced, which would make a new player") {
+    FakeNakama nakama;
+    core::ErrorCode code = core::ErrorCode::IoError;
+    std::string written;
+    const core::UserFiles files{
+        .read = [&](std::string_view) -> core::Result<std::string> {
+            return core::Error{code, "in use"};
+        },
+        .write = [&](std::string_view, std::string_view text) -> core::Result<void> {
+            written = text;
+            return {};
+        }};
+    CHECK_FALSE(make()->start({.files = files, .send = nakama.sender()}).has_value());
+    CHECK(written.empty());
+    // One that isn't there is made.
+    code = core::ErrorCode::NotFound;
+    CHECK(make()->start({.files = files, .send = nakama.sender()}).has_value());
+    CHECK(written.size() == 32);
+}
+
 TEST_CASE("A wrong server key fails to sign in") {
     FakeNakama nakama;
     const auto service = make("server_key = \"other\"\n");
