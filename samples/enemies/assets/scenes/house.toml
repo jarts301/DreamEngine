@@ -1,0 +1,259 @@
+# A plain house with a door in the middle, two guards on their rounds, and the hero
+# (docs/guides/enemies.md). Box models are 2 m across, so each one's scale is its half size.
+
+[entities.camera.transform]
+position = [0.0, 15.0, 11.0]
+
+[entities.camera.camera]
+vertical_fov = 55.0
+target = [0.0, 0.0, 0.8]
+
+[entities.sun.directional_light]
+direction = [-0.4, -1.0, -0.5]
+color = [1.0, 0.95, 0.85]
+intensity = 1.2
+ambient = 0.3
+
+# The floor's top is at y = 0.
+[entities.ground.transform]
+position = [0.0, -0.5, 0.0]
+
+[entities.ground.rigid_body]
+motion = "static"
+half_extents = [10.0, 0.5, 8.0]
+layers = ["level"]
+
+[entities.ground_surface]
+parent = "ground"
+
+[entities.ground_surface.transform]
+position = [0.0, 0.5, 0.0]
+scale = [10.0, 1.0, 8.0]
+
+[entities.ground_surface.mesh]
+model = "assets:/models/ground.glb"
+
+[entities.wall_north.transform]
+position = [0.0, 1.0, -8.2]
+scale = [10.4, 1.0, 0.2]
+
+[entities.wall_north.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_north.rigid_body]
+motion = "static"
+half_extents = [10.4, 1.0, 0.2]
+layers = ["level"]
+
+[entities.wall_south.transform]
+position = [0.0, 1.0, 8.2]
+scale = [10.4, 1.0, 0.2]
+
+[entities.wall_south.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_south.rigid_body]
+motion = "static"
+half_extents = [10.4, 1.0, 0.2]
+layers = ["level"]
+
+[entities.wall_west.transform]
+position = [-10.2, 1.0, 0.0]
+scale = [0.2, 1.0, 8.0]
+
+[entities.wall_west.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_west.rigid_body]
+motion = "static"
+half_extents = [0.2, 1.0, 8.0]
+layers = ["level"]
+
+[entities.wall_east.transform]
+position = [10.2, 1.0, 0.0]
+scale = [0.2, 1.0, 8.0]
+
+[entities.wall_east.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_east.rigid_body]
+motion = "static"
+half_extents = [0.2, 1.0, 8.0]
+layers = ["level"]
+
+# Across the house, with an open end to the west and the door between its two halves.
+
+[entities.wall_middle.transform]
+position = [-2.5, 1.0, 1.0]
+scale = [4.5, 1.0, 0.15]
+
+[entities.wall_middle.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_middle.rigid_body]
+motion = "static"
+half_extents = [4.5, 1.0, 0.15]
+layers = ["level"]
+
+[entities.wall_middle_east.transform]
+position = [6.8, 1.0, 1.0]
+scale = [3.2, 1.0, 0.15]
+
+[entities.wall_middle_east.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_middle_east.rigid_body]
+motion = "static"
+half_extents = [3.2, 1.0, 0.15]
+layers = ["level"]
+
+[entities.wall_rooms.transform]
+position = [-1.0, 1.0, -5.5]
+scale = [0.15, 1.0, 2.5]
+
+[entities.wall_rooms.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_rooms.rigid_body]
+motion = "static"
+half_extents = [0.15, 1.0, 2.5]
+layers = ["level"]
+
+[entities.crate_low.transform]
+position = [5.0, 0.6, -3.0]
+scale = [0.9, 0.6, 0.6]
+
+[entities.crate_low.mesh]
+model = "assets:/models/block.glb"
+tint = [0.62, 0.5, 0.36]
+
+[entities.crate_low.rigid_body]
+motion = "static"
+half_extents = [0.9, 0.6, 0.6]
+layers = ["level"]
+
+[entities.pillar.transform]
+position = [-5.5, 1.0, 5.0]
+scale = [0.5, 1.0, 0.5]
+
+[entities.pillar.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.pillar.rigid_body]
+motion = "static"
+half_extents = [0.5, 1.0, 0.5]
+layers = ["level"]
+
+# E opens and closes it. While it is closed, the guards go around.
+
+[entities.door.transform]
+position = [2.8, 1.0, 1.0]
+scale = [0.8, 1.0, 0.08]
+
+[entities.door.mesh]
+model = "assets:/models/block.glb"
+tint = [0.7, 0.42, 0.25]
+
+[entities.door.rigid_body]
+motion = "kinematic"
+half_extents = [0.8, 1.0, 0.08]
+layers = ["level"]
+
+[entities.door.navigation_blocker]
+half_extents = [0.8, 1.0, 0.15]
+
+# What the player moves. Its position is where its feet are.
+[entities.hero.transform]
+position = [5.0, 0.0, 5.5]
+
+[entities.hero.character]
+radius = 0.3
+height = 1.7
+layers = ["people"]
+
+[entities.hero.noticeable]
+groups = ["heroes"]
+
+# What it looks like, which faces +Z in its own file.
+[entities.hero_body]
+parent = "hero"
+
+[entities.hero_body.transform]
+rotation = [0.0, 180.0, 0.0]
+
+[entities.hero_body.mesh]
+model = "assets:/models/walker.glb"
+tint = [0.45, 0.65, 1.0]
+
+[entities.hero_body.animator]
+root_motion = "delta"
+
+[entities.hero_body.animator_graph]
+graph = "assets:/graphs/person.graph.toml"
+
+[entities.post_a.transform]
+position = [7.5, 0.0, -6.0]
+
+[entities.post_b.transform]
+position = [2.2, 0.0, -1.2]
+
+[entities.post_c.transform]
+position = [-6.0, 0.0, -5.5]
+
+[entities.post_d.transform]
+position = [-8.7, 0.0, 5.5]
+
+[entities.post_e.transform]
+position = [-2.5, 0.0, 4.0]
+
+[entities.guard_1]
+prefab = "assets:/prefabs/guard.toml"
+
+[entities.guard_1.transform]
+position = [7.5, 0.0, -6.0]
+rotation = [0.0, 90.0, 0.0]
+
+[entities.guard_1.character]
+radius = 0.3
+height = 1.7
+layers = ["people"]
+
+[entities.guard_1.navigator]
+kind = "person"
+
+[entities.guard_1.watcher]
+looks_for = ["heroes"]
+
+[entities.guard_1.behavior]
+plan = "assets:/behaviors/guard.behavior.toml"
+patrol = ["post_b", "post_a"]
+
+[entities.guard_2]
+prefab = "assets:/prefabs/guard.toml"
+
+[entities.guard_2.transform]
+position = [-6.0, 0.0, -5.5]
+rotation = [0.0, 180.0, 0.0]
+
+[entities.guard_2.character]
+radius = 0.3
+height = 1.7
+layers = ["people"]
+
+[entities.guard_2.navigator]
+kind = "person"
+
+[entities.guard_2.watcher]
+looks_for = ["heroes"]
+
+[entities.guard_2.behavior]
+plan = "assets:/behaviors/guard.behavior.toml"
+patrol = ["post_d", "post_e", "post_d", "post_c"]

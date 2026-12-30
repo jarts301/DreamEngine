@@ -300,7 +300,8 @@ anti-aliasing, light in fog, decals, pictures that lights shine through, color g
 upscaling. So is its third, connected places: areas
 load in the background around the player, rooms out of sight aren't drawn, places remember what
 happened in them, there are things to use, and the editor has handles, copying and prefabs to fill
-them. Enemies and sound are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+them. Of its fourth, enemies are done: they walk around walls, see, hear and decide. Sound for such places
+is next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -342,7 +343,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them | Enemies and sound, next; lighting, cinematics, ray tracing and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, and enemies that find ways, see, hear and decide | Sound, ragdolls and inverse kinematics, next; lighting, cinematics, ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -703,12 +704,13 @@ memory, and use what new ones have.
 | Places that remember | `world_state` with `saved`, for areas that come back and for saves, and `null`; `WorldMemory` in the runtime and `remembered` in scenes | ADR [0173](adr/0173-world-state.md), [Levels](guides/levels.md#rooms-that-remember) | `places` |
 | Things to use | `interaction` with `nearest` and `null`; `Interactions` in the runtime and `interactable` in scenes | ADR [0174](adr/0174-interaction.md), [Levels](guides/levels.md#things-to-use) | `places` |
 | Filling places | Prefabs, groups of entities that scenes copy, with changes for one copy; handles, snapping, copying and prefabs in the editor | ADR [0175](adr/0175-prefabs.md), [0176](adr/0176-editor-tools.md), [The editor](guides/editor.md) | `places` |
+| Enemies | `navigation` with `recast`, for ways worked out on a thread as areas come and go; `perception` with `senses`, for sight, hearing and memory; `behavior` with `tree`, for behavior trees in files; and `null` for each. `Navigation`, `Perception` and `Behaviors` in the runtime, and `navigator`, `navigation_blocker`, `watcher`, `noticeable` and `behavior` in scenes | ADR [0177](adr/0177-navigation.md), [0178](adr/0178-perception.md), [0179](adr/0179-behavior.md), [Enemies](guides/enemies.md) | `enemies` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 4 | Enemies and sound | `navigation` with `recast`, `perception` with `senses`, `behavior` with `tree`, `acoustics` with `rooms`; groups, filters and layers of music in audio; ragdolls and inverse kinematics | Steps 1 and 3 |
+| 4 | Sound, and bodies that fit the ground | `acoustics` with `rooms`; groups, filters and layers of music in audio; ragdolls and inverse kinematics | Steps 1 and 3 |
 | 5 | Light and nature | `light_baker` with `path_traced`, reflection probes and reflections from the screen, `sky` with `atmosphere`, water, `vegetation` with `instanced`, drawing decided on the GPU, `texture_streaming` with `mips`, fog in patches and wisps that drift, and mesh shaders where the card has them | Step 2 |
 | 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
 | 7 | New graphics cards | Ray-traced shadows, reflections and indirect light, upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
@@ -776,6 +778,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 18 | [third_person](../samples/third_person) | Characters, level collision, mouse look and the cameras that follow | Physics (7) and gamepads (12) |
 | 18 | [places](../samples/places) | Rooms that load and unload behind doors while the game runs, aren't drawn while out of sight, and stay as they were left | Bundles (13), characters and cameras (18) |
 | 18 | [combat](../samples/combat) | Animation graphs with a layer for the arms, a sword held by a joint, and what it hits | Characters and cameras (18) |
+| 18 | [enemies](../samples/enemies) | Guards who walk around walls, see, hear, chase, search and give up | Animation graphs and characters (18) |
 | 18 | [graphics_hd](../samples/graphics_hd) | Ambient occlusion, temporal anti-aliasing, light in fog, decals, a lamp that shines through a picture, color grading and upscaling, each with a key that turns it off | Environment lighting and animation (12) |
 
 ## 5. Decisions to make before these phases
@@ -831,7 +834,8 @@ Third-person games in rich 3D places have their first step: characters that walk
 cameras that follow them, blended animation and weapons that hit. A renderer for PC graphics cards
 has ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading and upscaling, and
 a level's areas load around the player without a loading screen and remember what happened in them.
-The editor fills such places with handles and prefabs. Enemies and sound come next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
+The editor fills such places with handles and prefabs, and enemies find their way through them, see, hear
+and decide what to do. Sound comes next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

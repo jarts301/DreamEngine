@@ -51,6 +51,7 @@
       "name": "portaudio",
       "platform": "!android & !ios"
     },
+    "recastnavigation",
     "rmlui",
     "sdl3",
     "sheenbidi",

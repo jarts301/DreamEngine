@@ -26,6 +26,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [The editor](docs/guides/editor.md) | Filling a scene: handles, snapping, copying, and prefabs, which are groups of entities used many times |
 | [Levels](docs/guides/levels.md) | Large places made of areas that load around the player behind doors, aren't drawn while out of sight and remember what happened in them; things to use; and loading anything else in the background |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
+| [Enemies](docs/guides/enemies.md) | Walking around walls to where they are told, seeing and hearing the player, and deciding what to do |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
 | [Input](docs/guides/input.md) | Actions, keyboards, touch and gamepads: bindings, menus and aiming with a gamepad, and letting players rebind |
 | [Networking](docs/guides/networking.md) | Hosting, searching and joining, sending messages, keeping worlds in step, encryption, playing through a relay, limits on new connections, and testing under a bad network |
@@ -713,6 +714,18 @@ stop it. The game decides what a hit does.
 [Fighting](docs/guides/fighting.md) explains how, and
 [ADR 0162](docs/adr/0162-hit-detection.md) records the design.
 
+## Enemies
+
+With `navigation = ["recast"]`, `perception = ["senses"]` and `behavior = ["tree"]` listed, characters
+walk around walls and each other to where they are told, notice the player by sight and by sound, and
+decide what to do by a tree in a file: walk their rounds, look into a noise, chase, attack, search and
+give up. The level needs no map of ways: they come from its static bodies, also as areas load.
+
+`samples/enemies` has two guards in a house.
+[Enemies](docs/guides/enemies.md) explains how to make one, and ADRs
+[0177](docs/adr/0177-navigation.md), [0178](docs/adr/0178-perception.md) and
+[0179](docs/adr/0179-behavior.md) record the design.
+
 ## Input and gamepads
 
 Games read named actions, which `[input.actions]` in `dream.toml` binds to keys, mouse buttons,
@@ -1133,6 +1146,9 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `world_state` | `saved`, `null` | all | all | Keeps what happened in the world, for areas that come back and for saves; `null` forgets. Optional; see [Levels](docs/guides/levels.md#rooms-that-remember). |
 | `interaction` | `nearest`, `null` | all | all | Chooses what the player would use: `nearest` by distance and where they look; `null` nothing. Optional; see [Levels](docs/guides/levels.md#things-to-use). |
 | `hit_detection` | `sweep`, `null` | all | all | Finds what weapons hit as they swing, along the whole way between two frames; `null` finds nothing. Optional; see [Fighting](docs/guides/fighting.md). |
+| `navigation` | `recast`, `null` | all | all | Finds ways through the level for characters, with Recast and Detour, on a thread of its own; `null` finds none. Optional; see [Enemies](docs/guides/enemies.md). |
+| `perception` | `senses`, `null` | all | all | What enemies see and hear, how sure they are and what they remember; `null` notices nobody. Optional; see [Enemies](docs/guides/enemies.md#seeing-and-hearing). |
+| `behavior` | `tree`, `null` | all | all | Decides what enemies do: `tree` by behavior trees in files; `null` nothing. Optional; see [Enemies](docs/guides/enemies.md#deciding). |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output. |
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library, without `box-shadow` ([ADR 0148](docs/adr/0148-box-shadows.md)). |

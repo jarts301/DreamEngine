@@ -194,3 +194,6 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0174](0174-interaction.md) | An `interaction` interface with `nearest`, which chooses what the player would use, and `Interactions` in the runtime |
 | [0175](0175-prefabs.md) | Prefabs: a group of entities in a scene file of its own, copied into scenes by `prefab`, with `overrides` for one copy; put in place by the scene loader |
 | [0176](0176-editor-tools.md) | An `editor_tool` interface with `handles` to move, turn and scale with snapping; selecting several, copying, and a `prefabs` panel in the editor |
+| [0177](0177-navigation.md) | A `navigation` interface with `recast`: ways around walls for each kind of walker, worked out on a thread from the static bodies as areas come and go; `Navigator` walks along them |
+| [0178](0178-perception.md) | A `perception` interface with `senses`: watchers that see and hear, grow surer of someone and remember where they were |
+| [0179](0179-behavior.md) | A `behavior` interface with `tree`: behavior trees in files that choose among actions the runtime and the game carry out |
