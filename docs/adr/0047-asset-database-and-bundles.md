@@ -79,6 +79,7 @@ interface reads files, gives their versions for hot reload, and mounts and unmou
 |---|---|
 | `bundles` | A bundle's files only while it is mounted. Mounting opens its `<bundle>.pak` beside the program, where packaging made one, and unmounting closes it; elsewhere its files are read through the platform. The base, through the platform |
 | `files` | Everything through the platform. Bundles are always mounted, so a game written for bundles runs too |
+| `null` | Nothing: every read fails, though bundles count as mounted. For a program without assets, and for tests |
 
 `bundles` refuses a bundle's files while it isn't mounted, saying which, during development too,
 where they are loose files: a game that forgets to mount a bundle fails at once, not only once

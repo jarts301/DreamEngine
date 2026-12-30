@@ -1191,11 +1191,11 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output, and no groups, effects or echo ([Sound](docs/guides/sound.md)). |
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library, without `box-shadow` ([ADR 0148](docs/adr/0148-box-shadows.md)). |
 | `debug_ui` | `imgui`, `null` | all | all | |
-| `editor_panel` | `hierarchy`, `prefabs`, `inspector` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
+| `editor_panel` | `hierarchy`, `prefabs`, `inspector`, `null` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
 | `editor_tool` | `handles`, `null` | all | — | What the pointer does in the editor's scene view: `handles` moves, turns and scales, with snapping; `null` only selects. Only the editor lists it; see [The editor](docs/guides/editor.md). |
 | `platform` | `sdl3`, `headless`, `null` | all | all | `headless` is for dedicated servers: no window, real files, HTTP requests through the system's client, and it runs until stopped; see [Dedicated servers](docs/guides/dedicated-servers.md). |
 | `profiler` | `timeline`, `null` | all | all | `timeline` saves a trace to open in Perfetto; see [Profiling](#profiling). |
-| `asset_source` | `bundles`, `files` | all | all | Where assets are read from: `bundles` ships a project's bundles apart and reads them while mounted. Optional; without it the platform reads them. See [Asset database and bundles](#asset-database-and-bundles). |
+| `asset_source` | `bundles`, `files`, `null` | all | all | Where assets are read from: `bundles` ships a project's bundles apart and reads them while mounted. Optional; without it the platform reads them. See [Asset database and bundles](#asset-database-and-bundles). |
 | `tile_map_format` | `tiled`, `null` | all | all | Reads maps made in a map editor: `tiled` reads Tiled's JSON maps and tilesets. Optional; see [2D games](docs/guides/sprites.md). |
 | `achievements` | `local`, `null` | all | all | A store's achievements, as events once a frame; `local` keeps them on the device. Stores' backends are game modules. See the `stores` sample and [ADR 0094](docs/adr/0094-store-services.md). |
 | `billing` | `local`, `null` | all | all | In-app purchases, as events once a frame; `local` sells what its configuration lists, for free, to test a game's shop. Stores' backends are game modules (ADR 0094). |

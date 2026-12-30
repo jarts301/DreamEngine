@@ -290,6 +290,7 @@ public:
             return ready;
         }
         m_panels = app.create_modules<editor_panel::EditorPanel>();
+        std::erase_if(m_panels, [](const auto& panel) { return panel->title().empty(); });
         if (app.has_module<editor_tool::EditorTool>()) {
             auto tool = app.create_module<editor_tool::EditorTool>();
             if (!tool.has_value()) {
