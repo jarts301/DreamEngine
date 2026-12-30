@@ -1,0 +1,298 @@
+# A house of three rooms and a yard, each with a sound of its own (docs/guides/sound.md): a small
+# room full of cloth with a radio, a corridor, and a large bare hall with a clock. Box models are 2 m
+# across, so each one's scale is its half size.
+
+[entities.camera.transform]
+position = [1.0, 15.0, 11.5]
+
+[entities.camera.camera]
+vertical_fov = 55.0
+target = [1.0, 0.0, 1.2]
+
+[entities.sun.directional_light]
+direction = [-0.4, -1.0, -0.5]
+color = [1.0, 0.95, 0.85]
+intensity = 1.2
+ambient = 0.3
+
+# The floor's top is at y = 0.
+[entities.ground.transform]
+position = [1.0, -0.5, 1.5]
+
+[entities.ground.rigid_body]
+motion = "static"
+half_extents = [11.0, 0.5, 6.5]
+layers = ["level"]
+
+[entities.ground_surface]
+parent = "ground"
+
+[entities.ground_surface.transform]
+position = [0.0, 0.5, 0.0]
+scale = [11.0, 1.0, 6.5]
+
+[entities.ground_surface.mesh]
+model = "assets:/models/ground.glb"
+
+[entities.wall_north.transform]
+position = [1.0, 1.0, -5.2]
+scale = [11.4, 1.0, 0.2]
+
+[entities.wall_north.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_north.rigid_body]
+motion = "static"
+half_extents = [11.4, 1.0, 0.2]
+layers = ["level"]
+
+[entities.wall_west.transform]
+position = [-10.2, 1.0, 1.5]
+scale = [0.2, 1.0, 6.5]
+
+[entities.wall_west.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_west.rigid_body]
+motion = "static"
+half_extents = [0.2, 1.0, 6.5]
+layers = ["level"]
+
+[entities.wall_east.transform]
+position = [12.2, 1.0, 1.5]
+scale = [0.2, 1.0, 6.5]
+
+[entities.wall_east.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_east.rigid_body]
+motion = "static"
+half_extents = [0.2, 1.0, 6.5]
+layers = ["level"]
+
+[entities.fence_south.transform]
+position = [1.0, 0.4, 8.2]
+scale = [11.4, 0.4, 0.2]
+
+[entities.fence_south.mesh]
+model = "assets:/models/block.glb"
+tint = [0.45, 0.36, 0.26]
+
+[entities.fence_south.rigid_body]
+motion = "static"
+half_extents = [11.4, 0.4, 0.2]
+layers = ["level"]
+
+# To the yard, with a way out of the hall.
+
+[entities.wall_south.transform]
+position = [-1.75, 1.0, 4.0]
+scale = [8.25, 1.0, 0.15]
+
+[entities.wall_south.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_south.rigid_body]
+motion = "static"
+half_extents = [8.25, 1.0, 0.15]
+layers = ["level"]
+
+[entities.wall_south_east.transform]
+position = [10.25, 1.0, 4.0]
+scale = [1.75, 1.0, 0.15]
+
+[entities.wall_south_east.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_south_east.rigid_body]
+motion = "static"
+half_extents = [1.75, 1.0, 0.15]
+layers = ["level"]
+
+# Between the small room and the corridor, around the door.
+
+[entities.wall_door_north.transform]
+position = [-3.0, 1.0, -3.0]
+scale = [0.15, 1.0, 2.0]
+
+[entities.wall_door_north.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_door_north.rigid_body]
+motion = "static"
+half_extents = [0.15, 1.0, 2.0]
+layers = ["level"]
+
+[entities.wall_door_south.transform]
+position = [-3.0, 1.0, 2.3]
+scale = [0.15, 1.0, 1.7]
+
+[entities.wall_door_south.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_door_south.rigid_body]
+motion = "static"
+half_extents = [0.15, 1.0, 1.7]
+layers = ["level"]
+
+# Between the corridor and the hall, with a doorway to the north.
+
+[entities.wall_hall_north.transform]
+position = [1.0, 1.0, -4.6]
+scale = [0.15, 1.0, 0.4]
+
+[entities.wall_hall_north.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_hall_north.rigid_body]
+motion = "static"
+half_extents = [0.15, 1.0, 0.4]
+layers = ["level"]
+
+[entities.wall_hall_south.transform]
+position = [1.0, 1.0, 0.7]
+scale = [0.15, 1.0, 3.3]
+
+[entities.wall_hall_south.mesh]
+model = "assets:/models/block.glb"
+tint = [0.5, 0.55, 0.62]
+
+[entities.wall_hall_south.rigid_body]
+motion = "static"
+half_extents = [0.15, 1.0, 3.3]
+layers = ["level"]
+
+# E opens and closes it. The rooms' opening is in the wall, as the door goes away.
+
+[entities.door.transform]
+position = [-3.0, 1.0, -0.2]
+scale = [0.08, 1.0, 0.8]
+
+[entities.door.mesh]
+model = "assets:/models/block.glb"
+tint = [0.7, 0.42, 0.25]
+
+[entities.door.rigid_body]
+motion = "kinematic"
+half_extents = [0.08, 1.0, 0.8]
+layers = ["level"]
+
+# How each room echoes, and the holes between them. The yard is in none, so it doesn't.
+
+[entities.small_room.transform]
+position = [-6.5, 1.3, -0.5]
+
+[entities.small_room.sound_room]
+half_extents = [3.5, 1.3, 4.5]
+echo = 0.1
+seconds = 0.3
+softness = 0.9
+
+[entities.corridor.transform]
+position = [-1.0, 1.3, -0.5]
+
+[entities.corridor.sound_room]
+half_extents = [2.0, 1.3, 4.5]
+echo = 0.35
+seconds = 0.9
+softness = 0.4
+
+[entities.hall.transform]
+position = [6.5, 1.3, -0.5]
+
+[entities.hall.sound_room]
+half_extents = [5.5, 1.3, 4.5]
+echo = 0.7
+seconds = 3.0
+softness = 0.2
+
+[entities.doorway.transform]
+position = [-3.0, 1.0, -0.2]
+
+[entities.doorway.sound_opening]
+half_extents = [0.15, 1.0, 0.8]
+open = 0.0
+
+[entities.hall_doorway.transform]
+position = [1.0, 1.0, -3.4]
+
+[entities.hall_doorway.sound_opening]
+half_extents = [0.15, 1.0, 0.8]
+open = 1.0
+
+[entities.yard_doorway.transform]
+position = [7.5, 1.0, 4.0]
+
+[entities.yard_doorway.sound_opening]
+half_extents = [1.0, 1.0, 0.15]
+open = 1.0
+
+# What is heard. The game has the clock tick.
+
+[entities.radio.transform]
+position = [-8.0, 0.35, 1.5]
+scale = [0.45, 0.35, 0.3]
+
+[entities.radio.mesh]
+model = "assets:/models/block.glb"
+tint = [0.85, 0.25, 0.2]
+
+[entities.radio.audio_source]
+sound = "assets:/sounds/music.wav"
+group = "world"
+volume = 0.9
+loop = true
+spatial = true
+min_distance = 2.0
+max_distance = 40.0
+
+[entities.clock.transform]
+position = [10.8, 0.9, -4.0]
+scale = [0.3, 0.9, 0.3]
+
+[entities.clock.mesh]
+model = "assets:/models/block.glb"
+tint = [0.3, 0.75, 0.4]
+
+# What the player moves. Its position is where its feet are.
+[entities.hero.transform]
+position = [-1.3, 0.0, 1.2]
+
+[entities.hero.character]
+radius = 0.3
+height = 1.7
+layers = ["people"]
+
+# Heard from its head, rather than from the camera behind it, so that both are in the same room.
+[entities.ears]
+parent = "hero"
+
+[entities.ears.transform]
+position = [0.0, 1.6, 0.0]
+
+[entities.ears.audio_listener]
+
+# What it looks like, which faces +Z in its own file.
+[entities.hero_body]
+parent = "hero"
+
+[entities.hero_body.transform]
+rotation = [0.0, 180.0, 0.0]
+
+[entities.hero_body.mesh]
+model = "assets:/models/walker.glb"
+tint = [0.45, 0.65, 1.0]
+
+[entities.hero_body.animator]
+root_motion = "delta"
+
+[entities.hero_body.animator_graph]
+graph = "assets:/graphs/person.graph.toml"

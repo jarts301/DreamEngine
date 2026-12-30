@@ -1,12 +1,12 @@
 find_path(DREAM_MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 
 dream_add_module(audio miniaudio
-    SOURCES src/miniaudio_audio.cpp src/miniaudio_impl.cpp
+    SOURCES src/effect_nodes.cpp src/miniaudio_audio.cpp src/miniaudio_impl.cpp
     LIBRARIES ${CMAKE_DL_LIBS}
 )
 target_include_directories(dream_module_audio_miniaudio SYSTEM PRIVATE ${DREAM_MINIAUDIO_INCLUDE_DIR})
 
-# Both files must agree on these. Encoding and file loading are done by the engine, not miniaudio.
+# All three files must agree on these. Encoding and file loading are done by the engine, not miniaudio.
 target_compile_definitions(dream_module_audio_miniaudio PRIVATE MA_NO_ENCODING MA_NO_GENERATION)
 
 if(MSVC)

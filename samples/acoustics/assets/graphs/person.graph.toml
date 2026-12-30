@@ -1,0 +1,59 @@
+# What the hero's and the guards' clips do (docs/guides/animation.md). The game sets `speed`, `pace`
+# and `steady`, and triggers `attack`.
+
+[parameters]
+speed = 0.0      # Meters a second over the ground.
+pace = 1.0       # How much faster than its clip it walks, so that its feet don't slide.
+steady = false
+attack = "trigger"
+
+[graph]
+layers = ["body", "arms"]
+
+[body]
+start = "move"
+
+[body.states.move]
+blend = "speed"
+clips = ["idle", "walk"]
+at = [0.0, 1.2]
+rate = "pace"
+
+# Over the body, from the chest up.
+[arms]
+start = "free"
+joints = ["chest"]
+
+# Without a clip, the body's shows.
+[arms.states.free]
+
+[arms.states.free.to.swing]
+when = ["attack"]
+fade = 0.08
+
+[arms.states.free.to.steady]
+when = ["steady"]
+fade = 0.15
+
+# Its arms still, whatever its legs do.
+[arms.states.steady]
+clip = "idle"
+
+[arms.states.steady.to.swing]
+when = ["attack"]
+fade = 0.08
+
+[arms.states.steady.to.free]
+when = ["!steady"]
+fade = 0.15
+
+# The shared walker has no attack, so this is the swing of its arms as it walks, played fast. A game
+# puts its own attack's clip here.
+[arms.states.swing]
+clip = "walk"
+rate = 2.0
+loop = false
+
+[arms.states.swing.to.free]
+after = 1.0
+fade = 0.2

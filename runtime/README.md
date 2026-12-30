@@ -68,6 +68,10 @@ finds what a `Weapon` hits ([ADR 0162](../docs/adr/0162-hit-detection.md), and t
 need `navigation`, `perception` and `behavior` listed, have enemies walk around walls, see, hear and
 decide (ADRs [0177](../docs/adr/0177-navigation.md), [0178](../docs/adr/0178-perception.md) and
 [0179](../docs/adr/0179-behavior.md), and the [enemies guide](../docs/guides/enemies.md)).
+`runtime::Acoustics` and `runtime::Music`, which need `acoustics` and `music` listed and go with
+`runtime::Audio`, have sounds come through doors and echo, and music follow the game (ADRs
+[0181](../docs/adr/0181-acoustics.md) and [0182](../docs/adr/0182-layered-music.md), and the
+[sound guide](../docs/guides/sound.md)).
 A scene may hold copies of prefabs, groups of entities in files of their own, which `SceneLoader` puts in
 place ([ADR 0175](../docs/adr/0175-prefabs.md), and the [editor guide](../docs/guides/editor.md#prefabs)).
 `AssetManager::load_in_background` and `SceneLoader::load_in_background` load while the game runs

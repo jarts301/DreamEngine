@@ -6,6 +6,7 @@ find_path(DREAM_CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
 add_library(dream_runtime STATIC
     src/app.cpp
     src/asset_manager.cpp
+    src/acoustics.cpp
     src/animation.cpp
     src/achievements.cpp
     src/ads.cpp
@@ -49,6 +50,7 @@ add_library(dream_runtime STATIC
     src/network.cpp
     src/reconnecting_transport.cpp
     src/relay.cpp
+    src/music.cpp
     src/navigation.cpp
     src/online_services.cpp
     src/replication.cpp
@@ -107,6 +109,8 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_visibility
     dream::interface_world_state
     dream::interface_interaction
+    dream::interface_acoustics
+    dream::interface_music
     dream::interface_navigation
     dream::interface_perception
     dream::interface_behavior
@@ -157,6 +161,8 @@ if(DREAM_BUILD_TESTS)
             tests/follow_camera_test.cpp
             tests/hits_test.cpp
             tests/interactions_test.cpp
+            tests/acoustics_test.cpp
+            tests/music_test.cpp
             tests/navigation_test.cpp
             tests/perception_test.cpp
             tests/behaviors_test.cpp
