@@ -3,7 +3,8 @@
 # Usage: dream_add_feature_sample(<name> SOURCES <files...> [ASSETS <directories...>]
 #                                 [SHADERS <slang-files...>] [MATERIAL_SHADERS <slang-files...>]
 #                                 APPLICATION_ID <id> DISPLAY_NAME <text>
-#                                 NULL_PASS <regex> [FRAMES <n>] [WARP])
+#                                 NULL_PASS <regex> [FRAMES <n>] [WARP]
+#                                 [VULKAN_VIEWS <view>|<settings>...])
 #
 # Makes dream_<name>, the game itself from dream.toml, and its checks from tests/check.toml.in:
 #
@@ -13,15 +14,17 @@
 # - dream_<name>_null, a CTest with no display or GPU, passing when its output matches NULL_PASS.
 # - With WARP, dream_<name>_warp_check, a CTest comparing the picture on Windows' software
 #   rasterizer, so build servers without a GPU compare it too (ADR 0021).
+# - For each of VULKAN_VIEWS, dream_<name>_<view>_vulkan_check: Vulkan's check with those settings
+#   in the place of @VIEW@, compared with <name>_<view>.png. For what only shows from some places.
 #
 # tests/check.toml.in is a whole configuration in which @RHI@ is the graphics backend, @RHI_TABLE@
-# its settings, @SCREENSHOT@ the [screenshot] table (empty for the null check) and @QUIT_AFTER@ the
-# frames it runs. Every target can include the samples' shared headers, in samples/common.
+# its settings, @SCREENSHOT@ the [screenshot] table (empty for the null check), @QUIT_AFTER@ the
+# frames it runs and @VIEW@ a view's settings (empty for the others). Every target can include the samples' shared headers, in samples/common.
 set(DREAM_SAMPLES_COMMON_DIR "${CMAKE_CURRENT_LIST_DIR}/../common")
 
 function(dream_add_feature_sample name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "WARP" "APPLICATION_ID;DISPLAY_NAME;NULL_PASS;FRAMES"
-        "SOURCES;ASSETS;SHADERS;MATERIAL_SHADERS")
+        "SOURCES;ASSETS;SHADERS;MATERIAL_SHADERS;VULKAN_VIEWS")
     if(NOT ARG_FRAMES)
         set(ARG_FRAMES 60)
     endif()
@@ -55,6 +58,12 @@ function(dream_add_feature_sample name)
         endif()
     endif()
     list(APPEND checks "null|null|")
+    foreach(view IN LISTS ARG_VULKAN_VIEWS)
+        string(REPLACE "|" ";" parts "${view}")
+        list(GET parts 0 view_name)
+        list(GET parts 1 view_settings)
+        list(APPEND checks "${view_name}_vulkan|vulkan|[rhi.vulkan]\nvalidation = true|${view_settings}")
+    endforeach()
 
     foreach(check IN LISTS checks)
         string(REPLACE "|" ";" parts "${check}")
@@ -65,6 +74,12 @@ function(dream_add_feature_sample name)
         if(count GREATER 2)
             list(GET parts 2 RHI_TABLE)
             string(REPLACE "\\n" "\n" RHI_TABLE "${RHI_TABLE}")
+        endif()
+        set(VIEW "")
+        set(picture ${name})
+        if(count GREATER 3)
+            list(GET parts 3 VIEW)
+            string(REPLACE "_vulkan" "" picture "${name}_${backend}")
         endif()
         if(backend STREQUAL "null")
             set(SCREENSHOT "")
@@ -81,7 +96,7 @@ function(dream_add_feature_sample name)
 [screenshot]
 frame = ${ARG_FRAMES}
 save = \"${name}_${backend}_screenshot.png\"
-reference = \"assets:/screenshots/${name}.png\"
+reference = \"assets:/screenshots/${picture}.png\"
 tolerance = 24
 max_differing = 0.01
 quit = ${quit}")

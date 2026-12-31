@@ -51,20 +51,21 @@ void compute_main(uint3 thread : SV_DispatchThreadID) {
     if (thread.x >= uniforms.run.w) {
         return;
     }
-    uint left = thread.x;
+    // Which copy is this thread's. It goes through all the cells even after it has found it: with a
+    // `break`, NVIDIA's Vulkan driver (617.42, on an RTX 5080) lost some of the copies in some views,
+    // and whole trees vanished. Other drivers and graphics APIs did not.
     uint copy = 0;
+    uint before = 0;
     for (int pair = 0; pair < 14; ++pair) {
         const uint4 cells = uniforms.cells[pair];
-        if (left < cells.y) {
-            copy = cells.x + left;
-            break;
+        if (thread.x >= before && thread.x < before + cells.y) {
+            copy = cells.x + (thread.x - before);
         }
-        left -= cells.y;
-        if (left < cells.w) {
-            copy = cells.z + left;
-            break;
+        before += cells.y;
+        if (thread.x >= before && thread.x < before + cells.w) {
+            copy = cells.z + (thread.x - before);
         }
-        left -= cells.w;
+        before += cells.w;
     }
 
     const float4 place = copies[copy * 2];
@@ -89,10 +90,13 @@ void compute_main(uint3 thread : SV_DispatchThreadID) {
     const float3 middle = place.xyz + (x * uniforms.ball.x + y * uniforms.ball.y +
                                        z * uniforms.ball.z) * scale;
     const float radius = uniforms.ball.w * scale;
+    // How far inside the closest side of the view it is.
+    float inside = radius;
     for (int plane = 0; plane < 6; ++plane) {
-        if (dot(uniforms.planes[plane].xyz, middle) + uniforms.planes[plane].w < -radius) {
-            return;
-        }
+        inside = min(inside, dot(uniforms.planes[plane].xyz, middle) + uniforms.planes[plane].w);
+    }
+    if (inside < -radius) {
+        return;
     }
 
     // As the renderer finds for a cell which versions it may need, so that there is room for them.

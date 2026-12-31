@@ -112,7 +112,7 @@ bare = 0.45
 patch_size = 14.0
 seed = 7
 reach = 160.0
-shadow_reach = 45.0
+shadow_reach = 90.0
 tint = [0.5, 0.4, 0.3]
 
 [entities.leaves.transform]
@@ -131,7 +131,7 @@ bare = 0.45
 patch_size = 14.0
 seed = 7
 reach = 160.0
-shadow_reach = 45.0
+shadow_reach = 90.0
 tint = [0.75, 0.85, 0.5]
 
 [entities.bushes.transform]

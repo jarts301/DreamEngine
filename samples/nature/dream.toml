@@ -26,6 +26,10 @@ bloom_intensity = 0.4
 bloom_threshold = 1.5
 ambient_occlusion = true
 
+# As far as the trees on the other shore: the shadows of what is further end where these do.
+[renderer.shadows]
+distance = 90.0
+
 # Simpler versions of each model (docs/adr/0032, 0042), which the many small bushes need most.
 [lods]
 levels = 3

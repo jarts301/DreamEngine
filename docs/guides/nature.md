@@ -70,7 +70,7 @@ keep_off = ["path", "house"]
 | `tint` | white | Multiplies the model's color |
 | `seed` | 1 | Another number gives other plants |
 | `reach` | 80 | How far from the camera they are drawn, in meters |
-| `shadow_reach` | 25 | How far they cast shadows. 0 casts none |
+| `shadow_reach` | 25 | How far they cast shadows. 0 casts none. No shadow of the sun reaches further than `[renderer.shadows] distance`, 40 unless you set it |
 
 - **Trees of two models** need the same area, spacing, scale, `bare`, `patch_size` and `seed` in both, and a
   `lift` for the leaves. They then stand in the same places.
@@ -165,6 +165,8 @@ as long for all of it; none has been measured yet.
 
 If plants are slow, first look at how many triangles the model has, then lower `shadow_reach`, then `reach`. The
 player's [graphics quality](pc-graphics.md#a-players-choice) lowers both by itself, with `crowd_reach_scale`.
+
+The trees' `shadow_reach` was 45 when this was measured, and is 90 now.
 
 ## What it can't do yet
 
