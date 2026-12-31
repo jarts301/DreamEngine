@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Fails if code breaks the layer rules in docs/adr/0001-layered-architecture.md.
+"""Fails if code breaks the layer rules in docs/adr/0001-layered-architecture.md, or if an
+interface has no `null` module (docs/adr/0006-module-system.md).
 
 Usage: python tools/check_layers.py [--root <repository>]
 
-Prints one `path:line: problem` per violation and exits with status 1 if there are any.
+Prints one `path:line: problem` per violation, or `path: problem` for a missing module, and exits
+with status 1 if there are any.
 """
 
 import argparse
@@ -11,10 +13,10 @@ import re
 import sys
 from pathlib import Path
 
-SOURCE_SUFFIXES = {".h", ".hpp", ".inl", ".cpp", ".cc"}
+SOURCE_SUFFIXES = {".h", ".hpp", ".inl", ".c", ".cpp", ".cc", ".m", ".mm"}
 LAYER_DIRECTORIES = ("core", "interfaces", "libraries", "modules", "runtime", "samples")
 
-INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
+INCLUDE = re.compile(r'^\s*#\s*(?:include|import)\s*([<"])([^>"]+)[>"]')
 LINKED_TARGET = re.compile(r"\bdream::(\w+)")
 
 # What each layer may use from the engine, as library names and target-name prefixes. Backends are
@@ -125,7 +127,11 @@ def check_repository(root):
         else set()
     )
 
-    problems = []
+    problems = [
+        f"interfaces/{name}: needs a null module, in modules/{name}/null"
+        for name in interfaces
+        if not (root / "modules" / name / "null" / "CMakeLists.txt").is_file()
+    ]
     for layer in LAYER_DIRECTORIES:
         layer_root = root / layer
         if not layer_root.is_dir():

@@ -206,3 +206,4 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0186](0186-fog-in-patches.md) | Fog that gathers in patches and drifts, and fog in places of its own, in `forward_hd` |
 | [0187](0187-baked-light.md) | A `light_baker` interface with `path_traced`: light for rooms worked out beforehand, kept in points and a picture |
 | [0188](0188-reflections-from-the-screen.md) | Reflections of what the last frame showed, in `forward_hd` |
+| [0189](0189-any-folder-name-on-windows.md) | Windows gives every program its paths as UTF-8, so games run from a folder with any name |

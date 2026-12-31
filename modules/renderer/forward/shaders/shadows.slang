@@ -8,7 +8,7 @@
 // Xclipse GPUs don't, fixed when the pipeline is made, so GPUs that filter compile the gather
 // away; on a Mali GPU, merely carrying it cost about half again a frame's time. OpenGL and OpenGL
 // ES, cross-compiled from SPIR-V, keep its default, as do Direct3D and Metal.
-#if DREAM_SPIRV
+#if defined(DREAM_SPIRV)
 [[vk::constant_id(0)]]
 const bool k_shadows_unfiltered = false;
 #else
@@ -39,39 +39,39 @@ float filtered_shadow(float2 uv, float reference, float2 corner, float size, int
     const float2 texel = frame.shadow_settings.yw;
     const float2 low = corner * texel + texel * 1.5;
     const float2 high = (corner + size) * texel - texel * 1.5;
+    float lit = 0.0;
     if (samples >= 9) {
-        float lit = 0.0;
         for (int y = -1; y <= 1; ++y) {
             for (int x = -1; x <= 1; ++x) {
                 const float2 at = clamp(uv + float2(x, y) * texel, low, high);
                 lit += compare_shadow(at, reference);
             }
         }
-        return lit / 9.0;
-    }
-    if (samples >= 4) {
-        float lit = 0.0;
+        lit /= 9.0;
+    } else if (samples >= 4) {
         for (int y = 0; y < 2; ++y) {
             for (int x = 0; x < 2; ++x) {
                 const float2 at = clamp(uv + (float2(x, y) - 0.5) * texel, low, high);
                 lit += compare_shadow(at, reference);
             }
         }
-        return lit * 0.25;
+        lit *= 0.25;
+    } else {
+        lit = compare_shadow(clamp(uv, low, high), reference);
     }
-    return compare_shadow(clamp(uv, low, high), reference);
+    return lit;
 }
 
 // How many filtered samples a pixel takes of the sun's shadow or of a spot or point light's: 9, 4
 // or 1, kept in the sun's direction's spare component, the lights' count and 16 times the sun's
 // (ADR 0062, 0077).
 int shadow_samples(bool lights) {
-    const int both = int(frame.direction_to_light.w + 0.5);
+    const uint both = uint(frame.direction_to_light.w + 0.5);
 #if defined(DREAM_HD)
     // Above both is which images of the screen there are to read.
-    return lights ? both % 16 : (both / 16) % 16;
+    return int(lights ? both % 16 : (both / 16) % 16);
 #else
-    return lights ? both % 16 : both / 16;
+    return int(lights ? both % 16 : both / 16);
 #endif
 }
 
@@ -91,7 +91,8 @@ float cascade_light(int cascade, float3 world_position, float3 normal) {
         return 1.0;
     }
     const float size = frame.shadow_settings.z;
-    const float2 corner = float2(float(cascade % 2), float(cascade / 2)) * size;
+    const uint place = uint(cascade);
+    const float2 corner = float2(float(place % 2), float(place / 2)) * size;
     return filtered_shadow(uv, position.z - 0.0005, corner, size, shadow_samples(false));
 }
 
@@ -136,7 +137,7 @@ float sunlight(float3 world_position, float3 normal, float2 pixel) {
     return cascade_light(chosen, world_position, normal);
 }
 
-float4 light_texel(int index) {
+float4 light_texel(uint index) {
     return light_data.Load(int3(index % k_light_texture_width, index / k_light_texture_width, 0));
 }
 
@@ -158,7 +159,7 @@ float light_shadow(float4 square, bool point_light, float3 spot_direction, float
     float2 corner = square.xy;
     if (point_light) {
         const float3 extent = abs(away);
-        int face;
+        uint face;
         if (extent.x >= extent.y && extent.x >= extent.z) {
             face = away.x >= 0.0 ? 0 : 1;
             forward = float3(away.x >= 0.0 ? 1.0 : -1.0, 0.0, 0.0);
@@ -170,8 +171,8 @@ float light_shadow(float4 square, bool point_light, float3 spot_direction, float
             forward = float3(0.0, 0.0, away.z >= 0.0 ? 1.0 : -1.0);
         }
         // The squares fill the map's rows from the left, as many to a row as fit across it.
-        const int across = max(int(1.0 / (frame.shadow_settings.y * size) + 0.5), 1);
-        const int index = int(square.x + 0.5) + face;
+        const uint across = max(uint(1.0 / (frame.shadow_settings.y * size) + 0.5), 1);
+        const uint index = uint(square.x + 0.5) + face;
         corner = float2(float(index % across) * size, square.y + float(index / across) * size);
     }
     const float depth = dot(forward, away);
@@ -208,7 +209,7 @@ float3 light_pattern(float packed, float3 forward, float outer, float3 away) {
     if (packed < 0.5 || depth <= 0.0) {
         return float3(1.0, 1.0, 1.0);
     }
-    const int place = int(packed) - 1;
+    const uint place = uint(packed) - 1;
     const float turn = frac(packed) * 6.2831853;
     // The same axes as light_shadow's.
     const float3 up = abs(forward.y) > 0.99 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);

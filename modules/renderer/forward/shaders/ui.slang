@@ -28,7 +28,7 @@ struct VertexOutput {
 };
 
 float3 to_linear(float3 srgb) {
-    return select(srgb <= 0.04045, srgb / 12.92, pow((srgb + 0.055) / 1.055, 2.4));
+    return select(srgb <= 0.04045, srgb / 12.92, pow(max((srgb + 0.055) / 1.055, 0.0), 2.4));
 }
 
 [shader("vertex")]

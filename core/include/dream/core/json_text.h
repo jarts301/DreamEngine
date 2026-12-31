@@ -1,5 +1,8 @@
 #pragma once
 
+#include "dream/core/utf8.h"
+
+#include <cstddef>
 #include <format>
 #include <random>
 #include <string>
@@ -10,10 +13,19 @@ namespace dream::core {
 // Pieces of the JSON that modules send to services, such as crash reports (ADR 0043) and analytics
 // (ADR 0108).
 
-// Text, quoted for JSON.
+// Text, quoted for JSON. JSON is UTF-8, and a service refuses all of it over one byte that isn't,
+// so each such byte becomes U+FFFD, the mark of a character that was lost.
 [[nodiscard]] inline std::string json_string(std::string_view text) {
     std::string quoted = "\"";
-    for (const char c : text) {
+    while (!text.empty()) {
+        const std::size_t length = utf8_length(text);
+        if (length != 1) {
+            quoted += length == 0 ? std::string_view("\xEF\xBF\xBD") : text.substr(0, length);
+            text.remove_prefix(length == 0 ? 1 : length);
+            continue;
+        }
+        const char c = text.front();
+        text.remove_prefix(1);
         switch (c) {
         case '"':
             quoted += "\\\"";

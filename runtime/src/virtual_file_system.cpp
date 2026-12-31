@@ -99,7 +99,8 @@ VirtualFileSystem::read_on_any_thread(std::string_view path) const {
             std::ifstream in(*file, std::ios::binary);
             std::vector<char> chars((std::istreambuf_iterator<char>(in)),
                                     std::istreambuf_iterator<char>());
-            if (!in.bad()) {
+            // One that didn't open reads as empty, such as while a program is saving it.
+            if (in.is_open() && !in.bad()) {
                 std::vector<std::byte> bytes(chars.size());
                 for (std::size_t index = 0; index < chars.size(); ++index) {
                     bytes[index] = static_cast<std::byte>(chars[index]);

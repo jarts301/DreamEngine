@@ -37,15 +37,15 @@ namespace {
 
 using namespace rhi;
 
+// A compiled Metal library starts with these four bytes.
+constexpr std::string_view k_metal_library_magic = "MTLB";
+
 // Where shaders find their inputs (ADR 0090). Slang gives each Metal resource its DirectX
 // register's number, so these follow ADR 0013 and 0027: the uniform block at buffer 0, push
 // constants at 1 and the per-draw block at 2; texture slot n at texture n with sampler n. Storage
 // buffers, which Slang would put at their u or t register's number, are moved to buffer 16 and on
 // when shaders are built, by DreamMetalShader.cmake. Vertices and instances come last, where
 // nothing else is.
-// A compiled Metal library starts with these four bytes.
-constexpr std::string_view k_metal_library_magic = "MTLB";
-
 constexpr NSUInteger k_uniform_index = 0;
 constexpr NSUInteger k_push_constant_index = 1;
 constexpr NSUInteger k_draw_uniform_index = 2;
@@ -195,6 +195,10 @@ public:
     ~MetalDevice() override {
         @autoreleasepool {
             warn_about_leftovers();
+            if (m_frames_free == nil) {
+                // Without a GPU, nothing was made.
+                return;
+            }
             // Waits for the frames in flight, whose completion handlers point here.
             for (std::size_t i = 0; i < k_frames_in_flight; ++i) {
                 dispatch_semaphore_wait(m_frames_free, DISPATCH_TIME_FOREVER);
@@ -1067,7 +1071,7 @@ private:
         m_pass_color = color;
         m_pass_depth = depth;
         m_pass_textures = {nil, nil};
-        m_pipeline = nullptr;
+        m_pipeline_bound = false;
 
         [m_render setViewport:MTLViewport{0.0, 0.0, static_cast<double>(size.width),
                                           static_cast<double>(size.height), 0.0, 1.0}];
@@ -1103,7 +1107,9 @@ private:
         [m_render setDepthBias:resource->depth_bias
                     slopeScale:resource->slope_depth_bias
                          clamp:0.0f];
-        m_pipeline = resource;
+        m_pipeline_bound = true;
+        m_primitive = resource->primitive;
+        m_pipeline_instanced = resource->instanced;
     }
 
     void bind_vertex_buffer(BufferHandle handle) override {
@@ -1270,14 +1276,14 @@ private:
     }
 
     void draw_indexed_range(std::uint32_t first_index, std::uint32_t index_count) override {
-        DREAM_VERIFY(m_in_pass && m_pipeline != nullptr, "Drawing outside a render pass");
+        DREAM_VERIFY(m_in_pass && m_pipeline_bound, "Drawing without a pass and pipeline");
         DREAM_VERIFY(m_index_buffer.buffer != nil, "Drawing without an index buffer");
         if (index_count == 0) {
             return;
         }
         flush_draw_bindings();
         const std::size_t index_bytes = m_index_type == MTLIndexTypeUInt16 ? 2 : 4;
-        [m_render drawIndexedPrimitives:m_pipeline->primitive
+        [m_render drawIndexedPrimitives:m_primitive
                              indexCount:index_count
                               indexType:m_index_type
                             indexBuffer:m_index_buffer.buffer
@@ -1285,7 +1291,7 @@ private:
     }
 
     bool draw_vertices(std::span<const std::byte> vertices, std::uint32_t vertex_count) override {
-        DREAM_VERIFY(m_in_pass && m_pipeline != nullptr, "Drawing outside a render pass");
+        DREAM_VERIFY(m_in_pass && m_pipeline_bound, "Drawing without a pass and pipeline");
         DREAM_VERIFY(vertex_count == 0 || vertices.size() % vertex_count == 0,
                      "The vertex data doesn't divide into vertex_count vertices");
         if (vertex_count == 0) {
@@ -1298,7 +1304,7 @@ private:
         m_vertex_buffer = Uploaded{.buffer = m_frames[m_frame_index].geometry, .offset = *offset};
         m_vertex_buffer_dirty = true;
         flush_draw_bindings();
-        [m_render drawPrimitives:m_pipeline->primitive vertexStart:0 vertexCount:vertex_count];
+        [m_render drawPrimitives:m_primitive vertexStart:0 vertexCount:vertex_count];
         return true;
     }
 
@@ -1345,20 +1351,20 @@ private:
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                 std::uint32_t instance_count) override {
-        DREAM_VERIFY(m_in_pass && m_pipeline != nullptr, "Drawing outside a render pass");
+        DREAM_VERIFY(m_in_pass && m_pipeline_bound, "Drawing without a pass and pipeline");
         DREAM_VERIFY(m_index_buffer.buffer != nil, "Drawing without an index buffer");
         if (index_count == 0 || instance_count == 0) {
             return;
         }
         flush_draw_bindings();
         // A pipeline with no instance attributes reads none (ADR 0066).
-        if (m_pipeline->instanced && m_instance_buffer.buffer != nil) {
+        if (m_pipeline_instanced && m_instance_buffer.buffer != nil) {
             [m_render setVertexBuffer:m_instance_buffer.buffer
                                offset:m_instance_buffer.offset
                               atIndex:k_instance_index];
         }
         const std::size_t index_bytes = m_index_type == MTLIndexTypeUInt16 ? 2 : 4;
-        [m_render drawIndexedPrimitives:m_pipeline->primitive
+        [m_render drawIndexedPrimitives:m_primitive
                              indexCount:index_count
                               indexType:m_index_type
                             indexBuffer:m_index_buffer.buffer
@@ -1407,7 +1413,7 @@ private:
     bool m_needs_resize = false;
 
     // Counts the frames the GPU hasn't finished, so their memory isn't written again too early.
-    dispatch_semaphore_t m_frames_free;
+    dispatch_semaphore_t m_frames_free = nil;
     std::array<FrameMemory, k_frames_in_flight> m_frames;
     std::size_t m_frame_index = 0;
     id<CAMetalDrawable> m_drawable;
@@ -1424,7 +1430,10 @@ private:
     std::optional<TextureFormat> m_pass_color;
     std::optional<TextureFormat> m_pass_depth;
     std::array<id<MTLTexture>, 2> m_pass_textures;
-    const PipelineResource* m_pipeline = nullptr;
+    // What draws need of the bound pipeline. Copied, as making another may move them all.
+    bool m_pipeline_bound = false;
+    MTLPrimitiveType m_primitive = MTLPrimitiveTypeTriangle;
+    bool m_pipeline_instanced = false;
 
     Uploaded m_vertex_buffer;
     bool m_vertex_buffer_dirty = true;

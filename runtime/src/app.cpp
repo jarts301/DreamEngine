@@ -72,11 +72,11 @@ core::Result<void> check_screenshot(const ScreenshotSettings& settings, rhi::Cap
     const std::vector<std::byte> png = encode_png(actual);
     std::ofstream out(settings.save, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    out.close();
     if (!out) {
         return core::Error{core::ErrorCode::IoError,
                            std::format("Could not save the screenshot to '{}'", settings.save)};
     }
-    out.close();
     if (settings.reference.empty()) {
         DREAM_LOG_INFO("Screenshot saved to '{}' ({}x{})", settings.save, actual.width,
                        actual.height);

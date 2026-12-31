@@ -5,6 +5,7 @@
 #include "dream/runtime/program.h"
 #include "dream/runtime/virtual_file_system.h"
 
+#include <algorithm>
 #include <format>
 #include <string>
 #include <utility>
@@ -66,9 +67,11 @@ void OnlineServices::update() {
             if (event.kind == EventKind::LobbyChanged && !ours && !event.lobby.mode.empty()) {
                 // Joined by its code, but it plays another version: left at once.
                 const std::size_t at = event.lobby.mode.rfind('@');
-                const std::string theirs = at == std::string::npos
-                                               ? std::string("(none)")
-                                               : event.lobby.mode.substr(at + 1);
+                std::string theirs = at == std::string::npos ? std::string("(none)")
+                                                             : event.lobby.mode.substr(at + 1);
+                // The lobby's owner sent it: the log takes no line breaks from them.
+                std::ranges::replace_if(
+                    theirs, [](char letter) { return letter < ' ' || letter > '~'; }, '?');
                 DREAM_LOG_WARNING("Lobby {} plays version {}, not {}: left", event.lobby.code,
                                   theirs, m_version);
                 if (m_service != nullptr) {

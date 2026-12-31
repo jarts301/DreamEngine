@@ -132,7 +132,7 @@ public:
 
     virtual ~EditorPanel() = default;
 
-    // The window's title.
+    // The window's title. A panel without one gets no window, and isn't drawn.
     [[nodiscard]] virtual std::string_view title() const = 0;
     // Where the editor places the window the first time it opens.
     [[nodiscard]] virtual Side side() const {

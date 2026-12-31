@@ -81,7 +81,12 @@ core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) 
         return done(error);
     }
     jclass http = env->FindClass("java/net/HttpURLConnection");
+    // Java can't be called while an exception waits, so what follows one is skipped until it is
+    // taken.
     const auto call_void = [&](const char* name, const char* signature, auto... arguments) {
+        if (env->ExceptionCheck()) {
+            return;
+        }
         jmethodID method = env->GetMethodID(http, name, signature);
         env->CallVoidMethod(connection, method, arguments...);
     };
@@ -92,6 +97,9 @@ core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) 
     call_void("setReadTimeout", "(I)V", timeout);
     call_void("setFixedLengthStreamingMode", "(I)V", static_cast<jint>(request.body.size()));
     for (const auto& [name, value] : request.headers) {
+        if (env->ExceptionCheck()) {
+            break;
+        }
         call_void("setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V",
                   env->NewStringUTF(name.c_str()), env->NewStringUTF(value.c_str()));
     }
@@ -109,6 +117,11 @@ core::Result<platform::HttpResponse> post(const platform::HttpRequest& request) 
                             reinterpret_cast<const jbyte*>(request.body.data()));
     jclass output_class = env->FindClass("java/io/OutputStream");
     env->CallVoidMethod(output, env->GetMethodID(output_class, "write", "([B)V"), bytes);
+    if (failed(env, "Sending to", request.url, error)) {
+        call_void("disconnect", "()V");
+        env->ExceptionClear();
+        return done(error);
+    }
     env->CallVoidMethod(output, env->GetMethodID(output_class, "close", "()V"));
     if (failed(env, "Sending to", request.url, error)) {
         return done(error);

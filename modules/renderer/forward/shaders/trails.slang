@@ -30,7 +30,7 @@ struct TrailConstants {
     // the GPU, z: the slot of the first trail drawn, and w: the buffer's slots, after the last of
     // which they wrap to the first (ADR 0079).
     float4 settings;
-#if DREAM_GPU_TRAILS
+#if defined(DREAM_GPU_TRAILS)
     // The camera's place, and in w, how many points each trail keeps.
     float4 eye_points;
 #endif
@@ -39,7 +39,7 @@ struct TrailConstants {
 [[vk::push_constant]]
 ConstantBuffer<TrailConstants> constants : register(b1);
 
-#if DREAM_GPU_TRAILS
+#if defined(DREAM_GPU_TRAILS)
 // Trails of particles moved on the GPU (ADR 0066), as particles_simulate_compute.slang keeps them:
 // the emitter's transform, a row an element, then for each particle, 3 + the points each trail
 // keeps: how many points it has and the next one's place in the ring; its color; its place in the
@@ -51,7 +51,7 @@ StructuredBuffer<float4> gpu_trails : register(t8);
 struct VertexInput {
     // The point along the trail, from its oldest, and the edge, 0 or 1.
     [[vk::location(0)]] float2 corner : POSITION;
-#if DREAM_SPIRV
+#if defined(DREAM_SPIRV)
     // As in particles.slang: the engine's draws always start at instance 0.
     uint instance : SV_VulkanInstanceID;
 #else
@@ -80,7 +80,7 @@ struct VertexOutput {
 #endif
 };
 
-#if DREAM_GPU_TRAILS
+#if defined(DREAM_GPU_TRAILS)
 // The trail's point `index`, from its oldest, 0, to its particle, `count`, in the world.
 float3 trail_point(uint first, uint count, uint next, uint keeps, float4x4 transform, uint index) {
     if (index >= count) {
