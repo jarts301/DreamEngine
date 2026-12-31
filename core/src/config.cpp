@@ -1,6 +1,7 @@
 #include "dream/core/config.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <utility>
 
@@ -196,7 +197,7 @@ bool Config::contains(std::string_view key) const {
 }
 
 std::vector<std::string_view> Config::keys_in(std::string_view table) const {
-    const std::string prefix = std::format("{}.", table);
+    const std::string prefix = table.empty() ? std::string() : std::format("{}.", table);
 
     std::vector<std::string_view> names;
     for (auto entry = m_values.lower_bound(prefix);
@@ -238,7 +239,7 @@ std::optional<std::int64_t> Config::get_int(std::string_view key) const {
 std::optional<double> Config::get_float(std::string_view key) const {
     const ConfigValue* const value = find(key);
     if (const double* const result = std::get_if<double>(value)) {
-        return *result;
+        return std::isnan(*result) ? std::nullopt : std::optional<double>(*result);
     }
     if (const std::int64_t* const result = std::get_if<std::int64_t>(value)) {
         return static_cast<double>(*result);
@@ -261,6 +262,9 @@ std::optional<std::span<const std::string>> Config::get_string_list(std::string_
 std::optional<std::span<const double>> Config::get_float_list(std::string_view key) const {
     const ConfigValue* const value = find(key);
     if (const auto* const numbers = std::get_if<std::vector<double>>(value)) {
+        if (std::ranges::any_of(*numbers, [](double number) { return std::isnan(number); })) {
+            return std::nullopt;
+        }
         return std::span<const double>(*numbers);
     }
     // TOML's `[]` has no element type, so an empty array is stored as an empty list of strings.

@@ -159,6 +159,15 @@ TEST_CASE_FIXTURE(Fixture, "The gpu particle module refuses broken settings") {
                     .has_value());
     CHECK_FALSE(system->create_emitter(EmitterDesc{.max_particles = 0}).has_value());
     CHECK_FALSE(system->create_emitter(EmitterDesc{.lifetime = {2.0f, 1.0f}}).has_value());
+    // What the CPU module refuses is refused here too.
+    CHECK_FALSE(system->create_emitter(EmitterDesc{.cone_angle = 4.0f}).has_value());
+    CHECK_FALSE(system->create_emitter(EmitterDesc{.drag = -1.0f}).has_value());
+    CHECK_FALSE(system->create_emitter(EmitterDesc{.frame_rate = -1.0f}).has_value());
+    CHECK_FALSE(system->create_emitter(EmitterDesc{.size = {-1.0f, 1.0f}}).has_value());
+    EmitterDesc backwards;
+    backwards.size_over_life.keys = {CurveKey{0.5f, 1.0f}, CurveKey{0.2f, 2.0f}};
+    backwards.size_over_life.count = 2;
+    CHECK_FALSE(system->create_emitter(backwards).has_value());
 }
 
 TEST_CASE_FIXTURE(Fixture, "The gpu particle module keeps trails on the GPU") {

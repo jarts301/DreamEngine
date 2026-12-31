@@ -8,6 +8,7 @@
 
 #include <format>
 #include <memory>
+#include <optional>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
 #include <utility>
@@ -141,6 +142,27 @@ autoplay = false
     REQUIRE(state.voices.empty());
     audio.update(nullptr);
     CHECK(state.updates == 4);
+}
+
+TEST_CASE_FIXTURE(AudioFixture, "Audio tells worlds apart, even one made where the last one was") {
+    const std::string_view scene = "[entities.radio.audio_source]\n"
+                                   "sound = \"assets:/sounds/song.wav\"\nloop = true\n";
+    std::optional<World> place;
+    const auto start_over = [&] {
+        // At the same address, with the same entity numbers.
+        place.emplace();
+        const Entity radio = place->create_entity("radio");
+        place->registry().emplace<AudioSource>(
+            radio,
+            AudioSource{.sound = app.assets().load<SoundAsset>("assets:/sounds/song.wav").value(),
+                        .desc = {.looping = true}});
+        place->update_transforms();
+        audio.update(&*place);
+        REQUIRE(state.voices.size() == 1);
+        return state.voices.begin()->first;
+    };
+    const std::uint32_t first = start_over();
+    CHECK(start_over() != first);
 }
 
 TEST_CASE_FIXTURE(AudioFixture, "Audio goes quiet in the background") {

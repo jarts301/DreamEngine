@@ -85,6 +85,9 @@ std::string as_text(yyjson_val* value) {
     if (yyjson_is_bool(value)) {
         return yyjson_get_bool(value) ? "true" : "false";
     }
+    if (yyjson_is_uint(value)) {
+        return std::to_string(yyjson_get_uint(value));
+    }
     if (yyjson_is_int(value)) {
         return std::to_string(yyjson_get_sint(value));
     }

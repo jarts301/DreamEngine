@@ -611,6 +611,13 @@ TEST_CASE_FIXTURE(SpriteFixture, "Scene files with wrong sprite settings don't l
                  "[entities.a.tile_map]\nrows = [\"ab\"]\n[entities.a.tile_map.legend]\na = 1\n",
                  "[entities.a.tile_map]\ntiles = [1, 2, 3]\ncolumns = 2\n",
                  "[entities.a.tile_map]\ntile_size = [1.0, 1.0]\n",
+                 "[entities.a.tile_map]\ntiles = [1.5]\ncolumns = 1\n",
+                 "[entities.a.tile_map]\ntiles = [1e30]\ncolumns = 1\n",
+                 "[entities.a.tile_map]\ntiles = [1]\ncolumns = inf\n",
+                 "[entities.a.tile_map]\ntiles = [1]\ncolumns = 1\nsolid = [0.5]\n",
+                 "[entities.a.tile_map]\ntiles = [1]\ncolumns = 1\ntile_pixels = [inf, 8]\n",
+                 "[entities.a.tile_map]\nrows = [\"a\"]\n[entities.a.tile_map.legend]\na = 1.5\n",
+                 "[entities.a.sprite_animator.clips.run]\nframes = [1e30]\n",
                  "[entities.a.sprite]\nslice = [1, 2]\n",
                  "[entities.a.sprite]\nslice = -1\n",
                  "[entities.a.camera_2d]\ny_sort_layers = [1.5]\n",
@@ -625,7 +632,7 @@ TEST_CASE_FIXTURE(SpriteFixture, "Scene files with wrong sprite settings don't l
             }
         }
     });
-    CHECK(failures == 14);
+    CHECK(failures == 21);
 }
 
 TEST_CASE_FIXTURE(SpriteFixture, "Renderer gives sprites through the 2D camera, and lines with it") {

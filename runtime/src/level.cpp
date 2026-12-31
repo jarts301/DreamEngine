@@ -81,6 +81,12 @@ core::Result<void> Level::open(std::string_view path, World& world) {
                            "Level::initialize must succeed before a level opens"};
     }
     close();
+    // Those left by a level whose world was destroyed before it closed. Not in close(), which a
+    // level destroyed after its App calls too.
+    for (const std::string& bundle : m_mounted) {
+        m_app->asset_source()->unmount(bundle);
+    }
+    m_mounted.clear();
     const auto file = m_app->files().read(path);
     if (!file.has_value()) {
         return core::Error{file.error().code,

@@ -71,6 +71,16 @@ TEST_CASE("No more than max_particles are alive") {
     CHECK(system->particles(handle).size() == 50);
 }
 
+TEST_CASE("An enormous rate fills the emitter, and nothing worse") {
+    auto system = make();
+    const EmitterHandle handle =
+        emitter(*system, EmitterDesc{.rate = 1.0e30f, .max_particles = 100});
+    for (int frame = 0; frame < 3; ++frame) {
+        system->update(handle, k_identity, 0.1f, true);
+        CHECK(system->particles(handle).size() == 100);
+    }
+}
+
 TEST_CASE("Gravity and speed move particles, and color and size change over their life") {
     auto system = make();
     const EmitterHandle handle = emitter(

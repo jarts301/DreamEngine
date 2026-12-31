@@ -160,4 +160,10 @@ TEST_CASE("po files report lines they can't read") {
         CAPTURE(broken);
         CHECK_FALSE(parse(broken).has_value());
     }
+    // Brackets without end, which would go too deep to read.
+    const std::string deep(200'000, '(');
+    CHECK_FALSE(
+        parse(
+            std::format("msgid \"\"\nmsgstr \"Plural-Forms: nplurals=2; plural={}n;\\n\"\n", deep))
+            .has_value());
 }

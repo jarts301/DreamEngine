@@ -270,12 +270,13 @@ void Audio::update(const World* world, float seconds) {
     DREAM_PROFILE_ZONE("Audio update");
 
     // Voices started for another world's sources are stopped.
-    if (world != m_last_world) {
+    const std::uint64_t world_id = world != nullptr ? world->id() : 0;
+    if (world_id != m_last_world) {
         for (const auto& [entity, voice] : m_source_voices) {
             m_device->stop(voice);
         }
         m_source_voices.clear();
-        m_last_world = world;
+        m_last_world = world_id;
     }
 
     if (world != nullptr) {
