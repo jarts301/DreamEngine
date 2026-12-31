@@ -143,6 +143,17 @@ struct TextInput {
     }
 };
 
+// `size` bytes of `file` from `offset` on, or IoError when it hasn't that many.
+[[nodiscard]] inline core::Result<std::vector<std::byte>>
+part_of(std::span<const std::byte> file, std::uint64_t offset, std::size_t size) {
+    if (offset > file.size() || size > file.size() - offset) {
+        return core::Error{core::ErrorCode::IoError,
+                           "The file is shorter than what was asked of it"};
+    }
+    const auto part = file.subspan(static_cast<std::size_t>(offset), size);
+    return std::vector<std::byte>(part.begin(), part.end());
+}
+
 class Platform {
 public:
     static constexpr std::string_view k_module_interface = "platform";
@@ -188,6 +199,14 @@ public:
     // as while another program holds it: what keeps a player's files makes new ones for NotFound.
     [[nodiscard]] virtual core::Result<std::vector<std::byte>>
     read_file(FileRoot root, std::string_view path) = 0;
+
+    // `size` of a file's bytes from `offset` on, for reading little of a large one (ADR 0195).
+    // IoError when it hasn't that many. By default it reads the whole file.
+    [[nodiscard]] virtual core::Result<std::vector<std::byte>>
+    read_file_part(FileRoot root, std::string_view path, std::uint64_t offset, std::size_t size) {
+        core::Result<std::vector<std::byte>> file = read_file(root, path);
+        return file.has_value() ? part_of(file.value(), offset, size) : std::move(file);
+    }
 
     // Writes into FileRoot::User, creating parent directories and replacing any existing file.
     [[nodiscard]] virtual core::Result<void> write_user_file(std::string_view path,

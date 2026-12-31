@@ -65,7 +65,8 @@ are read one at a time.
 - Walking through a row of rooms with 60 models each, in a debug build on a fast PC: the worst frame
   went from more than 250 ms to 17 ms with Direct3D 12, and from 168 to between 17 and 21 ms with
   Vulkan.
-- One large texture still uploads in one step, and an environment is one step too. Splitting them
-  can wait for `texture_streaming`.
+- One large texture still uploads in one step, and an environment is one step too. Models'
+  textures now come later and only as large as needed ([ADR 0195](0195-texture-streaming.md)), each still in
+  one step.
 - A shader compiled for a material that is new still holds the frame up. The pipeline cache
   ([ADR 0168](0168-pipeline-cache.md)) helps from the second run.

@@ -21,6 +21,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace dream::modules {
 namespace {
@@ -64,9 +66,11 @@ template <typename Number> Number number_at(std::span<const std::byte> file, std
 
 constexpr std::string_view k_too_large = "it takes more than 512 MB of memory";
 
-// What is wrong with the sizes a file claims, if anything. libktx believes them, and would read past
-// its buffer, or make one too small, for a file made to lie (ADR 0139).
-std::optional<std::string_view> size_problem(std::span<const std::byte> file) {
+// What is wrong with the sizes a file claims, if anything. libktx believes them, and would read
+// past its buffer, or make one too small, for a file made to lie (ADR 0139). With Whole::No, it
+// leaves out the levels' places, as only some of them may be there.
+enum class Whole : std::uint8_t { Yes, No };
+std::optional<std::string_view> size_problem(std::span<const std::byte> file, Whole whole) {
     if (file.size() < k_header_bytes) {
         return "it is cut short";
     }
@@ -120,6 +124,9 @@ std::optional<std::string_view> size_problem(std::span<const std::byte> file) {
     if ((stored == k_vk_format_r8g8b8a8_unorm || stored == k_vk_format_r8g8b8a8_srgb) &&
         number_at<std::uint32_t>(file, std::size_t{format} + 16) != 0) {
         return "its format's description is of another format";
+    }
+    if (whole != Whole::Yes) {
+        return std::nullopt;
     }
     // The smallest level comes first and the largest last, and libktx reads from the one to the
     // end of the other.
@@ -209,7 +216,7 @@ core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::De
     if (!is_ktx2(file)) {
         return texture_error("The file is not a KTX2 texture");
     }
-    if (const auto problem = size_problem(file)) {
+    if (const auto problem = size_problem(file, Whole::Yes)) {
         return texture_error(std::format("Could not read a KTX2 texture: {}", *problem));
     }
 
@@ -299,11 +306,163 @@ core::Result<Decoded> decode_ktx2(std::span<const std::byte> file, const rhi::De
     return data;
 }
 
+// What a level's entry in the file says of it.
+struct StoredLevel {
+    std::uint64_t offset = 0;
+    std::uint64_t length = 0;
+    std::uint64_t decompressed = 0;
+};
+
+StoredLevel stored_level(std::span<const std::byte> file, std::uint32_t level) {
+    const std::size_t entry = k_header_bytes + std::size_t{level} * k_level_bytes;
+    return {.offset = number_at<std::uint64_t>(file, entry),
+            .length = number_at<std::uint64_t>(file, entry + 8),
+            .decompressed = number_at<std::uint64_t>(file, entry + 16)};
+}
+
+core::Result<Levels> levels_of(std::span<const std::byte> file, const rhi::Device& device) {
+    if (!is_ktx2(file)) {
+        return texture_error("The file is not a KTX2 texture");
+    }
+    if (const auto problem = size_problem(file, Whole::Yes)) {
+        return texture_error(std::format("Could not read a KTX2 texture: {}", *problem));
+    }
+    const auto width = number_at<std::uint32_t>(file, 20);
+    const auto height = number_at<std::uint32_t>(file, 24);
+    const std::uint32_t count = std::max(number_at<std::uint32_t>(file, 40), 1U);
+    const auto stored = number_at<std::uint32_t>(file, 12);
+    const auto description = number_at<std::uint32_t>(file, 48);
+    const auto shared = number_at<std::uint64_t>(file, 64);
+    const auto shared_length = number_at<std::uint64_t>(file, 72);
+    rhi::TextureFormat format{};
+    if (stored == k_vk_format_r8g8b8a8_srgb) {
+        format = rhi::TextureFormat::Rgba8Srgb;
+    } else if (stored == k_vk_format_r8g8b8a8_unorm) {
+        format = rhi::TextureFormat::Rgba8Unorm;
+    } else if (stored == 0) {
+        // Basis Universal. Its description says in its fifteenth byte how brightness is stored.
+        const bool srgb =
+            std::to_integer<unsigned>(file[std::size_t{description} + 14]) == KHR_DF_TRANSFER_SRGB;
+        format = choose_target(&device, width, height, srgb).format;
+    } else {
+        return texture_error("A KTX2 texture must be Basis Universal or RGBA8");
+    }
+    Levels levels{.desc = {.width = width,
+                           .height = height,
+                           .format = format,
+                           .mip_levels = count,
+                           .generate_mipmaps = count == 1},
+                  .file_bytes = std::vector<std::uint64_t>(count)};
+    std::uint64_t end = std::max(std::uint64_t{description} + number_at<std::uint32_t>(file, 52),
+                                 shared + shared_length);
+    end = std::max(end, std::uint64_t{k_header_bytes} + std::uint64_t{count} * k_level_bytes);
+    for (std::uint32_t level = count; level-- > 0;) {
+        const StoredLevel at = stored_level(file, level);
+        end = std::max(end, at.offset + at.length);
+        levels.file_bytes[level] = end;
+    }
+    return levels;
+}
+
+// The file of a texture that is this one's levels from `first` on, of which `file` may lack the
+// larger ones.
+core::Result<std::vector<std::byte>> without_larger(std::span<const std::byte> file,
+                                                    std::uint32_t first) {
+    if (!is_ktx2(file)) {
+        return texture_error("The file is not a KTX2 texture");
+    }
+    if (const auto problem = size_problem(file, Whole::No)) {
+        return texture_error(std::format("Could not read a KTX2 texture: {}", *problem));
+    }
+    const auto put = [](std::vector<std::byte>& to, std::size_t at, auto value) {
+        std::memcpy(to.data() + at, &value, sizeof(value));
+    };
+    const auto append = [&file](std::vector<std::byte>& to, std::uint64_t offset,
+                                std::uint64_t length) {
+        const auto part =
+            file.subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(length));
+        to.insert(to.end(), part.begin(), part.end());
+    };
+    const auto align = [](std::vector<std::byte>& to, std::size_t to_whole) {
+        to.resize((to.size() + to_whole - 1) / to_whole * to_whole);
+    };
+    const std::uint32_t count = std::max(number_at<std::uint32_t>(file, 40), 1U);
+    if (first >= count) {
+        return texture_error("A KTX2 texture has fewer levels than were asked for");
+    }
+    const std::uint32_t kept = count - first;
+    std::vector<std::byte> made(file.begin(), file.begin() + k_header_bytes);
+    made.resize(k_header_bytes + std::size_t{kept} * k_level_bytes);
+    put(made, 20, rhi::mip_size(number_at<std::uint32_t>(file, 20), first));
+    put(made, 24, rhi::mip_size(number_at<std::uint32_t>(file, 24), first));
+    put(made, 40, kept);
+
+    put(made, 48, static_cast<std::uint32_t>(made.size()));
+    append(made, number_at<std::uint32_t>(file, 48), number_at<std::uint32_t>(file, 52));
+    // The notes about the file are left out.
+    put(made, 56, std::uint32_t{0});
+    put(made, 60, std::uint32_t{0});
+
+    const auto shared = number_at<std::uint64_t>(file, 64);
+    const auto shared_length = number_at<std::uint64_t>(file, 72);
+    if (shared_length > 0) {
+        align(made, 8);
+        const std::size_t start = made.size();
+        if (number_at<std::uint32_t>(file, 44) == k_basis_lz) {
+            // After its header, what BasisLZ levels share has 20 bytes about each, the largest
+            // first.
+            constexpr std::uint64_t k_image_bytes = 20;
+            const std::uint64_t left_out = first * k_image_bytes;
+            if (shared_length < k_basis_lz_header_bytes + count * k_image_bytes) {
+                return texture_error("Could not read a KTX2 texture: it is cut short");
+            }
+            append(made, shared, k_basis_lz_header_bytes);
+            append(made, shared + k_basis_lz_header_bytes + left_out,
+                   shared_length - k_basis_lz_header_bytes - left_out);
+        } else {
+            append(made, shared, shared_length);
+        }
+        put(made, 64, static_cast<std::uint64_t>(start));
+        put(made, 72, static_cast<std::uint64_t>(made.size() - start));
+    }
+
+    for (std::uint32_t level = count; level-- > first;) {
+        const StoredLevel at = stored_level(file, level);
+        if (at.offset > file.size() || at.length > file.size() - at.offset) {
+            return texture_error("Could not read a KTX2 texture: a level is outside the file");
+        }
+        align(made, 16);
+        const std::size_t entry = k_header_bytes + std::size_t{level - first} * k_level_bytes;
+        put(made, entry, static_cast<std::uint64_t>(made.size()));
+        put(made, entry + 8, at.length);
+        put(made, entry + 16, at.decompressed);
+        append(made, at.offset, at.length);
+    }
+    return made;
+}
+
 class KtxDecoder final : public TextureDecoder {
 public:
     core::Result<Decoded> decode(std::span<const std::byte> file,
                                  const rhi::Device& device) override {
         return decode_ktx2(file, &device);
+    }
+    core::Result<Levels> levels(std::span<const std::byte> file,
+                                const rhi::Device& device) override {
+        return levels_of(file, device);
+    }
+    core::Result<Decoded> decode_from(std::span<const std::byte> file, const rhi::Device& device,
+                                      std::uint32_t level) override {
+        const core::Result<std::vector<std::byte>> smaller = without_larger(file, level);
+        if (!smaller.has_value()) {
+            return smaller.error();
+        }
+        core::Result<Decoded> decoded = decode_ktx2(smaller.value(), &device);
+        if (decoded.has_value()) {
+            // The file has no smaller levels than its last.
+            decoded.value().desc.generate_mipmaps = false;
+        }
+        return decoded;
     }
     core::Result<Decoded> decode_plain(std::span<const std::byte> file) override {
         return decode_ktx2(file, nullptr);

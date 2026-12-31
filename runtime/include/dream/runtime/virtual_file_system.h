@@ -35,6 +35,11 @@ public:
     [[nodiscard]] core::Result<std::vector<std::byte>>
     read_on_any_thread(std::string_view path) const;
 
+    // `size` of a file's bytes from `offset` on, from any thread, for reading little of a large
+    // one. IoError when it hasn't that many.
+    [[nodiscard]] core::Result<std::vector<std::byte>>
+    read_part_on_any_thread(std::string_view path, std::uint64_t offset, std::size_t size) const;
+
     // Only "user:/" paths can be written.
     [[nodiscard]] core::Result<void> write(std::string_view path,
                                            std::span<const std::byte> data) const;

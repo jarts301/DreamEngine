@@ -1,0 +1,70 @@
+[app]
+organization = "DreamEngine"
+name = "DreamTextureStreaming"
+title = "Dream Texture Streaming"
+width = 1280
+height = 720
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+forward = ["key:w", "key:up", "gamepad:left_stick_up", "gamepad:right_trigger"]
+back = ["key:s", "key:down", "gamepad:left_stick_down", "gamepad:left_trigger"]
+drag = ["mouse:left", "touch"]
+
+# Textures only as sharp as the view needs (ADR 0195). The samples' textures are tiny, so their small
+# versions and the budget are too. A game leaves both out, or has a budget of hundreds of megabytes.
+[texture_streaming]
+smallest = 16
+budget_mb = 0.09
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+tangent_generator = ["mikktspace", "null"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+tangent_generator = ["mikktspace", "null"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+tangent_generator = ["mikktspace", "null"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+tangent_generator = ["mikktspace", "null"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+tangent_generator = ["mikktspace", "null"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips", "null"]
+
+# What the editor opens (ADR 0046): dream_editor samples/texture_streaming
+[editor]
+scene = "assets:/scenes/hall.toml"
+game = "dream_texture_streaming"
+assets = ["assets", "../assets", "../assets_3d"]
+build = "../../build/windows-debug"

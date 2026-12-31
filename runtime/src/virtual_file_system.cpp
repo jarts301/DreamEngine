@@ -116,6 +116,40 @@ VirtualFileSystem::read_on_any_thread(std::string_view path) const {
     return m_platform.read_file(parsed.value().root, parsed.value().relative);
 }
 
+core::Result<std::vector<std::byte>>
+VirtualFileSystem::read_part_on_any_thread(std::string_view path, std::uint64_t offset,
+                                           std::size_t size) const {
+    const core::Result<ParsedPath> parsed = parse_path(path);
+    if (!parsed.has_value()) {
+        return parsed.error();
+    }
+    const std::lock_guard lock(m_reading);
+    const std::string_view relative = parsed.value().relative;
+    if (parsed.value().root == FileRoot::Assets && !m_asset_folders.empty()) {
+        if (const std::optional<std::filesystem::path> file = in_asset_folders(relative)) {
+            std::ifstream in(*file, std::ios::binary | std::ios::ate);
+            const std::streamoff length =
+                in.is_open() ? static_cast<std::streamoff>(in.tellg()) : -1;
+            std::vector<std::byte> bytes;
+            if (length >= 0 && offset <= static_cast<std::uint64_t>(length) &&
+                size <= static_cast<std::uint64_t>(length) - offset) {
+                bytes.resize(size);
+                in.seekg(static_cast<std::streamoff>(offset));
+                in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
+                if (in) {
+                    return bytes;
+                }
+            }
+            return core::Error{core::ErrorCode::IoError,
+                               std::format("Could not read a part of '{}'", path)};
+        }
+    }
+    if (parsed.value().root == FileRoot::Assets && m_asset_source != nullptr) {
+        return m_asset_source->read_part(relative, offset, size);
+    }
+    return m_platform.read_file_part(parsed.value().root, relative, offset, size);
+}
+
 std::optional<std::int64_t> VirtualFileSystem::version(std::string_view path) const {
     const core::Result<ParsedPath> parsed = parse_path(path);
     if (!parsed.has_value()) {

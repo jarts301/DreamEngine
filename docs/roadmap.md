@@ -178,7 +178,7 @@ Not yet possible without writing engine code first:
   at build time, feet that fit the ground, heads that look at things and ragdolls exist).
 - **Rendering:** light in rooms that changes as the game runs (it is baked beforehand),
   water that flows, visual effects beyond particles, very large open worlds (culling, instancing and LODs exist, and
-  levels that load in areas, but no spatial structures or streaming of textures).
+  levels that load in areas and textures by level of detail, but no spatial structures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
   9-slice sprites, animated tiles and Tiled maps exist).
 - **Online:** a copy of the services running with a cloud provider, Steam networking, physics in rollback, and servers that send each player only what they may see
@@ -199,7 +199,7 @@ Not yet possible without writing engine code first:
 | Spatial structures | Very large open worlds (areas that load around the player, and rooms left out while out of sight, exist: ADR 0171, 0172) | Other modules of `visibility` |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
 | Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback, server authority with cheat checks, names, friends, lobbies and bans, a relay for players who host behind NAT, IPv6, reconnecting to a running match, matches only between players of one game version, limits on new connections, relays in several regions, the files and guide for hosting the services, matches checked between Macs, iPhones, Android phones and PCs, ranked play, with results, ratings, history, leaderboards and a sample's ranked mode, lobbies and friends that change as they happen over Nakama's realtime socket, players who meet on the relay connected directly where their routers allow, and each player sent only what they may see, exist: ADRs 0114, 0115, 0117 to 0123, 0125 to 0135) | The services running with a cloud provider, played from phones on mobile data, which also checks direct connections between phones on different networks; physics in rollback; Steam networking (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)) |
-| Asset streaming | Big games can't load everything at start | `asset_source`: `bundles`, `files` and `null` exist (ADR 0047); assets, scenes and a level's areas load in the background, with their bundles (ADR 0170, 0171); still missing: bundles downloaded on demand, and textures by level of detail |
+| Asset streaming | Big games can't load everything at start | `asset_source`: `bundles`, `files` and `null` exist (ADR 0047); assets, scenes and a level's areas load in the background, with their bundles (ADR 0170, 0171); `texture_streaming`: `mips` and `null` have models' textures only as sharp as the view needs (ADR 0195); still missing: bundles downloaded on demand |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
 
@@ -305,7 +305,7 @@ them. So is its fourth: enemies walk around walls, see, hear and decide; sound c
 echoes as the room does, and music follows the game; feet stand on stairs and slopes, heads look at
 things, and bodies fall limp. Of its fifth, light and nature, skies that follow the sun, mist that
 drifts, light for rooms, plants that cover the ground and water with waves are done, and so are mesh
-shaders for detailed models; textures by level of detail are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+shaders for detailed models and textures by level of detail; cinematics are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -347,7 +347,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, bodies that fit the ground and fall limp, skies that follow the sun over drifting mist, light for rooms, plants and water, and mesh shaders | Textures by level of detail, next; cinematics, ray tracing and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, bodies that fit the ground and fall limp, skies that follow the sun over drifting mist, light for rooms, plants and water, mesh shaders, and textures only as sharp as the view needs | Cinematics, next; ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -715,12 +715,13 @@ memory, and use what new ones have.
 | Light for rooms | `light_baker` with `path_traced` and `null`: light that goes from wall to wall, worked out while a level is made, as points in a grid and a picture for reflections. `LightBaking` in the runtime, `baked_light` in scenes and "Bake light" in the editor. In `forward_hd`, that light, and reflections of what is on the screen | ADR [0187](adr/0187-baked-light.md), [0188](adr/0188-reflections-from-the-screen.md), [Light for rooms](guides/baked-light.md) | `rooms` |
 | Plants and water | `vegetation` with `instanced`, for thousands of plants on the ground by a few settings; `water` with `waves`, for lakes and flooded rooms; and `null` for each. `Vegetation` and `Waters` in the runtime, and `plants`, `water` and `floats` in scenes. In `forward_hd`, crowds that the graphics card chooses from by itself, with indirect draws in every graphics API, and water that shows its bottom and mirrors its shores | ADR [0190](adr/0190-indirect-draws.md), [0191](adr/0191-crowds.md), [0192](adr/0192-vegetation.md), [0193](adr/0193-water.md), [Nature](guides/nature.md) | `nature` |
 | Mesh shaders | `mesh_clusterer` with `meshoptimizer` and `null`: detailed models in clusters, of which `forward_hd` leaves out those out of view or facing away, with `vulkan` on cards that have mesh shaders. Others draw as before | ADR [0194](adr/0194-mesh-shaders.md), [Graphics for PCs](guides/pc-graphics.md#very-detailed-models) | `nature` |
+| Textures by level of detail | `texture_streaming` with `mips` and `null`: models' textures in memory only as sharp as the view needs, within a budget; read and decoded beside the game, a part of the file at a time | ADR [0195](adr/0195-texture-streaming.md), [Texture streaming](guides/texture-streaming.md) | `texture_streaming` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 5 | Light and nature | Skies, drifting fog, light for rooms, plants, water and mesh shaders are done. Left: `texture_streaming` with `mips` | Step 2 |
+| 5 | Light and nature | Done: skies, drifting fog, light for rooms, plants, water, mesh shaders and textures by level of detail | Step 2 |
 | 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
 | 7 | New graphics cards | Ray-traced shadows, reflections and indirect light, upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
 | 8 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
@@ -852,7 +853,7 @@ and decide what to do. Sound comes through doors and echoes as the room does, an
 game. Feet stand on stairs and slopes, heads look at things, and bodies fall limp. Skies
 follow the sun, and mist drifts under them. Light goes on
 from wall to wall in rooms, plants cover the ground, and lakes have waves that things float on. Very detailed models
-are drawn with mesh shaders on cards that have them (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
+are drawn with mesh shaders on cards that have them, and textures are only as sharp as the view needs (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

@@ -173,8 +173,21 @@ Result<std::vector<std::byte>> ArchiveReader::read(std::string_view path) {
     if (entry->second.size > std::numeric_limits<std::size_t>::max()) {
         return archive_error(ErrorCode::IoError, std::format("'{}' is too large to read", path));
     }
-    std::vector<std::byte> data(static_cast<std::size_t>(entry->second.size));
-    if (!seek(m_file, entry->second.offset) ||
+    return read_part(path, 0, static_cast<std::size_t>(entry->second.size));
+}
+
+Result<std::vector<std::byte>> ArchiveReader::read_part(std::string_view path, std::uint64_t offset,
+                                                        std::size_t size) {
+    const auto entry = m_entries.find(path);
+    if (entry == m_entries.end()) {
+        return archive_error(ErrorCode::NotFound, std::format("No such asset: {}", path));
+    }
+    if (offset > entry->second.size || size > entry->second.size - offset) {
+        return archive_error(ErrorCode::IoError,
+                             std::format("'{}' is shorter than what was asked of it", path));
+    }
+    std::vector<std::byte> data(size);
+    if (!seek(m_file, entry->second.offset + offset) ||
         std::fread(data.data(), 1, data.size(), m_file) != data.size()) {
         return archive_error(ErrorCode::IoError, std::format("Could not read '{}' from the asset "
                                                              "archive",

@@ -35,6 +35,11 @@ struct FrameRecording {
     rhi::CommandList& commands;
 };
 
+// Published once a frame before the game's update, when nothing is being recorded and what loaded
+// in the background is in place, for work that creates or frees what the graphics card has, such as
+// streamed textures (ADR 0195).
+struct BetweenFrames {};
+
 // Published for each time the device gives from rhi::Device::take_gpu_frame_seconds: how long the
 // GPU took over a frame, a few frames late. Never on a device that can't tell.
 struct GpuFrameMeasured {

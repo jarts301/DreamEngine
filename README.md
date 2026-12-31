@@ -20,6 +20,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Skies](docs/guides/sky.md) | A sky that follows the sun, through day, dusk and night, and lights the scene |
 | [Light for rooms](docs/guides/baked-light.md) | Light that goes from wall to wall and around corners, worked out while you make a level, and reflections of the room and of what is on screen |
 | [Nature](docs/guides/nature.md) | Thousands of plants over the ground by a few settings, and lakes and flooded rooms with waves that things float on |
+| [Texture streaming](docs/guides/texture-streaming.md) | Large textures in memory only as sharp as the camera sees them |
 | [Fog](docs/guides/fog.md) | A haze over what is far, mist lying in a valley or drifting in patches, and a glow toward the sun |
 | [Particles](docs/guides/particles.md) | Emitters and their settings, flipbooks, trails and effect files, on the CPU or the GPU, and how to make common effects |
 | [Compute shaders](docs/guides/compute.md) | Work on the GPU that isn't drawing: storage buffers, dispatches, reading results in a draw |
@@ -534,6 +535,7 @@ then add what only this renderer draws:
 - **[Light for rooms](#light-for-rooms)**, worked out beforehand, and reflections of what is on screen.
 - **[Plants and water](#nature)**, thousands of plants and lakes with waves.
 - **[Mesh shaders](docs/guides/pc-graphics.md#very-detailed-models)** for models of hundreds of thousands of triangles, on cards that have them.
+- **[Texture streaming](docs/guides/texture-streaming.md)**, so large textures fit in a small graphics card.
 
 For slower graphics cards, `upscaler = ["fsr", "null"]` draws the scene smaller than the window and
 makes it larger with AMD's FSR 1. `[rhi] pipeline_cache = true` keeps compiled shaders between runs,
@@ -751,7 +753,8 @@ behind, so connected places need no loading screen. Rooms behind walls and close
 (`visibility`), what the player took, moved or opened stays so (`world_state`), and `interaction`
 finds what they would use, such as a lever or a key. Assets and scenes can also load in the background
 on their own, with `load_in_background`: threads read and decode them, and each frame spends a set
-time, `[loading] milliseconds`, on the rest.
+time, `[loading] milliseconds`, on the rest. With `texture_streaming = ["mips", "null"]`, models' textures come only as
+sharp as the camera sees them ([Texture streaming](docs/guides/texture-streaming.md)).
 
 `samples/places` is four rooms in a row behind doors.
 [Levels](docs/guides/levels.md) explains how to make one, and
@@ -1217,6 +1220,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `mesh_clusterer` | `meshoptimizer`, `null` | all | all | Splits detailed models into clusters, which `forward_hd` with `vulkan` draws with mesh shaders where the graphics card has them, leaving out what isn't seen; `null` makes none. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#very-detailed-models). |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
 | `texture_decoder` | `ktx`, `null` | all | all | Reads the textures the build cooked. Needed, first in the list, by every game whose textures are cooked; the build says so. |
+| `texture_streaming` | `mips`, `null` | all | all | Decides how sharp each of the models' cooked textures is in memory: `mips` as the view needs, within a budget; `null` loads them whole. Optional; see [Texture streaming](docs/guides/texture-streaming.md). |
 | `input_device` | `sdl3_gamepad`, `null` | all | all | Gamepads, bound to the same actions as keys. Optional. |
 | `vibration` | `sdl3_haptic`, `core_haptics`, `null` | `null` | `sdl3_haptic`, `null` | Shakes the phone the game runs on: `sdl3_haptic` on Android, `core_haptics` on iPhones. Optional. |
 | `animation` | `ozz`, `null` | all | all | Plays skeletal animation; `null` leaves models at rest. Optional. |

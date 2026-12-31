@@ -21,6 +21,7 @@
 #include <format>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <span>
@@ -975,6 +976,45 @@ create_texture_later(rhi::Device& device, core::Result<TextureData> decoded) {
         });
 }
 
+// The place in a box that is nearest to another.
+Vec3 nearest_in(const core::Aabb& box, Vec3 place) {
+    return {std::clamp(place.x, box.min.x, box.max.x), std::clamp(place.y, box.min.y, box.max.y),
+            std::clamp(place.z, box.min.z, box.max.z)};
+}
+
+// How many times larger a matrix makes things, along the axis it enlarges most.
+float largest_scale(const Mat4& matrix) {
+    float most = 0.0f;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const Vec4& column = matrix.columns[axis];
+        most = std::max(most, core::length(Vec3{column.x, column.y, column.z}));
+    }
+    return most;
+}
+
+// Has the textures of a model that loaded in part streamed.
+void stream_textures(StreamedTextures& streamed, const ModelData& data,
+                     std::vector<std::optional<StreamedImage>>& images, ModelAsset& asset) {
+    std::vector<std::uint32_t> numbers(images.size(), k_not_streamed);
+    for (std::size_t index = 0; index < images.size(); ++index) {
+        if (images[index].has_value()) {
+            asset.streamed.push_back(streamed.add(std::move(*images[index])));
+            numbers[index] = asset.streamed.back().number();
+        }
+    }
+    const auto number_of = [&](int image) {
+        return image >= 0 && static_cast<std::size_t>(image) < numbers.size()
+                   ? numbers[static_cast<std::size_t>(image)]
+                   : k_not_streamed;
+    };
+    for (const ModelMaterialData& material : data.materials) {
+        asset.streamed_materials.push_back(
+            {number_of(material.image), number_of(material.normal_image),
+             number_of(material.metallic_roughness_image), number_of(material.occlusion_image),
+             number_of(material.emissive_image)});
+    }
+}
+
 } // namespace
 
 // Owns the textures interfaces create, by the ids they were given.
@@ -1350,6 +1390,33 @@ core::Result<void> Renderer::initialize(App& app,
                        texture_format_name(m_texture_decoder->color_format(*device)));
     }
 
+    // Textures as sharp as the view needs, when the project lists a module for it (ADR 0195).
+    m_between_frames = {};
+    m_streamed.reset();
+    core::Result<TextureStreamingOptions> streaming = read_texture_streaming_options(app.config());
+    if (!streaming.has_value()) {
+        return streaming.error();
+    }
+    if (app.has_module<texture_streaming::TextureStreamer>() && m_texture_decoder != nullptr) {
+        core::Result<std::unique_ptr<texture_streaming::TextureStreamer>> streamer =
+            app.create_module<texture_streaming::TextureStreamer>();
+        if (!streamer.has_value()) {
+            return streamer.error();
+        }
+        if (streamer.value()->streams()) {
+            m_streamed = std::make_unique<StreamedTextures>(
+                *device, *m_texture_decoder, app.files(), std::move(streamer).value(),
+                std::move(streaming).value());
+            m_streamed_at = app.running_seconds();
+            m_between_frames = app.events().subscribe<BetweenFrames>([this](const BetweenFrames&) {
+                const double now = m_app->running_seconds();
+                m_streamed->update(now - m_streamed_at);
+                m_streamed_at = now;
+            });
+            DREAM_LOG_INFO("Models' cooked textures are streamed");
+        }
+    }
+
     // Simpler versions of models, when the project lists a simplifier (ADR 0032).
     core::Result<LodOptions> lod_options = read_lod_options(app.config());
     if (!lod_options.has_value()) {
@@ -1426,7 +1493,8 @@ core::Result<void> Renderer::initialize(App& app,
         [device, simplifier = m_simplifier.get(), clusterer = m_clusterer.get(),
          cluster_triangles = static_cast<std::uint32_t>(cluster_triangles),
          tangents = m_tangents.get(), decoder = m_texture_decoder.get(),
-         options = lod_options.value(), drawing, said_no_shaders = std::make_shared<bool>(false)](
+         streamed = m_streamed.get(), options = lod_options.value(), drawing,
+         said_no_shaders = std::make_shared<bool>(false)](
             AssetPrepareContext& context) -> core::Result<AssetFinisher<ModelAsset>> {
             const auto file = context.files.read(context.path);
             if (!file.has_value()) {
@@ -1436,15 +1504,21 @@ core::Result<void> Renderer::initialize(App& app,
             // source when the build made one.
             const std::string_view model_path = context.path;
             const std::string_view folder = model_path.substr(0, model_path.rfind('/') + 1);
-            const ModelFileReader read_file = [&context, folder](std::string_view relative)
-                -> core::Result<std::vector<std::byte>> {
+            // Where each image's file was read from.
+            std::map<std::string, std::string, std::less<>> image_files;
+            const ModelFileReader read_file =
+                [&context, &image_files,
+                 folder](std::string_view relative) -> core::Result<std::vector<std::byte>> {
                 const std::string path = std::string(folder) + std::string(relative);
                 if (!relative.ends_with(".ktx2")) {
                     if (auto cooked = context.files.read(cooked_texture_path(path));
                         cooked.has_value()) {
+                        image_files.insert_or_assign(std::string(relative),
+                                                     cooked_texture_path(path));
                         return cooked;
                     }
                 }
+                image_files.insert_or_assign(std::string(relative), path);
                 return context.files.read(path);
             };
             core::Result<ModelData> data = parse_glb(file.value(), read_file);
@@ -1522,7 +1596,16 @@ core::Result<void> Renderer::initialize(App& app,
                 }
             }
             read_materials(context, data.value());
-            core::Result<PreparedModel> prepared = prepare_model(*device, data.value(), decoder);
+            const bool streams = streamed != nullptr && streamed->streams(context.path);
+            if (streams) {
+                for (ImageData& image : data.value().images) {
+                    const auto found = image_files.find(image.file);
+                    image.file =
+                        found != image_files.end() ? found->second : std::string(context.path);
+                }
+            }
+            core::Result<PreparedModel> prepared = prepare_model(
+                *device, data.value(), decoder, streams ? streamed->options().smallest : 0);
             if (!prepared.has_value()) {
                 return prepared.error();
             }
@@ -1539,14 +1622,18 @@ core::Result<void> Renderer::initialize(App& app,
                 .upload = ModelUpload(*device),
             });
             return AssetFinisher<ModelAsset>(
-                [work, drawing, said_no_shaders](
-                    AssetLoadContext& loading) -> core::Result<std::optional<ModelAsset>> {
+                [work, drawing, said_no_shaders,
+                 streamed](AssetLoadContext& loading) -> core::Result<std::optional<ModelAsset>> {
                     core::Result<std::optional<ModelAsset>> asset =
                         work->upload.step(work->data, work->prepared);
                     if (!asset.has_value() || !asset.value().has_value()) {
                         return asset;
                     }
                     asset.value()->path = work->path;
+                    if (!work->prepared.streamed.empty()) {
+                        stream_textures(*streamed, work->data, work->prepared.streamed,
+                                        *asset.value());
+                    }
                     asset.value()->material_shaders =
                         load_material_shaders(loading, work->data, *drawing);
                     if (!drawing->draws_material_shaders() && !*said_no_shaders &&
@@ -1634,7 +1721,44 @@ void Renderer::use_shader(const ModelAsset& model, const ModelPart& part, const 
                     .own = mesh.parameters.empty() ? nullptr : &mesh.parameters});
 }
 
-void Renderer::gather_plants(const World& world, const renderer::View& view) {
+struct Renderer::PixelsPerMeter {
+    PixelsPerMeter(const renderer::View& view, platform::SurfaceSize size) {
+        const auto row_length = [&](float core::Vec4::* row) {
+            const std::array<core::Vec4, 4>& columns = view.view_projection.columns;
+            return core::length(Vec3{columns[0].*row, columns[1].*row, columns[2].*row});
+        };
+        at_one_meter = static_cast<float>(size.height) * 0.5f * row_length(&core::Vec4::y);
+        // Without perspective, all is the same size.
+        same_everywhere = row_length(&core::Vec4::w) <= 0.0f;
+    }
+
+    [[nodiscard]] float at(float distance) const {
+        constexpr float k_nearest = 0.1f;
+        return same_everywhere ? at_one_meter : at_one_meter / std::max(distance, k_nearest);
+    }
+
+    float at_one_meter = 0.0f;
+    bool same_everywhere = false;
+};
+
+void Renderer::stream_material(const ModelAsset& model, const ModelPart& part,
+                               float pixels_per_meter, bool in_view,
+                               renderer::MeshMaterial& material) {
+    if (m_streamed == nullptr || part.material >= model.streamed_materials.size() ||
+        model.streamed.empty() || !m_streamed->gave(model.streamed.front())) {
+        return;
+    }
+    const StreamedMaterial& textures = model.streamed_materials[part.material];
+    // Where a part shows one place of a texture, such as a palette's, that place is sharp.
+    const float texels = pixels_per_meter <= 0.0f   ? 0.0f
+                         : part.uv_per_meter > 0.0f ? pixels_per_meter / part.uv_per_meter
+                                                    : std::numeric_limits<float>::infinity();
+    m_streamed->need(textures, texels, in_view);
+    m_streamed->use(textures, material);
+}
+
+void Renderer::gather_plants(const World& world, const renderer::View& view,
+                             const PixelsPerMeter& pixels) {
     // One by one, plants cost the processor time, so only the nearest are drawn.
     constexpr std::size_t k_most_as_meshes = 4000;
     const bool crowds = m_backend->draws_crowds();
@@ -1647,10 +1771,7 @@ void Renderer::gather_plants(const World& world, const renderer::View& view) {
         }
         if (!crowds || !plants.grown->buffer.has_value()) {
             for (const renderer::CrowdCell& cell : plants.grown->cells) {
-                const Vec3 nearest{std::clamp(view.eye.x, cell.bounds.min.x, cell.bounds.max.x),
-                                   std::clamp(view.eye.y, cell.bounds.min.y, cell.bounds.max.y),
-                                   std::clamp(view.eye.z, cell.bounds.min.z, cell.bounds.max.z)};
-                const float distance = core::length(nearest - view.eye);
+                const float distance = core::length(nearest_in(cell.bounds, view.eye) - view.eye);
                 if (distance < plants.reach && core::intersects(seen, cell.bounds)) {
                     m_plant_cells.push_back({distance, &plants, &cell});
                 }
@@ -1658,11 +1779,30 @@ void Renderer::gather_plants(const World& world, const renderer::View& view) {
             continue;
         }
         const ModelAsset& model = *plants.model;
+        // As sharp as the nearest in view needs, or else the nearest.
+        const bool streamed = !model.streamed_materials.empty();
+        float nearest = plants.reach;
+        bool in_view = false;
+        for (const renderer::CrowdCell& cell : plants.grown->cells) {
+            if (!streamed) {
+                break;
+            }
+            const float distance = core::length(nearest_in(cell.bounds, view.eye) - view.eye);
+            const bool shown = distance < plants.reach && core::intersects(seen, cell.bounds);
+            if (shown == in_view ? distance < nearest : shown) {
+                nearest = distance;
+                in_view = shown;
+            }
+        }
         for (const ModelPart& part : model.parts) {
             if (part.skin >= 0) {
                 continue;
             }
             renderer::MeshMaterial material = model.materials[part.material];
+            if (streamed) {
+                stream_material(model, part, nearest < plants.reach ? pixels.at(nearest) : 0.0f,
+                                in_view, material);
+            }
             material.base_color = multiply(
                 material.base_color, core::Vec4{plants.tint.x, plants.tint.y, plants.tint.z, 1.0f});
             m_crowds.push_back(renderer::Crowd{.mesh = {.vertices = model.vertices.get(),
@@ -1709,6 +1849,7 @@ void Renderer::gather_plants(const World& world, const renderer::View& view) {
                     continue;
                 }
                 renderer::MeshMaterial material = model.materials[part.material];
+                stream_material(model, part, pixels.at(distance) * scale, true, material);
                 const Vec3 tint = plants.tint * copy.shade;
                 material.base_color =
                     multiply(material.base_color, core::Vec4{tint.x, tint.y, tint.z, 1.0f});
@@ -1980,6 +2121,8 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                 .direction = wind.direction, .strength = wind.strength, .gusts = wind.gusts};
         }
 
+        const PixelsPerMeter pixels(*frame.view, size);
+        const core::Frustum seen = core::frustum_from(frame.view->view_projection);
         for (const auto [entity, transform, mesh] :
              world.registry().view<const WorldTransform, const MeshRenderer>().each()) {
             if (mesh.model == nullptr) {
@@ -2045,9 +2188,20 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                             transform.matrix, core::Aabb{bounds.min - room, bounds.max + room}));
                 }
                 use_shader(model, part, mesh, draw, false);
+                if (!model.streamed_materials.empty()) {
+                    const core::Aabb box = core::transformed(transform.matrix, bounds);
+                    const float distance =
+                        box.empty()
+                            ? 0.0f
+                            : core::length(nearest_in(box, frame.view->eye) - frame.view->eye);
+                    stream_material(model, part,
+                                    pixels.at(distance) * largest_scale(transform.matrix),
+                                    draw.in_sight && (box.empty() || core::intersects(seen, box)),
+                                    draw.material);
+                }
             }
         }
-        gather_plants(world, *frame.view);
+        gather_plants(world, *frame.view, pixels);
         gather_water(world);
         place_material_parameters();
         frame.meshes = m_meshes;

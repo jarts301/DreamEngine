@@ -390,6 +390,42 @@ public:
         return contents;
     }
 
+    core::Result<std::vector<std::byte>> read_file_part(FileRoot root, std::string_view path,
+                                                        std::uint64_t offset,
+                                                        std::size_t size) override {
+#if !defined(SDL_PLATFORM_ANDROID)
+        if (root == FileRoot::Assets) {
+            if (core::ArchiveReader* const archive = asset_archive()) {
+                return archive->read_part(path, offset, size);
+            }
+        }
+#endif
+        const core::Result<std::string> full_path = resolve(root, path);
+        if (!full_path.has_value()) {
+            return full_path.error();
+        }
+        SDL_IOStream* const file = SDL_IOFromFile(full_path.value().c_str(), "rb");
+        if (file == nullptr) {
+            const std::string problem = SDL_GetError();
+            return core::Error{is_there(root, full_path.value()) ? core::ErrorCode::IoError
+                                                                 : core::ErrorCode::NotFound,
+                               std::format("Could not read '{}': {}", path, problem)};
+        }
+        const Sint64 length = SDL_GetIOSize(file);
+        const bool holds = length >= 0 && offset <= static_cast<std::uint64_t>(length) &&
+                           size <= static_cast<std::uint64_t>(length) - offset;
+        std::vector<std::byte> contents(holds ? size : 0);
+        const bool read = holds &&
+                          SDL_SeekIO(file, static_cast<Sint64>(offset), SDL_IO_SEEK_SET) >= 0 &&
+                          SDL_ReadIO(file, contents.data(), size) == size;
+        SDL_CloseIO(file);
+        if (!read) {
+            return core::Error{core::ErrorCode::IoError,
+                               std::format("Could not read a part of '{}'", path)};
+        }
+        return contents;
+    }
+
     // Desktops only: on phones and tablets the game always fills the screen, and SDL's dummy and
     // offscreen drivers, which tests use, have no screen to take.
     bool supports_display_modes() const override {

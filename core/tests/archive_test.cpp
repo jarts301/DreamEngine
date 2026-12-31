@@ -85,6 +85,12 @@ TEST_CASE("An archive gives back the files written to it") {
     CHECK(reader.value().read("shaders/forward.vert.spv").value() == bytes("spirv"));
     CHECK(reader.value().read("models/ball.glb").value() == bytes("a ball"));
     CHECK(reader.value().read("empty.txt").value().empty());
+    // A part of a file, which never goes on into the next one.
+    CHECK(reader.value().read_part("models/ball.glb", 2, 4).value() == bytes("ball"));
+    CHECK(reader.value().read_part("models/ball.glb", 6, 0).value().empty());
+    CHECK(reader.value().read_part("models/ball.glb", 2, 5).error().code == ErrorCode::IoError);
+    CHECK(reader.value().read_part("models/ball.glb", 7, 0).error().code == ErrorCode::IoError);
+    CHECK(reader.value().read_part("models/crate.glb", 0, 1).error().code == ErrorCode::NotFound);
     const Result<std::vector<std::byte>> missing = reader.value().read("models/crate.glb");
     REQUIRE_FALSE(missing.has_value());
     CHECK(missing.error().code == ErrorCode::NotFound);

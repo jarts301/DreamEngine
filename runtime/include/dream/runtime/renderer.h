@@ -10,6 +10,7 @@
 #include "dream/runtime/baked_light.h"
 #include "dream/runtime/color_filter.h"
 #include "dream/runtime/debug_lines.h"
+#include "dream/runtime/event_bus.h"
 #include "dream/runtime/material_shader.h"
 #include "dream/runtime/model.h"
 #include "dream/runtime/world.h"
@@ -547,6 +548,11 @@ public:
         return m_backend.get();
     }
 
+    // The streamed textures (ADR 0195), or null when the project streams none.
+    [[nodiscard]] const StreamedTextures* streamed_textures() const noexcept {
+        return m_streamed.get();
+    }
+
 private:
     class UiTextures;
 
@@ -560,10 +566,17 @@ private:
     struct MaterialUse;
     void use_shader(const ModelAsset& model, const ModelPart& part, const MeshRenderer& mesh,
                     renderer::MeshDraw& draw, bool crowd);
+    // How many pixels a meter covers at a distance from the camera.
+    struct PixelsPerMeter;
     // Gathers the world's plants: as crowds, or where the renderer draws none, the nearest as
     // meshes.
-    void gather_plants(const World& world, const renderer::View& view);
+    void gather_plants(const World& world, const renderer::View& view,
+                       const PixelsPerMeter& pixels);
     void gather_water(const World& world);
+    // Tells the streamed textures how much of them a part shows, and gives its material those that
+    // are there.
+    void stream_material(const ModelAsset& model, const ModelPart& part, float pixels_per_meter,
+                         bool in_view, renderer::MeshMaterial& material);
     // Writes each material's parameters for the game's shaders, for the parts gathered in m_meshes.
     void place_material_parameters();
 
@@ -580,6 +593,11 @@ private:
     std::unique_ptr<tangent_generator::TangentGenerator> m_tangents;
     // Null when the project lists no texture decoder for the platform.
     std::unique_ptr<texture_decoder::TextureDecoder> m_texture_decoder;
+    // Streams models' textures, when the project lists a module for it. After the decoder, which it
+    // uses on a thread of its own.
+    std::unique_ptr<StreamedTextures> m_streamed;
+    Subscription m_between_frames;
+    double m_streamed_at = 0.0;
     // Reads map files from map editors, when the game lists a tile_map_format module (ADR 0050).
     std::unique_ptr<tile_map_format::TileMapFormat> m_tile_map_format;
     // After the backend, so the asset that reloads its shaders goes first.

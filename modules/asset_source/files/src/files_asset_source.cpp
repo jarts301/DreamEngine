@@ -22,6 +22,10 @@ public:
     core::Result<std::vector<std::byte>> read(std::string_view path) override {
         return m_platform->read_file(platform::FileRoot::Assets, path);
     }
+    core::Result<std::vector<std::byte>> read_part(std::string_view path, std::uint64_t offset,
+                                                   std::size_t size) override {
+        return m_platform->read_file_part(platform::FileRoot::Assets, path, offset, size);
+    }
     std::optional<std::int64_t> version(std::string_view path) override {
         return m_platform->file_version(platform::FileRoot::Assets, path);
     }

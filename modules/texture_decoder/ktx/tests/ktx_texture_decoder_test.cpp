@@ -131,6 +131,59 @@ TEST_CASE("The KTX decoder reads plain RGBA8, and lets the device make mipmaps f
     CHECK(std::to_integer<int>(texture.value().pixels[5 * 4 + 2]) == 230);
 }
 
+TEST_CASE("The KTX decoder reads a texture from one of its levels on (ADR 0195)") {
+    bool uastc = false;
+    bool etc1s = false;
+    SUBCASE("plain") {}
+    SUBCASE("UASTC") {
+        uastc = true;
+    }
+    SUBCASE("ETC1S, whose levels share tables") {
+        etc1s = true;
+    }
+    const std::vector<std::byte> file = make_ktx2(64, 32, uastc, true, etc1s);
+    FakeDeviceState state;
+    state.compressed_formats = {rhi::TextureFormat::Bc7Srgb};
+    const FakeDevice device(state);
+    const auto decoder = make_decoder();
+    const Decoded whole = decoder->decode(file, device).value();
+    const core::Result<texture_decoder::Levels> levels = decoder->levels(file, device);
+    REQUIRE_MESSAGE(levels.has_value(), levels.error().message);
+    CHECK(levels.value().desc.width == 64);
+    CHECK(levels.value().desc.height == 32);
+    CHECK(levels.value().desc.mip_levels == 7);
+    CHECK(levels.value().desc.format == whole.desc.format);
+    REQUIRE(levels.value().file_bytes.size() == 7);
+    CHECK(levels.value().file_bytes[0] <= file.size());
+
+    std::size_t before = 0;
+    for (std::uint32_t level = 0; level < 4; ++level) {
+        CAPTURE(level);
+        const auto bytes = static_cast<std::size_t>(levels.value().file_bytes[level]);
+        CHECK(levels.value().file_bytes[level + 1] < bytes);
+        // Only the start of the file is there.
+        const std::vector<std::byte> start(file.begin(),
+                                           file.begin() + static_cast<std::ptrdiff_t>(bytes));
+        const core::Result<Decoded> part = decoder->decode_from(start, device, level);
+        REQUIRE_MESSAGE(part.has_value(), part.error().message);
+        CHECK(part.value().desc.width == 64u >> level);
+        CHECK(part.value().desc.height == 32u >> level);
+        CHECK(part.value().desc.mip_levels == 7 - level);
+        CHECK_FALSE(part.value().desc.generate_mipmaps);
+        // The height is whole blocks at all of these levels, so the format is the same too.
+        CHECK(part.value().desc.format == whole.desc.format);
+        CHECK(std::ranges::equal(part.value().pixels, std::span(whole.pixels).subspan(before)));
+        before += rhi::texture_level_bytes(whole.desc.format, 64u >> level, 32u >> level);
+
+        const std::span<const std::byte> cut = std::span(start).first(bytes - 1);
+        CHECK_FALSE(decoder->decode_from(cut, device, level).has_value());
+    }
+    CHECK_FALSE(decoder->decode_from(file, device, 7).has_value());
+    CHECK_FALSE(decoder->decode_from(std::span(file).first(90), device, 1).has_value());
+    CHECK_FALSE(decoder->levels(std::span(file).first(file.size() / 2), device).has_value());
+    CHECK_FALSE(decoder->levels({}, device).has_value());
+}
+
 TEST_CASE("The KTX decoder transcodes UASTC to the best format the device takes") {
     const std::vector<std::byte> file = make_ktx2(8, 8, true, true);
     FakeDeviceState state;

@@ -34,21 +34,18 @@ public:
     }
 
     core::Result<std::vector<std::byte>> read(std::string_view path) override {
-        const std::string_view bundle = m_database->bundle_of(path);
-        if (bundle == k_base) {
-            return m_platform->read_file(platform::FileRoot::Assets, path);
-        }
-        const std::lock_guard lock(m_mutex);
-        const auto found = m_mounted.find(bundle);
-        if (found == m_mounted.end()) {
-            return core::Error{core::ErrorCode::NotFound,
-                               std::format("assets:/{} is in the bundle '{}', which isn't mounted",
-                                           path, bundle)};
-        }
-        if (found->second.has_value()) {
-            return found->second->read(path);
-        }
-        return m_platform->read_file(platform::FileRoot::Assets, path);
+        return read_from(
+            path, [&](core::ArchiveReader& archive) { return archive.read(path); },
+            [&] { return m_platform->read_file(platform::FileRoot::Assets, path); });
+    }
+    core::Result<std::vector<std::byte>> read_part(std::string_view path, std::uint64_t offset,
+                                                   std::size_t size) override {
+        return read_from(
+            path,
+            [&](core::ArchiveReader& archive) { return archive.read_part(path, offset, size); },
+            [&] {
+                return m_platform->read_file_part(platform::FileRoot::Assets, path, offset, size);
+            });
     }
 
     std::optional<std::int64_t> version(std::string_view path) override {
@@ -104,6 +101,29 @@ public:
     }
 
 private:
+    // Reads from the bundle's own archive where it has one, and else through the platform. Fails
+    // while the file's bundle isn't mounted.
+    template <typename FromArchive, typename FromPlatform>
+    core::Result<std::vector<std::byte>> read_from(std::string_view path,
+                                                   const FromArchive& from_archive,
+                                                   const FromPlatform& from_platform) {
+        const std::string_view bundle = m_database->bundle_of(path);
+        if (bundle == k_base) {
+            return from_platform();
+        }
+        const std::lock_guard lock(m_mutex);
+        const auto found = m_mounted.find(bundle);
+        if (found == m_mounted.end()) {
+            return core::Error{
+                core::ErrorCode::NotFound,
+                std::format("assets:/{} is in the bundle '{}', which isn't mounted", path, bundle)};
+        }
+        if (found->second.has_value()) {
+            return from_archive(*found->second);
+        }
+        return from_platform();
+    }
+
     platform::Platform* m_platform = nullptr;
     const core::AssetDatabase* m_database = nullptr;
     // Each mounted bundle, with its archive where the build packed one. Only the main thread

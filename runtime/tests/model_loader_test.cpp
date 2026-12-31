@@ -293,6 +293,7 @@ TEST_CASE("parse_glb reads an image from a file beside the model") {
     REQUIRE(model.value().images.size() == 1);
     CHECK(model.value().images[0].width == 2);
     CHECK(model.value().images[0].ktx2.empty());
+    CHECK(model.value().images[0].file == "textures/two pixels.png");
     CHECK(model.value().materials[0].image == 0);
 
     SUBCASE("which needs a reader") {
