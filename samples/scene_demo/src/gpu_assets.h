@@ -5,7 +5,9 @@
 #include "dream/runtime/asset_manager.h"
 
 #include <array>
+#include <cstdint>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>

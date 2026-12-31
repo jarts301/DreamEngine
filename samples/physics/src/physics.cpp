@@ -117,13 +117,14 @@ public:
 
 private:
     core::Result<void> load_scene() {
-        m_physics.attach(nullptr);
-        m_inside.clear();
-        m_thrown.clear();
         auto world = m_app->scenes().load("assets:/scenes/physics.toml");
         if (!world.has_value()) {
             return world.error();
         }
+        // The physics leave the old world before it goes.
+        m_physics.attach(nullptr);
+        m_inside.clear();
+        m_thrown.clear();
         m_world = std::move(world).value();
         m_zone = m_world->find("zone");
         m_laser = m_world->find("laser");

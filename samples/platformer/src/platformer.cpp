@@ -114,6 +114,12 @@ public:
 
     void on_update(runtime::App& app, const core::FrameTime& time) override {
         ++m_frames;
+        // A press lasts one frame, and on a fast screen a frame may have no fixed step to see it:
+        // the next step jumps then.
+        if (m_steps == m_steps_before) {
+            m_jump_wanted = m_jump_wanted || read_controls(app).jump;
+        }
+        m_steps_before = m_steps;
         m_physics.update_transforms(static_cast<float>(app.fixed_step_alpha()));
         m_world->update_transforms();
         animate_hero();
@@ -207,7 +213,6 @@ private:
         if (!state.has_value()) {
             return;
         }
-        // Jumps pressed between fixed steps count at the next one.
         const Controls controls = read_controls(app);
         m_jump_wanted = m_jump_wanted || controls.jump;
         Vec2 velocity{controls.move * k_run_speed, state->linear_velocity.y};
@@ -299,6 +304,7 @@ private:
     int m_coins_left = 0;
     int m_collected = 0;
     std::int64_t m_steps = 0;
+    std::int64_t m_steps_before = 0;
     std::int64_t m_frames = 0;
     std::int64_t m_quit_after_frames = 0;
     bool m_script = false;
