@@ -72,6 +72,7 @@ elseif(MSVC)
         /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor /EHs-c- /GR-)
     target_compile_definitions(dream_model_cook PRIVATE _HAS_EXCEPTIONS=0 NOMINMAX
         WIN32_LEAN_AND_MEAN)
+    target_sources(dream_model_cook PRIVATE "${DREAM_ENGINE_ROOT}/cmake/utf8.manifest")
 else()
     target_compile_options(dream_model_cook PRIVATE -fno-exceptions -fno-rtti)
 endif()

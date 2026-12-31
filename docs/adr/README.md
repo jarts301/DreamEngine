@@ -204,3 +204,4 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0184](0184-ragdolls.md) | A `ragdoll` interface with `jointed`: bodies that fall limp from how they stood and get up again, and a swing-twist joint in `physics3d` with `jolt` |
 | [0185](0185-skies.md) | A `sky` interface with `atmosphere`: a sky, its light and the sun's color worked out from where the sun is |
 | [0186](0186-fog-in-patches.md) | Fog that gathers in patches and drifts, and fog in places of its own, in `forward_hd` |
+| [0189](0189-any-folder-name-on-windows.md) | Windows gives every program its paths as UTF-8, so games run from a folder with any name |

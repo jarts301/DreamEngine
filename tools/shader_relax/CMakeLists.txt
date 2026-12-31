@@ -15,6 +15,7 @@ elseif(MSVC)
     target_compile_options(dream_shader_relax PRIVATE /permissive- /utf-8 /EHs-c- /GR-)
     target_compile_definitions(dream_shader_relax PRIVATE _HAS_EXCEPTIONS=0 NOMINMAX
         _CRT_SECURE_NO_WARNINGS)
+    target_sources(dream_shader_relax PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../cmake/utf8.manifest")
 else()
     target_compile_options(dream_shader_relax PRIVATE -fno-exceptions -fno-rtti)
 endif()
