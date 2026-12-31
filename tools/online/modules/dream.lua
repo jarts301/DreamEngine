@@ -285,20 +285,14 @@ local function free_servers(tx, mode)
 end
 
 -- Holds a free server of `mode` for a lobby's players; nil when there is none.
-local function take_server(mode)
-  for _ = 1, 20 do
-    local tx = new_change()
-    local server = free_servers(tx, mode)[1]
-    if server == nil then
-      return nil
-    end
-    server.value.reserved_until = tx.now + RESERVED_MS
-    save(server)
-    if write(tx) then
-      return server.value
-    end
+local function take_server(tx, mode)
+  local server = free_servers(tx, mode)[1]
+  if server == nil then
+    return nil
   end
-  error("Matchmaking is busy: try again")
+  server.value.reserved_until = tx.now + RESERVED_MS
+  save(server)
+  return server.value
 end
 
 -- Ranked play (ADR 0131) ------------------------------------------------------------------------
@@ -1466,38 +1460,41 @@ local function lobby_start(context, payload)
   if type(host_key) ~= "string" or #host_key > 64 then
     error("A host's key is up to 64 hexadecimal digits")
   end
-  -- Checked first, then a server taken, then the lobby marked: a lobby that changed in between
-  -- gives its server back.
-  local lobby = my_lobby(new_change(), user).value
-  if lobby.owner ~= user then
-    error("Only the lobby's owner starts it")
-  end
-  if #lobby.members < 2 then
-    error("A match needs two players or more")
-  end
-  for _, member in ipairs(lobby.members) do
-    if not member.ready then
-      error("Everyone must be ready")
-    end
-  end
-  local match
-  if relay ~= nil then
-    -- The owner hosts through the relay: the others join its room.
-    match = { status = "found", relay = relay, key = host_key, host = user }
-  else
-    local server = take_server(lobby.mode)
-    if server == nil then
-      error("No server is free for this lobby: try again soon")
-    end
-    match = { status = "found", address = server.address, port = server.port, key = server.key }
-  end
+  -- The server is taken and the lobby marked in one change: neither happens without the other.
   change(function(tx)
-    local started = record(tx, LOBBIES, lobby.id)
-    if started.value == nil then
-      error("The lobby closed")
+    local one = my_lobby(tx, user)
+    sweep(tx, one)
+    local lobby = one.value
+    if lobby == nil or member_of(lobby, user) == nil then
+      error("Not in a lobby")
     end
-    started.value.match, started.value.match_at = match, tx.now
-    touch(tx, started)
+    if lobby.owner ~= user then
+      error("Only the lobby's owner starts it")
+    end
+    if lobby.match ~= nil then
+      error("The lobby's match has started")
+    end
+    if #lobby.members < 2 then
+      error("A match needs two players or more")
+    end
+    for _, member in ipairs(lobby.members) do
+      if not member.ready then
+        error("Everyone must be ready")
+      end
+    end
+    if relay ~= nil then
+      -- The owner hosts through the relay: the others join its room.
+      lobby.match = { status = "found", relay = relay, key = host_key, host = user }
+    else
+      local server = take_server(tx, lobby.mode)
+      if server == nil then
+        error("No server is free for this lobby: try again soon")
+      end
+      lobby.match = { status = "found", address = server.address, port = server.port,
+                      key = server.key }
+    end
+    lobby.match_at = tx.now
+    touch(tx, one)
   end)
   return "{}"
 end

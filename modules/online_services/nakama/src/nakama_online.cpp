@@ -171,13 +171,6 @@ public:
     [[nodiscard]] yyjson_val* root() const {
         return valid() ? yyjson_doc_get_root(m_doc.get()) : nullptr;
     }
-    [[nodiscard]] std::optional<std::int64_t> integer(const char* key) const {
-        yyjson_val* value = field(key);
-        if (value == nullptr || !yyjson_is_num(value)) {
-            return std::nullopt;
-        }
-        return static_cast<std::int64_t>(yyjson_get_num(value));
-    }
 
 private:
     [[nodiscard]] yyjson_val* field(const char* key) const {
@@ -1393,7 +1386,9 @@ private:
         if (core::Result<void> signed_in = authenticate(); !signed_in.has_value()) {
             return signed_in;
         }
-        const core::Result<std::string> name = greet();
+        // As the session just given, which isn't renewed: Nakama refusing it would sign in without
+        // end.
+        const core::Result<std::string> name = greet(m_token);
         if (!name.has_value()) {
             m_token.clear();
             return name.error();
@@ -1405,9 +1400,9 @@ private:
         return {};
     }
 
-    // The name of the player whose session `token` is, or else of this one, whose session is
-    // renewed if it has ended. Refuses one who is banned, and a game that is too old.
-    core::Result<std::string> greet(std::string_view token = {}) {
+    // The name of the player whose session `token` is. Refuses one who is banned, and a game that
+    // is too old.
+    core::Result<std::string> greet(std::string_view token) {
         const core::Result<std::string> answer =
             rpc("dream_hello", std::format("{{\"version\":{}}}", core::json_string(m_version)),
                 false, token);
@@ -1632,7 +1627,6 @@ private:
         }
         m_wake.notify_all();
     }
-
 
     // One step of a search: asks to join, or asks again whether a match is found.
     void step_search(Search search) {

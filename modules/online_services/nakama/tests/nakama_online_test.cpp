@@ -396,15 +396,32 @@ TEST_CASE("A search signs in, waits, and finds the server") {
 
 TEST_CASE("An ended session is renewed once") {
     FakeNakama nakama;
-    nakama.refuse_sessions = 1;
     nakama.status_calls_before_found = 0;
     const auto service = make();
     REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    service->sign_in();
+    REQUIRE(wait_for(*service, EventKind::SignedIn).size() == 1);
+    {
+        const std::scoped_lock lock(nakama.mutex);
+        nakama.refuse_sessions = 1;
+    }
     service->find_match("duo");
     const std::vector<Event> events = wait_for(*service, EventKind::MatchFound);
     REQUIRE_FALSE(events.empty());
     CHECK(events.back().kind == EventKind::MatchFound);
     CHECK(nakama.count("authenticate") == 2);
+}
+
+TEST_CASE("Sessions that are given and then refused end in a failure") {
+    FakeNakama nakama;
+    nakama.refuse_sessions = 1'000'000;
+    const auto service = make();
+    REQUIRE(service->start({.send = nakama.sender()}).has_value());
+    service->sign_in();
+    const std::vector<Event> events = wait_for(*service, EventKind::Failed);
+    REQUIRE(events.size() == 1);
+    CHECK(events.back().message.find("Signing in failed") != std::string::npos);
+    CHECK(nakama.count("authenticate") == 1);
 }
 
 TEST_CASE("A search can be cancelled, and gives up in time") {
@@ -1281,10 +1298,11 @@ std::string last_body(FakeNakama& nakama, std::string_view part) {
     return {};
 }
 
+// Others may come after it: in a lobby, what changed there is asked for all the time.
 Event last_of(const std::vector<Event>& events, EventKind kind) {
-    REQUIRE_FALSE(events.empty());
-    REQUIRE(events.back().kind == kind);
-    return events.back();
+    const auto last = std::ranges::find(events.rbegin(), events.rend(), kind, &Event::kind);
+    REQUIRE(last != events.rend());
+    return *last;
 }
 
 } // namespace

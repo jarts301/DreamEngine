@@ -100,8 +100,11 @@ public:
                                 reinterpret_cast<const jbyte*>(bytes.data()));
         jclass output_class = env->FindClass("java/io/OutputStream");
         env->CallVoidMethod(m_output, env->GetMethodID(output_class, "write", "([B)V"), array);
-        env->CallVoidMethod(m_output, env->GetMethodID(output_class, "flush", "()V"));
-        const bool ok = !thrown(env);
+        bool ok = !thrown(env);
+        if (ok) {
+            env->CallVoidMethod(m_output, env->GetMethodID(output_class, "flush", "()V"));
+            ok = !thrown(env);
+        }
         env->PopLocalFrame(nullptr);
         return ok;
     }
@@ -114,6 +117,10 @@ public:
         jclass socket_class = env->FindClass("java/net/Socket");
         env->CallVoidMethod(m_socket, env->GetMethodID(socket_class, "setSoTimeout", "(I)V"),
                             static_cast<jint>(silence_seconds * 1000));
+        if (thrown(env)) { // Closed from another thread.
+            env->PopLocalFrame(nullptr);
+            return 0;
+        }
         const jsize wanted = static_cast<jsize>(std::min<std::size_t>(bytes.size(), 65536));
         jbyteArray array = env->NewByteArray(wanted);
         jclass input_class = env->FindClass("java/io/InputStream");
@@ -164,22 +171,37 @@ core::Result<std::unique_ptr<system_http::Stream>> connect(const system_http::So
         env->PopLocalFrame(nullptr);
         return result;
     };
+    jclass socket_class = env->FindClass("java/net/Socket");
+    // Java can't be called while an exception waits, so each call that may throw is checked before
+    // the next one.
+    const auto give_up = [&](jobject opened, std::string message) {
+        env->CallVoidMethod(opened, env->GetMethodID(socket_class, "close", "()V"));
+        thrown(env);
+        return done(socket_error(std::move(message)));
+    };
     const jint timeout = static_cast<jint>(std::max<std::uint32_t>(timeout_seconds, 1) * 1000);
     jstring host = env->NewStringUTF(url.host.c_str());
 
-    jclass socket_class = env->FindClass("java/net/Socket");
     jobject plain = env->NewObject(socket_class, env->GetMethodID(socket_class, "<init>", "()V"));
+    if (thrown(env) || plain == nullptr) {
+        return done(socket_error("Couldn't make a socket"));
+    }
     jclass address_class = env->FindClass("java/net/InetSocketAddress");
     jobject address = env->NewObject(
         address_class, env->GetMethodID(address_class, "<init>", "(Ljava/lang/String;I)V"), host,
         static_cast<jint>(url.port));
+    if (thrown(env) || address == nullptr) { // Such as a game without the internet permission.
+        return give_up(plain, std::format("Couldn't look up {}", url.host));
+    }
     env->CallVoidMethod(plain,
                         env->GetMethodID(socket_class, "connect", "(Ljava/net/SocketAddress;I)V"),
                         address, timeout);
     if (thrown(env)) {
-        return done(socket_error(std::format("Couldn't connect to {}:{}", url.host, url.port)));
+        return give_up(plain, std::format("Couldn't connect to {}:{}", url.host, url.port));
     }
+    // Only a matter of speed: without it, small messages may wait a little.
     env->CallVoidMethod(plain, env->GetMethodID(socket_class, "setTcpNoDelay", "(Z)V"), JNI_TRUE);
+    thrown(env);
     jobject socket = plain;
     if (url.secure) {
         jclass factory_class = env->FindClass("javax/net/ssl/SSLSocketFactory");
@@ -191,14 +213,18 @@ core::Result<std::unique_ptr<system_http::Stream>> connect(const system_http::So
             env->GetMethodID(factory_class, "createSocket",
                              "(Ljava/net/Socket;Ljava/lang/String;IZ)Ljava/net/Socket;"),
             plain, host, static_cast<jint>(url.port), JNI_TRUE);
+        if (thrown(env) || socket == nullptr) {
+            return give_up(plain, std::format("TLS with {} failed", url.host));
+        }
         jclass ssl_class = env->FindClass("javax/net/ssl/SSLSocket");
         env->CallVoidMethod(socket, env->GetMethodID(socket_class, "setSoTimeout", "(I)V"),
                             timeout);
+        if (thrown(env)) {
+            return give_up(plain, std::format("TLS with {} failed", url.host));
+        }
         env->CallVoidMethod(socket, env->GetMethodID(ssl_class, "startHandshake", "()V"));
         if (thrown(env)) {
-            env->CallVoidMethod(plain, env->GetMethodID(socket_class, "close", "()V"));
-            thrown(env);
-            return done(socket_error(std::format("TLS with {} failed", url.host)));
+            return give_up(plain, std::format("TLS with {} failed", url.host));
         }
         // An SSLSocket checks the certificate's chain, but not that it names the host.
         jobject session = env->CallObjectMethod(
@@ -214,19 +240,18 @@ core::Result<std::unique_ptr<system_http::Stream>> connect(const system_http::So
                              "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z"),
             host, session);
         if (thrown(env) || named == JNI_FALSE) {
-            env->CallVoidMethod(socket, env->GetMethodID(socket_class, "close", "()V"));
-            thrown(env);
-            return done(socket_error(std::format("{}'s certificate isn't for it", url.host)));
+            return give_up(socket, std::format("{}'s certificate isn't for it", url.host));
         }
     }
     jobject input = env->CallObjectMethod(
         socket, env->GetMethodID(socket_class, "getInputStream", "()Ljava/io/InputStream;"));
+    if (thrown(env) || input == nullptr) {
+        return give_up(socket, std::format("Couldn't use the connection to {}", url.host));
+    }
     jobject output = env->CallObjectMethod(
         socket, env->GetMethodID(socket_class, "getOutputStream", "()Ljava/io/OutputStream;"));
-    if (thrown(env) || input == nullptr || output == nullptr) {
-        env->CallVoidMethod(socket, env->GetMethodID(socket_class, "close", "()V"));
-        thrown(env);
-        return done(socket_error(std::format("Couldn't use the connection to {}", url.host)));
+    if (thrown(env) || output == nullptr) {
+        return give_up(socket, std::format("Couldn't use the connection to {}", url.host));
     }
     std::unique_ptr<system_http::Stream> stream =
         std::make_unique<JavaStream>(env, socket, input, output);
