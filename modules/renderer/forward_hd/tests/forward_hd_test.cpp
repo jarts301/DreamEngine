@@ -43,8 +43,10 @@ struct Hd {
                 std::vector<rhi::TextureFormat> targets = {rhi::TextureFormat::Rg11B10Float,
                                                            rhi::TextureFormat::Rgba16Float,
                                                            rhi::TextureFormat::Depth32Float},
-                upscaler::Upscaler* upscaler = nullptr, bool computes = false) {
+                upscaler::Upscaler* upscaler = nullptr, bool computes = false,
+                bool clusters = false) {
         state.computes = computes;
+        state.draws_meshes = clusters;
         state.render_target_formats = std::move(targets);
         core::ModuleRegistry registry;
         REQUIRE(modules::register_renderer_forward_hd(registry).has_value());
@@ -59,6 +61,9 @@ struct Hd {
         }
         if (upscaler != nullptr) {
             takes_upscaler = renderer->set_upscaler(*upscaler);
+        }
+        if (clusters) {
+            takes_clusters = renderer->use_clusters();
         }
         const FileReader reader =
             [this](std::string_view path) -> core::Result<std::vector<std::byte>> {
@@ -103,6 +108,7 @@ struct Hd {
 
     core::Result<void> started;
     bool takes_upscaler = false;
+    bool takes_clusters = false;
 };
 
 // Writes down what the renderer asks of it.
@@ -680,4 +686,94 @@ TEST_CASE("forward_hd draws water without a first pass") {
     const std::array lakes{WaterSurface{.to_world = core::translation(Vec3{0.0f, -1.0f, 0.0f})}};
     hd.more.water = lakes;
     CHECK(hd.draw({}).water == 1);
+}
+
+TEST_CASE("forward_hd draws detailed parts in clusters (ADR 0194)") {
+    std::array meshes{part(1, {}), part(2, {2.0f, 0.0f, 0.0f}), part(3, {})};
+    // The third is another model, without clusters.
+    meshes[2].vertices.index = 5;
+    for (std::size_t at = 0; at < 2; ++at) {
+        meshes[at].clusters = {.buffer = {.index = 9, .generation = 1},
+                               .first = 4,
+                               .count = 40,
+                               .vertices_at = 200,
+                               .triangles_at = 300};
+    }
+
+    // A device without mesh shaders isn't asked for them, and draws the parts whole.
+    Hd plain(k_no_bloom);
+    CHECK_FALSE(plain.renderer->use_clusters());
+    CHECK(plain.draw(meshes).clusters == 0);
+    CHECK(starting(plain, "mesh tasks") == 0);
+    CHECK_FALSE(Hd("[renderer]\nmesh_shaders = false\n", k_all_targets, nullptr, false, true)
+                    .takes_clusters);
+
+    Hd hd(k_no_bloom, k_all_targets, nullptr, false, true);
+    REQUIRE(hd.takes_clusters);
+    const FrameStats stats = hd.draw(meshes);
+    CHECK(stats.draws == 3);
+    CHECK(stats.clusters == 80);
+    // Each part by itself, 32 clusters to a task, in the first pass and the lit one.
+    CHECK(starting(hd, "mesh tasks 2") == 4);
+    CHECK(starting(hd, "storage 9 at 0") == 2);
+    CHECK(starting(hd, "storage 1 at 1") == 2);
+    CHECK(starting(hd, "draw 0+36") == 2);
+
+    // What the shaders are told: which clusters, and where the camera is in the model's space.
+    REQUIRE(hd.state.mesh_draws.size() == 4);
+    struct Told {
+        std::array<Vec4, 10> instance;
+        std::array<Vec4, 5> planes;
+        Vec4 eye;
+        std::array<std::uint32_t, 4> counts;
+    };
+    REQUIRE(hd.state.mesh_draws[1].size() == sizeof(Told));
+    Told told;
+    std::memcpy(&told, hd.state.mesh_draws[1].data(), sizeof(Told));
+    CHECK(told.counts == std::array{4u, 40u, 200u, 300u});
+    CHECK(told.eye.x == Approx(-2.0f));
+    CHECK(told.eye.z == Approx(5.0f));
+    CHECK(told.eye.w == 1.0f);
+    // The part's middle is seen, and what is far behind the camera isn't.
+    for (const Vec4& plane : told.planes) {
+        CHECK(plane.w > 0.0f);
+    }
+    CHECK(std::ranges::any_of(told.planes,
+                              [](const Vec4& plane) { return plane.z * 50.0f + plane.w < 0.0f; }));
+
+    // Both sides of a double-sided part are seen, so no cluster faces away. A simpler version
+    // has no clusters.
+    hd.state.mesh_draws.clear();
+    meshes[0].material.double_sided = true;
+    const std::array lods{MeshLod{.first_index = 36, .index_count = 12, .error = 0.0f}};
+    meshes[1].lods = lods;
+    CHECK(hd.draw(meshes).clusters == 40);
+    REQUIRE(hd.state.mesh_draws.size() == 2);
+    std::memcpy(&told, hd.state.mesh_draws[1].data(), sizeof(Told));
+    CHECK(told.eye.w == 0.0f);
+}
+
+TEST_CASE("forward_hd makes the fog's pipelines for parts in clusters too") {
+    std::array meshes{part(1, {})};
+    meshes[0].clusters = {.buffer = {.index = 9, .generation = 1}, .count = 1};
+    Hd hd(k_no_bloom, k_all_targets, nullptr, false, true);
+    hd.draw(meshes);
+    const auto lit_with = [&] {
+        // The pipeline bound last before the last mesh draw.
+        std::string bound;
+        std::string found;
+        for (const std::string& call : hd.state.calls) {
+            if (call.starts_with("pipeline ")) {
+                bound = call;
+            } else if (call.starts_with("mesh tasks")) {
+                found = bound;
+            }
+        }
+        return found;
+    };
+    const std::string clear = lit_with();
+    CHECK_FALSE(clear.empty());
+    hd.more.fog = Fog{.density = 0.1f};
+    hd.draw(meshes);
+    CHECK(lit_with() != clear);
 }

@@ -114,6 +114,15 @@ core::Result<std::optional<ModelAsset>> ModelUpload::step(const ModelData& data,
         m_indices.emplace(m_device, indices.value());
         return unfinished();
     }
+    if (!m_clusters.has_value() && !data.clusters.data.empty()) {
+        const auto clusters = m_device.create_buffer(rhi::BufferUsage::Storage,
+                                                     std::as_bytes(std::span(data.clusters.data)));
+        if (!clusters.has_value()) {
+            return clusters.error();
+        }
+        m_clusters.emplace(m_device, clusters.value());
+        return unfinished();
+    }
     if (const std::size_t index = m_textures.size(); index < data.images.size()) {
         const ImageData& image = data.images[index];
         core::Result<rhi::TextureHandle> texture = rhi::TextureHandle{};
@@ -164,6 +173,11 @@ core::Result<std::optional<ModelAsset>> ModelUpload::step(const ModelData& data,
 
     ModelAsset asset{std::move(*m_vertices), std::move(*m_indices), std::move(m_textures),
                      std::move(materials), std::move(prepared.parts)};
+    if (m_clusters.has_value()) {
+        asset.clusters.emplace(std::move(*m_clusters));
+    }
+    asset.cluster_vertices_at = data.clusters.vertices_at;
+    asset.cluster_triangles_at = data.clusters.triangles_at;
     asset.skeleton = data.skeleton;
     asset.skins = data.skins;
     asset.clips = data.clips;

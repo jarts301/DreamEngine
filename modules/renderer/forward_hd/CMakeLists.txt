@@ -41,6 +41,9 @@ dream_add_module(renderer forward_hd
         shaders/hd_prepass_masked.slang
         shaders/hd_prepass_skinned.slang
         shaders/hd_prepass_masked_skinned.slang
+        shaders/hd_forward_clusters.slang
+        shaders/hd_prepass_clusters.slang
+        shaders/hd_prepass_masked_clusters.slang
         shaders/hd_ambient_occlusion.slang
         shaders/hd_ambient_occlusion_blur.slang
         shaders/hd_temporal.slang

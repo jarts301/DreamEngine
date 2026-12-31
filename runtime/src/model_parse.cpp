@@ -21,20 +21,21 @@
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <format>
 #include <limits>
 #include <map>
 #include <memory>
-#include <string>
-#include <utility>
-#include <cstdint>
-#include <vector>
-#include <span>
-#include <string_view>
 #include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace dream::runtime {
 
@@ -918,6 +919,68 @@ core::Result<void> generate_tangents(ModelData& data,
             index = copy_index;
         }
     }
+    return {};
+}
+
+core::Result<void> make_clusters(ModelData& data, mesh_clusterer::MeshClusterer& clusterer,
+                                 std::uint32_t min_triangles) {
+    using Element = std::array<std::uint32_t, 4>;
+    data.clusters = {};
+    std::vector<Element> clusters;
+    std::vector<std::uint32_t> vertices;
+    std::vector<std::uint32_t> triangles;
+    for (ModelPart& part : data.parts) {
+        part.first_cluster = 0;
+        part.cluster_count = 0;
+        if (part.skin >= 0 || part.index_count / 3 < min_triangles ||
+            std::size_t{part.first_index} + part.index_count > data.indices.size()) {
+            continue;
+        }
+        const core::Result<mesh_clusterer::Clusters> made =
+            clusterer.cluster(mesh_clusterer::Request{
+                .vertices = std::as_bytes(std::span(data.vertices)),
+                .stride = sizeof(ModelVertex),
+                .indices = std::span(data.indices).subspan(part.first_index, part.index_count),
+            });
+        if (!made.has_value()) {
+            return made.error();
+        }
+        part.first_cluster = static_cast<std::uint32_t>(clusters.size() / 3);
+        part.cluster_count = static_cast<std::uint32_t>(made.value().clusters.size());
+        const auto first_vertex = static_cast<std::uint32_t>(vertices.size());
+        const auto first_triangle = static_cast<std::uint32_t>(triangles.size());
+        for (const mesh_clusterer::Cluster& cluster : made.value().clusters) {
+            const auto bits = [](float value) { return std::bit_cast<std::uint32_t>(value); };
+            clusters.push_back({bits(cluster.center.x), bits(cluster.center.y),
+                                bits(cluster.center.z), bits(cluster.radius)});
+            clusters.push_back({bits(cluster.facing.x), bits(cluster.facing.y),
+                                bits(cluster.facing.z), bits(cluster.cutoff)});
+            clusters.push_back({first_vertex + cluster.first_vertex,
+                                first_triangle + cluster.first_triangle, cluster.vertex_count,
+                                cluster.triangle_count});
+        }
+        vertices.insert(vertices.end(), made.value().vertices.begin(), made.value().vertices.end());
+        for (const std::array<std::uint8_t, 3>& triangle : made.value().triangles) {
+            triangles.push_back(std::uint32_t{triangle[0]} | std::uint32_t{triangle[1]} << 8 |
+                                std::uint32_t{triangle[2]} << 16);
+        }
+    }
+    if (clusters.empty()) {
+        return {};
+    }
+    // Four numbers to an element, the last filled up.
+    const auto append = [&](std::vector<std::uint32_t>& numbers) {
+        const auto at = static_cast<std::uint32_t>(data.clusters.data.size());
+        numbers.resize((numbers.size() + 3) / 4 * 4);
+        for (std::size_t number = 0; number < numbers.size(); number += 4) {
+            data.clusters.data.push_back(
+                {numbers[number], numbers[number + 1], numbers[number + 2], numbers[number + 3]});
+        }
+        return at;
+    };
+    data.clusters.data = std::move(clusters);
+    data.clusters.vertices_at = append(vertices);
+    data.clusters.triangles_at = append(triangles);
     return {};
 }
 

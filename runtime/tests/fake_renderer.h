@@ -95,6 +95,9 @@ struct FakeRendererState {
     // Whether it draws crowds and water (ADR 0191, 0193).
     bool draws_crowds = false;
     bool draws_water = false;
+    // Whether it draws clusters (ADR 0194), and how often it was asked to.
+    bool takes_clusters = false;
+    int cluster_requests = 0;
 };
 
 // A renderer module that records what the runtime gives it, and only clears the window.
@@ -124,6 +127,11 @@ public:
     bool set_upscaler(upscaler::Upscaler& upscaler) override {
         m_state.upscaler = &upscaler;
         return m_state.takes_upscaler;
+    }
+
+    bool use_clusters() override {
+        ++m_state.cluster_requests;
+        return m_state.takes_clusters;
     }
 
     bool draws_crowds() const override {

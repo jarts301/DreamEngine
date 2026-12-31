@@ -52,6 +52,9 @@ struct FakeDeviceState {
     std::vector<rhi::ClearColor> color_clears;
     // Whether the device runs compute shaders and takes draws from buffers.
     bool computes = false;
+    // Whether it has mesh shaders (ADR 0194).
+    bool draws_meshes = false;
+    std::vector<std::vector<std::byte>> mesh_draws;
     // The uniforms of every dispatch.
     std::vector<std::vector<std::byte>> dispatched;
 };
@@ -102,6 +105,9 @@ public:
     }
     bool supports_indirect_draws() const override {
         return m_state.computes;
+    }
+    bool supports_mesh_draws() const override {
+        return m_state.draws_meshes;
     }
     core::Result<rhi::PipelineHandle> create_compute_pipeline(rhi::ShaderHandle) override {
         m_state.pipelines.emplace_back();
@@ -262,6 +268,11 @@ private:
     void draw_indexed_instanced(std::uint32_t first, std::uint32_t count,
                                 std::uint32_t instances) override {
         m_state.calls.push_back(std::format("draw {}+{} x{}", first, count, instances));
+    }
+
+    void draw_mesh_tasks(std::uint32_t groups) override {
+        m_state.mesh_draws.push_back(m_state.last_draw_uniforms);
+        m_state.calls.push_back(std::format("mesh tasks {}", groups));
     }
 
     void draw_indexed_indirect(rhi::BufferHandle arguments, std::uint64_t offset) override {

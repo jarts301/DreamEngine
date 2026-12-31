@@ -1092,3 +1092,66 @@ TEST_CASE("A mistake in a material file leaves the materials alone, and says whe
     REQUIRE_FALSE(folder.has_value());
     CHECK(folder.error().message.find("the folder's material file") != std::string::npos);
 }
+
+namespace {
+
+// One cluster for each triangle it is given.
+class TriangleClusterer final : public mesh_clusterer::MeshClusterer {
+public:
+    core::Result<mesh_clusterer::Clusters>
+    cluster(const mesh_clusterer::Request& request) override {
+        CHECK(request.stride == sizeof(ModelVertex));
+        mesh_clusterer::Clusters result;
+        for (std::uint32_t at = 0; at < request.indices.size() / 3; ++at) {
+            result.clusters.push_back({.first_vertex = at * 3,
+                                       .first_triangle = at,
+                                       .vertex_count = 3,
+                                       .triangle_count = 1,
+                                       .center = {1.0f, 2.0f, 3.0f},
+                                       .radius = 4.0f});
+            result.triangles.push_back({0, 1, 2});
+        }
+        result.vertices.assign(request.indices.begin(), request.indices.end());
+        return result;
+    }
+};
+
+} // namespace
+
+TEST_CASE("make_clusters lays a model's detailed parts out for the graphics card (ADR 0194)") {
+    ModelData data = triangles(5);
+    data.parts[0].index_count = 6;
+    data.parts.push_back(
+        ModelPart{.first_index = 6, .index_count = 3, .material = 0, .bounds = {}});
+    data.parts.push_back(
+        ModelPart{.first_index = 0, .index_count = 9, .material = 0, .bounds = {}});
+    data.parts.push_back(
+        ModelPart{.first_index = 0, .index_count = 9, .material = 0, .bounds = {}});
+    data.parts[3].skin = 0;
+    TriangleClusterer clusterer;
+    REQUIRE(make_clusters(data, clusterer, 2).has_value());
+
+    // Not the one of a single triangle, nor the one that a skeleton moves.
+    CHECK(data.parts[0].first_cluster == 0);
+    CHECK(data.parts[0].cluster_count == 2);
+    CHECK(data.parts[1].cluster_count == 0);
+    CHECK(data.parts[2].first_cluster == 2);
+    CHECK(data.parts[2].cluster_count == 3);
+    CHECK(data.parts[3].cluster_count == 0);
+
+    // Five clusters of three elements, 15 vertices in four and 5 triangles in two.
+    const ModelClusters& clusters = data.clusters;
+    CHECK(clusters.vertices_at == 15);
+    CHECK(clusters.triangles_at == 19);
+    REQUIRE(clusters.data.size() == 21);
+    CHECK(clusters.data[0] == std::array{0x3f800000u, 0x40000000u, 0x40400000u, 0x40800000u});
+    // The second part's follow the first's.
+    CHECK(clusters.data[8] == std::array{6u, 2u, 3u, 1u});
+    CHECK(clusters.data[15] == std::array{0u, 1u, 2u, 0u});
+    CHECK(clusters.data[19][0] == (1u << 8 | 2u << 16));
+
+    // Made again with nothing detailed enough, none are left.
+    REQUIRE(make_clusters(data, clusterer, 100).has_value());
+    CHECK(data.clusters.data.empty());
+    CHECK(data.parts[0].cluster_count == 0);
+}

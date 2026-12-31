@@ -108,6 +108,25 @@ struct MeshLod {
     float error = 0.0f;
 };
 
+// A part of a model in clusters, of at most 64 vertices and 124 triangles each, so that a graphics
+// card with mesh shaders leaves out those that aren't seen (ADR 0194). The buffer is a storage
+// buffer that a model's parts share, of elements of four 32-bit numbers:
+//
+// - Three for each cluster: the middle of a ball around it and its radius; which way its triangles
+//   face, and the cutoff that says from where they all face away, as mesh_clusterer::Cluster has
+//   them; and its first vertex, its first triangle, and how many it has of each.
+// - From `vertices_at`, the clusters' vertices, as indices of the model's, four to an element.
+// - From `triangles_at`, their triangles, four to an element: each three indices of the cluster's
+//   vertices, in a number's lowest three bytes.
+struct MeshClusters {
+    rhi::BufferHandle buffer;
+    // The part's own.
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+    std::uint32_t vertices_at = 0;
+    std::uint32_t triangles_at = 0;
+};
+
 // One part of one model: a range of its 32-bit indices, drawn with one material.
 struct MeshDraw {
     rhi::BufferHandle vertices;
@@ -149,6 +168,8 @@ struct MeshDraw {
     std::uint64_t id = 0;
     // Whether decals show on it (ADR 0165). Skinned parts never have them.
     bool takes_decals = true;
+    // The part in clusters, for a renderer whose use_clusters returned true, or none.
+    MeshClusters clusters{};
     // False for a part known to be out of the camera's sight, such as behind a wall (ADR 0172). It
     // still casts its shadow.
     bool in_sight = true;
@@ -560,6 +581,8 @@ struct FrameStats {
     std::uint32_t draw_calls = 0;
     // Parts drawn with one of their simpler versions.
     std::uint32_t simplified = 0;
+    // The clusters of parts drawn in clusters, before the graphics card left any out (ADR 0194).
+    std::uint32_t clusters = 0;
     // Parts blended over the scene, which `draws` also counts.
     std::uint32_t blended = 0;
     // Parts skinned by their joints, which `draws` also counts.
@@ -748,6 +771,13 @@ public:
     // An optional capability (ADR 0193): whether it draws Frame::water, once load_shaders is done.
     // By default it doesn't, and water is drawn as a flat mesh.
     [[nodiscard]] virtual bool draws_water() const {
+        return false;
+    }
+
+    // An optional capability (ADR 0194). Called once, after start and before load_shaders, by a
+    // project that can give models clusters. Returns whether MeshDraw::clusters are drawn on this
+    // device: by default they aren't, and models need none.
+    virtual bool use_clusters() {
         return false;
     }
 

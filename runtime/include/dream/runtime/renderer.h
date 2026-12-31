@@ -326,9 +326,10 @@ class Sight;
 // the module starts and ends its render passes itself. The module's own settings, such as HDR and
 // shadows, are in its documentation and the [renderer] table. When the project also lists a
 // `mesh_simplifier`, models get simpler versions as they load, which the [lods] table sets out, for
-// the module to draw far away (ADR 0032). When it lists a `tangent_generator`, models with normal
-// maps but no tangents get them as they load (ADR 0033); docs/guides/materials.md explains
-// materials.
+// the module to draw far away (ADR 0032), and with a `mesh_clusterer`, detailed ones are split into
+// clusters where the module draws those (ADR 0194). When it lists a `tangent_generator`, models
+// with normal maps but no tangents get them as they load (ADR 0033); docs/guides/materials.md
+// explains materials.
 //
 // initialize also lets scene files use the components "camera", "mesh" and "directional_light":
 //
@@ -463,6 +464,12 @@ public:
         return m_last_stats.water;
     }
 
+    // The clusters of detailed models that the last frame drew in clusters, once for each pass,
+    // before the graphics card left out those that weren't seen (ADR 0194).
+    [[nodiscard]] std::uint32_t last_cluster_count() const noexcept {
+        return m_last_stats.clusters;
+    }
+
     // How many point and spot lights the last frame was lit with, and how many in view were left
     // out for being more than the renderer module takes (ADR 0037).
     [[nodiscard]] std::uint32_t last_light_count() const noexcept {
@@ -569,6 +576,7 @@ private:
     std::unique_ptr<renderer::SceneRenderer> m_backend;
     // Makes simpler versions of models as they load, when the project lists one.
     std::unique_ptr<mesh_simplifier::MeshSimplifier> m_simplifier;
+    std::unique_ptr<mesh_clusterer::MeshClusterer> m_clusterer;
     std::unique_ptr<tangent_generator::TangentGenerator> m_tangents;
     // Null when the project lists no texture decoder for the platform.
     std::unique_ptr<texture_decoder::TextureDecoder> m_texture_decoder;

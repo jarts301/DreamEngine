@@ -1116,6 +1116,11 @@ function(_dream_shader_command output source stage format what options depends)
     list(GET format 1 slang_target)
     list(GET format 2 profile)
     cmake_path(GET output PARENT_PATH output_dir)
+    # Slang calls a task shader by Direct3D's name.
+    set(slang_stage ${stage})
+    if(stage STREQUAL "task")
+        set(slang_stage amplification)
+    endif()
     # Joined with |, as a ; in a command's argument would split it.
     list(JOIN options "|" joined_options)
 
@@ -1181,7 +1186,7 @@ function(_dream_shader_command output source stage format what options depends)
             COMMAND "${DREAM_SLANGC}" "${source}"
                 -target ${slang_target} -profile ${profile}
                 ${common_options} ${target_options} ${options}
-                -entry ${stage}_main -stage ${stage}
+                -entry ${stage}_main -stage ${slang_stage}
                 -o "${output}"
             ${relax_commands}
             DEPENDS ${depends} ${relax_depends}
@@ -1193,8 +1198,8 @@ endfunction()
 # Compiles Slang shaders on the build machine, so a game ships only the compiled result. `formats`
 # is the list from dream_module_shader_formats, and every shader is compiled once per format: its
 # vertex and fragment stages, or for a file whose name ends in _compute, its compute stage alone
-# (ADR 0064). <out_dir_var> is set to the folder holding them as shaders/<stem>.<stage><suffix>,
-# which the game stages with its assets.
+# (ADR 0064), or in _clusters, its task and mesh stages (ADR 0194). <out_dir_var> is set to the
+# folder holding them as shaders/<stem>.<stage><suffix>, which the game stages with its assets.
 #
 # Most games list the same shaders in the same formats, so each such set is compiled once, into a
 # folder of its own under the build folder, and every game using it shares it. Compiling it for
@@ -1240,15 +1245,24 @@ function(_dream_compile_shaders target out_dir_var formats)
             cmake_path(ABSOLUTE_PATH source NORMALIZE)
             cmake_path(GET source STEM stem)
 
+            set(stage_format "${format}")
             if(stem MATCHES "_compute$")
                 set(stages compute)
+            elseif(stem MATCHES "_clusters$")
+                # Task and mesh shaders, which only Vulkan's backend draws with (ADR 0194), and which
+                # need SPIR-V 1.4.
+                if(NOT format MATCHES "\\|spirv\\|")
+                    continue()
+                endif()
+                set(stages task mesh)
+                string(REPLACE "spirv_1_3" "spirv_1_4" stage_format "${format}")
             else()
                 set(stages vertex fragment)
             endif()
             foreach(stage IN LISTS stages)
                 string(SUBSTRING ${stage} 0 4 short_stage)
                 set(output "${output_dir}/${stem}.${short_stage}${suffix}")
-                _dream_shader_command("${output}" "${source}" ${stage} "${format}"
+                _dream_shader_command("${output}" "${source}" ${stage} "${stage_format}"
                     "${stem} ${stage} shader" "" "${all_sources}")
                 list(APPEND outputs "${output}")
             endforeach()

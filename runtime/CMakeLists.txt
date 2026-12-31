@@ -96,7 +96,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::core dream::interface_platform dream::interface_rhi dream::interface_physics2d
     dream::interface_physics3d dream::interface_audio dream::interface_ui
     dream::interface_debug_ui dream::interface_profiler dream::interface_renderer
-    dream::interface_mesh_simplifier dream::interface_tangent_generator
+    dream::interface_mesh_clusterer dream::interface_mesh_simplifier dream::interface_tangent_generator
     dream::interface_input_device dream::interface_animation dream::interface_particles
     dream::interface_crash_upload dream::interface_texture_decoder dream::interface_asset_source
     dream::interface_tile_map_format dream::interface_achievements dream::interface_billing

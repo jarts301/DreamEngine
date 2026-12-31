@@ -838,6 +838,8 @@ struct Settings {
     float crowd_reach_scale = 1.0f;
     // Whether water mirrors what is on the screen, not only the sky and rooms (ADR 0193).
     bool water_reflections = true;
+    // Whether detailed parts are drawn in clusters where the device can (ADR 0194).
+    bool mesh_shaders = true;
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -1129,6 +1131,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
              {std::pair{"renderer.decals", &settings.decals},
               std::pair{"renderer.screen_reflections", &settings.screen_reflections},
               std::pair{"renderer.water_reflections", &settings.water_reflections},
+              std::pair{"renderer.mesh_shaders", &settings.mesh_shaders},
               std::pair{"renderer.volumetric_fog", &settings.volumetric_fog}}) {
             if (const std::optional<bool> on = config.get_bool(name)) {
                 *setting = *on;
@@ -1584,18 +1587,35 @@ struct LitPipelines {
     SidedPipelines forward_skinned;
     SidedPipelines masked_skinned;
     SidedPipelines blended_skinned;
+    // The first two in clusters, made only where the device draws those (ADR 0194).
+    SidedPipelines forward_clusters;
+    SidedPipelines masked_clusters;
 };
 
+// One part drawn in clusters, as clusters.slang reads it.
+struct ClusterDraw {
+    InstanceData instance;
+    std::array<Vec4, 5> planes;
+    Vec4 eye;
+    std::array<std::uint32_t, 4> counts{};
+};
+static_assert(sizeof(InstanceData) == 10 * sizeof(Vec4));
+constexpr std::uint32_t k_clusters_per_task = 32;
+// Each one takes a part of the frame's memory for uniforms, so those past this many in a frame are
+// drawn as without clusters.
+constexpr std::size_t k_max_cluster_draws = 2048;
+
 // The one for a part of a lit pass.
-rhi::PipelineHandle lit_pipeline(const LitPipelines& lit, const MeshDraw& mesh) {
+rhi::PipelineHandle lit_pipeline(const LitPipelines& lit, const MeshDraw& mesh,
+                                 bool clusters = false) {
     const bool skinned = !mesh.joint_matrices.empty();
     const SidedPipelines* sided = nullptr;
     switch (mesh.material.alpha_mode) {
     case AlphaMode::Opaque:
-        sided = skinned ? &lit.forward_skinned : &lit.forward;
+        sided = clusters ? &lit.forward_clusters : skinned ? &lit.forward_skinned : &lit.forward;
         break;
     case AlphaMode::Mask:
-        sided = skinned ? &lit.masked_skinned : &lit.masked;
+        sided = clusters ? &lit.masked_clusters : skinned ? &lit.masked_skinned : &lit.masked;
         break;
     case AlphaMode::Blend:
         sided = skinned ? &lit.blended_skinned : &lit.blended;
@@ -1980,6 +2000,12 @@ public:
         m_rooms.erase(room);
     }
 
+    bool use_clusters() override {
+        m_clusters = k_hd && m_project.mesh_shaders && m_device != nullptr &&
+                     m_device->supports_mesh_draws();
+        return m_clusters;
+    }
+
     bool draws_water() const override {
         return m_pipelines != nullptr && m_pipelines->water.exists() && m_water_grid.exists();
     }
@@ -2338,12 +2364,24 @@ private:
         rhi::PipelineHandle pipeline;
         rhi::BufferHandle vertices;
         rhi::BufferHandle indices;
+        rhi::BufferHandle clusters;
         MaterialShaderId shader = 0;
         const std::byte* parameters = nullptr;
     };
     // Binds what drawing the part in the pass needs, but for its instances. False when there is no
     // room for its shader's parameters.
-    bool bind_part(rhi::CommandList& commands, const MeshDraw& mesh, Pass pass, Bound& bound);
+    bool bind_part(rhi::CommandList& commands, const MeshDraw& mesh, Pass pass, Bound& bound,
+                   bool clusters = false);
+    // Whether the pass draws the part in clusters (ADR 0194): whole ones only, as they are of its
+    // full version, and none that a game's shader draws, which may move them.
+    [[nodiscard]] bool uses_clusters(const MeshDraw& mesh, bool simplified, Pass pass) const {
+        return k_hd && mesh.clusters.count > 0 && !simplified && !is_shadow(pass) &&
+               pass != Pass::Blend && mesh.joint_matrices.empty() && !uses_shader(mesh, pass) &&
+               m_clusters;
+    }
+    // Draws one part in clusters, whose pipeline is bound. False when it has no size.
+    bool draw_clusters(rhi::CommandList& commands, const MeshDraw& mesh,
+                       const InstanceData& instance);
     // Whether the pass draws the part with the game's shader.
     [[nodiscard]] bool uses_shader(const MeshDraw& mesh, Pass pass) const {
         return is_shadow(pass) ? casts_material_shadow(mesh)
@@ -2503,6 +2541,11 @@ private:
     // Each blended part's squared distance from the eye, for drawing the farthest first.
     std::vector<float> m_distances;
     Vec3 m_eye;
+    // What the camera sees of the world.
+    core::Frustum m_seen;
+    // Whether parts are drawn in clusters (ADR 0194), and how many were in this frame.
+    bool m_clusters = false;
+    std::size_t m_cluster_draws = 0;
     bool m_warned_instances = false;
     bool m_warned_light_lists = false;
 
@@ -2862,6 +2905,21 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
     if (!skinned_vertex.has_value()) {
         return skinned_vertex.error();
     }
+    // The shaders that take the vertex shader's place for parts in clusters (ADR 0194).
+    std::optional<std::pair<rhi::ShaderHandle, rhi::ShaderHandle>> clusters;
+    if (m_clusters) {
+        const core::Result<rhi::ShaderHandle> task =
+            shader("hd_forward_clusters.task", rhi::ShaderStage::Task);
+        if (!task.has_value()) {
+            return task.error();
+        }
+        const core::Result<rhi::ShaderHandle> mesh =
+            shader("hd_forward_clusters.mesh", rhi::ShaderStage::Mesh);
+        if (!mesh.has_value()) {
+            return mesh.error();
+        }
+        clusters.emplace(task.value(), mesh.value());
+    }
     // One-sided and double-sided versions of a lit pipeline (ADR 0034), for static or skinned
     // parts.
     const auto sided = [&](rhi::ShaderHandle fragment_shader, FogShader fog, rhi::BlendMode blend,
@@ -2917,6 +2975,28 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             bool skinned;
             SidedPipelines* out;
         };
+        if (clusters.has_value()) {
+            for (const auto& [fragment, twin, kept] :
+                 {std::tuple{fragments[0], fog, &out.forward_clusters},
+                  std::tuple{fragments[1], masked_fog, &out.masked_clusters}}) {
+                rhi::PipelineDesc desc{
+                    .fragment_shader = fragment,
+                    .task_shader = clusters->first,
+                    .mesh_shader = clusters->second,
+                    .depth_bias = k_lit_depth_bias,
+                    .color_target = hdr,
+                    .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
+                };
+                for (OwnedPipeline* const made_one : {&kept->one_sided, &kept->double_sided}) {
+                    core::Result<OwnedPipeline> created = scene_pipeline(desc, std::nullopt, twin);
+                    if (!created.has_value()) {
+                        return created.error();
+                    }
+                    *made_one = std::move(created).value();
+                    desc.cull = rhi::CullMode::None;
+                }
+            }
+        }
         for (const LitKind& kind : {
                  LitKind{fragments[0], fog, rhi::BlendMode::Opaque, false, &out.forward},
                  LitKind{fragments[1], masked_fog, rhi::BlendMode::Opaque, false, &out.masked},
@@ -3420,6 +3500,43 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
             out);
         if (!created.has_value()) {
             return created;
+        }
+    }
+
+    for (const auto& [name, kept] : {std::pair{"hd_prepass", &first.forward_clusters},
+                                     std::pair{"hd_prepass_masked", &first.masked_clusters}}) {
+        if (!m_prepass || !m_clusters) {
+            break;
+        }
+        const core::Result<rhi::ShaderHandle> task =
+            shader(std::format("{}_clusters.task", name), rhi::ShaderStage::Task);
+        if (!task.has_value()) {
+            return task.error();
+        }
+        const core::Result<rhi::ShaderHandle> mesh =
+            shader(std::format("{}_clusters.mesh", name), rhi::ShaderStage::Mesh);
+        if (!mesh.has_value()) {
+            return mesh.error();
+        }
+        const core::Result<rhi::ShaderHandle> fragment =
+            shader(std::format("{}.frag", name), rhi::ShaderStage::Fragment);
+        if (!fragment.has_value()) {
+            return fragment.error();
+        }
+        rhi::PipelineDesc desc{
+            .fragment_shader = fragment.value(),
+            .task_shader = task.value(),
+            .mesh_shader = mesh.value(),
+            .color_target = k_motion_format,
+            .depth_target = k_depth_format,
+        };
+        for (OwnedPipeline* const made_one : {&kept->one_sided, &kept->double_sided}) {
+            core::Result<OwnedPipeline> created = make_pipeline(desc, made);
+            if (!created.has_value()) {
+                return created.error();
+            }
+            *made_one = std::move(created).value();
+            desc.cull = rhi::CullMode::None;
         }
     }
 
@@ -4466,7 +4583,7 @@ bool ForwardRenderer::send_material_block(rhi::CommandList& commands, const Mate
 }
 
 bool ForwardRenderer::bind_part(rhi::CommandList& commands, const MeshDraw& mesh, Pass pass,
-                                Bound& bound) {
+                                Bound& bound, bool clusters) {
     const bool casters = is_shadow(pass);
     const bool shaded = uses_shader(mesh, pass);
     rhi::PipelineHandle wanted;
@@ -4504,7 +4621,7 @@ bool ForwardRenderer::bind_part(rhi::CommandList& commands, const MeshDraw& mesh
             break;
         case Pass::Prepass:
         case Pass::PrepassMasked:
-            wanted = lit_pipeline(made.prepass, mesh);
+            wanted = lit_pipeline(made.prepass, mesh, clusters);
             break;
         case Pass::Opaque:
         case Pass::Masked:
@@ -4512,7 +4629,7 @@ bool ForwardRenderer::bind_part(rhi::CommandList& commands, const MeshDraw& mesh
             wanted = lit_pipeline(m_light_shadows_in_frame && made.lit_light_shadows.has_value()
                                       ? *made.lit_light_shadows
                                       : made.lit,
-                                  mesh);
+                                  mesh, clusters);
             break;
         }
     }
@@ -4520,11 +4637,17 @@ bool ForwardRenderer::bind_part(rhi::CommandList& commands, const MeshDraw& mesh
         bind(commands, wanted);
         bound.pipeline = wanted;
     }
-    if (mesh.vertices != bound.vertices) {
+    if (clusters) {
+        if (mesh.clusters.buffer != bound.clusters) {
+            commands.bind_storage_buffer(0, mesh.clusters.buffer);
+            commands.bind_storage_buffer(1, mesh.vertices);
+            bound.clusters = mesh.clusters.buffer;
+        }
+    } else if (mesh.vertices != bound.vertices) {
         commands.bind_vertex_buffer(mesh.vertices);
         bound.vertices = mesh.vertices;
     }
-    if (mesh.indices != bound.indices) {
+    if (!clusters && mesh.indices != bound.indices) {
         commands.bind_index_buffer(mesh.indices, rhi::IndexFormat::UInt32);
         bound.indices = mesh.indices;
     }
@@ -4901,6 +5024,19 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         const auto count = static_cast<std::uint32_t>(last - first);
         first = last;
 
+        if (uses_clusters(mesh, chosen.simplified, pass) &&
+            m_cluster_draws + count <= k_max_cluster_draws) {
+            m_cluster_draws += count;
+            bind_part(commands, mesh, pass, bound, true);
+            for (std::uint32_t at = 0; at < count; ++at) {
+                if (draw_clusters(commands, meshes[m_order[last - count + at]], m_batch[at])) {
+                    ++stats.draw_calls;
+                    stats.clusters += mesh.clusters.count;
+                }
+            }
+            stats.draws += count;
+            continue;
+        }
         if (!bind_part(commands, mesh, pass, bound)) {
             continue;
         }
@@ -4929,6 +5065,43 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
             }
         }
     }
+    if (bound.clusters.is_valid()) {
+        commands.bind_storage_buffer(0, {});
+        commands.bind_storage_buffer(1, {});
+    }
+}
+
+bool ForwardRenderer::draw_clusters(rhi::CommandList& commands, const MeshDraw& mesh,
+                                    const InstanceData& instance) {
+    const std::optional<Mat4> to_model = core::inverse(mesh.model);
+    if (!to_model.has_value()) {
+        return false;
+    }
+    // The shaders leave clusters out in the model's space, whatever its matrix does to it.
+    ClusterDraw draw{.instance = instance};
+    for (std::size_t index = 0; index < draw.planes.size(); ++index) {
+        const Vec4& plane = m_seen.planes[index];
+        const auto along = [&](const Vec4& column) {
+            return plane.x * column.x + plane.y * column.y + plane.z * column.z;
+        };
+        const auto& columns = mesh.model.columns;
+        const Vec3 normal{along(columns[0]), along(columns[1]), along(columns[2])};
+        const float inverse = 1.0f / std::max(core::length(normal), 1e-20f);
+        draw.planes[index] = {normal.x * inverse, normal.y * inverse, normal.z * inverse,
+                              (along(columns[3]) + plane.w) * inverse};
+    }
+    const Vec3 eye = core::transform_point(*to_model, m_eye);
+    // A mirrored part shows its triangles' other sides.
+    const auto& c = mesh.model.columns;
+    const bool mirrored =
+        core::dot(core::cross(Vec3{c[0].x, c[0].y, c[0].z}, Vec3{c[1].x, c[1].y, c[1].z}),
+                  Vec3{c[2].x, c[2].y, c[2].z}) < 0.0f;
+    draw.eye = {eye.x, eye.y, eye.z, mesh.material.double_sided || mirrored ? 0.0f : 1.0f};
+    draw.counts = {mesh.clusters.first, mesh.clusters.count, mesh.clusters.vertices_at,
+                   mesh.clusters.triangles_at};
+    commands.set_draw_uniforms(std::as_bytes(std::span(&draw, 1)));
+    commands.draw_mesh_tasks((mesh.clusters.count + k_clusters_per_task - 1) / k_clusters_per_task);
+    return true;
 }
 
 void ForwardRenderer::draw_lines(rhi::CommandList& commands, std::span<const LineVertex> lines,
@@ -5438,6 +5611,7 @@ bool ForwardRenderer::prepare_fog(const Frame& frame) {
     const bool light_shadows = m_pipelines->lit_light_shadows.has_value() &&
                                std::ranges::any_of(frame.lights, &Light::casts_shadows);
     rhi::PipelineHandle last;
+    rhi::PipelineHandle last_clusters;
     for (const MeshDraw& mesh : frame.meshes) {
         if (MaterialShader* const shader = material_shader(mesh.shader); shader != nullptr) {
             MaterialVariant variant{.alpha_mode = mesh.material.alpha_mode,
@@ -5453,6 +5627,17 @@ bool ForwardRenderer::prepare_fog(const Frame& frame) {
                 }
             }
             continue;
+        }
+        // Parts in clusters are also drawn without, in their simpler versions.
+        if (uses_clusters(mesh, false, Pass::Opaque)) {
+            const rhi::PipelineHandle plain = lit_pipeline(m_pipelines->lit, mesh, true);
+            if (plain != last_clusters) {
+                last_clusters = plain;
+                make_fog_twin(plain);
+                if (light_shadows) {
+                    make_fog_twin(lit_pipeline(*m_pipelines->lit_light_shadows, mesh, true));
+                }
+            }
         }
         const rhi::PipelineHandle plain = lit_pipeline(m_pipelines->lit, mesh);
         if (plain == last) {
@@ -6447,6 +6632,8 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     if (frame.view.has_value()) {
         DREAM_PROFILE_ZONE("Prepare parts");
         m_eye = frame.view->eye;
+        m_seen = core::frustum_from(frame.view->view_projection);
+        m_cluster_draws = 0;
         prepare_meshes(frame, culling || m_settings.lod_error > 0.0f);
         if (culling) {
             camera_bounds = core::frustum_from(frame.view->view_projection);

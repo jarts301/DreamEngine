@@ -549,13 +549,16 @@ public:
             return invalid("A storage buffer holds 16-byte elements");
         }
         const VkBufferUsageFlags kind =
-            usage == BufferUsage::Vertex ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
-            : usage == BufferUsage::Index
-                ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-                // Draws may also read it as instances (ADR 0080).
-                : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                      // And what to draw (ADR 0190).
-                      VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+            usage == BufferUsage::Vertex
+                // Mesh shaders read vertices as they do storage buffers (ADR 0194).
+                ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                      (m_draws_meshes ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : VkBufferUsageFlags{0})
+                : usage == BufferUsage::Index
+                      ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+                      // Draws may also read it as instances (ADR 0080).
+                      : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                            // And what to draw (ADR 0190).
+                            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         const VkBufferCreateInfo buffer_info{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = contents.size(),
@@ -708,6 +711,10 @@ public:
         return true;
     }
 
+    bool supports_mesh_draws() const override {
+        return m_draws_meshes;
+    }
+
     bool supports_compute() const override {
         return true;
     }
@@ -753,11 +760,18 @@ public:
                 return invalid("This device can't draw into the pipeline's target formats");
             }
         }
-        const ShaderResource* const vertex =
-            m_shaders.get(handle_cast<ShaderResource>(desc.vertex_shader));
+        const bool meshes = desc.mesh_shader.is_valid();
+        if (meshes && !m_draws_meshes) {
+            return invalid("This device has no mesh shaders");
+        }
+        const ShaderResource* const vertex = m_shaders.get(
+            handle_cast<ShaderResource>(meshes ? desc.mesh_shader : desc.vertex_shader));
+        const ShaderResource* const task =
+            m_shaders.get(handle_cast<ShaderResource>(desc.task_shader));
         const ShaderResource* const fragment =
             m_shaders.get(handle_cast<ShaderResource>(desc.fragment_shader));
-        if (vertex == nullptr || (desc.fragment_shader.is_valid() && fragment == nullptr)) {
+        if (vertex == nullptr || (meshes && task == nullptr) ||
+            (desc.fragment_shader.is_valid() && fragment == nullptr)) {
             return invalid("A pipeline needs valid shaders");
         }
         const bool into_window = !desc.color_target.has_value() && !desc.depth_target.has_value();
@@ -786,22 +800,27 @@ public:
             .dataSize = sizeof(VkBool32),
             .pData = &shaders_filter_compares,
         };
-        const std::array stages{
-            VkPipelineShaderStageCreateInfo{
+        std::array<VkPipelineShaderStageCreateInfo, 3> stages{};
+        std::uint32_t stage_count = 0;
+        const auto add_stage = [&](VkShaderStageFlagBits stage, const ShaderResource& shader,
+                                   const VkSpecializationInfo* specialization) {
+            stages[stage_count] = VkPipelineShaderStageCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .stage = VK_SHADER_STAGE_VERTEX_BIT,
-                .module = vertex->module,
+                .stage = stage,
+                .module = shader.module,
                 .pName = "main",
-            },
-            VkPipelineShaderStageCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .module = fragment != nullptr ? fragment->module : VK_NULL_HANDLE,
-                .pName = "main",
-                .pSpecializationInfo = &fragment_specialization,
-            },
+                .pSpecializationInfo = specialization,
+            };
+            ++stage_count;
         };
-        const auto stage_count = static_cast<std::uint32_t>(fragment != nullptr ? 2 : 1);
+        if (task != nullptr) {
+            add_stage(VK_SHADER_STAGE_TASK_BIT_EXT, *task, nullptr);
+        }
+        add_stage(meshes ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, *vertex,
+                  nullptr);
+        if (fragment != nullptr) {
+            add_stage(VK_SHADER_STAGE_FRAGMENT_BIT, *fragment, &fragment_specialization);
+        }
 
         // Binding 1 holds per-instance data, for instanced pipelines.
         const std::array<VkVertexInputBindingDescription, 2> bindings{
@@ -908,8 +927,8 @@ public:
             .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .stageCount = stage_count,
             .pStages = stages.data(),
-            .pVertexInputState = &vertex_input,
-            .pInputAssemblyState = &input_assembly,
+            .pVertexInputState = meshes ? nullptr : &vertex_input,
+            .pInputAssemblyState = meshes ? nullptr : &input_assembly,
             .pViewportState = &viewport,
             .pRasterizationState = &rasterization,
             .pMultisampleState = &multisample,
@@ -1457,6 +1476,11 @@ private:
         vkGetPhysicalDeviceFeatures2(m_physical_device, &asked);
         m_features.ray_tracing = rays.rayQuery == VK_TRUE;
         m_features.mesh_shaders = mesh.meshShader == VK_TRUE;
+        // Their shaders are SPIR-V 1.4, which Vulkan 1.1 has as an extension that needs another.
+        m_draws_meshes =
+            m_features.mesh_shaders && mesh.taskShader == VK_TRUE &&
+            has_extension(m_physical_device, VK_KHR_SPIRV_1_4_EXTENSION_NAME) &&
+            has_extension(m_physical_device, VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME);
     }
 
     // Depth textures, such as shadow maps, are read with filtered comparisons, which blend the
@@ -1597,6 +1621,16 @@ private:
         if (has_extension(m_physical_device, k_portability_subset)) {
             extensions.push_back(k_portability_subset.data());
         }
+        VkPhysicalDeviceMeshShaderFeaturesEXT mesh{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT,
+            .taskShader = VK_TRUE,
+            .meshShader = VK_TRUE,
+        };
+        if (m_draws_meshes) {
+            extensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_SPIRV_1_4_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME);
+        }
         // Compressed textures need their feature turned on: BC on PCs, ASTC on phones. Each is
         // used only where the GPU has it.
         VkPhysicalDeviceFeatures available{};
@@ -1609,6 +1643,7 @@ private:
         m_has_astc = available.textureCompressionASTC_LDR == VK_TRUE;
         const VkDeviceCreateInfo info{
             .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+            .pNext = m_draws_meshes ? &mesh : nullptr,
             .queueCreateInfoCount = 1,
             .pQueueCreateInfos = &queue,
             .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
@@ -1678,14 +1713,17 @@ private:
         // and 14 to 20 (ADR 0027, 0033, 0040, 0163), the per-draw block at binding 8 (ADR 0036),
         // and push constants. Compute shaders see them too, and storage buffers are at bindings 10
         // to 13 (ADR 0064).
-        constexpr VkShaderStageFlags k_all_stages =
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+        const VkShaderStageFlags all_stages =
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
+            VK_SHADER_STAGE_COMPUTE_BIT |
+            (m_draws_meshes ? VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT
+                            : VkShaderStageFlags{0});
         std::array<VkDescriptorSetLayoutBinding, 2 + k_texture_slots + k_storage_slots> bindings{};
         bindings[0] = VkDescriptorSetLayoutBinding{
             .binding = 0,
             .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
             .descriptorCount = 1,
-            .stageFlags = k_all_stages,
+            .stageFlags = all_stages,
         };
         for (std::uint32_t slot = 0; slot < k_texture_slots; ++slot) {
             // The shadow slot's comparison sampler is part of the layout, as Vulkan on Metal
@@ -1696,7 +1734,7 @@ private:
                 .binding = texture_binding(slot),
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .descriptorCount = 1,
-                .stageFlags = k_all_stages,
+                .stageFlags = all_stages,
                 .pImmutableSamplers = shadow ? &m_samplers[slot] : nullptr,
             };
         }
@@ -1705,7 +1743,7 @@ private:
                 .binding = storage_binding(slot),
                 .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                 .descriptorCount = 1,
-                .stageFlags = k_all_stages,
+                .stageFlags = all_stages,
             };
         }
         static_assert(texture_binding(6) + 1 == k_draw_uniform_binding &&
@@ -1715,7 +1753,7 @@ private:
             .binding = k_draw_uniform_binding,
             .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
             .descriptorCount = 1,
-            .stageFlags = k_all_stages,
+            .stageFlags = all_stages,
         };
         const VkDescriptorSetLayoutCreateInfo descriptor_layout{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -3204,6 +3242,7 @@ private:
         // Draws may read storage buffers as instances too, before their vertex shaders (ADR 0080),
         // and what to draw before that (ADR 0190).
         barrier(VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                    mesh_stages() |
                     (fragments_read ? k_shaders
                                     : VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
                                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
@@ -3215,7 +3254,7 @@ private:
         flush_descriptors(VK_PIPELINE_BIND_POINT_COMPUTE);
         vkCmdDispatch(m_recording, groups[0], groups[1], groups[2]);
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                k_shaders | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                k_shaders | mesh_stages() | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
                     VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
                     VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
@@ -3286,6 +3325,21 @@ private:
         vkCmdDrawIndexed(m_recording, index_count, instance_count, first_index, 0, 0);
     }
 
+    void draw_mesh_tasks(std::uint32_t groups) override {
+        if (!m_draws_meshes || groups == 0) {
+            return;
+        }
+        flush_descriptors();
+        vkCmdDrawMeshTasksEXT(m_recording, groups, 1, 1);
+    }
+
+    // Where shaders that take the place of vertex shaders run, if the graphics card has them.
+    [[nodiscard]] VkPipelineStageFlags mesh_stages() const {
+        return m_draws_meshes
+                   ? VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT | VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT
+                   : VkPipelineStageFlags{0};
+    }
+
     void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) override {
         const BufferResource* const resource =
             m_buffers.get(handle_cast<BufferResource>(arguments));
@@ -3337,6 +3391,7 @@ private:
     VkPhysicalDevice m_physical_device = VK_NULL_HANDLE;
     std::string m_gpu_name;
     DeviceFeatures m_features;
+    bool m_draws_meshes = false;
     // Null until use_pipeline_cache, and then no pipelines are kept (ADR 0168).
     VkPipelineCache m_pipeline_cache = VK_NULL_HANDLE;
     // Whether the device turned on BC or ASTC textures.
