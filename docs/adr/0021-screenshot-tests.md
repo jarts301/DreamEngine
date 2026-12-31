@@ -21,7 +21,7 @@ copies the back buffer into a staging texture. Both wait for the GPU, which is f
 null device can't capture.
 
 **Games are checked by configuration.** A `[screenshot]` table makes the App capture one frame,
-save it as PNG next to the program, and compare it with a reference image, failing the run if more
+save it as PNG in the working directory, and compare it with a reference image, failing the run if more
 than `max_differing` of its pixels are off by more than `tolerance` in any color channel. Alpha is
 ignored. While the table is set, each frame advances the game by exactly one fixed step, whatever
 the clock says, so a frame number names the same moment of the game on every machine.
