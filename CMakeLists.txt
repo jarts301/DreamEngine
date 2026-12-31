@@ -50,11 +50,11 @@ option(DREAM_BUILD_SAMPLES "Build the sample programs" ${PROJECT_IS_TOP_LEVEL})
 # never runs them. Off leaves them out of a build of everything (ADR 0153).
 option(DREAM_BUILD_GPU_CHECKS "Build the samples' checks that need a GPU" ON)
 option(DREAM_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
-# Which profiler records the zones is chosen in the project configuration. OFF removes the zones
-# from the engine and games altogether, for builds that ship. See docs/adr/0015-profiling.md.
 # Off ships textures as their source PNGs, for checking whether a problem comes from cooking.
 option(DREAM_COOK_TEXTURES "Cook game textures into compressed KTX2 files" ON)
 option(DREAM_COOK_MODELS "Make models' levels of detail at build time (ADR 0042)" ON)
+# Which profiler records the zones is chosen in the project configuration. OFF removes the zones
+# from the engine and games altogether, for builds that ship. See docs/adr/0015-profiling.md.
 option(DREAM_PROFILING "Compile profiling zones into the engine and games" ON)
 # Where Xcode's Metal Toolchain is installed (ADR 0091).
 option(DREAM_METAL_LIBRARIES "Compile Metal shaders into libraries at build time" ON)
@@ -90,6 +90,9 @@ if(DREAM_BUILD_TESTS)
     if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME dream_module_config_reader
             COMMAND ${CMAKE_COMMAND} -P "${PROJECT_SOURCE_DIR}/cmake/tests/module_config_test.cmake")
+        add_test(NAME dream_stage_assets
+            COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/stage_assets_test"
+                -P "${PROJECT_SOURCE_DIR}/cmake/tests/stage_assets_test.cmake")
         add_test(NAME dream_asset_database
             COMMAND ${CMAKE_COMMAND} "-DOUTPUT=${PROJECT_BINARY_DIR}/asset_database_test"
                 -P "${PROJECT_SOURCE_DIR}/cmake/tests/asset_database_test.cmake")

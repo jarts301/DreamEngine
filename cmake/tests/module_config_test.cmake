@@ -1,9 +1,10 @@
-# Tests dream_read_module_config. Run with: cmake -P module_config_test.cmake
+# Tests dream_read_module_config, and the settings DreamCookConfig.cmake reads. Run with: cmake -P module_config_test.cmake
 #
 # A rejected file stops CMake, so each invalid case runs this script again in a child process with
 # DREAM_TEST_INVALID_FILE set.
 
 include("${CMAKE_CURRENT_LIST_DIR}/../DreamModuleConfig.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../DreamCookConfig.cmake")
 
 if(DEFINED DREAM_TEST_INVALID_FILE)
     dream_read_module_config("${DREAM_TEST_INVALID_FILE}" windows unused)
@@ -121,3 +122,27 @@ endfunction()
 expect_not_found("game backend named as the engine's" null "${other_game_dir}"
     "has the name of the engine's 'null' backend")
 expect_not_found("unknown backend" missing "${game_dir}" "Available: null, store")
+
+# The other tables the build reads, after brackets and semicolons that a CMake list would mangle.
+set(cook_file "${work_dir}/cook.toml")
+file(WRITE "${cook_file}" [==[
+# Sizes are [width, height; in pixels
+[cook]
+textures = "none"  # Or [ktx2_etc1s
+[cook.android]
+textures = "ktx2_etc1s"
+
+[bundles.forest]
+roots = ["assets:/scenes/forest.toml", "assets:/ui/map.rml"]
+
+[atlases.things]
+folder = "assets:/sprites/things/"  # [every PNG
+padding = 2]==])
+dream_read_cook_config("${cook_file}" windows textures)
+expect_equal("cooker" "${textures}" "none")
+dream_read_cook_config("${cook_file}" android textures)
+expect_equal("cooker for one platform" "${textures}" "ktx2_etc1s")
+dream_read_bundle_config("${cook_file}" bundles)
+expect_equal("bundles" "${bundles}" "forest=assets:/scenes/forest.toml,assets:/ui/map.rml")
+dream_read_atlas_config("${cook_file}" atlases)
+expect_equal("atlases" "${atlases}" "things|sprites/things|2|2048")

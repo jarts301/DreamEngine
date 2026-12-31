@@ -33,9 +33,12 @@ assets/models/textures/crate.png   ->   crate.ktx2 in the game's assets, and no 
 ```
 
 The game's assets are staged into one folder at build time: the source folders, without the PNGs
-that were cooked, then the compiled shaders and cooked textures. PC builds stage next to the
-program, and the APK packages the staged folder. `-DDREAM_COOK_TEXTURES=OFF` ships the PNGs as
-they are, to tell whether a problem comes from cooking.
+that were cooked, then the compiled shaders and cooked textures. When two folders have the same
+file, the later one's is staged and cooked. The staged folder holds nothing else: a file that no
+source folder has any more, and what was cooked from it, is removed by the next build, so a deleted
+asset doesn't ship. PC builds stage next to the program, and the APK packages the staged folder.
+`-DDREAM_COOK_TEXTURES=OFF` ships the PNGs as they are, to tell whether a problem comes from
+cooking.
 
 Models refer to their textures by file name, as glTF allows, so the sample models now keep their
 textures in `models/textures` rather than inside the `.glb`. When a model names `x.png` and
