@@ -1,5 +1,6 @@
 #include "dream/runtime/environment.h"
 
+#include "dream/core/job_system.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/profile.h"
 #include "dream/runtime/scene_loader.h"
@@ -181,63 +182,90 @@ std::array<float, 2> hammersley(std::uint32_t index, std::uint32_t count) {
             static_cast<float>(bits) * 2.3283064365386963e-10f};
 }
 
-// The image as a surface of `roughness` reflects it, looking straight at it, by GGX importance
-// sampling, each sample reading the pyramid at the level that covers its share of the sphere.
-Plane prefilter_level(const std::vector<Plane>& pyramid, float roughness, std::uint32_t width,
-                      std::uint32_t height) {
-    Plane out{width, height, std::vector<Vec3>(std::size_t{width} * height)};
+// Calls `row` for each of `rows` rows, on several threads when there are `jobs`.
+template <typename F> void each_row(core::JobSystem* jobs, std::uint32_t rows, const F& row) {
+    const auto some = [&row](std::size_t begin, std::size_t end) {
+        for (std::size_t y = begin; y < end; ++y) {
+            row(static_cast<std::uint32_t>(y));
+        }
+    };
+    if (jobs != nullptr) {
+        jobs->parallel_for(rows, 2, some);
+    } else {
+        some(0, rows);
+    }
+}
+
+// One of the ways from which a rough surface reflects light, looked at straight on.
+struct RoughSample {
+    Vec3 light;         // Across, along and out of the surface. The last is its weight too.
+    float level = 0.0f; // The pyramid's level that covers its share of the sphere.
+};
+
+// By GGX importance sampling. They are the same for every texel.
+std::vector<RoughSample> rough_samples(float roughness, float texel_solid_angle) {
+    std::vector<RoughSample> samples;
+    samples.reserve(k_samples);
     const float alpha = roughness * roughness;
-    const float texel_solid_angle =
-        4.0f * k_pi / static_cast<float>(pyramid[0].width * pyramid[0].height);
-    for (std::uint32_t y = 0; y < height; ++y) {
+    const float a2 = alpha * alpha;
+    for (std::uint32_t index = 0; index < k_samples; ++index) {
+        const auto [e1, e2] = hammersley(index, k_samples);
+        const float phi = 2.0f * k_pi * e1;
+        const float cos_theta = std::sqrt((1.0f - e2) / (1.0f + (a2 - 1.0f) * e2));
+        const float sin_theta = std::sqrt(std::max(0.0f, 1.0f - cos_theta * cos_theta));
+        // The way that the half vector mirrors the surface's normal to.
+        const float outward = 2.0f * cos_theta * cos_theta - 1.0f;
+        if (outward <= 0.0f) {
+            continue;
+        }
+        const float sideways = 2.0f * cos_theta * sin_theta;
+        // The sample's share of the sphere, from GGX's density with view = normal.
+        const float denominator = cos_theta * cos_theta * (a2 - 1.0f) + 1.0f;
+        const float pdf = a2 / (k_pi * denominator * denominator) * 0.25f;
+        const float solid_angle = 1.0f / (static_cast<float>(k_samples) * std::max(pdf, 1e-6f));
+        samples.push_back({.light = {sideways * std::cos(phi), sideways * std::sin(phi), outward},
+                           .level = 0.5f * std::log2(solid_angle / texel_solid_angle) + 1.0f});
+    }
+    return samples;
+}
+
+// The image as a surface of `roughness` reflects it, looking straight at it, each sample reading
+// the pyramid at the level that covers its share of the sphere.
+Plane prefilter_level(const std::vector<Plane>& pyramid, float roughness, std::uint32_t width,
+                      std::uint32_t height, core::JobSystem* jobs) {
+    Plane out{width, height, std::vector<Vec3>(std::size_t{width} * height)};
+    const std::vector<RoughSample> samples = rough_samples(
+        roughness, 4.0f * k_pi / static_cast<float>(pyramid[0].width * pyramid[0].height));
+    each_row(jobs, height, [&](std::uint32_t y) {
         for (std::uint32_t x = 0; x < width; ++x) {
-            const Vec3 normal = texel_direction((static_cast<float>(x) + 0.5f) / static_cast<float>(width),
-                                                (static_cast<float>(y) + 0.5f) / static_cast<float>(height));
-            const Vec3 up = std::abs(normal.y) < 0.999f ? Vec3{0.0f, 1.0f, 0.0f}
-                                                        : Vec3{1.0f, 0.0f, 0.0f};
+            const Vec3 normal =
+                texel_direction((static_cast<float>(x) + 0.5f) / static_cast<float>(width),
+                                (static_cast<float>(y) + 0.5f) / static_cast<float>(height));
+            const Vec3 up =
+                std::abs(normal.y) < 0.999f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
             const Vec3 tangent = core::normalized(core::cross(up, normal));
             const Vec3 bitangent = core::cross(normal, tangent);
             Vec3 sum{};
             float total = 0.0f;
-            for (std::uint32_t index = 0; index < k_samples; ++index) {
-                const auto [e1, e2] = hammersley(index, k_samples);
-                const float phi = 2.0f * k_pi * e1;
-                const float cos_theta =
-                    std::sqrt((1.0f - e2) / (1.0f + (alpha * alpha - 1.0f) * e2));
-                const float sin_theta = std::sqrt(std::max(0.0f, 1.0f - cos_theta * cos_theta));
-                const Vec3 half = core::normalized(
-                    tangent * (sin_theta * std::cos(phi)) + bitangent * (sin_theta * std::sin(phi)) +
-                    normal * cos_theta);
-                const float n_dot_h = core::dot(normal, half);
-                const Vec3 light = half * (2.0f * n_dot_h) - normal;
-                const float n_dot_l = core::dot(normal, light);
-                if (n_dot_l <= 0.0f) {
-                    continue;
-                }
-                // The sample's share of the sphere, from GGX's density with view = normal.
-                const float a2 = alpha * alpha;
-                const float denominator = n_dot_h * n_dot_h * (a2 - 1.0f) + 1.0f;
-                const float distribution = a2 / (k_pi * denominator * denominator);
-                const float pdf = distribution * 0.25f;
-                const float sample_solid_angle =
-                    1.0f / (static_cast<float>(k_samples) * std::max(pdf, 1e-6f));
-                const float level =
-                    0.5f * std::log2(sample_solid_angle / texel_solid_angle) + 1.0f;
+            for (const RoughSample& sample : samples) {
+                const Vec3 light =
+                    tangent * sample.light.x + bitangent * sample.light.y + normal * sample.light.z;
                 const auto [u, v] = direction_uv(light);
-                sum = sum + sample_pyramid(pyramid, u, v, level) * n_dot_l;
-                total += n_dot_l;
+                sum = sum + sample_pyramid(pyramid, u, v, sample.level) * sample.light.z;
+                total += sample.light.z;
             }
             out.texels[std::size_t{y} * width + x] = total > 0.0f ? sum / total : Vec3{};
         }
-    }
+    });
     return out;
 }
 
 // What a matte surface facing each texel's direction receives, cosine-weighted, over pi: the
 // average of a small version of the image, each texel weighted by its share of the sphere.
-Plane irradiance_level(const Plane& small, std::uint32_t width, std::uint32_t height) {
+Plane irradiance_level(const Plane& small, std::uint32_t width, std::uint32_t height,
+                       core::JobSystem* jobs) {
     Plane out{width, height, std::vector<Vec3>(std::size_t{width} * height)};
-    for (std::uint32_t y = 0; y < height; ++y) {
+    each_row(jobs, height, [&](std::uint32_t y) {
         for (std::uint32_t x = 0; x < width; ++x) {
             const Vec3 normal = texel_direction((static_cast<float>(x) + 0.5f) / static_cast<float>(width),
                                                 (static_cast<float>(y) + 0.5f) / static_cast<float>(height));
@@ -259,7 +287,7 @@ Plane irradiance_level(const Plane& small, std::uint32_t width, std::uint32_t he
             }
             out.texels[std::size_t{y} * width + x] = sum / k_pi;
         }
-    }
+    });
     return out;
 }
 
@@ -422,7 +450,7 @@ core::Result<HdrImage> decode_hdr(std::span<const std::byte> file) {
     return image;
 }
 
-TextureData prefilter_environment(const HdrImage& image) {
+TextureData prefilter_environment(const HdrImage& image, core::JobSystem* jobs) {
     DREAM_PROFILE_ZONE("Prefilter environment");
     std::vector<Plane> pyramid{resample(image)};
     while (pyramid.back().width > 1 && pyramid.back().height > 1) {
@@ -439,7 +467,7 @@ TextureData prefilter_environment(const HdrImage& image) {
         const float roughness =
             static_cast<float>(level) / static_cast<float>(k_specular_levels - 1);
         append_level(prefilter_level(pyramid, roughness, k_base_width >> level,
-                                     k_base_height >> level),
+                                     k_base_height >> level, jobs),
                      data.pixels);
     }
     // The matte level from the 32 x 16 version of the image.
@@ -448,7 +476,7 @@ TextureData prefilter_environment(const HdrImage& image) {
     });
     append_level(irradiance_level(small != pyramid.end() ? *small : pyramid.back(),
                                   k_base_width >> k_specular_levels,
-                                  k_base_height >> k_specular_levels),
+                                  k_base_height >> k_specular_levels, jobs),
                  data.pixels);
     return data;
 }

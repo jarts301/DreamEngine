@@ -11,6 +11,10 @@
 #include <memory>
 #include <optional>
 
+namespace dream::core {
+class JobSystem;
+} // namespace dream::core
+
 namespace dream::runtime {
 
 class App;
@@ -91,19 +95,22 @@ private:
     };
 
     // With `sky`, or a new one for the air when it is null.
-    [[nodiscard]] static core::Result<Picture>
-    make(sky::Skies& module, std::shared_ptr<const sky::Sky> sky, const Asked& asked);
-    static void paint(const Asked& asked, Picture& picture);
+    [[nodiscard]] static core::Result<Picture> make(sky::Skies& module, core::JobSystem& jobs,
+                                                    std::shared_ptr<const sky::Sky> sky,
+                                                    const Asked& asked);
+    static void paint(core::JobSystem& jobs, const Asked& asked, Picture& picture);
     [[nodiscard]] core::Result<void> show(core::Result<Picture> made);
     [[nodiscard]] core::Result<void> renew(const Asked& now, bool starts);
 
     std::unique_ptr<sky::Skies> m_module;
+    // Shares out the work of a sky.
+    std::unique_ptr<core::JobSystem> m_jobs;
     rhi::Device* m_device = nullptr;
     std::shared_ptr<const sky::Sky> m_sky;
     // What m_sky was made for, and the newest picture that was asked for.
     sky::Air m_air;
     std::optional<Asked> m_asked;
-    // Uses m_module on its thread, so it is destroyed, which waits for it, before that.
+    // Uses m_module and m_jobs on its thread, so it is destroyed, which waits for it, before that.
     std::future<core::Result<Picture>> m_next;
 
     AssetRef<EnvironmentAsset> m_map;

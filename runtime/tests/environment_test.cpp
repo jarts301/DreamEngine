@@ -1,5 +1,6 @@
 #include "dream/runtime/environment.h"
 
+#include "dream/core/job_system.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/renderer.h"
 #include "fake_device.h"
@@ -135,6 +136,15 @@ TEST_CASE("An even environment gives the same light at every level, matte includ
         CHECK(from_half(half[3]) == Approx(1.0f));
         offset += width * height * 8;
     }
+}
+
+TEST_CASE("An environment is the same when several threads make it") {
+    HdrImage image{64, 32, std::vector<float>(64 * 32 * 3)};
+    for (std::size_t index = 0; index < image.pixels.size(); ++index) {
+        image.pixels[index] = static_cast<float>(index % 37) * 0.1f;
+    }
+    core::JobSystem jobs(3);
+    CHECK(prefilter_environment(image, &jobs).pixels == prefilter_environment(image).pixels);
 }
 
 TEST_CASE("Rough levels of an environment blur a bright spot") {

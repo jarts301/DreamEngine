@@ -12,6 +12,10 @@
 #include <span>
 #include <vector>
 
+namespace dream::core {
+class JobSystem;
+} // namespace dream::core
+
 namespace dream::runtime {
 
 // Environment lighting (ADR 0040): an HDR image of the scene's surroundings lights every surface
@@ -29,10 +33,12 @@ struct HdrImage {
 [[nodiscard]] core::Result<HdrImage> decode_hdr(std::span<const std::byte> file);
 
 // The levels the renderer reads, from an equirectangular image: longitude across, latitude down,
-// +Y up. Level 0 is the image at 256 x 128; levels 1 to 4 are it as surfaces of roughness 0.25, 0.5,
-// 0.75 and 1 reflect it, by GGX; level 5, 8 x 4, is what a matte surface receives from each side,
-// cosine-weighted and divided by pi. Rgba16Float, every level, largest first.
-[[nodiscard]] TextureData prefilter_environment(const HdrImage& image);
+// +Y up. Level 0 is the image at 256 x 128; levels 1 to 4 are it as surfaces of roughness 0.25,
+// 0.5, 0.75 and 1 reflect it, by GGX; level 5, 8 x 4, is what a matte surface receives from each
+// side, cosine-weighted and divided by pi. Rgba16Float, every level, largest first. With `jobs`,
+// several threads share the work, and this one waits for them.
+[[nodiscard]] TextureData prefilter_environment(const HdrImage& image,
+                                                core::JobSystem* jobs = nullptr);
 
 // An environment made ready for the renderer. Load it with
 // `app.assets().load<EnvironmentAsset>("assets:/environments/sky.hdr")` after

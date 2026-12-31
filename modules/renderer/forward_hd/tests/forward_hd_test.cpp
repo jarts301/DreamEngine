@@ -166,6 +166,24 @@ TEST_CASE("forward_hd draws the scene's depth first, then the scene against it")
     CHECK(stats.draws == 1);
 }
 
+TEST_CASE("forward_hd's pipelines take the lit pass's depth nearer, and not the first pass's") {
+    // In the vertex shader, the two passes' triangles would be cut differently at the view's edges.
+    Hd hd;
+    std::size_t lit = 0;
+    for (const rhi::PipelineDesc& desc : hd.state.pipelines) {
+        if (desc.instance_stride == 0 || !desc.color_target.has_value() || !desc.depth_write) {
+            continue; // Not of the scene's solid meshes, or of shadows.
+        }
+        if (desc.color_target == rhi::TextureFormat::Rg11B10Float) {
+            CHECK(desc.depth_bias < 0.0f);
+            ++lit;
+        } else {
+            CHECK(desc.depth_bias == 0.0f);
+        }
+    }
+    CHECK(lit > 0);
+}
+
 TEST_CASE("forward_hd draws with its own lit shaders") {
     const Hd hd;
     const auto read = [&](std::string_view name) {

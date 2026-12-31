@@ -687,6 +687,12 @@ constexpr std::string_view k_lit_shaders = "hd_";
 constexpr bool k_hd = false;
 constexpr std::string_view k_lit_shaders = "";
 #endif
+// forward_hd draws again what its first pass left the depth of (ADR 0163): a few of the smallest
+// steps nearer, so that all of it passes. The graphics card takes them off after it has cut
+// triangles at the view's edges. Done in the vertex shader, the two passes' triangles would be cut
+// differently, and a large floor, whose corners are far behind the camera, would vanish at some
+// angles.
+constexpr float k_lit_depth_bias = k_hd ? -8.0f : 0.0f;
 
 // The lights' texture's rows with room for `joints` joints below the lights, and for forward_hd,
 // those joints a frame ago below them (ADR 0163).
@@ -2654,6 +2660,7 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             .blend = blend,
             // Blended surfaces don't hide what is behind them, even each other.
             .depth_write = blend == rhi::BlendMode::Opaque,
+            .depth_bias = k_lit_depth_bias,
             .color_target = hdr,
             .depth_target = hdr.has_value() ? std::optional(k_depth_format) : std::nullopt,
         };
@@ -4052,6 +4059,7 @@ rhi::PipelineDesc ForwardRenderer::material_desc(const MaterialShader& shader,
         desc.depth_target = k_depth_format;
         return desc;
     }
+    desc.depth_bias = variant.prepass ? 0.0f : k_lit_depth_bias;
     const bool blended = variant.alpha_mode == AlphaMode::Blend;
     desc.blend = blended ? rhi::BlendMode::PremultipliedAlpha : rhi::BlendMode::Opaque;
     desc.depth_write = !blended;

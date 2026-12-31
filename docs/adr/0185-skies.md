@@ -30,7 +30,9 @@ too, and surfaces reflect it. It also gives the light the sun's color through th
 the fog the horizon's.
 
 **It is made on another thread,** when the sun has moved by a fifth of a degree or the air has changed.
-Until then, the one before shows. Only a world's first sky is waited for.
+Until then, the one before shows. Only a world's first sky is waited for. A few threads of `Skies`' own
+share the work, and not the frame's, whose jobs would wait behind it. On one thread, a debug build took
+over a second a sky, and the light trailed behind the sun.
 
 **The sun's disc is drawn by the sky's shader,** as it is far smaller than a texel of the image. An
 environment from a file has none, and is drawn as before.

@@ -211,13 +211,6 @@ VertexOutput vertex_main(VertexInput input) {
     output.position = mul(frame.light_view_projection, world);
 #else
     output.position = mul(frame.view_projection, world);
-#if defined(DREAM_HD)
-    // This pass draws again what hd_prepass.slang left the depth of. A few of the smallest steps
-    // nearer, so that all of it passes, also where a compiler rounds the two passes' sums
-    // differently. It writes its own depth, so of surfaces in one place the first drawn stays, as
-    // without a first pass.
-    output.position.z -= 4e-7 * output.position.w;
-#endif
 #endif
     output.world_position = world.xyz;
     output.world_normal = input.normal_x.xyz * n.x + input.normal_y.xyz * n.y +
