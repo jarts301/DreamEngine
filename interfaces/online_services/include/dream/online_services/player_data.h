@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dream/core/utf8.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <span>
@@ -51,36 +53,7 @@ inline constexpr std::size_t k_most_data_saved_bytes = std::size_t{64} * 1024;
 
 // Whether `text` is UTF-8 without zero characters, which databases don't keep.
 [[nodiscard]] inline bool valid_data_text(std::string_view text) {
-    const auto byte = [&](std::size_t at) { return static_cast<unsigned char>(text[at]); };
-    for (std::size_t i = 0; i < text.size();) {
-        const unsigned lead = byte(i);
-        if (lead == 0) {
-            return false;
-        }
-        const std::size_t more = lead < 0x80   ? 0
-                                 : lead < 0xC2 ? 4
-                                 : lead < 0xE0 ? 1
-                                 : lead < 0xF0 ? 2
-                                 : lead < 0xF5 ? 3
-                                               : 4;
-        if (more == 4 || i + more >= text.size()) {
-            return false;
-        }
-        unsigned code = more == 0 ? lead : lead & (0x3FU >> more);
-        for (std::size_t k = 1; k <= more; ++k) {
-            if ((byte(i + k) & 0xC0U) != 0x80U) {
-                return false;
-            }
-            code = (code << 6U) | (byte(i + k) & 0x3FU);
-        }
-        // Longer than needed, half of a pair, or past the last character.
-        if ((more == 2 && (code < 0x800 || (code >= 0xD800 && code < 0xE000))) ||
-            (more == 3 && (code < 0x10000 || code > 0x10FFFF))) {
-            return false;
-        }
-        i += more + 1;
-    }
-    return true;
+    return text.find('\0') == std::string_view::npos && core::is_utf8(text);
 }
 
 // Why these entries can't be saved together, or empty when they can. `as_server` for a dedicated

@@ -4,6 +4,7 @@
 #include "dream/core/crash_handler.h"
 #include "dream/core/log.h"
 #include "dream/core/process_stats.h"
+#include "dream/core/utf8.h"
 #include "dream/core/version.h"
 
 #include <algorithm>
@@ -29,7 +30,9 @@ State g_state;
 
 namespace {
 
-constinit std::atomic<int> g_progress{static_cast<int>(Progress::Idle)};
+// The thread that writes the report, or wrote it, once there is one.
+std::atomic<std::thread::id> g_reporter;
+constinit std::atomic<bool> g_reported{false};
 constinit std::atomic<bool> g_installed{false};
 constinit std::atomic<std::uint64_t> g_frame{std::numeric_limits<std::uint64_t>::max()};
 
@@ -53,9 +56,9 @@ std::array<LogEntry, k_log_entries> g_log;
 constinit std::atomic<std::uint64_t> g_log_count{0};
 
 void copy_text(char* out, std::size_t size, std::string_view text) noexcept {
-    const std::size_t length = std::min(text.size(), size - 1);
-    std::memcpy(out, text.data(), length);
-    out[length] = '\0';
+    text = utf8_start(text, size - 1);
+    std::memcpy(out, text.data(), text.size());
+    out[text.size()] = '\0';
 }
 
 class LogRing final : public LogSink {
@@ -312,11 +315,12 @@ void write_recent_log(ReportWriter& writer) noexcept {
 }
 
 bool begin_report() noexcept {
-    int expected = static_cast<int>(Progress::Idle);
-    if (g_progress.compare_exchange_strong(expected, static_cast<int>(Progress::Reporting))) {
+    const std::thread::id self = std::this_thread::get_id();
+    std::thread::id reporter;
+    if (g_reporter.compare_exchange_strong(reporter, self)) {
         return true;
     }
-    if (expected == static_cast<int>(Progress::Reported)) {
+    if (reporter == self || g_reported.load(std::memory_order_acquire)) {
         return false;
     }
     // Another thread is writing the report and will end the process.
@@ -326,11 +330,12 @@ bool begin_report() noexcept {
 }
 
 void end_report() noexcept {
-    g_progress.store(static_cast<int>(Progress::Reported), std::memory_order_release);
+    g_reported.store(true, std::memory_order_release);
 }
 
 void reset_progress() noexcept {
-    g_progress.store(static_cast<int>(Progress::Idle), std::memory_order_release);
+    g_reported.store(false, std::memory_order_release);
+    g_reporter.store(std::thread::id{}, std::memory_order_release);
 }
 
 void start_log_capture() {
@@ -401,7 +406,7 @@ void set_crash_detail(std::string_view key, std::string_view value) {
     const std::lock_guard lock(g_details_mutex);
     const std::size_t count = g_detail_count.load(std::memory_order_relaxed);
     for (std::size_t i = 0; i < count; ++i) {
-        if (std::string_view(g_details[i].key) == key.substr(0, sizeof(g_details[i].key) - 1)) {
+        if (std::string_view(g_details[i].key) == utf8_start(key, sizeof(g_details[i].key) - 1)) {
             copy_text(g_details[i].value, sizeof(g_details[i].value), value);
             return;
         }
