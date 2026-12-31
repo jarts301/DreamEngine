@@ -28,8 +28,10 @@ lights. Its lit shaders are files of their own (`hd_forward` and its variants) t
   is around the pixel are pulled back to it, so moving things leave no trail.
 
 **The scene's pass draws its depth again**, a few of the smallest steps nearer than the first pass's,
-so that a shader compiler that rounds the two differently hides nothing. The pipelines' depth bias takes
-them off. The vertex shader did at first, and then the graphics card cut the two passes' triangles
+so that a shader compiler that rounds the two differently hides nothing. Close to the camera and
+far from the world's middle, rounding alone is more than those steps, so both passes also work a position
+out with sums that the graphics card's driver may not shorten (`exact.slang`). The pipelines' depth bias takes
+the steps off. The vertex shader did at first, and then the graphics card cut the two passes' triangles
 differently at the view's edges, so that a large floor vanished at some angles. Of surfaces in one place,
 the first drawn stays, as in the other renderers. Drawing against the first pass's depth without
 writing any let the last one stay instead, and the ground through a crate's bottom changed.

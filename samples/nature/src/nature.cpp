@@ -51,6 +51,14 @@ public:
             return world.error();
         }
         m_world = std::move(world).value();
+        // The checks look at the lake from other places too.
+        if (const auto place = app.config().get_float_list("demo.camera");
+            place.has_value() && place->size() == 3) {
+            const runtime::Entity camera = runtime::active_camera(*m_world);
+            m_world->registry().get<runtime::Transform>(camera).position = {
+                static_cast<float>((*place)[0]), static_cast<float>((*place)[1]),
+                static_cast<float>((*place)[2])};
+        }
         m_camera.attach(*m_world);
         m_camera.min_distance = 8.0f;
         m_breeze = m_world->find("breeze");

@@ -12,6 +12,7 @@ orientation = "landscape"  # Phones draw checks as the samples are framed.
 # and the waves are the same everywhere.
 step = 0.016667
 quit_after_frames = @QUIT_AFTER@
+@VIEW@
 
 [input.actions]
 quit = ["key:escape"]
@@ -29,6 +30,10 @@ bloom = true
 bloom_intensity = 0.4
 bloom_threshold = 1.5
 ambient_occlusion = true
+
+# As far as the trees on the other shore: the shadows of what is further end where these do.
+[renderer.shadows]
+distance = 90.0
 
 @RHI_TABLE@
 

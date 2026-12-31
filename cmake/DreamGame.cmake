@@ -1135,6 +1135,16 @@ function(_dream_shader_command output source stage format what options depends)
     # Warning 39001 is that false alarm, so it is turned off.
     set(common_options -matrix-layout-column-major -warnings-disable 39001)
 
+    # The passes of forward_hd draw the same triangles twice and must round alike, so the graphics
+    # card's driver may not shorten their sums (exact.slang). Slang's SPIR-V takes that only for a
+    # whole stage. OpenGL ES would need an extension for it, and has no forward_hd to draw.
+    cmake_path(GET source STEM source_stem)
+    if(source_stem MATCHES "^hd_(forward|prepass)" AND stage STREQUAL "vertex" AND
+       slang_target MATCHES "^(spirv|glsl)$")
+        list(APPEND options -fp-mode precise)
+        list(JOIN options "|" joined_options)
+    endif()
+
     if(slang_target STREQUAL "metal")
         # The Metal Shading Language, with storage buffers moved clear of the uniform
         # blocks and each binding checked (ADR 0090), compiled into a Metal library

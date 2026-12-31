@@ -94,6 +94,11 @@ Texture2D<float4> decal_surface : register(t14);
 
 static const float k_pi = 3.14159265;
 
+#if defined(DREAM_HD)
+#include "exact.slang"
+#else
+#define EXACT
+#endif
 #include "environment.slang"
 #include "shadows.slang"
 
@@ -209,15 +214,19 @@ VertexOutput vertex_main(VertexInput input) {
 #endif
     // The first three columns' w hold other things: where a skinned part's joints start, and two of
     // the entity's own numbers (ADR 0156).
-    const float4 world = float4(input.model_x.xyz * p.x + input.model_y.xyz * p.y +
-                                    input.model_z.xyz * p.z + input.model_w.xyz,
-                                1.0);
+    EXACT const float4 world = float4(input.model_x.xyz * p.x + input.model_y.xyz * p.y +
+                                          input.model_z.xyz * p.z + input.model_w.xyz,
+                                      1.0);
 
     VertexOutput output;
 #if defined(DREAM_MATERIAL_SHADOW)
     output.position = mul(frame.light_view_projection, world);
 #else
+#if defined(DREAM_HD)
+    output.position = exact_position(frame.view_projection, world);
+#else
     output.position = mul(frame.view_projection, world);
+#endif
 #endif
     output.world_position = world.xyz;
     output.world_normal = input.normal_x.xyz * n.x + input.normal_y.xyz * n.y +

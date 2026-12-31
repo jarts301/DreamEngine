@@ -36,6 +36,8 @@ ConstantBuffer<FrameUniforms> frame : register(b0);
 [[vk::binding(1, 0)]]
 Sampler2D base_color_texture;
 
+#include "../../forward/shaders/exact.slang"
+
 #if defined(DREAM_MATERIAL)
 [[vk::binding(4, 0)]]
 Sampler2D normal_texture : register(t3) : register(s3);
@@ -144,15 +146,15 @@ VertexOutput vertex_main(VertexInput input) {
     t = vertex.tangent;
 #endif
     // The same sums as forward.slang's, so both passes find the same depth.
-    const float4 world = float4(input.model_x.xyz * p.x + input.model_y.xyz * p.y +
-                                    input.model_z.xyz * p.z + input.model_w.xyz,
-                                1.0);
+    EXACT const float4 world = float4(input.model_x.xyz * p.x + input.model_y.xyz * p.y +
+                                          input.model_z.xyz * p.z + input.model_w.xyz,
+                                      1.0);
     const float4 last_point = float4(last, 1.0);
     const float3 last_world = float3(dot(input.last_x, last_point), dot(input.last_y, last_point),
                                      dot(input.last_z, last_point));
 
     VertexOutput output;
-    output.position = mul(frame.view_projection, world);
+    output.position = exact_position(frame.view_projection, world);
     output.world_normal = input.normal_x.xyz * n.x + input.normal_y.xyz * n.y +
                           input.normal_z.xyz * n.z;
     output.to_camera = frame.camera_position.xyz - world.xyz;

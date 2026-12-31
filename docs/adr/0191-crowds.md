@@ -40,3 +40,5 @@ one.
 - Decals don't show on crowds, and blended materials aren't drawn.
 - At most 262,144 copies in a frame's views together. More are left out, with a warning.
 - Copies stand still. Material shaders can bend them.
+- The shader doesn't leave its loops early. With a `break`, one Vulkan driver lost copies in some views, and
+  whole trees vanished. The `nature` sample checks two more views on Vulkan for that.
