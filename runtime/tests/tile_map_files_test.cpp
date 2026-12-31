@@ -96,11 +96,13 @@ tmf::Map make_map() {
 
 class FakeFormat final : public tmf::TileMapFormat {
 public:
+    tmf::Map map = make_map();
+
     [[nodiscard]] bool reads(std::string_view path) const override {
         return path.ends_with(".tmj");
     }
     core::Result<tmf::Map> read_map(std::span<const std::byte>, std::string_view) override {
-        return make_map();
+        return map;
     }
     core::Result<tmf::Tileset> read_tileset(std::span<const std::byte>,
                                             std::string_view path) override {
@@ -324,6 +326,21 @@ TEST_CASE_FIXTURE(MapFixture, "Map files fail without a format module, or with a
     REQUIRE(failures.size() == 2);
     CHECK(failures[0].find("tile_map_format") != std::string::npos);
     CHECK(failures[1].find("layers") != std::string::npos);
+
+    // A layer's number that is none, or too large for one.
+    for (const char* const number : {"", "99999999999", "5x"}) {
+        CAPTURE(number);
+        std::string wrong;
+        in_frame([&](App& app) {
+            FakeFormat format;
+            format.map.layers[0].properties[0].value = number;
+            register_tile_map_files(app.scenes(), app.assets(), &format);
+            auto world = app.scenes().parse(
+                "[entities.a.tile_map_file]\nfile = \"assets:/maps/level.tmj\"\n");
+            wrong = world.has_value() ? "" : world.error().message;
+        });
+        CHECK(wrong.find("'layer' property") != std::string::npos);
+    }
 
     state.assets.erase("maps/sky.png");
     std::string missing;

@@ -86,6 +86,14 @@ TEST_CASE("A scene document writes TOML that reads back to the same document and
     }
 }
 
+TEST_CASE("A scene document keeps the settings outside every table") {
+    const SceneDocument document =
+        parsed("title = \"Yard\"\nversion = 2\n\n[entities.crate.transform]\nscale = 2.0\n");
+    const std::string written = document.to_toml();
+    CHECK(written.starts_with("title = \"Yard\"\nversion = 2\n"));
+    CHECK(parsed(written) == document);
+}
+
 TEST_CASE("Scene documents edit settings, components and entities") {
     SceneDocument document = parsed(k_scene);
     SceneTable& mesh = *document.entity("crate")->table("mesh");

@@ -67,6 +67,10 @@ public:
     }
 };
 
+bool is_whole(float number) {
+    return number == std::floor(number) && std::abs(number) <= 1.0e9f;
+}
+
 // Whole numbers from a list, or an error naming the setting.
 core::Result<std::vector<std::int32_t>> whole_numbers(const ComponentData& data,
                                                       std::string_view key) {
@@ -77,12 +81,26 @@ core::Result<std::vector<std::int32_t>> whole_numbers(const ComponentData& data,
     std::vector<std::int32_t> wholes;
     wholes.reserve(numbers.value().size());
     for (const float number : numbers.value()) {
-        if (number != std::floor(number) || std::abs(number) > 1.0e9f) {
+        if (!is_whole(number)) {
             return scene_error(std::format("'{}' holds whole numbers, not {}", key, number));
         }
         wholes.push_back(static_cast<std::int32_t>(number));
     }
     return wholes;
+}
+
+// The tile that a tile map's legend gives a character.
+core::Result<std::int32_t> legend_tile(const ComponentData& legend, std::string_view character) {
+    const core::Result<float> tile = legend.number(character, -1.0f);
+    if (!tile.has_value()) {
+        return tile.error();
+    }
+    if (!is_whole(tile.value())) {
+        return scene_error(std::format("A tile map's legend gives '{}' the tile {}, which isn't a "
+                                       "whole number",
+                                       character, tile.value()));
+    }
+    return static_cast<std::int32_t>(tile.value());
 }
 
 core::Result<void> read_camera_2d(ComponentContext& context) {
@@ -272,12 +290,14 @@ core::Result<void> read_sprite_animator(ComponentContext& context) {
         }
         SpriteClip clip{.name = name, .frames = {}, .fps = 10.0f, .loop = true};
         Reader clip_reader(data);
-        std::vector<float> frames;
-        clip_reader.take([&] { return data.numbers("frames"); }, frames);
+        std::vector<std::int32_t> frames;
+        if (data.has("frames")) {
+            clip_reader.take([&] { return whole_numbers(data, "frames"); }, frames);
+        }
         clip_reader.number("fps", clip.fps);
         clip_reader.flag("loop", clip.loop);
-        for (const float frame : frames) {
-            if (frame < 0.0f || frame != std::floor(frame)) {
+        for (const std::int32_t frame : frames) {
+            if (frame < 0) {
                 clip_reader.fail("frames are whole numbers, 0 or more");
                 break;
             }
@@ -314,11 +334,11 @@ core::Result<void> read_tile_animations(const ComponentData& data, TileMap& map)
         };
         TileAnimation animation;
         if (name.size() == 1 && legend.has(name)) {
-            const core::Result<float> tile = legend.number(name, -1.0f);
+            const core::Result<std::int32_t> tile = legend_tile(legend, name);
             if (!tile.has_value()) {
                 return tile.error();
             }
-            animation.tile = static_cast<std::int32_t>(tile.value());
+            animation.tile = tile.value();
         } else {
             const char* const end = name.data() + name.size();
             const auto [last, error] = std::from_chars(name.data(), end, animation.tile);
@@ -392,24 +412,21 @@ core::Result<void> read_tile_map(ComponentContext& context) {
     reader.filter(map.filter);
     reader.flag("visible", map.visible);
     reader.number("animation_speed", map.animation_speed);
-    std::vector<float> solid;
     if (data.has("solid")) {
-        reader.take([&] { return data.numbers("solid"); }, solid);
+        reader.take([&] { return whole_numbers(data, "solid"); }, map.solid);
     }
     if (auto read = reader.result(); !read.has_value()) {
         return read;
     }
-    if (!(tile_pixels.x >= 1.0f && tile_pixels.y >= 1.0f)) {
-        return scene_error("A tile map's tile_pixels must be 1 or more");
+    if (!(tile_pixels.x >= 1.0f && tile_pixels.y >= 1.0f && tile_pixels.x <= 65536.0f &&
+          tile_pixels.y <= 65536.0f)) {
+        return scene_error("A tile map's tile_pixels must be from 1 to 65536");
     }
     if (!(map.tile_size.x > 0.0f && map.tile_size.y > 0.0f)) {
         return scene_error("A tile map's tile_size must be above 0");
     }
     map.tile_width = static_cast<std::uint32_t>(tile_pixels.x);
     map.tile_height = static_cast<std::uint32_t>(tile_pixels.y);
-    for (const float tile : solid) {
-        map.solid.push_back(static_cast<std::int32_t>(tile));
-    }
 
     if (data.has("rows")) {
         // Text rows, top first, each character a tile through the legend; '.' and ' ' are empty.
@@ -427,11 +444,11 @@ core::Result<void> read_tile_map(ComponentContext& context) {
                 return scene_error(std::format(
                     "A tile map's legend maps single characters to tiles, not '{}'", key));
             }
-            const core::Result<float> tile = legend.number(key, -1.0f);
+            const core::Result<std::int32_t> tile = legend_tile(legend, key);
             if (!tile.has_value()) {
                 return tile.error();
             }
-            tiles[static_cast<unsigned char>(key[0])] = static_cast<std::int32_t>(tile.value());
+            tiles[static_cast<unsigned char>(key[0])] = tile.value();
         }
         map.rows = static_cast<std::uint32_t>(rows.value().size());
         for (const std::string& row : rows.value()) {
@@ -451,7 +468,7 @@ core::Result<void> read_tile_map(ComponentContext& context) {
             }
         }
     } else if (data.has("tiles")) {
-        core::Result<std::vector<float>> tiles = data.numbers("tiles");
+        core::Result<std::vector<std::int32_t>> tiles = whole_numbers(data, "tiles");
         float columns = 0.0f;
         if (!tiles.has_value()) {
             return tiles.error();
@@ -461,15 +478,13 @@ core::Result<void> read_tile_map(ComponentContext& context) {
         } else {
             return read.error();
         }
-        if (!(columns >= 1.0f) || columns != std::floor(columns) ||
+        if (!(columns >= 1.0f) || !is_whole(columns) ||
             tiles.value().size() % static_cast<std::size_t>(columns) != 0) {
             return scene_error("A tile map's tiles must fill whole rows of its columns");
         }
         map.columns = static_cast<std::uint32_t>(columns);
         map.rows = static_cast<std::uint32_t>(tiles.value().size() / map.columns);
-        for (const float tile : tiles.value()) {
-            map.tiles.push_back(static_cast<std::int32_t>(tile));
-        }
+        map.tiles = std::move(tiles).value();
     } else {
         return scene_error("A tile map needs `rows` with a `legend`, or `tiles` with `columns`");
     }

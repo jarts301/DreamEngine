@@ -50,6 +50,16 @@ bool seek(std::FILE* file, std::uint64_t offset) {
 #endif
 }
 
+// How long the file is, or 0. Moves to its end.
+std::uint64_t size_of(std::FILE* file) {
+#if defined(_WIN32)
+    const long long size = _fseeki64(file, 0, SEEK_END) == 0 ? _ftelli64(file) : 0;
+#else
+    const off_t size = fseeko(file, 0, SEEK_END) == 0 ? ftello(file) : 0;
+#endif
+    return size > 0 ? static_cast<std::uint64_t>(size) : 0;
+}
+
 template <typename T> void put(std::vector<std::byte>& out, T value) {
     for (std::size_t index = 0; index < sizeof(T); ++index) {
         out.push_back(static_cast<std::byte>((static_cast<std::uint64_t>(value) >> (index * 8)) &
@@ -97,7 +107,10 @@ Result<ArchiveReader> ArchiveReader::open(std::string_view path) {
     take(in, count);
     take(in, index_offset);
     take(in, index_size);
-    if (version != k_version || index_offset < k_header_size ||
+    // Compared with the file first, so a damaged one can't ask for gigabytes of memory.
+    const std::uint64_t file_size = size_of(reader.m_file);
+    if (version != k_version || index_offset < k_header_size || index_offset > file_size ||
+        index_size > file_size - index_offset ||
         index_size > std::numeric_limits<std::uint32_t>::max()) {
         return invalid();
     }

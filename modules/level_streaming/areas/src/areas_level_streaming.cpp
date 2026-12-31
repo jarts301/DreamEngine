@@ -46,6 +46,8 @@ public:
         m_away.assign(m_areas.size(), std::numeric_limits<float>::infinity());
         m_hops.assign(m_areas.size(), k_unreached);
         m_current.reset();
+        // Another level's areas may have the same numbers.
+        m_counted_from.reset();
         // Doors go both ways, even if only one side names them.
         std::vector<std::vector<std::uint32_t>> doors(m_areas.size());
         for (std::uint32_t from = 0; from < m_areas.size(); ++from) {

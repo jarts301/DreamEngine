@@ -240,6 +240,13 @@ height = 4.0
     good.go(0.01f);
     CHECK(good.ways.pieces.size() == 1);
 
+    Fixture only_default("[navigation]\nlayers = [\"default\"]");
+    only_default.start();
+    only_default.add_wall({}, 1);
+    only_default.add_wall({}, 2);
+    only_default.go(0.01f);
+    CHECK(only_default.ways.pieces.size() == 1);
+
     for (const char* const wrong : {"[navigation]\nlayers = [\"moon\"]", "[navigation]\nlayers = 3",
                                     "[navigation.walkers.person]\nwidth = 1.0",
                                     "[navigation.walkers.person]\nradius = 0.0"}) {

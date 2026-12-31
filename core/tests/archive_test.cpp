@@ -2,11 +2,12 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <span>
 #include <ostream> // Needed for doctest to print std::string.
+#include <span>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -118,6 +119,20 @@ TEST_CASE("An archive that is missing, unfinished or damaged is refused") {
         }
         std::vector<std::byte> data = read_raw(file.path());
         data.resize(data.size() - 3);
+        write_raw(file.path(), data);
+        CHECK(ArchiveReader::open(file.path()).error().code == ErrorCode::ParseError);
+    }
+    SUBCASE("an index larger than the file") {
+        {
+            Result<ArchiveWriter> writer = ArchiveWriter::create(file.path());
+            REQUIRE(writer.has_value());
+            REQUIRE(writer.value().add("a.txt", bytes("some text")).has_value());
+            REQUIRE(writer.value().finish().has_value());
+        }
+        std::vector<std::byte> data = read_raw(file.path());
+        // The header ends with the index's size, here almost 4 GB.
+        REQUIRE(data.size() > 32);
+        std::fill_n(data.begin() + 24, 4, std::byte{0xF0});
         write_raw(file.path(), data);
         CHECK(ArchiveReader::open(file.path()).error().code == ErrorCode::ParseError);
     }
