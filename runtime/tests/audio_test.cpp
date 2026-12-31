@@ -145,8 +145,6 @@ autoplay = false
 }
 
 TEST_CASE_FIXTURE(AudioFixture, "Audio tells worlds apart, even one made where the last one was") {
-    const std::string_view scene = "[entities.radio.audio_source]\n"
-                                   "sound = \"assets:/sounds/song.wav\"\nloop = true\n";
     std::optional<World> place;
     const auto start_over = [&] {
         // At the same address, with the same entity numbers.
