@@ -12,6 +12,7 @@
 #include "dream/core/handle.h"
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
+#include "dream/particles/check_emitter.h"
 #include "dream/particles/particles.h"
 
 #include <algorithm>
@@ -34,7 +35,6 @@ using core::Vec3;
 using core::Vec4;
 using namespace particles;
 
-constexpr std::uint32_t k_max_particles_per_emitter = 65536;
 // The longest step one dispatch takes; longer ones, such as a warm-up's, are taken in pieces.
 constexpr float k_longest_step = 0.05f;
 // The most pieces one record takes.
@@ -57,8 +57,6 @@ constexpr std::uint32_t k_trail_settings = 30;
 // its ring of points.
 constexpr std::uint32_t k_trail_start = 4;
 constexpr std::uint32_t k_trail_header = 3;
-// The most points one particle's trail keeps, as with the CPU module.
-constexpr std::uint32_t k_max_trail_points = 32;
 
 // What particles_simulate_compute.slang reads for one dispatch.
 struct Uniforms {
@@ -80,8 +78,6 @@ bool finite(float value) {
     return std::isfinite(value);
 }
 
-// Particles owed all at once, such as a burst: how many, and when within the time the next record
-// moves on by, from its start.
 // Particles given off at once, `at` that long into the time the next record moves on by, from where
 // `transform` placed the emitter then.
 struct Burst {
@@ -178,48 +174,6 @@ std::vector<Vec4> settings_of(const EmitterDesc& desc) {
     return out;
 }
 
-core::Result<void> check(const EmitterDesc& desc) {
-    const auto range_ok = [](Range range) {
-        return finite(range.min) && finite(range.max) && range.min <= range.max;
-    };
-    if (!finite(desc.rate) || desc.rate < 0.0f || !finite(desc.duration) || desc.duration < 0.0f) {
-        return invalid("A particle emitter's rate and duration must be 0 or more");
-    }
-    if (desc.max_particles == 0 || desc.max_particles > k_max_particles_per_emitter) {
-        return invalid(std::format("A particle emitter's max_particles must be from 1 to {}",
-                                   k_max_particles_per_emitter));
-    }
-    if (!range_ok(desc.lifetime) || desc.lifetime.min <= 0.0f) {
-        return invalid("A particle emitter's lifetime must be above 0, with its smallest first");
-    }
-    for (const Range range : {desc.speed, desc.size, desc.rotation, desc.spin}) {
-        if (!range_ok(range)) {
-            return invalid("A particle emitter's ranges must have their smallest value first");
-        }
-    }
-    const std::uint64_t grid = std::uint64_t{desc.frame_columns} * desc.frame_rows;
-    if (desc.frame_columns == 0 || desc.frame_rows == 0 || grid > 4096 ||
-        desc.frame_count > grid) {
-        return invalid("A particle emitter's flipbook has 1 to 4096 frames in its grid, and uses "
-                       "no more than it has");
-    }
-    for (const std::uint32_t count : {desc.color_over_life.count, desc.alpha_over_life.count,
-                                      desc.size_over_life.count, desc.speed_over_life.count}) {
-        if (count > k_max_curve_keys) {
-            return invalid(std::format("A particle emitter's curves have at most {} keys",
-                                       k_max_curve_keys));
-        }
-    }
-    if (!finite(desc.trail_seconds) || desc.trail_seconds < 0.0f || !finite(desc.trail_width) ||
-        desc.trail_width < 0.0f || desc.trail_points < 2 ||
-        desc.trail_points > k_max_trail_points) {
-        return invalid(std::format("A particle emitter's trail lasts 0 seconds or more, with 2 to "
-                                   "{} points and a width of 0 or more",
-                                   k_max_trail_points));
-    }
-    return {};
-}
-
 class GpuParticleSystem final : public ParticleSystem {
 public:
     ~GpuParticleSystem() override {
@@ -277,7 +231,7 @@ public:
         if (m_device == nullptr) {
             return invalid("The 'gpu' particle module needs a graphics device to make emitters");
         }
-        if (core::Result<void> valid = check(desc); !valid.has_value()) {
+        if (core::Result<void> valid = check_emitter(desc); !valid.has_value()) {
             return valid.error();
         }
         Emitter emitter{.desc = desc};
@@ -360,7 +314,9 @@ public:
                 if (desc.duration > 0.0f && !desc.loop) {
                     within = std::min(step, desc.duration - emitter->cycle_time);
                 }
-                emitter->owed += desc.rate * std::max(0.0f, within);
+                // Limited to what a whole number holds, however high the rate.
+                emitter->owed =
+                    std::min(emitter->owed + desc.rate * std::max(0.0f, within), 1.0e9f);
                 const auto due = static_cast<std::uint32_t>(emitter->owed);
                 emitter->owed -= static_cast<float>(due);
                 owe_spread(*emitter, due);

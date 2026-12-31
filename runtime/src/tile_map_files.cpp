@@ -308,7 +308,8 @@ core::Result<void> add_tile_map_file(World& world, Entity parent, const TileMapF
         std::int32_t draw_layer = options.layer + static_cast<std::int32_t>(layer_index);
         if (const Property* const own = find_property(layer.properties, "layer")) {
             const char* const end = own->value.data() + own->value.size();
-            if (std::from_chars(own->value.data(), end, draw_layer).ptr != end) {
+            const auto [last, error] = std::from_chars(own->value.data(), end, draw_layer);
+            if (error != std::errc{} || last != end) {
                 return file_error(layer.name, "its 'layer' property must be a whole number");
             }
         }

@@ -55,6 +55,15 @@ ConfigValue list_of(const std::vector<float>& floats) {
     return list;
 }
 
+// What a control for whole numbers shows, which holds fewer than a setting can.
+int whole_of(double value) {
+    if (std::isnan(value)) {
+        return 0;
+    }
+    return static_cast<int>(std::clamp(value, double{std::numeric_limits<int>::min()},
+                                       double{std::numeric_limits<int>::max()}));
+}
+
 double rounded(float value) {
     return std::round(static_cast<double>(value) * 1.0e5) / 1.0e5;
 }
@@ -70,13 +79,34 @@ public:
     }
 
     void draw(debug_ui::DebugUi& ui, SceneModel& scene) override {
-        const std::string entity = scene.selected();
+        const std::string selected = scene.selected();
+        std::string entity = selected;
+        // A press on another entity selects it before this is drawn, and a text field hands over
+        // what was typed only when it is drawn after being left. So the entity it was typed for is
+        // drawn once more, or its text would go to the one selected now.
+        if (m_shown != selected && !m_shown.empty() && ui.wants_text()) {
+            const std::vector<std::string> all = scene.entities();
+            if (std::ranges::find(all, m_shown) != all.end()) {
+                entity = m_shown;
+            }
+        }
+        m_shown = selected;
         if (entity.empty()) {
             ui.text_disabled("Select an entity to see its components");
             return;
         }
+        const bool was_selected = entity == selected;
+        draw_shown(ui, scene, entity);
+        // Renaming it changes what is selected too.
+        if (was_selected) {
+            m_shown = scene.selected();
+        }
+    }
+
+private:
+    void draw_shown(debug_ui::DebugUi& ui, SceneModel& scene, std::string& entity) {
         const std::size_t others = scene.selection().size();
-        if (others > 1) {
+        if (others > 1 && entity == scene.selected()) {
             ui.text_disabled(std::format("{} selected; this is the last", others));
         }
         if (in_prefab(entity)) {
@@ -112,14 +142,15 @@ public:
         }
     }
 
-private:
-    void draw_entity(debug_ui::DebugUi& ui, SceneModel& scene, const std::string& entity) {
+    // Renaming the entity changes `entity` too.
+    void draw_entity(debug_ui::DebugUi& ui, SceneModel& scene, std::string& entity) {
         std::string name = entity;
         if (ui.input_text("Name", name)) {
             if (const core::Result<void> renamed = scene.rename_entity(entity, name);
                 !renamed.has_value()) {
                 m_message = renamed.error().message;
             } else {
+                entity = name;
                 m_message.clear();
             }
         }
@@ -127,7 +158,7 @@ private:
         int current = 0;
         const std::string parent = scene.parent(entity);
         for (const std::string& other : scene.entities()) {
-            if (other != scene.selected() && !in_prefab(other)) {
+            if (other != entity && !in_prefab(other)) {
                 if (other == parent) {
                     current = static_cast<int>(parents.size());
                 }
@@ -136,8 +167,7 @@ private:
         }
         if (ui.combo("Parent", current, parents)) {
             const std::string chosen = current == 0 ? std::string() : parents[static_cast<std::size_t>(current)];
-            if (const core::Result<void> set = scene.set_parent(scene.selected(), chosen);
-                !set.has_value()) {
+            if (const core::Result<void> set = scene.set_parent(entity, chosen); !set.has_value()) {
                 m_message = set.error().message;
             } else {
                 m_message.clear();
@@ -186,7 +216,7 @@ private:
             break;
         }
         case FieldKind::Integer: {
-            int whole = static_cast<int>(number_of(value).value_or(0.0));
+            int whole = whole_of(number_of(value).value_or(0.0));
             if (ui.drag(label, whole, 0.1f)) {
                 set(static_cast<std::int64_t>(whole));
             }
@@ -272,7 +302,7 @@ private:
                         set(flag);
                     }
                 } else if constexpr (std::is_same_v<Type, std::int64_t>) {
-                    int whole = static_cast<int>(held);
+                    int whole = whole_of(static_cast<double>(held));
                     if (ui.drag(label, whole, 0.1f)) {
                         set(static_cast<std::int64_t>(whole));
                     }
@@ -335,6 +365,8 @@ private:
     }
 
     std::string m_message;
+    // The entity drawn in the last frame.
+    std::string m_shown;
     int m_adding = 0;
 };
 

@@ -78,7 +78,25 @@ core::Vec3 vec3_of(const core::ConfigValue* value, core::Vec3 fallback) {
             static_cast<float>((*list)[2])};
 }
 
-// Puts new names in place of the copied entities' in a component's settings, where they name one.
+// The name after its entity, or the copy it is part of, has a new one.
+std::string renamed_as(std::string_view name, const std::map<std::string, std::string>& renamed) {
+    const std::string_view outer = split_part(name).first;
+    const auto found = renamed.find(std::string(outer));
+    return found == renamed.end() ? std::string(name)
+                                  : found->second + std::string(name.substr(outer.size()));
+}
+
+// A component's settings in an entity's table, or in what a copy changes in its `part`. Null when
+// there are none.
+SceneTable* component_in(SceneTable* entity, std::string_view part, std::string_view component) {
+    if (entity != nullptr && !part.empty()) {
+        entity = entity->table("overrides");
+        entity = entity == nullptr ? nullptr : entity->table(part);
+    }
+    return entity == nullptr ? nullptr : entity->table(component);
+}
+
+// Puts new names in place of the old in a component's settings, where they name an entity.
 void rename_in(SceneTable& table, const std::vector<std::string>& named,
                const std::map<std::string, std::string>& renamed) {
     const std::vector<SceneTable::Value> values = table.values();
@@ -87,8 +105,8 @@ void rename_in(SceneTable& table, const std::vector<std::string>& named,
         if (text == nullptr || std::ranges::find(named, *text) == named.end()) {
             continue;
         }
-        if (const auto found = renamed.find(*text); found != renamed.end()) {
-            table.set(key, found->second);
+        if (std::string name = renamed_as(*text, renamed); name != *text) {
+            table.set(key, std::move(name));
         }
     }
     const std::vector<SceneTable::Table> tables = table.tables();
@@ -564,10 +582,29 @@ core::Result<void> EditorScene::rename_entity(std::string_view from, std::string
     if (!renamed.has_value() || from == to) {
         return renamed;
     }
+    // The components that name it, such as a joint's other body, name it as it is now. Kept up to
+    // date here too, for another rename while the world can't be built.
+    const std::map<std::string, std::string> names{{std::string(from), std::string(to)}};
+    runtime::SceneReferences references;
+    for (const auto& [owner, components] : m_references) {
+        const std::string owner_now = renamed_as(owner, names);
+        const auto [outer, part] = split_part(owner_now);
+        for (const auto& [component, named] : components) {
+            if (SceneTable* table = component_in(m_document.entity(outer), part, component)) {
+                rename_in(*table, named, names);
+            }
+            for (const std::string& name : named) {
+                references[owner_now][component].push_back(renamed_as(name, names));
+            }
+        }
+    }
     std::swap(before, m_document);
     before_change();
     m_document = std::move(before);
-    std::ranges::replace(m_selected, std::string(from), std::string(to));
+    m_references = std::move(references);
+    for (std::string& selected : m_selected) {
+        selected = renamed_as(selected, names);
+    }
     after_change();
     return {};
 }
@@ -647,8 +684,13 @@ EditorScene::Copied EditorScene::copy(const std::vector<std::string>& roots) con
     Copied copied;
     for (const std::string& name : with_inside(roots)) {
         copied.entities.emplace_back(name, *m_document.entity(name));
-        if (const auto found = m_references.find(name); found != m_references.end()) {
-            copied.references.insert(*found);
+    }
+    for (const auto& reference : m_references) {
+        // Of a copy of a prefab, what its parts name too.
+        const std::string_view outer = split_part(reference.first).first;
+        if (std::ranges::any_of(copied.entities,
+                                [&](const auto& entity) { return entity.first == outer; })) {
+            copied.references.insert(reference);
         }
     }
     return copied;
@@ -699,11 +741,13 @@ void EditorScene::add_copies(const Copied& copied) {
                 entity.remove("parent");
             }
         }
-        if (const auto named = copied.references.find(name); named != copied.references.end()) {
-            for (const auto& [component, names] : named->second) {
-                if (SceneTable* inside = entity.table(component)) {
-                    rename_in(*inside, names, renamed);
-                }
+    }
+    for (const auto& [owner, components] : copied.references) {
+        const auto [outer, part] = split_part(owner);
+        SceneTable* entity = m_document.entity(renamed.at(std::string(outer)));
+        for (const auto& [component, names] : components) {
+            if (SceneTable* inside = component_in(entity, part, component)) {
+                rename_in(*inside, names, renamed);
             }
         }
     }

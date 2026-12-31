@@ -51,8 +51,9 @@ public:
         return m_tables.contains(table);
     }
 
-    // The names of the values directly inside a table, sorted. Nested tables are not included. The
-    // returned views are valid for as long as this Config exists.
+    // The names of the values directly inside a table, sorted. Nested tables are not included. An
+    // empty `table` means the top level. The returned views are valid for as long as this Config
+    // exists.
     [[nodiscard]] std::vector<std::string_view> keys_in(std::string_view table) const;
 
     // The names of the tables directly inside a table, sorted. An empty `table` means the top level.
@@ -61,7 +62,8 @@ public:
     [[nodiscard]] std::optional<bool> get_bool(std::string_view key) const;
     [[nodiscard]] std::optional<std::int64_t> get_int(std::string_view key) const;
 
-    // Also accepts an integer value, so `speed = 2` can be read as a float.
+    // Also accepts an integer value, so `speed = 2` can be read as a float. TOML's `nan` isn't a
+    // number, here or in a list: it would pass checks such as `value < 0`.
     [[nodiscard]] std::optional<double> get_float(std::string_view key) const;
 
     // The returned views are valid for as long as this Config exists.

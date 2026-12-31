@@ -43,6 +43,13 @@ using namespace localization;
 class PluralRule {
 public:
     static core::Result<PluralRule> parse(std::string_view text) {
+        // The longest that gettext's languages need is about 100 characters. Reading goes one call
+        // deeper for each bracket, so a damaged file could use up the stack.
+        if (text.size() > k_most_characters) {
+            return core::Error{
+                core::ErrorCode::ParseError,
+                std::format("The plural rule is longer than {} characters", k_most_characters)};
+        }
         PluralRule rule;
         Parser parser{text, rule.m_nodes};
         const std::optional<std::size_t> root = parser.ternary();
@@ -60,6 +67,8 @@ public:
     }
 
 private:
+    static constexpr std::size_t k_most_characters = 1000;
+
     enum class Op {
         Number,
         N,

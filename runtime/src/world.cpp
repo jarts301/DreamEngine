@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace dream::runtime {
@@ -13,12 +15,36 @@ namespace {
 
 std::atomic<std::uint64_t> g_next_world_id{1};
 
-} // namespace
+// On an entity that is or was a parent: those that were given it as theirs, so destroying it needs
+// no look at every other. Some may be gone or have another parent since, or be here twice.
+struct Children {
+    std::vector<Entity> entities;
+    // How many there may be before those are cleared out.
+    std::size_t most = 16;
+};
 
-World::World()
-    : m_id(g_next_world_id.fetch_add(1, std::memory_order_relaxed)),
-      m_lifetime(std::make_shared<const int>(0)) {}
-namespace {
+bool is_child(const Registry& registry, Entity entity, Entity parent) {
+    const Parent* const held = registry.valid(entity) ? registry.try_get<Parent>(entity) : nullptr;
+    return held != nullptr && held->entity == parent;
+}
+
+// Called for every Parent that is added or replaced, through World::set_parent or not.
+void note_child(Registry& registry, Entity child) {
+    const Entity parent = registry.get<Parent>(child).entity;
+    if (!registry.valid(parent)) {
+        return;
+    }
+    Children& children = registry.get_or_emplace<Children>(parent);
+    if (children.entities.size() >= children.most) {
+        std::unordered_set<Entity> kept;
+        std::erase_if(children.entities, [&](Entity entity) {
+            return !is_child(registry, entity, parent) || !kept.insert(entity).second;
+        });
+        // Twice what is left, so clearing out stays rare however many there are.
+        children.most = std::max<std::size_t>(16, children.entities.size() * 2);
+    }
+    children.entities.push_back(child);
+}
 
 core::Mat4 local_matrix(const Transform& transform) {
     return core::transform(transform.position, transform.rotation, transform.scale);
@@ -51,6 +77,13 @@ const core::Mat4& resolve(Registry& registry, Entity entity, std::vector<std::ui
 
 } // namespace
 
+World::World()
+    : m_id(g_next_world_id.fetch_add(1, std::memory_order_relaxed)),
+      m_lifetime(std::make_shared<const int>(0)) {
+    m_registry.on_construct<Parent>().connect<&note_child>();
+    m_registry.on_update<Parent>().connect<&note_child>();
+}
+
 Entity World::create_entity(std::string_view name) {
     const Entity entity = m_registry.create();
     m_registry.emplace<Transform>(entity);
@@ -66,16 +99,18 @@ void World::destroy_entity(Entity entity) {
         return;
     }
 
-    std::vector<Entity> children;
-    for (const auto [child, parent] : m_registry.view<Parent>().each()) {
-        if (parent.entity == entity) {
-            children.push_back(child);
+    if (Children* const held = m_registry.try_get<Children>(entity)) {
+        // Taken out first: a game's listener may add or destroy others meanwhile.
+        const std::vector<Entity> children = std::move(held->entities);
+        for (auto child = children.rbegin(); child != children.rend(); ++child) {
+            if (is_child(m_registry, *child, entity)) {
+                destroy_entity(*child);
+            }
         }
     }
-    for (const Entity child : children) {
-        destroy_entity(child);
+    if (m_registry.valid(entity)) {
+        m_registry.destroy(entity);
     }
-    m_registry.destroy(entity);
 }
 
 Entity World::find(std::string_view name) const {

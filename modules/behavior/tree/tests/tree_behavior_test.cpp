@@ -296,6 +296,8 @@ TEST_CASE("Mistakes in a file say where they are") {
     };
     CHECK(mistake(with("[nodes.a]\ndo = \"x\"")) == "none");
     CHECK(mistake("[nodes.a]\ndo = \"x\"").find("start") != std::string::npos);
+    CHECK(mistake("speed = 2\n" + with("[nodes.a]\ndo = \"x\"")).find("'speed'") !=
+          std::string::npos);
     CHECK(mistake(with("[nodes.b]\ndo = \"x\"")).find("nodes.a") != std::string::npos);
     CHECK(mistake(with("[nodes.a]\ndo = \"x\"\n[nodes.b]\ndo = \"x\"")).find("nodes.b") !=
           std::string::npos);

@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -178,7 +179,8 @@ private:
     Acoustics* m_acoustics = nullptr;
     std::vector<Subscription> m_subscriptions;
     std::unordered_map<Entity, audio::VoiceHandle> m_source_voices;
-    const World* m_last_world = nullptr;
+    // Its World::id, or 0 for none: the next world can get the last one's address.
+    std::uint64_t m_last_world = 0;
     // The volume the game set for each bus, which the device plays at 0 while muted.
     std::array<float, static_cast<std::size_t>(audio::Bus::Count)> m_bus_volumes{};
     bool m_muted = false;

@@ -173,6 +173,57 @@ TEST_CASE("ImGui's text field keeps what is typed until it is left, then hands i
     CHECK_FALSE(tools->wants_keyboard());
 }
 
+TEST_CASE("Pressing a tree node hands over the text of the field it leaves, in the same frame") {
+    // The editor's inspector counts on this to give the text to the entity it was typed for.
+    tests::FakeHost host;
+    const auto tools = make_ui(host);
+    std::string name = "crate";
+    bool pressed = false;
+    bool committed = false;
+    bool wanted_text = false;
+    const auto frame = [&] {
+        tools->begin_frame(k_frame);
+        pressed = false;
+        tools->next_window_placement(core::Vec2{0.0f, 0.0f}, core::Vec2{400.0f, 100.0f});
+        if (tools->begin_window("Hierarchy")) {
+            if (tools->tree_node("ground", true, false, pressed)) {
+                tools->tree_pop();
+            }
+        }
+        tools->end_window();
+        tools->next_window_placement(core::Vec2{0.0f, 200.0f}, core::Vec2{400.0f, 100.0f});
+        if (tools->begin_window("Inspector")) {
+            wanted_text = tools->wants_text();
+            committed = tools->input_text("Name", name);
+        }
+        tools->end_window();
+        static_cast<void>(tools->end_frame());
+    };
+    frame();
+    frame();
+    tools->handle_event(platform::PointerMoved{40.0f, 232.0f});
+    frame();
+    tools->handle_event(platform::PointerButtonChanged{platform::PointerButton::Left, true});
+    frame();
+    tools->handle_event(platform::PointerButtonChanged{platform::PointerButton::Left, false});
+    frame();
+    tools->handle_event(platform::TextEntered{"_box"});
+    frame();
+    frame();
+    REQUIRE(tools->wants_text());
+    CHECK_FALSE(committed);
+    tools->handle_event(platform::PointerMoved{60.0f, 32.0f});
+    frame();
+    tools->handle_event(platform::PointerButtonChanged{platform::PointerButton::Left, true});
+    for (int waited = 0; waited < 3 && !pressed; ++waited) {
+        frame();
+    }
+    CHECK(pressed);
+    CHECK(committed);
+    CHECK(wanted_text);
+    CHECK(name.find("_box") != std::string::npos);
+}
+
 TEST_CASE("ImGui draws the editor's widgets") {
     tests::FakeHost host;
     const auto tools = make_ui(host);

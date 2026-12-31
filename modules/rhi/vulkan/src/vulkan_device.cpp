@@ -1383,6 +1383,22 @@ private:
         });
     }
 
+    // A card of its own first, and one that only the processor imitates, such as llvmpipe, last.
+    static int score_of(VkPhysicalDeviceType type) {
+        switch (type) {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+            return 5;
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+            return 4;
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+            return 3;
+        case VK_PHYSICAL_DEVICE_TYPE_CPU:
+            return 1;
+        default:
+            return 2;
+        }
+    }
+
     core::Result<void> choose_physical_device() {
         std::uint32_t count = 0;
         vkEnumeratePhysicalDevices(m_instance, &count, nullptr);
@@ -1400,8 +1416,7 @@ private:
                 continue;
             }
 
-            const int score =
-                properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+            const int score = score_of(properties.deviceType);
             if (score > best_score) {
                 best_score = score;
                 m_physical_device = device;
