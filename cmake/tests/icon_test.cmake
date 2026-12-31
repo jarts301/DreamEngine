@@ -1,6 +1,6 @@
 # Checks games' icons (ADR 0138): what the icon cook tool makes for Windows and Android, that
 # dream_add_game refuses an ICON it can't use, saying why, and, on Windows, that a program's icon is
-# made again when its image changes. The images are plain squares of one color, made here. Run with
+# made again when its image changes, and its details have the game's name. The images are plain squares of one color, made here. Run with
 # -DOUTPUT=<an empty folder to use> -DCOOK=<dream_icon_cook> -DCHECK=<dream_icon_check>
 # -DGENERATOR=<CMake's> -DMAKE_PROGRAM=<its build tool> -DCOMPILER=<the C++ compiler>.
 
@@ -92,7 +92,7 @@ add_executable(dream_icon_cook IMPORTED)
 set_target_properties(dream_icon_cook PROPERTIES IMPORTED_LOCATION \"${COOK}\")
 add_subdirectory(engine)
 add_executable(game game.cpp)
-_dream_version_resource(game 1.2.3 Game)
+_dream_version_resource(game 1.2.3 \"Ñandú\")
 _dream_icon_resource(game \"\${CMAKE_CURRENT_SOURCE_DIR}/icon.png\")
 set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY \"${dir}/bin\"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG \"${dir}/bin\")
@@ -102,6 +102,11 @@ run("${CMAKE_COMMAND}" -S "${dir}" -B "${dir}/build" -G "${GENERATOR}"
     -DCMAKE_BUILD_TYPE=Debug)
 run("${CMAKE_COMMAND}" --build "${dir}/build" --config Debug)
 run("${CHECK}" exe "${dir}/bin/game.exe" 3366cc)
+# "Ñandú", as Windows keeps it: two bytes for each letter.
+file(READ "${dir}/bin/game.exe" program HEX)
+if(NOT program MATCHES "d10061006e006400fa00")
+    message(FATAL_ERROR "The program's details don't have the game's name")
+endif()
 file(COPY_FILE "${OUTPUT}/other.png" "${dir}/icon.png")
 file(TOUCH "${dir}/icon.png")
 run("${CMAKE_COMMAND}" --build "${dir}/build" --config Debug)

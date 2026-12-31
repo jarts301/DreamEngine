@@ -196,11 +196,6 @@ function(dream_add_game name)
         list(APPEND asset_dirs "${asset_dir}")
     endforeach()
     set(generated_assets "${CMAKE_CURRENT_BINARY_DIR}/${name}_generated_assets")
-    # Shaders used to be compiled into the game's own generated folder. A build folder made before
-    # they were shared still has them there, and they would win over the shared ones, so they go.
-    if(IS_DIRECTORY "${generated_assets}/shaders")
-        file(REMOVE_RECURSE "${generated_assets}/shaders")
-    endif()
     set(shader_dirs "")
     if(ARG_SHADERS)
         dream_module_shader_formats(${name} shader_formats)
@@ -256,6 +251,7 @@ function(dream_add_game name)
             ${asset_dirs})
     endif()
     _dream_cook_atlases(${name} "${generated_assets}" "${ARG_CONFIG}" packed_folders ${asset_dirs})
+    _dream_remove_stale_assets(${name} "${generated_assets}")
     list(APPEND asset_dirs ${shader_dirs} "${generated_assets}")
 
     # A target of its own that runs on every build, so a changed asset is copied even when the
@@ -469,11 +465,12 @@ endfunction()
 function(_dream_read_orientation file out_orientation)
     set(orientation any)
     set(table "")
-    file(STRINGS "${file}" lines)
-    foreach(line IN LISTS lines)
+    dream_read_lines("${file}" lines)
+    foreach(line_number RANGE 1 ${lines_COUNT})
+        set(line "${lines_${line_number}}")
         if(line MATCHES "^\\[([^]]*)\\]")
             set(table "${CMAKE_MATCH_1}")
-        elseif(table STREQUAL "app" AND line MATCHES "^[ \t]*orientation[ \t]*=[ \t]*\"([^\"]*)\"")
+        elseif(table STREQUAL "app" AND line MATCHES "^orientation[ \t]*=[ \t]*\"([^\"]*)\"")
             set(orientation "${CMAKE_MATCH_1}")
         endif()
     endforeach()
@@ -595,7 +592,10 @@ function(_dream_version_resource name version display_name)
     string(REPLACE "\"" "\"\"" display_name "${display_name}")
     string(REPLACE "." "," numbers "${version}")
     set(resource "${CMAKE_CURRENT_BINARY_DIR}/${name}_version.rc")
-    file(CONFIGURE OUTPUT "${resource}" CONTENT "1 VERSIONINFO
+    # The file is written in UTF-8, which the resource compiler takes for the system's own letters
+    # unless it is told.
+    file(CONFIGURE OUTPUT "${resource}" CONTENT "#pragma code_page(65001)
+1 VERSIONINFO
 FILEVERSION ${numbers},0
 PRODUCTVERSION ${numbers},0
 FILEOS 0x40004
@@ -757,6 +757,45 @@ function(_dream_first_texture_decoder config out)
     set(${out} "${first}" PARENT_SCOPE)
 endfunction()
 
+# Lists the files among the asset folders, given last, that match one of `patterns`, such as "*.glb":
+# sets <out_sources> to where each is, and <out_relatives>, in the same order, to its path in its
+# folder. Where two folders have the same file, only the later folder's is listed, as staging takes
+# that one.
+function(_dream_find_assets out_sources out_relatives patterns)
+    set(sources "")
+    set(relatives "")
+    foreach(asset_dir IN LISTS ARGN)
+        list(TRANSFORM patterns PREPEND "${asset_dir}/" OUTPUT_VARIABLE globs)
+        file(GLOB_RECURSE found CONFIGURE_DEPENDS ${globs})
+        foreach(source IN LISTS found)
+            file(RELATIVE_PATH relative "${asset_dir}" "${source}")
+            list(FIND relatives "${relative}" earlier)
+            if(earlier GREATER -1)
+                list(REMOVE_AT sources ${earlier})
+                list(REMOVE_AT relatives ${earlier})
+            endif()
+            list(APPEND sources "${source}")
+            list(APPEND relatives "${relative}")
+        endforeach()
+    endforeach()
+    set(${out_sources} "${sources}" PARENT_SCOPE)
+    set(${out_relatives} "${relatives}" PARENT_SCOPE)
+endfunction()
+
+# Removes from a game's generated assets what its build no longer makes, such as the cooked file of
+# a texture that was deleted, renamed or is no longer cooked: it would still be staged, and shipped.
+# The functions below add what they make to the game's DREAM_GENERATED_ASSETS property.
+function(_dream_remove_stale_assets target output_dir)
+    get_target_property(made ${target} DREAM_GENERATED_ASSETS)
+    file(GLOB_RECURSE stale LIST_DIRECTORIES false "${output_dir}/*")
+    if(made)
+        list(REMOVE_ITEM stale ${made})
+    endif()
+    if(stale)
+        file(REMOVE ${stale})
+    endif()
+endfunction()
+
 # Cooks every PNG in a folder named "textures" among the asset folders into a KTX2 file of the same
 # name in `output_dir`, with UASTC data and every mip level, compressed with zstd. The game loads it
 # in place of the PNG and transcodes it for its GPU. Cooking runs on the build machine, with the
@@ -773,51 +812,43 @@ function(_dream_cook_textures target output_dir config out_cooked)
         "_occlusion" "_ao" "_linear")
     _dream_load_texture_cooker("${config}")
     if(DREAM_TEXTURE_COOKER_NONE)
-        # Textures a cooker made before are removed, or they would be staged and used.
-        file(GLOB_RECURSE stale "${output_dir}/*.ktx2")
-        if(stale)
-            file(REMOVE ${stale})
-        endif()
         set(${out_cooked} OFF PARENT_SCOPE)
         return()
     endif()
 
     set(outputs "")
-    foreach(asset_dir IN LISTS ARGN)
-        file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${asset_dir}/*.png" "${asset_dir}/*.PNG")
-        foreach(source IN LISTS sources)
-            file(RELATIVE_PATH relative "${asset_dir}" "${source}")
-            if(NOT "/${relative}" MATCHES "/textures/")
-                continue()
-            endif()
-            string(REGEX REPLACE "\.[Pp][Nn][Gg]$" ".ktx2" relative "${relative}")
-            cmake_path(GET source STEM LAST_ONLY stem)
-            string(TOLOWER "${stem}" stem)
-            set(kind color)
-            foreach(suffix IN LISTS _DREAM_NORMAL_TEXTURE_SUFFIXES _DREAM_LINEAR_TEXTURE_SUFFIXES)
-                if(stem MATCHES "${suffix}$")
-                    list(FIND _DREAM_NORMAL_TEXTURE_SUFFIXES "${suffix}" normal_index)
-                    if(normal_index GREATER -1)
-                        set(kind normal)
-                    else()
-                        set(kind linear)
-                    endif()
-                    break()
+    _dream_find_assets(sources relatives "*.png;*.PNG" ${ARGN})
+    foreach(source relative IN ZIP_LISTS sources relatives)
+        if(NOT "/${relative}" MATCHES "/textures/")
+            continue()
+        endif()
+        string(REGEX REPLACE "\\.[Pp][Nn][Gg]$" ".ktx2" relative "${relative}")
+        cmake_path(GET source STEM LAST_ONLY stem)
+        string(TOLOWER "${stem}" stem)
+        set(kind color)
+        foreach(suffix IN LISTS _DREAM_NORMAL_TEXTURE_SUFFIXES _DREAM_LINEAR_TEXTURE_SUFFIXES)
+            if(stem MATCHES "${suffix}$")
+                list(FIND _DREAM_NORMAL_TEXTURE_SUFFIXES "${suffix}" normal_index)
+                if(normal_index GREATER -1)
+                    set(kind normal)
+                else()
+                    set(kind linear)
                 endif()
-            endforeach()
-            cmake_language(CALL dream_texture_cooker_${cooker} ${kind} arguments)
-            set(output "${output_dir}/${relative}")
-            # Joined with |, as a ; in a command's argument would split it.
-            string(JOIN "|" cook "${DREAM_KTX}" create ${arguments} "${source}" "${output}")
-            add_custom_command(
-                OUTPUT "${output}"
-                COMMAND ${CMAKE_COMMAND} "-DCOOK=${cook}" "-DOUTPUT=${output}"
-                    "-DTIMEOUT=${DREAM_TEXTURE_COOK_TIMEOUT}" -P "${DREAM_COOK_TEXTURE_SCRIPT}"
-                DEPENDS "${source}" "${cooker_file}" "${config}" "${DREAM_COOK_TEXTURE_SCRIPT}"
-                COMMENT "Cooking ${relative} (${cooker})"
-                VERBATIM)
-            list(APPEND outputs "${output}")
+                break()
+            endif()
         endforeach()
+        cmake_language(CALL dream_texture_cooker_${cooker} ${kind} arguments)
+        set(output "${output_dir}/${relative}")
+        # Joined with |, as a ; in a command's argument would split it.
+        string(JOIN "|" cook "${DREAM_KTX}" create ${arguments} "${source}" "${output}")
+        add_custom_command(
+            OUTPUT "${output}"
+            COMMAND ${CMAKE_COMMAND} "-DCOOK=${cook}" "-DOUTPUT=${output}"
+                "-DTIMEOUT=${DREAM_TEXTURE_COOK_TIMEOUT}" -P "${DREAM_COOK_TEXTURE_SCRIPT}"
+            DEPENDS "${source}" "${cooker_file}" "${config}" "${DREAM_COOK_TEXTURE_SCRIPT}"
+            COMMENT "Cooking ${relative} (${cooker})"
+            VERBATIM)
+        list(APPEND outputs "${output}")
     endforeach()
     # The game must be able to read what the cooker made.
     if(outputs AND DREAM_TEXTURE_COOKER_DECODER)
@@ -833,6 +864,7 @@ function(_dream_cook_textures target output_dir config out_cooked)
     endif()
     if(outputs)
         add_custom_target(${target}_textures DEPENDS ${outputs})
+        set_property(TARGET ${target} APPEND PROPERTY DREAM_GENERATED_ASSETS ${outputs})
     endif()
     set(${out_cooked} ON PARENT_SCOPE)
 endfunction()
@@ -867,11 +899,7 @@ function(_dream_cook_model_images target output_dir config out_cooked)
     set(${out_cooked} OFF PARENT_SCOPE)
     set(cooks OFF)
     if(DREAM_COOK_TEXTURES AND DREAM_COOK_MODELS)
-        set(models "")
-        foreach(asset_dir IN LISTS ARGN)
-            file(GLOB_RECURSE found CONFIGURE_DEPENDS "${asset_dir}/*.glb")
-            list(APPEND models ${found})
-        endforeach()
+        _dream_find_assets(models relatives "*.glb" ${ARGN})
         _dream_load_texture_cooker("${config}")
         _dream_find_model_cook()
         _dream_first_texture_decoder("${config}" first_decoder)
@@ -888,11 +916,6 @@ function(_dream_cook_model_images target output_dir config out_cooked)
         endif()
     endif()
     if(NOT cooks)
-        # Models cooked before are removed, or they would be staged and used.
-        file(GLOB_RECURSE stale "${output_dir}/*.glb")
-        if(stale)
-            file(REMOVE ${stale})
-        endif()
         return()
     endif()
 
@@ -903,27 +926,24 @@ function(_dream_cook_model_images target output_dir config out_cooked)
     endforeach()
     set(script "${DreamEngine_SOURCE_DIR}/cmake/DreamCookModelImages.cmake")
     set(outputs "")
-    foreach(asset_dir IN LISTS ARGN)
-        file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${asset_dir}/*.glb")
-        foreach(source IN LISTS sources)
-            file(RELATIVE_PATH relative "${asset_dir}" "${source}")
-            set(output "${output_dir}/${relative}")
-            add_custom_command(
-                OUTPUT "${output}"
-                COMMAND ${CMAKE_COMMAND} "-DMODEL=${source}" "-DOUTPUT=${output}"
-                    "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/${target}_model_images/${relative}"
-                    "-DMODEL_COOK=${cook}" "-DKTX=${DREAM_KTX}" "-DCOLOR=${color_arguments}"
-                    "-DNORMAL=${normal_arguments}" "-DLINEAR=${linear_arguments}"
-                    "-DTIMEOUT=${DREAM_TEXTURE_COOK_TIMEOUT}" -P "${script}"
-                DEPENDS "${source}" "${cooker_file}" "${script}" "${DREAM_COOK_TEXTURE_SCRIPT}"
-                    ${cook_depends}
-                COMMENT "Cooking the images in ${relative} (${cooker})"
-                VERBATIM)
-            list(APPEND outputs "${output}")
-        endforeach()
+    foreach(source relative IN ZIP_LISTS models relatives)
+        set(output "${output_dir}/${relative}")
+        add_custom_command(
+            OUTPUT "${output}"
+            COMMAND ${CMAKE_COMMAND} "-DMODEL=${source}" "-DOUTPUT=${output}"
+                "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/${target}_model_images/${relative}"
+                "-DMODEL_COOK=${cook}" "-DKTX=${DREAM_KTX}" "-DCOLOR=${color_arguments}"
+                "-DNORMAL=${normal_arguments}" "-DLINEAR=${linear_arguments}"
+                "-DTIMEOUT=${DREAM_TEXTURE_COOK_TIMEOUT}" -P "${script}"
+            DEPENDS "${source}" "${cooker_file}" "${script}" "${DREAM_COOK_TEXTURE_SCRIPT}"
+                ${cook_depends}
+            COMMENT "Cooking the images in ${relative} (${cooker})"
+            VERBATIM)
+        list(APPEND outputs "${output}")
     endforeach()
     if(outputs)
         add_custom_target(${target}_model_images DEPENDS ${outputs})
+        set_property(TARGET ${target} APPEND PROPERTY DREAM_GENERATED_ASSETS ${outputs})
         set(${out_cooked} ON PARENT_SCOPE)
     endif()
 endfunction()
@@ -940,41 +960,33 @@ function(_dream_cook_models target output_dir config images_cooked)
         message(STATUS "${target}: no model cook tool, so levels of detail are made as models load")
         return()
     endif()
-    if(ANDROID)
-        set(platform android)
-    elseif(WIN32)
-        set(platform windows)
-    else()
-        set(platform linux)
-    endif()
     cmake_path(ABSOLUTE_PATH config NORMALIZE)
 
     set(outputs "")
-    foreach(asset_dir IN LISTS ARGN)
-        file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${asset_dir}/*.glb")
-        foreach(source IN LISTS sources)
-            file(RELATIVE_PATH relative "${asset_dir}" "${source}")
-            string(REGEX REPLACE "\.glb$" "" stem "${relative}")
-            set(output "${output_dir}/${stem}.lods")
-            set(clips "${output_dir}/${stem}.clips")
-            # Files the model names, such as textures, are beside its source.
-            cmake_path(GET source PARENT_PATH folder)
-            set(model "${source}")
-            if(images_cooked)
-                set(model "${output_dir}/${relative}")
-            endif()
-            add_custom_command(
-                OUTPUT "${output}" "${clips}"
-                COMMAND "${cook}" "${model}" "${output}" "${config}" ${platform} "${clips}"
-                    "${folder}"
-                DEPENDS "${model}" "${config}" ${cook_depends}
-                COMMENT "Cooking ${relative}"
-                VERBATIM)
-            list(APPEND outputs "${output}" "${clips}")
-        endforeach()
+    _dream_find_assets(sources relatives "*.glb" ${ARGN})
+    foreach(source relative IN ZIP_LISTS sources relatives)
+        string(REGEX REPLACE "\\.glb$" "" stem "${relative}")
+        set(output "${output_dir}/${stem}.lods")
+        set(clips "${output_dir}/${stem}.clips")
+        # Files the model names, such as textures, are beside its source.
+        cmake_path(GET source PARENT_PATH folder)
+        set(model "${source}")
+        if(images_cooked)
+            set(model "${output_dir}/${relative}")
+        endif()
+        # With the modules of the platform the game is for, whose table it reads as it runs.
+        add_custom_command(
+            OUTPUT "${output}" "${clips}"
+            COMMAND "${cook}" "${model}" "${output}" "${config}" "${DREAM_PLATFORM}" "${clips}"
+                "${folder}"
+            DEPENDS "${model}" "${config}" ${cook_depends}
+            COMMENT "Cooking ${relative}"
+            VERBATIM)
+        list(APPEND outputs "${output}" "${clips}")
     endforeach()
     if(outputs)
         add_custom_target(${target}_models DEPENDS ${outputs})
+        set_property(TARGET ${target} APPEND PROPERTY DREAM_GENERATED_ASSETS ${outputs})
     endif()
 endfunction()
 
@@ -1037,6 +1049,7 @@ function(_dream_cook_atlases target output_dir config out_packed)
         list(APPEND packed "${folder}")
     endforeach()
     add_custom_target(${target}_atlases DEPENDS ${outputs})
+    set_property(TARGET ${target} APPEND PROPERTY DREAM_GENERATED_ASSETS ${outputs})
     set(${out_packed} "${packed}" PARENT_SCOPE)
 endfunction()
 
