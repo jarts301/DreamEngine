@@ -553,6 +553,7 @@ core::Result<void> App::run(Game& game) {
             }
             // Also between frames, and before the game's update, which may wait for them.
             m_assets.update(loading_ms / 1000.0);
+            m_events.publish(BetweenFrames{});
             {
                 DREAM_PROFILE_ZONE("Queued events");
                 m_events.flush();

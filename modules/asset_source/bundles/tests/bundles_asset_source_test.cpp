@@ -76,9 +76,11 @@ TEST_CASE_FIXTURE(Fixture, "A bundle's files can be read only while it is mounte
     CHECK(source->mounted("forest"));
     CHECK(source->read("scenes/forest.toml").value() == bytes("forest"));
     CHECK(source->read("sounds/wind.wav").value() == bytes("wind"));
+    CHECK(source->read_part("sounds/wind.wav", 1, 2).value() == bytes("in"));
 
     source->unmount("forest");
     CHECK_FALSE(source->read("sounds/wind.wav").has_value());
+    CHECK_FALSE(source->read_part("sounds/wind.wav", 1, 2).has_value());
     // Mounting twice, or the base, changes nothing.
     REQUIRE(source->mount("base").has_value());
     REQUIRE(source->mount("beach").has_value());
@@ -110,6 +112,7 @@ TEST_CASE_FIXTURE(Fixture, "A bundle packed into its own archive is read from it
 
     REQUIRE(source->mount("forest").has_value());
     CHECK(source->read("scenes/forest.toml").value() == bytes("packed forest"));
+    CHECK(source->read_part("scenes/forest.toml", 0, 6).value() == bytes("packed"));
     // Packed files don't change, so hot reload doesn't look at them; the base's still can.
     CHECK_FALSE(source->version("sounds/wind.wav").has_value());
     CHECK(source->version("models/crate.glb") == 1);

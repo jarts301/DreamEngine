@@ -10,6 +10,7 @@
 #include "dream/renderer/scene_renderer.h"
 #include "dream/rhi/rhi.h"
 #include "dream/runtime/material_shader.h"
+#include "dream/runtime/streamed_textures.h"
 #include "dream/runtime/texture.h"
 #include "dream/tangent_generator/tangent_generator.h"
 #include "dream/texture_decoder/texture_decoder.h"
@@ -72,6 +73,10 @@ struct ImageData {
     bool color = true;
     // Its file name, or its place in the model, for messages.
     std::string name{};
+    // Where its bytes are, to read some of them again (ADR 0195): its own file, as the model names
+    // it, or empty for one inside the model's, and from where on.
+    std::string file{};
+    std::uint64_t offset = 0;
 };
 
 // A material, in glTF's metallic-roughness model (ADR 0033). The textures are indices into
@@ -124,6 +129,10 @@ struct ModelPart {
     // Which of the model's clusters are the part's, from make_clusters, and how many. 0 for none.
     std::uint32_t first_cluster = 0;
     std::uint32_t cluster_count = 0;
+    // How much of its textures' width a meter of the part's surface shows, in the model's units, on
+    // average. prepare_model works it out. 0 where texture coordinates stay in one place, or there
+    // are none.
+    float uv_per_meter = 0.0f;
 };
 
 // A model's parts in clusters, as renderer::MeshClusters lays them out (ADR 0194).
@@ -386,6 +395,10 @@ struct ModelAsset {
     std::optional<GpuBuffer> clusters{};
     std::uint32_t cluster_vertices_at = 0;
     std::uint32_t cluster_triangles_at = 0;
+    // For each material, which of its textures are streamed, and what keeps them so (ADR 0195).
+    // Empty for a model whose textures are all whole.
+    std::vector<StreamedMaterial> streamed_materials{};
+    std::vector<StreamedTextures::Ticket> streamed{};
 
     // A part's clusters, as the renderer takes them.
     [[nodiscard]] renderer::MeshClusters clusters_of(const ModelPart& part) const {
@@ -412,10 +425,14 @@ struct PreparedModel {
     // One for each image, empty for one that isn't cooked.
     std::vector<TextureData> images;
     std::vector<ModelPart> parts;
+    // One for each image, and nothing for one that is there whole. Empty when all are.
+    std::vector<std::optional<StreamedImage>> streamed{};
 };
+// With `stream_from` over 0, cooked images whose `file` is known, and that are larger than that,
+// are decoded only from the level whose longer side is still at least that long (ADR 0195).
 [[nodiscard]] core::Result<PreparedModel>
 prepare_model(const rhi::Device& device, const ModelData& data,
-              texture_decoder::TextureDecoder* decoder = nullptr);
+              texture_decoder::TextureDecoder* decoder = nullptr, std::uint32_t stream_from = 0);
 
 // Then what the main thread does, a buffer or a texture at a time. The same `data` and `prepared`
 // go to every step, which frees the images it has used.

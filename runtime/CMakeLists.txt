@@ -82,6 +82,7 @@ add_library(dream_runtime STATIC
     src/screenshot.cpp
     src/sprites.cpp
     src/tile_map_files.cpp
+    src/streamed_textures.cpp
     src/texture.cpp
     src/ui.cpp
     src/virtual_file_system.cpp
@@ -114,6 +115,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_camera_rig
     dream::interface_level_streaming
     dream::interface_light_baker
+    dream::interface_texture_streaming
     dream::interface_vegetation
     dream::interface_visibility
     dream::interface_water
@@ -199,6 +201,7 @@ if(DREAM_BUILD_TESTS)
             tests/localization_test.cpp
             tests/saves_test.cpp
             tests/store_services_test.cpp
+            tests/streamed_textures_test.cpp
             tests/texture_test.cpp
             tests/ui_test.cpp
             tests/virtual_file_system_test.cpp

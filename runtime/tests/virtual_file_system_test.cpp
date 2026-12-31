@@ -133,6 +133,14 @@ TEST_CASE_FIXTURE(Fixture, "Asset folders on disk are read before the platform's
     CHECK(files.read("assets:/scenes/main.toml").value() == bytes("from disk"));
     // Others still come from the platform.
     CHECK(files.read("assets:/shaders/lit.spv").value() == bytes("shader"));
+    // And so do parts of files.
+    CHECK(files.read_part_on_any_thread("assets:/scenes/main.toml", 5, 4).value() == bytes("disk"));
+    CHECK(files.read_part_on_any_thread("assets:/shaders/lit.spv", 1, 3).value() == bytes("had"));
+    CHECK(files.read_part_on_any_thread("assets:/scenes/main.toml", 5, 5).error().code ==
+          core::ErrorCode::IoError);
+    CHECK(files.read_part_on_any_thread("assets:/shaders/lit.spv", 7, 1).error().code ==
+          core::ErrorCode::IoError);
+    CHECK_FALSE(files.read_part_on_any_thread("assets:/../secret.txt", 0, 1).has_value());
     CHECK(files.version("assets:/shaders/lit.spv") == 7);
     const std::optional<std::int64_t> before = files.version("assets:/scenes/main.toml");
     REQUIRE(before.has_value());

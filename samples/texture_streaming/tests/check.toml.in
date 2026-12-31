@@ -1,0 +1,75 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample.
+[app]
+window = "hidden"
+title = "Dream Texture Streaming Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+
+[input.actions]
+quit = ["key:escape"]
+forward = ["key:w"]
+back = ["key:s"]
+drag = ["mouse:left"]
+
+# Waiting makes the picture the same each time.
+[texture_streaming]
+smallest = 16
+wait = true
+@VIEW@
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+tangent_generator = ["mikktspace"]
+texture_decoder = ["ktx", "null"]
+texture_streaming = ["mips"]
+
+[audio]
+muted = true

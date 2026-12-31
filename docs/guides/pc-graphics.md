@@ -92,6 +92,11 @@ models whole. The log says at the start whether clusters are used.
 
 ADR [0194](../adr/0194-mesh-shaders.md) has the design and the measurements.
 
+## Large textures
+
+[Texture streaming](texture-streaming.md) keeps textures only as sharp as the camera sees them, so that rooms full of
+large ones fit on cards with 4 GB.
+
 ## Light in the fog
 
 A scene's [fog](fog.md) shows the light in it once it has some `scattering`:

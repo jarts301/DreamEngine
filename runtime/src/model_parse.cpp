@@ -70,6 +70,8 @@ constexpr std::uint64_t k_most_image_growth = 256;
 
 // The images the model has read.
 struct KnownImages {
+    // The model's own file, which embedded images are inside.
+    std::span<const std::byte> model_file;
     // By their glTF image and whether it is read as colors.
     std::map<std::pair<const cgltf_image*, bool>, int> indices;
     std::uint64_t file_bytes = 0;
@@ -86,10 +88,13 @@ core::Result<int> add_image(const cgltf_image& image, bool color, ModelData& mod
     }
 
     std::vector<std::byte> file;
+    std::string own_file;
+    std::uint64_t offset = 0;
     if (image.buffer_view != nullptr && image.buffer_view->buffer->data != nullptr) {
         const auto* const start = static_cast<const std::byte*>(image.buffer_view->buffer->data) +
                                   image.buffer_view->offset;
         file.assign(start, start + image.buffer_view->size);
+        offset = static_cast<std::uint64_t>(start - known.model_file.data());
     } else if (image.uri != nullptr && std::string_view(image.uri).starts_with("data:")) {
         return model_error("Images in data URIs aren't supported; embed them or use files");
     } else if (image.uri != nullptr && read_file) {
@@ -102,6 +107,7 @@ core::Result<int> add_image(const cgltf_image& image, bool color, ModelData& mod
                                std::format("The model's image '{}': {}", path, read.error().message)};
         }
         file = std::move(read).value();
+        own_file = std::move(path);
     } else {
         return model_error("The model's image is in a file of its own, which can't be read here");
     }
@@ -125,6 +131,8 @@ core::Result<int> add_image(const cgltf_image& image, bool color, ModelData& mod
     }
 
     data.color = color;
+    data.file = std::move(own_file);
+    data.offset = offset;
     data.name = image.uri != nullptr  ? std::string(image.uri)
                 : image.name != nullptr ? std::string(image.name)
                                         : std::format("image {}", model.images.size());
@@ -750,7 +758,7 @@ core::Result<ModelData> parse_glb(std::span<const std::byte> file,
 
     ModelData model;
     std::map<const cgltf_material*, std::uint32_t> materials;
-    KnownImages images;
+    KnownImages images{.model_file = file};
 
     // The skeleton, and each glTF skin as one of ours (ADR 0036).
     const SkeletonNodes skeleton = collect_skeleton(*gltf, model);

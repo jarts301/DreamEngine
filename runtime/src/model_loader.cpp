@@ -4,6 +4,9 @@
 #include "dream/runtime/texture.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
@@ -31,10 +34,57 @@ rhi::TextureFormat with_color_space(rhi::TextureFormat format, bool srgb) {
     }
 }
 
+// How to stream an image, or nothing for one that is better whole.
+std::optional<StreamedImage> streamed_image(texture_decoder::TextureDecoder& decoder,
+                                            const rhi::Device& device, const ImageData& image,
+                                            std::uint32_t stream_from) {
+    if (image.file.empty()) {
+        return std::nullopt;
+    }
+    core::Result<texture_decoder::Levels> levels = decoder.levels(image.ktx2, device);
+    if (!levels.has_value()) {
+        return std::nullopt;
+    }
+    const rhi::TextureDesc& whole = levels.value().desc;
+    const std::uint32_t kept = kept_level_of(whole, stream_from);
+    if (kept == 0 || levels.value().file_bytes.size() != whole.mip_levels) {
+        return std::nullopt;
+    }
+    return StreamedImage{.whole = whole,
+                         .kept_level = kept,
+                         .file_bytes = std::move(levels.value().file_bytes),
+                         .path = image.file,
+                         .offset = image.offset};
+}
+
+float uv_per_meter(const ModelData& data, const ModelPart& part) {
+    double surface = 0.0;
+    double shown = 0.0;
+    const std::size_t end = std::min<std::size_t>(std::size_t{part.first_index} + part.index_count,
+                                                  data.indices.size());
+    for (std::size_t index = part.first_index; index + 2 < end; index += 3) {
+        const std::array<std::uint32_t, 3> corners{data.indices[index], data.indices[index + 1],
+                                                   data.indices[index + 2]};
+        if (std::ranges::any_of(
+                corners, [&](std::uint32_t corner) { return corner >= data.vertices.size(); })) {
+            continue;
+        }
+        const ModelVertex& a = data.vertices[corners[0]];
+        const ModelVertex& b = data.vertices[corners[1]];
+        const ModelVertex& c = data.vertices[corners[2]];
+        surface += core::length(core::cross(b.position - a.position, c.position - a.position));
+        const core::Vec2 ab = b.uv - a.uv;
+        const core::Vec2 ac = c.uv - a.uv;
+        shown += std::abs(static_cast<double>(ab.x) * ac.y - static_cast<double>(ab.y) * ac.x);
+    }
+    return surface > 0.0 ? static_cast<float>(std::sqrt(shown / surface)) : 0.0f;
+}
+
 } // namespace
 
 core::Result<PreparedModel> prepare_model(const rhi::Device& device, const ModelData& data,
-                                          texture_decoder::TextureDecoder* decoder) {
+                                          texture_decoder::TextureDecoder* decoder,
+                                          std::uint32_t stream_from) {
     PreparedModel prepared;
     prepared.images.resize(data.images.size());
     for (std::size_t index = 0; index < data.images.size(); ++index) {
@@ -42,8 +92,13 @@ core::Result<PreparedModel> prepare_model(const rhi::Device& device, const Model
         if (image.ktx2.empty()) {
             continue;
         }
+        std::optional<StreamedImage> streamed =
+            stream_from > 0 && decoder != nullptr
+                ? streamed_image(*decoder, device, image, stream_from)
+                : std::nullopt;
         core::Result<TextureData> loaded =
-            decode_cooked_texture(decoder, image.ktx2, device, image.name);
+            streamed.has_value() ? decoder->decode_from(image.ktx2, device, streamed->kept_level)
+                                 : decode_cooked_texture(decoder, image.ktx2, device, image.name);
         if (!loaded.has_value()) {
             return loaded.error();
         }
@@ -57,6 +112,11 @@ core::Result<PreparedModel> prepare_model(const rhi::Device& device, const Model
                               image.color ? "colors" : "linear data");
             desc.format = with_color_space(desc.format, image.color);
         }
+        if (streamed.has_value()) {
+            streamed->whole.format = desc.format;
+            prepared.streamed.resize(data.images.size());
+            prepared.streamed[index] = std::move(streamed);
+        }
         prepared.images[index] = std::move(loaded).value();
     }
 
@@ -68,6 +128,7 @@ core::Result<PreparedModel> prepare_model(const rhi::Device& device, const Model
         part.joint_bounds.clear();
         const bool skinned =
             part.skin >= 0 && static_cast<std::size_t>(part.skin) < data.skins.size();
+        part.uv_per_meter = uv_per_meter(data, part);
         std::map<std::uint32_t, core::Aabb> by_joint;
         const std::size_t end = std::min<std::size_t>(
             std::size_t{part.first_index} + part.index_count, data.indices.size());

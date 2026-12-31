@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace dream::asset_source {
@@ -36,6 +37,13 @@ public:
     // saying which. Loading threads call it too, one at a time, while the main thread may mount and
     // unmount bundles (ADR 0170).
     [[nodiscard]] virtual core::Result<std::vector<std::byte>> read(std::string_view path) = 0;
+    // As platform::Platform::read_file_part, and called as `read` is. By default it reads the whole
+    // file.
+    [[nodiscard]] virtual core::Result<std::vector<std::byte>>
+    read_part(std::string_view path, std::uint64_t offset, std::size_t size) {
+        core::Result<std::vector<std::byte>> file = read(path);
+        return file.has_value() ? platform::part_of(file.value(), offset, size) : std::move(file);
+    }
     // As platform::Platform::file_version, for hot reload.
     [[nodiscard]] virtual std::optional<std::int64_t> version(std::string_view path) = 0;
 

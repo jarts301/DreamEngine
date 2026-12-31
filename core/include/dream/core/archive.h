@@ -37,6 +37,9 @@ public:
 
     // NotFound for a path the archive doesn't hold.
     [[nodiscard]] Result<std::vector<std::byte>> read(std::string_view path);
+    // `size` of its bytes from `offset` on, or IoError when it hasn't that many.
+    [[nodiscard]] Result<std::vector<std::byte>> read_part(std::string_view path,
+                                                           std::uint64_t offset, std::size_t size);
 
     [[nodiscard]] std::size_t file_count() const noexcept {
         return m_entries.size();
