@@ -133,7 +133,8 @@ size = [0.8, 0.8]     # How wide and long it is.
 ```
 
 It moves up and down and tilts, and your game may move it along and turn it. Leave it out for what physics
-moves, and ask for the water's height instead:
+moves, and ask for the water's height instead. The editor shows the
+water still, and floating things where the scene puts them:
 
 ```cpp
 if (const auto spot = runtime::Waters::at(*m_world, position); spot && spot->depth > 0.0f) {

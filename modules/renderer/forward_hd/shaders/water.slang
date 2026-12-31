@@ -252,7 +252,9 @@ float4 fragment_main(WaterVertexOutput input) : SV_Target {
     if (frame.environment.x > 0.0) {
         const float2 turn = frame.environment.zw;
         const float last = frame.environment.y;
-        received = environment_light(geometric, turn, last) * frame.environment.x;
+        // A little aside, as straight up has no way around, which some compilers warn about.
+        received = environment_light(geometric + float3(0.0, 0.0, 0.001), turn, last) *
+                   frame.environment.x;
         mirrored = environment_light(reflected, turn, roughness * (last - 1.0)) *
                    frame.environment.x;
     }

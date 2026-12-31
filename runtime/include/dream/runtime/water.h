@@ -96,7 +96,9 @@ public:
     // The same with a given module, for tests or a game that makes its own.
     [[nodiscard]] core::Result<void> initialize(App& app, std::unique_ptr<water::Waves> module);
 
-    void update(World& world, double seconds);
+    // Without `carry`, only the water moves. An editor does so, since what the waves do to the
+    // things on them mustn't get into the scene it saves.
+    void update(World& world, double seconds, bool carry = true);
 
     struct Spot {
         // Of the surface, in the world.

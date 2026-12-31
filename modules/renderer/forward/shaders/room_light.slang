@@ -54,8 +54,8 @@ float3 points_light(float3 place, float3 geometric, float3 normal, float3 half_g
             continue;
         }
         const int3 which = low + more;
-        const int index = which.x + counts.x * (which.y + counts.y * which.z);
-        const float2 tile = float2(float((index % 64) * 8), first_row + float((index / 64) * 9));
+        const uint index = uint(which.x + counts.x * (which.y + counts.y * which.z));
+        const float2 tile = float2(float((index % 64u) * 8u), first_row + float((index / 64u) * 9u));
         const float3 point = float3(which) * apart - half_grid;
 
         // Behind the surface, it says little of what is before it.

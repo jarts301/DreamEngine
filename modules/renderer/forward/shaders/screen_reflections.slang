@@ -24,14 +24,10 @@ float3 on_last_screen(float3 place, float4 across, float4 up, float4 along, floa
 // The light, and how sure it is, from 0 to 1.
 float4 screen_reflection(float3 position, float3 geometric, float3 to_camera, float3 way,
                          float roughness, float2 pixel) {
-    const float4 nothing = float4(0.0, 0.0, 0.0, 0.0);
-    if (roughness >= k_reflecting_roughness.y || light_texel(0).y < 1.5) {
-        return nothing;
-    }
+    float4 found = float4(0.0, 0.0, 0.0, 0.0);
     const float4 setup = light_texel(k_last_scene_texel + 4);
-    if (setup.x < 0.5) {
-        return nothing;
-    }
+    const bool may =
+        roughness < k_reflecting_roughness.y && light_texel(0).y > 1.5 && setup.x > 0.5;
     const float4 across = light_texel(k_last_scene_texel);
     const float4 up = light_texel(k_last_scene_texel + 1);
     const float4 along = light_texel(k_last_scene_texel + 2);
@@ -43,12 +39,12 @@ float4 screen_reflection(float3 position, float3 geometric, float3 to_camera, fl
         frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))) + setup.y);
 
     float before = 0.0;
-    for (int step = 0; step < k_reflection_steps; ++step) {
+    for (int step = 0; may && step < k_reflection_steps; ++step) {
         const float share = (float(step) + 0.3 + 0.7 * noise) / float(k_reflection_steps);
         const float now = setup.z * share * share;
         const float3 there = on_last_screen(start + way * now, across, up, along, origin);
         if (there.z <= 0.05 || any(there.xy <= 0.0) || any(there.xy >= 1.0)) {
-            return nothing;
+            break;
         }
         const float2 middle = (floor(there.xy * size) + 0.5) / size;
         const float behind = there.z - last_scene.SampleLevel(middle, 0.0).a;
@@ -78,9 +74,10 @@ float4 screen_reflection(float3 position, float3 geometric, float3 to_camera, fl
             const float sure = edge.x * edge.y * smooth_enough * away *
                                saturate((1.0 - share) * 5.0) *
                                saturate(2.0 - abs(met.z - seen.a) / 0.15);
-            return float4(clamp(seen.rgb, 0.0, 100.0), sure);
+            found = float4(clamp(seen.rgb, 0.0, 100.0), sure);
+            break;
         }
         before = now;
     }
-    return nothing;
+    return found;
 }

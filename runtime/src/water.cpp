@@ -200,7 +200,7 @@ core::Result<void> Waters::initialize(App& app, std::unique_ptr<water::Waves> mo
     return {};
 }
 
-void Waters::update(World& world, double seconds) {
+void Waters::update(World& world, double seconds, bool carry) {
     if (m_module == nullptr || m_failed) {
         return;
     }
@@ -225,6 +225,9 @@ void Waters::update(World& world, double seconds) {
         water.raised = std::move(raised).value();
         water.seconds = seconds;
         water.flat = m_flat;
+    }
+    if (!carry) {
+        return;
     }
 
     for (const auto [entity, floats, transform] : registry.view<const Floats, Transform>().each()) {

@@ -139,8 +139,10 @@ TEST_CASE("what floats takes the water's height and tilt, and keeps its place an
                                     "over = 0.25\nsize = [0.5, 0.5]\n"
                                     "[entities.shore.transform]\nposition = [90.0, 5.0, 0.0]\n"
                                     "[entities.shore.floats]\n");
-    game.waters.update(*game.world, 0.0);
     const auto& boat = game.world->registry().get<Transform>(game.world->find("boat"));
+    game.waters.update(*game.world, 0.0, false);
+    CHECK(boat.position.y == -7.0f);
+    game.waters.update(*game.world, 0.0);
     const auto spot = Waters::at(*game.world, {10.0f, 0.0f, 2.0f});
     REQUIRE(spot.has_value());
     CHECK(boat.position.x == Approx(10.0f));

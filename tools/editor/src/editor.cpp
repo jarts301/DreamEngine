@@ -418,8 +418,8 @@ public:
             m_skies.update(*world);
         }
         m_vegetation.update(*world);
-        // Still, so that what floats doesn't move while it is placed.
-        m_waters.update(*world, 0.0);
+        // Still, and what floats stays where the scene says, which is what gets saved.
+        m_waters.update(*world, 0.0, false);
         update_baking(*world);
         if (m_particles.system() != nullptr) {
             m_particles.update(*world, time.delta_seconds);
