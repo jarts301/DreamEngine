@@ -211,3 +211,4 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0191](0191-crowds.md) | Crowds in `forward_hd`: the graphics card chooses which of thousands of copies to draw, and how simple |
 | [0192](0192-vegetation.md) | A `vegetation` interface with `instanced`: plants that cover the ground by a few settings |
 | [0193](0193-water.md) | A `water` interface with `waves`: lakes that show their bottom, mirror their shores and carry what floats |
+| [0194](0194-mesh-shaders.md) | A `mesh_clusterer` interface with `meshoptimizer`, and mesh shaders in `rhi` and `forward_hd`: detailed models drawn without the parts that aren't seen |

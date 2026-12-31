@@ -5,6 +5,7 @@
 #include "dream/core/math/bounds.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
+#include "dream/mesh_clusterer/mesh_clusterer.h"
 #include "dream/mesh_simplifier/mesh_simplifier.h"
 #include "dream/renderer/scene_renderer.h"
 #include "dream/rhi/rhi.h"
@@ -120,6 +121,16 @@ struct ModelPart {
     // For a skinned part, a box per joint that moves any of its vertices, from which the posed
     // part's box is worked out each frame. create_model_asset works it out.
     std::vector<JointBounds> joint_bounds{};
+    // Which of the model's clusters are the part's, from make_clusters, and how many. 0 for none.
+    std::uint32_t first_cluster = 0;
+    std::uint32_t cluster_count = 0;
+};
+
+// A model's parts in clusters, as renderer::MeshClusters lays them out (ADR 0194).
+struct ModelClusters {
+    std::vector<std::array<std::uint32_t, 4>> data;
+    std::uint32_t vertices_at = 0;
+    std::uint32_t triangles_at = 0;
 };
 
 // The joints a model's skins hang from (ADR 0036): every glTF node a skin uses as a joint, and
@@ -167,6 +178,8 @@ struct ModelData {
     std::vector<ModelClip> clips{};
     // The animation module's form of the clips' cooked bytes, if they have any (ADR 0072).
     std::string cooked_clip_format{};
+    // From make_clusters. Without data where no part is detailed enough.
+    ModelClusters clusters{};
 };
 
 // Each skeleton joint's transform in the model's space, posed at rest.
@@ -307,6 +320,12 @@ read_material_files(ModelData& model, std::string_view model_file, std::string_v
                                                mesh_simplifier::MeshSimplifier& simplifier,
                                                const LodOptions& options = {});
 
+// Splits the parts of a model that stand still and have at least `min_triangles` into clusters, for
+// renderers that draw them (ADR 0194). A module that makes none leaves the model as it is.
+[[nodiscard]] core::Result<void> make_clusters(ModelData& data,
+                                               mesh_clusterer::MeshClusterer& clusterer,
+                                               std::uint32_t min_triangles);
+
 // Gives the parts whose material has a normal map tangents, where their file had none, splitting
 // vertices that need different tangents in different triangles. Parts that have tangents, or no
 // normal map, are left as they are.
@@ -363,6 +382,22 @@ struct ModelAsset {
     // The file it came from, for reading it again, such as to work out the light of rooms
     // (ADR 0187). Empty for a model made by code.
     std::string path{};
+    // The parts that have clusters, for renderers that draw them (ADR 0194).
+    std::optional<GpuBuffer> clusters{};
+    std::uint32_t cluster_vertices_at = 0;
+    std::uint32_t cluster_triangles_at = 0;
+
+    // A part's clusters, as the renderer takes them.
+    [[nodiscard]] renderer::MeshClusters clusters_of(const ModelPart& part) const {
+        if (!clusters.has_value() || part.cluster_count == 0) {
+            return {};
+        }
+        return {.buffer = clusters->get(),
+                .first = part.first_cluster,
+                .count = part.cluster_count,
+                .vertices_at = cluster_vertices_at,
+                .triangles_at = cluster_triangles_at};
+    }
 };
 
 // Puts a model on the GPU. Its cooked images, if any, are read with `decoder`, the project's
@@ -396,6 +431,7 @@ private:
     rhi::Device& m_device;
     std::optional<GpuBuffer> m_vertices;
     std::optional<GpuBuffer> m_indices;
+    std::optional<GpuBuffer> m_clusters;
     std::vector<GpuTexture> m_textures;
 };
 

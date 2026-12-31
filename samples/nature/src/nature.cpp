@@ -115,9 +115,10 @@ public:
             ++stretches;
         }
         const std::string report =
-            std::format("frames={} draws={} plants={} water={} considered={} waves={}", m_frames,
-                        m_renderer.last_draw_count(), m_vegetation.count(), stretches,
-                        m_renderer.last_plant_count(), m_renderer.last_water_count());
+            std::format("frames={} draws={} plants={} water={} considered={} waves={} clusters={}",
+                        m_frames, m_renderer.last_draw_count(), m_vegetation.count(), stretches,
+                        m_renderer.last_plant_count(), m_renderer.last_water_count(),
+                        m_renderer.last_cluster_count());
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
         // Its plants' memory on the graphics card goes before the device does.

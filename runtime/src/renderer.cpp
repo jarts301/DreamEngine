@@ -1261,11 +1261,33 @@ core::Result<void> Renderer::initialize(App& app,
         }
     }
 
+    // Clusters of detailed models, when the project lists a clusterer and the renderer draws them
+    // (ADR 0194).
+    const std::int64_t cluster_triangles =
+        app.config().get_int("clusters.min_triangles").value_or(4000);
+    if (cluster_triangles < 1 || cluster_triangles > 1'000'000'000) {
+        return core::Error{core::ErrorCode::InvalidArgument,
+                           std::format("Setting 'clusters.min_triangles' must be from 1 to "
+                                       "1000000000, not {}",
+                                       cluster_triangles)};
+    }
+    std::unique_ptr<mesh_clusterer::MeshClusterer> clusterer;
+    if (app.has_module<mesh_clusterer::MeshClusterer>() && backend->use_clusters()) {
+        core::Result<std::unique_ptr<mesh_clusterer::MeshClusterer>> created =
+            app.create_module<mesh_clusterer::MeshClusterer>();
+        if (!created.has_value()) {
+            return created.error();
+        }
+        clusterer = std::move(created).value();
+        DREAM_LOG_INFO("Models of {} triangles or more are drawn in clusters", cluster_triangles);
+    }
+
     // A reload keeps the same object and only swaps the backend's shaders, which it does between
     // frames.
     m_shaders = {};
     m_backend = std::move(backend);
     m_upscaler = std::move(upscaler);
+    m_clusterer = std::move(clusterer);
     renderer::SceneRenderer* const drawing = m_backend.get();
     app.assets().register_loader<RendererShaders>([drawing, upscaling = m_upscaler.get()](
                                                       AssetLoadContext& context)
@@ -1401,9 +1423,10 @@ core::Result<void> Renderer::initialize(App& app,
         });
 
     app.assets().register_background_loader<ModelAsset>(
-        [device, simplifier = m_simplifier.get(), tangents = m_tangents.get(),
-         decoder = m_texture_decoder.get(), options = lod_options.value(), drawing,
-         said_no_shaders = std::make_shared<bool>(false)](
+        [device, simplifier = m_simplifier.get(), clusterer = m_clusterer.get(),
+         cluster_triangles = static_cast<std::uint32_t>(cluster_triangles),
+         tangents = m_tangents.get(), decoder = m_texture_decoder.get(),
+         options = lod_options.value(), drawing, said_no_shaders = std::make_shared<bool>(false)](
             AssetPrepareContext& context) -> core::Result<AssetFinisher<ModelAsset>> {
             const auto file = context.files.read(context.path);
             if (!file.has_value()) {
@@ -1487,6 +1510,15 @@ core::Result<void> Renderer::initialize(App& app,
                     return core::Error{made.error().code,
                                        std::format("Making simpler versions of '{}': {}",
                                                    context.path, made.error().message)};
+                }
+            }
+            if (clusterer != nullptr) {
+                if (const core::Result<void> made =
+                        make_clusters(data.value(), *clusterer, cluster_triangles);
+                    !made.has_value()) {
+                    return core::Error{made.error().code,
+                                       std::format("Splitting '{}' into clusters: {}", context.path,
+                                                   made.error().message)};
                 }
             }
             read_materials(context, data.value());
@@ -1996,6 +2028,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                     .joint_matrices = joints,
                     .id = id,
                     .takes_decals = mesh.takes_decals,
+                    .clusters = model.clusters_of(part),
                 });
                 renderer::MeshDraw& draw = m_meshes.back();
                 const bool has_shader = part.material < model.material_shaders.size();

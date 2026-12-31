@@ -45,6 +45,11 @@ levels = 3
 reduction = 0.3
 min_triangles = 64
 
+# The hills, but nothing smaller, are drawn in clusters where the graphics card has mesh shaders
+# (docs/adr/0194). They are few triangles for that: a game's own models have many more.
+[clusters]
+min_triangles = 1000
+
 [modules.windows]
 platform = ["sdl3"]
 input_device = ["null"]
@@ -54,6 +59,7 @@ sky = ["atmosphere"]
 vegetation = ["instanced"]
 water = ["waves"]
 mesh_simplifier = ["meshoptimizer"]
+mesh_clusterer = ["meshoptimizer"]
 texture_decoder = ["ktx", "null"]
 
 [modules.android]
@@ -65,6 +71,7 @@ sky = ["atmosphere"]
 vegetation = ["instanced"]
 water = ["waves"]
 mesh_simplifier = ["meshoptimizer"]
+mesh_clusterer = ["meshoptimizer"]
 texture_decoder = ["ktx", "null"]
 
 [modules.linux]
@@ -76,6 +83,7 @@ sky = ["atmosphere"]
 vegetation = ["instanced"]
 water = ["waves"]
 mesh_simplifier = ["meshoptimizer"]
+mesh_clusterer = ["meshoptimizer"]
 texture_decoder = ["ktx", "null"]
 
 [modules.macos]
@@ -87,6 +95,7 @@ sky = ["atmosphere"]
 vegetation = ["instanced"]
 water = ["waves"]
 mesh_simplifier = ["meshoptimizer"]
+mesh_clusterer = ["meshoptimizer"]
 texture_decoder = ["ktx", "null"]
 
 [modules.ios]
@@ -98,6 +107,7 @@ sky = ["atmosphere"]
 vegetation = ["instanced"]
 water = ["waves"]
 mesh_simplifier = ["meshoptimizer"]
+mesh_clusterer = ["meshoptimizer"]
 texture_decoder = ["ktx", "null"]
 
 [audio]

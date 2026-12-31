@@ -223,7 +223,8 @@ texture_problem(const TextureDesc& desc, std::size_t pixel_bytes) noexcept {
            (desc.width > 1 || desc.height > 1);
 }
 
-enum class ShaderStage : std::uint8_t { Vertex, Fragment, Compute };
+// Task and Mesh only where Device::supports_mesh_draws is true.
+enum class ShaderStage : std::uint8_t { Vertex, Fragment, Compute, Task, Mesh };
 enum class IndexFormat : std::uint8_t { UInt16, UInt32 };
 // UByte4Norm is four bytes read as numbers from 0 to 1, such as an RGBA color.
 enum class VertexFormat : std::uint8_t { Float2, Float3, Float4, UByte4Norm };
@@ -349,6 +350,11 @@ struct PipelineDesc {
     // May be left invalid for a pipeline that only writes depth, with a depth_target and no
     // color_target.
     ShaderHandle fragment_shader;
+    // In place of the vertex shader, for CommandList::draw_mesh_tasks (ADR 0194): a task shader,
+    // which chooses how many mesh shaders run, and the mesh shader, which gives the triangles. Such
+    // a pipeline has no attributes.
+    ShaderHandle task_shader;
+    ShaderHandle mesh_shader;
     std::uint32_t vertex_stride = 0;
     std::span<const VertexAttribute> attributes;
 
@@ -384,7 +390,15 @@ struct PipelineDesc {
 // What is wrong with a pipeline's targets and stages, if anything, as every backend checks it.
 [[nodiscard]] constexpr std::optional<std::string_view>
 pipeline_problem(const PipelineDesc& desc) noexcept {
-    if (!desc.vertex_shader.is_valid()) {
+    if (desc.task_shader.is_valid() != desc.mesh_shader.is_valid()) {
+        return "A pipeline's task shader and mesh shader go together";
+    }
+    if (desc.mesh_shader.is_valid()) {
+        if (desc.vertex_shader.is_valid() || !desc.attributes.empty() ||
+            !desc.instance_attributes.empty()) {
+            return "A pipeline with a mesh shader has no vertex shader and no attributes";
+        }
+    } else if (!desc.vertex_shader.is_valid()) {
         return "A pipeline needs a vertex shader";
     }
     if (desc.color_target.has_value() &&
@@ -509,6 +523,13 @@ public:
         (void)offset;
     }
 
+    // Runs that many groups of the bound pipeline's task shader, whose mesh shaders draw (ADR
+    // 0194). They read what they draw from storage buffers, which vertex buffers can be bound as
+    // too. Draws nothing where Device::supports_mesh_draws is false, which is the default.
+    virtual void draw_mesh_tasks(std::uint32_t groups) {
+        (void)groups;
+    }
+
     // Limits drawing to a rectangle, or with nullopt to the whole surface, which is also how each
     // render pass starts.
     virtual void set_scissor(std::optional<ScissorRect> rect) = 0;
@@ -543,8 +564,8 @@ struct DeviceFeatures {
     // The card's own memory, all of it. 0 when unknown, and little or 0 for one that uses the
     // computer's.
     std::uint64_t video_memory_bytes = 0;
-    // Whether shaders of any kind can trace rays, and whether there are mesh shaders. No renderer
-    // here uses either yet.
+    // Whether shaders of any kind can trace rays, which no renderer here uses yet, and whether
+    // there are mesh shaders, which Device::supports_mesh_draws says if the backend can use.
     bool ray_tracing = false;
     bool mesh_shaders = false;
 
@@ -660,6 +681,12 @@ public:
     // Whether CommandList::draw_indexed_indirect draws (ADR 0190). Every backend's device does
     // where supports_compute is true, the null one's running nothing.
     [[nodiscard]] virtual bool supports_indirect_draws() const {
+        return false;
+    }
+
+    // Whether CommandList::draw_mesh_tasks draws (ADR 0194): with Vulkan, on graphics cards that
+    // have mesh shaders.
+    [[nodiscard]] virtual bool supports_mesh_draws() const {
         return false;
     }
 

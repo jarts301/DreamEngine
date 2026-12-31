@@ -533,6 +533,7 @@ then add what only this renderer draws:
 - **Color grading**, by a few numbers or a table made in an image editor.
 - **[Light for rooms](#light-for-rooms)**, worked out beforehand, and reflections of what is on screen.
 - **[Plants and water](#nature)**, thousands of plants and lakes with waves.
+- **[Mesh shaders](docs/guides/pc-graphics.md#very-detailed-models)** for models of hundreds of thousands of triangles, on cards that have them.
 
 For slower graphics cards, `upscaler = ["fsr", "null"]` draws the scene smaller than the window and
 makes it larger with AMD's FSR 1. `[rhi] pipeline_cache = true` keeps compiled shaders between runs,
@@ -1210,9 +1211,10 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | Interface | Backends | Windows | Android | Notes |
 |---|---|---|---|---|
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
-| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants and water (ADR 0163 to 0166, 0187, 0188, 0191 and 0193). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
+| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants, water and mesh shaders (ADR 0163 to 0166, 0187, 0188, 0191, 0193 and 0194). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
 | `upscaler` | `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
+| `mesh_clusterer` | `meshoptimizer`, `null` | all | all | Splits detailed models into clusters, which `forward_hd` with `vulkan` draws with mesh shaders where the graphics card has them, leaving out what isn't seen; `null` makes none. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#very-detailed-models). |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
 | `texture_decoder` | `ktx`, `null` | all | all | Reads the textures the build cooked. Needed, first in the list, by every game whose textures are cooked; the build says so. |
 | `input_device` | `sdl3_gamepad`, `null` | all | all | Gamepads, bound to the same actions as keys. Optional. |

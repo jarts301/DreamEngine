@@ -146,6 +146,23 @@ core::Result<void> register_counting_upscaler(core::ModuleRegistry& registry) {
     });
 }
 
+class NoClusters final : public mesh_clusterer::MeshClusterer {
+public:
+    core::Result<mesh_clusterer::Clusters> cluster(const mesh_clusterer::Request&) override {
+        return mesh_clusterer::Clusters{};
+    }
+};
+
+core::Result<void> register_counting_clusterer(core::ModuleRegistry& registry) {
+    return registry.add(core::ModuleDescriptor<mesh_clusterer::MeshClusterer>{
+        .name = "counting",
+        .create = [](const core::Config&)
+            -> core::Result<std::unique_ptr<mesh_clusterer::MeshClusterer>> {
+            return std::unique_ptr<mesh_clusterer::MeshClusterer>{std::make_unique<NoClusters>()};
+        },
+    });
+}
+
 } // namespace
 
 TEST_CASE("fitted_vertical_fov leaves landscape alone and widens portrait") {
@@ -529,6 +546,28 @@ TEST_CASE("Renderer gives the project's upscaler to a renderer that uses one") {
         REQUIRE(app.run(game).has_value());
         CHECK(renderer_state.upscaler != nullptr);
         CHECK(g_upscaler_loads == (takes ? 1 : 0));
+    }
+}
+
+TEST_CASE("Renderer asks for clusters only when the project makes some (ADR 0194)") {
+    for (const bool lists : {true, false}) {
+        const auto project = core::ModuleProject::load(core::ModuleProjectDefinition{
+            "test",
+            lists ? "[app]\nmax_fps = 0\n[modules.test]\nmesh_clusterer = [\"counting\"]\n"
+                  : "[app]\nmax_fps = 0\n[modules.test]\nupscaler = [\"counting\"]\n",
+            lists ? &register_counting_clusterer : &register_counting_upscaler});
+        REQUIRE(project.has_value());
+        FakeState state;
+        state.assets["shaders/fake_renderer.txt"] = std::vector<std::byte>(4);
+        FakeDeviceState device_state;
+        FakeRendererState renderer_state{.takes_clusters = true};
+        state.script = {k_end_of_frame};
+        App app(std::make_unique<FakePlatform>(state), project.value().config(),
+                std::make_unique<FakeDevice>(device_state), &project.value());
+        StartOnly game;
+        game.backend = std::make_unique<FakeRenderer>(renderer_state);
+        REQUIRE(app.run(game).has_value());
+        CHECK(renderer_state.cluster_requests == (lists ? 1 : 0));
     }
 }
 

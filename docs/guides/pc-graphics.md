@@ -29,6 +29,7 @@ volumetric_fog = true               # Whether light may show in the fog.
 decals = true
 screen_reflections = false          # Smooth floors that mirror what is on the screen.
 water_reflections = true            # Whether water does.
+mesh_shaders = true                 # For very detailed models: see below.
 ```
 
 `volumetric_fog` and `decals` cost nothing until a scene has such fog or decals.
@@ -66,6 +67,30 @@ their own: [Light for rooms](baked-light.md).
 
 A scene's `plants` are chosen by the graphics card itself, by the thousand, and its `water` has waves, shows its
 bottom and mirrors its shores. They have a guide of their own: [Nature](nature.md).
+
+## Very detailed models
+
+Graphics cards since about 2019 have mesh shaders, which leave out the parts of a model that are out of view or
+face away before working them out. List a `mesh_clusterer` to use them, with `rhi = ["vulkan", ...]`:
+
+```toml
+[modules.windows]
+mesh_clusterer = ["meshoptimizer", "null"]
+
+[clusters]
+min_triangles = 4000    # What it is without this. Smaller parts are drawn whole.
+```
+
+Nothing changes in models or scenes, and the picture is the same. Older cards, and the other graphics APIs, draw the
+models whole. The log says at the start whether clusters are used.
+
+- **Worth it from about 80,000 triangles a part.** On an RTX 5080, three hills of 330,000 triangles each took a third less
+  time. Small models gain nothing.
+- **Not for** characters, plants, glass, or parts with a material shader. Those, and shadows, are drawn as before.
+- **Keep the `mesh_simplifier`** as well. Older cards need the simpler versions, and so do shadows and far models on
+  every card.
+
+ADR [0194](../adr/0194-mesh-shaders.md) has the design and the measurements.
 
 ## Light in the fog
 
