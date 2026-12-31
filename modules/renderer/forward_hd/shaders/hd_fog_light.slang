@@ -15,7 +15,7 @@ Sampler2DShadow shadow_map : register(t2) : register(s2);
 
 [[vk::binding(2, 0)]]
 Texture2D<float4> light_data : register(t1);
-static const int k_light_texture_width = 256;
+static const uint k_light_texture_width = 256;
 
 #include "../../forward/shaders/shadows.slang"
 
@@ -37,26 +37,26 @@ float3 lamps(float3 world_position, float2 clip, float depth, float3 view, float
         return float3(0.0, 0.0, 0.0);
     }
     const float4 setup = light_texel(1);
-    const int tiles_x = int(counts.y + 0.5);
-    const int tiles_y = int(counts.z + 0.5);
-    const int slices = int(counts.w + 0.5);
-    const int x = clamp(int((clip.x * 0.5 + 0.5) * float(tiles_x)), 0, tiles_x - 1);
-    const int y = clamp(int((clip.y * 0.5 + 0.5) * float(tiles_y)), 0, tiles_y - 1);
-    const int z = clamp(int(log(max(depth, setup.x) / setup.x) * setup.y), 0, slices - 1);
-    const int cluster = (z * tiles_y + y) * tiles_x + x;
-    const float4 entry = light_texel(int(setup.z + 0.5) + cluster / 2);
+    const uint tiles_x = uint(counts.y + 0.5);
+    const uint tiles_y = uint(counts.z + 0.5);
+    const uint slices = uint(counts.w + 0.5);
+    const uint x = min(uint(saturate(clip.x * 0.5 + 0.5) * float(tiles_x)), tiles_x - 1);
+    const uint y = min(uint(saturate(clip.y * 0.5 + 0.5) * float(tiles_y)), tiles_y - 1);
+    const uint z = min(uint(log(max(depth, setup.x) / setup.x) * setup.y), slices - 1);
+    const uint cluster = (z * tiles_y + y) * tiles_x + x;
+    const float4 entry = light_texel(uint(setup.z + 0.5) + cluster / 2);
     const float2 list = (cluster % 2) == 0 ? entry.xy : entry.zw;
-    const int first = int(list.x + 0.5);
-    const int count = int(list.y + 0.5);
-    const int index_start = int(setup.w + 0.5);
+    const uint first = uint(list.x + 0.5);
+    const uint count = uint(list.y + 0.5);
+    const uint index_start = uint(setup.w + 0.5);
 
     float3 sum = float3(0.0, 0.0, 0.0);
-    for (int item = 0; item < count; ++item) {
-        const int slot = first + item;
+    for (uint item = 0; item < count; ++item) {
+        const uint slot = first + item;
         const float4 packed = light_texel(index_start + slot / 4);
-        const int lane = slot % 4;
+        const uint lane = slot % 4;
         const float2 pair = lane < 2 ? packed.xy : packed.zw;
-        const int base = 3 + int(((lane % 2) == 0 ? pair.x : pair.y) + 0.5) * 5;
+        const uint base = 3 + uint(((lane % 2) == 0 ? pair.x : pair.y) + 0.5) * 5;
         const float4 position_range = light_texel(base);
         const float3 offset = position_range.xyz - world_position;
         const float distance2 = dot(offset, offset);

@@ -77,12 +77,16 @@ float4 fog_in_volume(float3 along, float cover) {
 // The fog in front of a point in the world: its color, and in w how much of the point it hides.
 float4 fog_before(float3 world_position) {
     const float3 along = world_position - frame.camera_position.xyz;
+    float4 fog;
 #if defined(DREAM_HD)
     if (fog_sky().z > 0.0) {
-        return fog_in_volume(along, 1.0);
-    }
+        fog = fog_in_volume(along, 1.0);
+    } else
 #endif
-    return float4(fog_light(along / max(length(along), 1e-4)), fog_amount(along));
+    {
+        fog = float4(fog_light(along / max(length(along), 1e-4)), fog_amount(along));
+    }
+    return fog;
 }
 
 // A color premultiplied by its coverage, behind that fog. What a surface lets through has the fog

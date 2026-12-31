@@ -7,7 +7,7 @@
 
 static const float2 k_fog_boxes = float2(160.0, 90.0);
 static const float k_fog_slices = 64.0;
-static const int k_fog_slices_across = 8;
+static const uint k_fog_slices_across = 8;
 
 // The slices, filtered and clamped to the texture's edges. Texture slot 12.
 [[vk::binding(18, 0)]]
@@ -15,7 +15,7 @@ Sampler2D fog_boxes : register(t16) : register(s12);
 
 // One slice at a place on screen, blended between its boxes.
 float4 fog_slice(float2 uv, float slice) {
-    const int index = int(slice + 0.5);
+    const uint index = uint(slice + 0.5);
     const float2 corner =
         float2(float(index % k_fog_slices_across), float(index / k_fog_slices_across));
     // Kept half a box inside, where the slices beside it don't show.
