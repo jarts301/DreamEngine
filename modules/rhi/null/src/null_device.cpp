@@ -97,6 +97,10 @@ public:
 
     // Compute runs nothing here, but checks its use as the other backends do, so a game's whole
     // path runs without a GPU (ADR 0064).
+    bool supports_indirect_draws() const override {
+        return true;
+    }
+
     bool supports_compute() const override {
         return true;
     }
@@ -312,6 +316,12 @@ private:
     void draw_indexed_instanced(std::uint32_t /*first_index*/, std::uint32_t /*index_count*/,
                                 std::uint32_t /*instance_count*/) override {
         DREAM_VERIFY(m_in_pass && m_pipeline_bound, "Drawing without a pass and pipeline");
+    }
+
+    void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) override {
+        DREAM_VERIFY(m_in_pass && m_pipeline_bound, "Drawing without a pass and pipeline");
+        DREAM_VERIFY(arguments.is_valid() && offset % k_storage_element_size == 0,
+                     "Drawing what no buffer says, or not at a multiple of 16 bytes");
     }
 
     void set_scissor(std::optional<ScissorRect> /*rect*/) override {

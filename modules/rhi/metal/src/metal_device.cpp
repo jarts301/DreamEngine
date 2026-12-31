@@ -360,6 +360,14 @@ public:
         return !is_compressed(format) && format != TextureFormat::Rgba32Float;
     }
 
+    bool supports_indirect_draws() const override {
+        if (@available(macOS 10.15, iOS 13.0, *)) {
+            return [m_device supportsFamily:MTLGPUFamilyApple3] ||
+                   [m_device supportsFamily:MTLGPUFamilyMac2];
+        }
+        return false;
+    }
+
     bool supports_compute() const override {
         return true;
     }
@@ -1345,18 +1353,10 @@ private:
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                 std::uint32_t instance_count) override {
-        DREAM_VERIFY(m_in_pass && m_pipeline != nullptr, "Drawing outside a render pass");
-        DREAM_VERIFY(m_index_buffer.buffer != nil, "Drawing without an index buffer");
         if (index_count == 0 || instance_count == 0) {
             return;
         }
-        flush_draw_bindings();
-        // A pipeline with no instance attributes reads none (ADR 0066).
-        if (m_pipeline->instanced && m_instance_buffer.buffer != nil) {
-            [m_render setVertexBuffer:m_instance_buffer.buffer
-                               offset:m_instance_buffer.offset
-                              atIndex:k_instance_index];
-        }
+        flush_instances();
         const std::size_t index_bytes = m_index_type == MTLIndexTypeUInt16 ? 2 : 4;
         [m_render drawIndexedPrimitives:m_pipeline->primitive
                              indexCount:index_count
@@ -1364,6 +1364,35 @@ private:
                             indexBuffer:m_index_buffer.buffer
                       indexBufferOffset:m_index_buffer.offset + first_index * index_bytes
                           instanceCount:instance_count];
+    }
+
+    void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) override {
+        const BufferResource* const resource =
+            m_buffers.get(handle_cast<BufferResource>(arguments));
+        DREAM_VERIFY(resource != nullptr && resource->storage,
+                     "Drawing what a buffer that isn't a storage buffer says");
+        DREAM_VERIFY(offset % k_storage_element_size == 0,
+                     "What to draw starts at a multiple of 16 bytes");
+        flush_instances();
+        [m_render drawIndexedPrimitives:m_pipeline->primitive
+                              indexType:m_index_type
+                            indexBuffer:m_index_buffer.buffer
+                      indexBufferOffset:m_index_buffer.offset
+                         indirectBuffer:resource->buffer
+                   indirectBufferOffset:static_cast<NSUInteger>(offset)];
+    }
+
+    // Binds what an instanced draw reads.
+    void flush_instances() {
+        DREAM_VERIFY(m_in_pass && m_pipeline != nullptr, "Drawing outside a render pass");
+        DREAM_VERIFY(m_index_buffer.buffer != nil, "Drawing without an index buffer");
+        flush_draw_bindings();
+        // A pipeline with no instance attributes reads none (ADR 0066).
+        if (m_pipeline->instanced && m_instance_buffer.buffer != nil) {
+            [m_render setVertexBuffer:m_instance_buffer.buffer
+                               offset:m_instance_buffer.offset
+                              atIndex:k_instance_index];
+        }
     }
 
     void set_scissor(std::optional<ScissorRect> rect) override {

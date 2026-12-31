@@ -12,7 +12,8 @@
 // DREAM_FOG, for scenes with fog (ADR 0146), whose code slows every pixel even where there is none.
 // The 'forward_hd' renderer's hd_ files define DREAM_HD, to read what is drawn before this pass: how
 // much of the surroundings' light reaches each pixel (ADR 0163), the decals on it and the patterns
-// lights shine through (ADR 0165), and fog that lights shine into (ADR 0164).
+// lights shine through (ADR 0165), and fog that lights shine into (ADR 0164). hd_water.slang defines
+// DREAM_WATER, and has the lights from here without the surfaces (ADR 0192).
 //
 // The build also compiles these files once for each of the game's material shaders (ADR 0143), with
 // DREAM_MATERIAL defined: material_surface.slang then includes the game's file, and its functions
@@ -125,6 +126,7 @@ static const uint k_feature_double_sided = 16;
 // Blended over the scene: the output is premultiplied by its alpha.
 static const uint k_feature_blend = 32;
 
+#if !defined(DREAM_WATER)
 struct VertexInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
@@ -263,6 +265,7 @@ float3 surface_normal(VertexOutput input, float3 geometric) {
     mapped.xy *= input.material.z;
     return normalize(t * mapped.x + b * mapped.y + geometric * mapped.z);
 }
+#endif
 
 // Light computed at lower precision, which a Mali GPU does twice as fast in half the registers
 // (ADR 0078): kept under a half's largest value, which a light right against a surface can pass.
@@ -403,6 +406,7 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
     }
 }
 
+#if !defined(DREAM_WATER)
 #if defined(DREAM_HD)
 // Which images of the screen there are to read: 1 for ambient occlusion, 2 for decals.
 int screen_images() {
@@ -680,4 +684,5 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     return float4(float3(diffuse_light * half(coverage) + specular_light + emissive), coverage);
 #endif
 }
+#endif
 #endif

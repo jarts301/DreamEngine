@@ -43,7 +43,8 @@ struct Hd {
                 std::vector<rhi::TextureFormat> targets = {rhi::TextureFormat::Rg11B10Float,
                                                            rhi::TextureFormat::Rgba16Float,
                                                            rhi::TextureFormat::Depth32Float},
-                upscaler::Upscaler* upscaler = nullptr) {
+                upscaler::Upscaler* upscaler = nullptr, bool computes = false) {
+        state.computes = computes;
         state.render_target_formats = std::move(targets);
         core::ModuleRegistry registry;
         REQUIRE(modules::register_renderer_forward_hd(registry).has_value());
@@ -572,4 +573,111 @@ TEST_CASE("forward_hd says what it can do, whatever the quality") {
     CHECK(hd.renderer->set_quality(Quality{.temporal_anti_aliasing = false}));
     CHECK(hd.renderer->features() ==
           Features{.temporal_anti_aliasing = true, .volumetric_fog = true});
+}
+
+namespace {
+
+// Sixty-four copies around the world's middle, in one cell.
+struct Grove {
+    std::array<CrowdCell, 1> cells{CrowdCell{.first = 0,
+                                             .count = 64,
+                                             .bounds = {Vec3{-4, -1, -4}, Vec3{4, 1, 4}},
+                                             .smallest_scale = 0.5f,
+                                             .largest_scale = 1.0f}};
+    std::array<Crowd, 1> crowds{Crowd{.mesh = part(1, {}),
+                                      .copies = {.index = 7, .generation = 1},
+                                      .cells = cells,
+                                      .reach = 50.0f}};
+};
+
+std::ptrdiff_t starting(const Hd& hd, std::string_view with) {
+    return std::ranges::count_if(hd.state.calls,
+                                 [&](const std::string& call) { return call.starts_with(with); });
+}
+
+} // namespace
+
+TEST_CASE("forward_hd has the graphics card choose a crowd's copies (ADR 0190)") {
+    Hd plain(k_no_bloom);
+    CHECK_FALSE(plain.renderer->draws_crowds());
+
+    Hd hd(k_no_bloom, k_all_targets, nullptr, true);
+    REQUIRE(hd.renderer->draws_crowds());
+    Grove grove;
+    hd.more.crowds = grove.crowds;
+    FrameStats stats = hd.draw({});
+    CHECK(stats.crowd_copies == 64);
+    CHECK(stats.crowd_shadows == 0);
+    // The draws made, then the copies chosen, then drawn twice: the first pass and the scene.
+    CHECK(starting(hd, "dispatch") == 2);
+    CHECK(starting(hd, "storage 7 at 0") >= 1);
+    CHECK(starting(hd, "indirect") == 2);
+
+    // Out of reach, or behind the camera, there is nothing to choose.
+    grove.crowds[0].reach = 0.5f;
+    CHECK(hd.draw({}).crowd_copies == 0);
+    CHECK(starting(hd, "dispatch") == 0);
+    grove.crowds[0].reach = 50.0f;
+    CHECK(hd.draw({}, Vec3{0.0f, 0.0f, -20.0f}).crowd_copies == 0);
+
+    // A lowered quality doesn't look as far.
+    grove.crowds[0].reach = 60.0f;
+    CHECK(hd.draw({}, Vec3{0.0f, 0.0f, 40.0f}).crowd_copies == 64);
+    CHECK(hd.renderer->set_quality(Quality{.crowd_reach_scale = 0.5f}));
+    CHECK(hd.draw({}, Vec3{0.0f, 0.0f, 40.0f}).crowd_copies == 0);
+}
+
+TEST_CASE("forward_hd draws a crowd's detailed and plain versions apart") {
+    Hd hd(k_no_bloom, k_all_targets, nullptr, true);
+    Grove grove;
+    // Good enough from some way into the cell, and then only from far past it.
+    std::array lods{MeshLod{.first_index = 36, .index_count = 12, .error = 0.01f}};
+    grove.crowds[0].mesh.lods = lods;
+    hd.more.crowds = grove.crowds;
+    hd.draw({});
+    CHECK(starting(hd, "indirect") == 4);
+    lods[0].error = 1.0f;
+    hd.draw({});
+    CHECK(starting(hd, "indirect") == 2);
+}
+
+TEST_CASE("forward_hd draws water over a copy of the scene (ADR 0192)") {
+    Hd hd(k_no_bloom);
+    REQUIRE(hd.renderer->draws_water());
+    const std::array meshes{part(1, {})};
+    hd.draw(meshes);
+    const auto passes = hd.target_passes();
+
+    std::array lakes{WaterSurface{.to_world = core::translation(Vec3{0.0f, -1.0f, 0.0f})}};
+    lakes[0].waves[0] = Vec4{1.0f, 0.0f, 0.0f, 0.1f};
+    hd.more.water = lakes;
+    FrameStats stats = hd.draw(meshes);
+    CHECK(stats.water == 1);
+    // The copy, and a pass over it that keeps the scene's depth.
+    CHECK(hd.target_passes() == passes + 2);
+    CHECK(std::ranges::count(hd.state.calls, "draw_uniforms 240") == 1);
+    std::array<float, 60> given{};
+    REQUIRE(hd.state.last_draw_uniforms.size() == sizeof(given));
+    std::memcpy(given.data(), hd.state.last_draw_uniforms.data(), sizeof(given));
+    CHECK(given[1] == Approx(-1.0f));
+    CHECK(given[6] == Approx(10.0f));
+    // How far it looks for what it mirrors, which a lowered quality leaves out.
+    CHECK(given[23] == Approx(40.0f));
+    CHECK(hd.renderer->set_quality(Quality{.screen_reflections = false}));
+    hd.draw(meshes);
+    std::memcpy(given.data(), hd.state.last_draw_uniforms.data(), sizeof(given));
+    CHECK(given[23] == 0.0f);
+
+    // Water out of view costs nothing.
+    lakes[0].to_world = core::translation(Vec3{0.0f, -1.0f, 80.0f});
+    CHECK(hd.draw(meshes).water == 0);
+    CHECK(hd.target_passes() == passes);
+}
+
+TEST_CASE("forward_hd draws water without a first pass") {
+    Hd hd("[renderer]\nbloom = false\nambient_occlusion = false\nanti_aliasing = \"none\"\n"
+          "decals = false\n");
+    const std::array lakes{WaterSurface{.to_world = core::translation(Vec3{0.0f, -1.0f, 0.0f})}};
+    hd.more.water = lakes;
+    CHECK(hd.draw({}).water == 1);
 }

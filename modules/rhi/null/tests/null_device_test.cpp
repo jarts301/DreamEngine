@@ -241,6 +241,26 @@ TEST_CASE("Null device takes per-frame indexed geometry and scissors inside a pa
     CHECK(device->end_frame().has_value());
 }
 
+TEST_CASE("Null device takes draws whose numbers are in a buffer") {
+    const auto device = make_device();
+    REQUIRE(device->supports_indirect_draws());
+    REQUIRE(device->attach_surface({}, k_size).has_value());
+    const PipelineHandle pipeline = make_pipeline(*device);
+    // The five numbers of DrawIndexedArguments, and room up to a multiple of 16 bytes.
+    const std::array<std::uint32_t, 8> draws{6, 1};
+    const auto arguments =
+        device->create_buffer(BufferUsage::Storage, std::as_bytes(std::span(draws)));
+    REQUIRE(arguments.has_value());
+
+    CommandList* const commands = device->begin_frame().value();
+    REQUIRE(commands != nullptr);
+    commands->begin_render_pass(ClearColor{});
+    commands->bind_pipeline(pipeline);
+    commands->draw_indexed_indirect(arguments.value(), 0);
+    commands->end_render_pass();
+    CHECK(device->end_frame().has_value());
+}
+
 // The sizes every backend checks textures against, from rhi.h.
 TEST_CASE("Texture sizes count every level, in pixels or 4x4 blocks") {
     static_assert(mip_size(16, 0) == 16 && mip_size(16, 4) == 1 && mip_size(16, 9) == 1);

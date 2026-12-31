@@ -1,0 +1,95 @@
+[app]
+organization = "DreamEngine"
+name = "DreamNature"
+title = "Dream Nature"
+width = 1280
+height = 720
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+plants = ["key:1", "gamepad:west"]
+weather = ["key:2", "gamepad:north"]
+pause = ["key:space", "gamepad:south"]
+orbit_left = ["key:a", "key:left", "gamepad:left_stick_left", "gamepad:dpad_left"]
+orbit_right = ["key:d", "key:right", "gamepad:left_stick_right", "gamepad:dpad_right"]
+zoom_in = ["key:w", "key:up", "gamepad:left_stick_up", "gamepad:right_trigger"]
+zoom_out = ["key:s", "key:down", "gamepad:left_stick_down", "gamepad:left_trigger"]
+drag = ["mouse:left", "touch"]
+
+# Keeps what the driver makes of the shaders, so later runs start sooner (ADR 0168).
+[rhi]
+pipeline_cache = true
+
+[renderer]
+bloom = true
+bloom_intensity = 0.4
+bloom_threshold = 1.5
+ambient_occlusion = true
+
+# Simpler versions of each model (docs/adr/0032, 0042), which the many small bushes need most.
+[lods]
+levels = 3
+reduction = 0.3
+min_triangles = 64
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+vegetation = ["instanced", "null"]
+water = ["waves", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+sky = ["atmosphere", "null"]
+vegetation = ["instanced", "null"]
+water = ["waves", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+vegetation = ["instanced", "null"]
+water = ["waves", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+vegetation = ["instanced", "null"]
+water = ["waves", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+sky = ["atmosphere", "null"]
+vegetation = ["instanced", "null"]
+water = ["waves", "null"]
+mesh_simplifier = ["meshoptimizer", "null"]
+texture_decoder = ["ktx", "null"]
+
+# What the editor opens (ADR 0046): dream_editor samples/nature
+[editor]
+scene = "assets:/scenes/lake.toml"
+game = "dream_nature"
+assets = ["assets", "../assets", "../assets_3d", "../forest/assets"]
+build = "../../build/windows-debug"

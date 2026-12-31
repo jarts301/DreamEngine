@@ -19,6 +19,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Environment lighting and bloom](docs/guides/environment.md) | Light from the surroundings, from environment images, and bloom |
 | [Skies](docs/guides/sky.md) | A sky that follows the sun, through day, dusk and night, and lights the scene |
 | [Light for rooms](docs/guides/baked-light.md) | Light that goes from wall to wall and around corners, worked out while you make a level, and reflections of the room and of what is on screen |
+| [Nature](docs/guides/nature.md) | Thousands of plants over the ground by a few settings, and lakes and flooded rooms with waves that things float on |
 | [Fog](docs/guides/fog.md) | A haze over what is far, mist lying in a valley or drifting in patches, and a glow toward the sun |
 | [Particles](docs/guides/particles.md) | Emitters and their settings, flipbooks, trails and effect files, on the CPU or the GPU, and how to make common effects |
 | [Compute shaders](docs/guides/compute.md) | Work on the GPU that isn't drawing: storage buffers, dispatches, reading results in a draw |
@@ -531,6 +532,7 @@ then add what only this renderer draws:
 - **Lights that shine through a picture**, such as blinds or leaves.
 - **Color grading**, by a few numbers or a table made in an image editor.
 - **[Light for rooms](#light-for-rooms)**, worked out beforehand, and reflections of what is on screen.
+- **[Plants and water](#nature)**, thousands of plants and lakes with waves.
 
 For slower graphics cards, `upscaler = ["fsr", "null"]` draws the scene smaller than the window and
 makes it larger with AMD's FSR 1. `[rhi] pipeline_cache = true` keeps compiled shaders between runs,
@@ -582,6 +584,28 @@ The editor's *Bake light* works it out while you make the level, and the game on
 `samples/rooms` shows them, [Light for rooms](docs/guides/baked-light.md) explains them, and ADR
 [0187](docs/adr/0187-baked-light.md) and [0188](docs/adr/0188-reflections-from-the-screen.md) record the
 design.
+
+## Nature
+
+`plants` cover the ground with thousands of copies of a model, and `water` is a lake, a pond or a flooded hall:
+
+```toml
+[entities.grass.plants]
+model = "assets:/models/grass.glb"
+size = [40.0, 40.0]
+spacing = 0.4
+ground = ["hills"]
+
+[entities.lake.water]
+size = [60.0, 40.0]
+waves = 0.15
+```
+
+They need `vegetation = ["instanced", "null"]` and `water = ["waves", "null"]` listed. With `forward_hd`, the graphics
+card itself chooses which plants to draw, and the water shows its bottom, mirrors its shores and has foam.
+What has `floats` rides on its waves, and `Waters::at` tells the game how high they are.
+`samples/nature` shows them, [Nature](docs/guides/nature.md) explains them, and ADR
+[0189](docs/adr/0189-indirect-draws.md) to [0192](docs/adr/0192-water.md) record the design.
 
 ## Fog
 
@@ -1182,7 +1206,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | Interface | Backends | Windows | Android | Notes |
 |---|---|---|---|---|
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
-| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light and reflections from the screen (ADR 0163 to 0166, 0187 and 0188). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
+| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants and water (ADR 0163 to 0166, 0187, 0188, 0190 and 0192). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
 | `upscaler` | `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
@@ -1202,6 +1226,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `perception` | `senses`, `null` | all | all | What enemies see and hear, how sure they are and what they remember; `null` notices nobody. Optional; see [Enemies](docs/guides/enemies.md#seeing-and-hearing). |
 | `behavior` | `tree`, `null` | all | all | Decides what enemies do: `tree` by behavior trees in files; `null` nothing. Optional; see [Enemies](docs/guides/enemies.md#deciding). |
 | `sky` | `atmosphere`, `null` | all | all | The sky and its light from where the sun is; `null` is gray. Optional; see [Skies](docs/guides/sky.md). |
+| `vegetation` | `instanced`, `null` | all | all | Covers the ground with plants by a few settings; `null` grows none. Optional; see [Nature](docs/guides/nature.md#plants). |
+| `water` | `waves`, `null` | all | all | The waves on lakes and ponds: `waves` as the wind raises them; `null` keeps water still. Optional; see [Nature](docs/guides/nature.md#water). |
 | `light_baker` | `path_traced`, `null` | all | all | Works out the light of rooms while a level is made, by following rays on the processor; `null` gives none. A finished game needs none; see [Light for rooms](docs/guides/baked-light.md). |
 | `inverse_kinematics` | `analytic`, `null` | all | all | Bends poses to fit the ground and to look at things; `null` leaves them to their clips. Optional; see [Bodies that fit the ground](docs/guides/bodies.md#feet). |
 | `ragdoll` | `jointed`, `null` | all | all | Bodies that fall limp; `null` leaves them standing. Optional, and best with `jolt`; see [Bodies that fit the ground](docs/guides/bodies.md#falling). |

@@ -28,6 +28,7 @@ anti_aliasing = "temporal"          # Or "none".
 volumetric_fog = true               # Whether light may show in the fog.
 decals = true
 screen_reflections = false          # Smooth floors that mirror what is on the screen.
+water_reflections = true            # Whether water does.
 ```
 
 `volumetric_fog` and `decals` cost nothing until a scene has such fog or decals.
@@ -60,6 +61,11 @@ entities, animated characters and the camera.
 A `baked_light` gives a room the light that goes from wall to wall in it, worked out while you make the level,
 and `screen_reflections` mirrors what is on the screen in wet or polished surfaces. They have a guide of
 their own: [Light for rooms](baked-light.md).
+
+## Plants and water
+
+A scene's `plants` are chosen by the graphics card itself, by the thousand, and its `water` has waves, shows its
+bottom and mirrors its shores. They have a guide of their own: [Nature](nature.md).
 
 ## Light in the fog
 
@@ -211,7 +217,8 @@ in the fog and reflections from the screen: the low preset leaves out all but an
 ambient_occlusion = true
 temporal_anti_aliasing = true
 volumetric_fog = false
-screen_reflections = false
+screen_reflections = false     # Of water too.
+crowd_reach_scale = 0.75       # How far plants are drawn, times their own reach.
 ```
 
 They can only turn off what `[renderer]` has on. Without `GraphicsQuality`, set them with

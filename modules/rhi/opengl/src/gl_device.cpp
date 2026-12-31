@@ -164,6 +164,7 @@ core::Error failure(std::string message) {
     F(DisableVertexAttribArray, glDisableVertexAttribArray)                                        \
     F(DrawArrays, glDrawArrays)                                                                    \
     F(DrawElements, glDrawElements)                                                                \
+    F(DrawElementsIndirect, glDrawElementsIndirect)                                                \
     F(DrawElementsInstanced, glDrawElementsInstanced)                                              \
     F(Enable, glEnable)                                                                            \
     F(EnableVertexAttribArray, glEnableVertexAttribArray)                                          \
@@ -1069,6 +1070,10 @@ public:
                                        log));
         }
         return handle_cast<ShaderTag>(m_shaders.create(resource));
+    }
+
+    bool supports_indirect_draws() const override {
+        return true;
     }
 
     bool supports_compute() const override {
@@ -2289,7 +2294,8 @@ void main() {
         m_unsent_draws = true;
         // Later draws and dispatches see what it wrote, however they read it (ADR 0064).
         m_gl.MemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT |
-                           GL_ELEMENT_ARRAY_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT);
+                           GL_ELEMENT_ARRAY_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT |
+                           GL_COMMAND_BARRIER_BIT);
     }
 
     void set_draw_uniforms(std::span<const std::byte> data) override {
@@ -2423,6 +2429,34 @@ void main() {
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                 std::uint32_t instance_count) override {
+        flush_instances();
+        const std::size_t index_size = m_index_type == GL_UNSIGNED_SHORT ? 2 : 4;
+        const std::uintptr_t start = m_index_offset + std::uintptr_t{first_index} * index_size;
+        m_gl.DrawElementsInstanced(m_mode, static_cast<GLsizei>(index_count), m_index_type,
+                                   reinterpret_cast<const void*>(start),
+                                   static_cast<GLsizei>(instance_count));
+        m_unsent_draws = true;
+    }
+
+    void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) override {
+        const BufferResource* const resource =
+            m_buffers.get(handle_cast<BufferResource>(arguments));
+        DREAM_VERIFY(resource != nullptr, "Drawing what a buffer that doesn't exist says");
+        DREAM_VERIFY(offset % k_storage_element_size == 0,
+                     "What to draw starts at a multiple of 16 bytes");
+        // OpenGL counts the first index from the index buffer's start.
+        DREAM_VERIFY(m_index_offset == 0, "Indirect draws need bind_index_buffer");
+        flush_instances();
+        m_gl.BindBuffer(GL_DRAW_INDIRECT_BUFFER, resource->id);
+        m_gl.DrawElementsIndirect(
+            m_mode, m_index_type,
+            reinterpret_cast<const void*>(static_cast<std::uintptr_t>(offset)));
+        m_gl.BindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+        m_unsent_draws = true;
+    }
+
+    // Binds what an instanced draw reads.
+    void flush_instances() {
         DREAM_VERIFY(m_in_pass, "Drawing outside a render pass");
         flush_vertex_buffer();
         // Set with each draw, since the stride comes from the pipeline bound now. A pipeline with
@@ -2431,12 +2465,6 @@ void main() {
             m_gl.BindVertexBuffer(1, m_instance_buffer, static_cast<GLintptr>(m_instance_offset),
                                   m_bound_instance_stride);
         }
-        const std::size_t index_size = m_index_type == GL_UNSIGNED_SHORT ? 2 : 4;
-        const std::uintptr_t start = m_index_offset + std::uintptr_t{first_index} * index_size;
-        m_gl.DrawElementsInstanced(m_mode, static_cast<GLsizei>(index_count), m_index_type,
-                                   reinterpret_cast<const void*>(start),
-                                   static_cast<GLsizei>(instance_count));
-        m_unsent_draws = true;
     }
 
     // The interface's rectangles start at the top, and OpenGL's at the bottom, except in passes

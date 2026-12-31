@@ -33,10 +33,12 @@
 #include "dream/runtime/light_baking.h"
 #include "dream/runtime/model.h"
 #include "dream/runtime/particles.h"
+#include "dream/runtime/plants.h"
 #include "dream/runtime/program.h"
 #include "dream/runtime/renderer.h"
 #include "dream/runtime/skies.h"
 #include "dream/runtime/ui.h"
+#include "dream/runtime/water.h"
 #include "dream/runtime/world.h"
 
 #include <algorithm>
@@ -298,6 +300,16 @@ public:
             }
             m_has_skies = true;
         }
+        if (app.has_module<vegetation::Vegetation>()) {
+            if (core::Result<void> ready = m_vegetation.initialize(app); !ready.has_value()) {
+                return ready;
+            }
+        }
+        if (app.has_module<water::Waves>()) {
+            if (core::Result<void> ready = m_waters.initialize(app); !ready.has_value()) {
+                return ready;
+            }
+        }
         if (app.has_module<light_baker::LightBaker>()) {
             if (core::Result<void> ready = m_baking.initialize(app); !ready.has_value()) {
                 return ready;
@@ -404,6 +416,9 @@ public:
         if (m_has_skies) {
             m_skies.update(*world);
         }
+        m_vegetation.update(*world);
+        // Still, so that what floats doesn't move while it is placed.
+        m_waters.update(*world, 0.0);
         update_baking(*world);
         if (m_particles.system() != nullptr) {
             m_particles.update(*world, time.delta_seconds);
@@ -1282,6 +1297,8 @@ private:
     runtime::Animation m_animation;
     // Only where the configuration lists their modules.
     runtime::Skies m_skies;
+    runtime::Vegetation m_vegetation;
+    runtime::Waters m_waters;
     runtime::LightBaking m_baking;
     bool m_has_skies = false;
     bool m_bakes = false;

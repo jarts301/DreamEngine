@@ -125,6 +125,14 @@ bool is_prepass(Pass pass) {
 }
 
 // Whether a pass draws a part.
+// How far a point is from the nearest of a box: 0 inside.
+float distance_to(const core::Aabb& box, Vec3 point) {
+    const Vec3 nearest{std::clamp(point.x, box.min.x, box.max.x),
+                       std::clamp(point.y, box.min.y, box.max.y),
+                       std::clamp(point.z, box.min.z, box.max.z)};
+    return core::length(point - nearest);
+}
+
 bool in_pass(const MeshDraw& mesh, Pass pass) {
     const AlphaMode mode = mesh.material.alpha_mode;
     switch (pass) {
@@ -387,6 +395,53 @@ constexpr rhi::TextureFormat k_history_format = rhi::TextureFormat::Rgba16Float;
 constexpr rhi::TextureFormat k_occlusion_format = rhi::TextureFormat::Rgba8Unorm;
 // Where nothing is drawn, no motion is this large, by which hd_temporal.slang tells it.
 constexpr float k_no_motion = 1000.0f;
+
+// Crowds (ADR 0190): how many versions of a part are drawn, the full one included, how many cells a
+// run of hd_crowd_compute.slang looks at, how many draws a run of hd_crowd_draws_compute.slang
+// starts, and the most a frame has of draws and of copies chosen, over every view.
+constexpr std::size_t k_crowd_versions = 4;
+constexpr std::size_t k_crowd_cells_per_run = 28;
+constexpr std::size_t k_crowd_draws_per_run = 31;
+constexpr std::uint32_t k_most_crowd_draws = 1024;
+constexpr std::uint32_t k_most_crowd_instances = 262144;
+
+// As hd_crowd_compute.slang reads them.
+struct CrowdUniforms {
+    std::array<Vec4, 6> planes{};
+    Vec4 eye;
+    Vec4 ball;
+    Vec4 simpler_from;
+    std::array<std::uint32_t, k_crowd_versions> firsts{};
+    std::array<std::uint32_t, k_crowd_versions> rooms{};
+    std::array<std::uint32_t, 4> run{};
+    Vec4 base_color;
+    Vec4 material;
+    Vec4 emissive;
+    Vec4 values;
+    Vec4 more;
+    // Pairs of a cell's first copy and how many it has.
+    std::array<std::array<std::uint32_t, 2>, k_crowd_cells_per_run> cells{};
+};
+static_assert(sizeof(CrowdUniforms) <= rhi::k_max_uniform_size);
+// As water.slang reads them.
+constexpr std::uint32_t k_water_grid_cells = 128;
+struct WaterUniforms {
+    Vec4 middle;
+    Vec4 axis;
+    Vec4 color;
+    Vec4 surface;
+    Vec4 drift;
+    Vec4 forward;
+    Vec4 screen;
+    std::array<Vec4, k_most_water_waves> waves{};
+};
+
+// As hd_crowd_draws_compute.slang does.
+struct CrowdDrawUniforms {
+    std::array<std::array<std::uint32_t, 4>, k_crowd_draws_per_run> draws{};
+    std::array<std::uint32_t, 4> count{};
+};
+static_assert(sizeof(CrowdDrawUniforms) <= rhi::k_max_uniform_size);
 
 // The fog's boxes, as fog_volume.slang has them (ADR 0164): 160x90, 64 deep, in 8 rows of 8 slices.
 constexpr platform::SurfaceSize k_fog_boxes_size{160 * 8, 90 * 8};
@@ -779,6 +834,10 @@ struct Settings {
     float reflection_distance = 20.0f;
     // Room for the light of rooms, in rows of 4 KB, taken once there is any (ADR 0187).
     std::uint32_t baked_light_rows = 4096;
+    // Multiplies how far crowds are drawn, which only a lowered quality changes (ADR 0190).
+    float crowd_reach_scale = 1.0f;
+    // Whether water mirrors what is on the screen, not only the sky and rooms (ADR 0192).
+    bool water_reflections = true;
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -1069,6 +1128,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
         for (const auto& [name, setting] :
              {std::pair{"renderer.decals", &settings.decals},
               std::pair{"renderer.screen_reflections", &settings.screen_reflections},
+              std::pair{"renderer.water_reflections", &settings.water_reflections},
               std::pair{"renderer.volumetric_fog", &settings.volumetric_fog}}) {
             if (const std::optional<bool> on = config.get_bool(name)) {
                 *setting = *on;
@@ -1141,10 +1201,12 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     settings.soft_particles = quality.soft_particles ? project.soft_particles : 0.0f;
     settings.lod_error = project.lod_error * std::max(quality.lod_error_scale, 0.0f);
     settings.render_scale = std::clamp(quality.render_scale, 0.25f, 1.0f);
+    settings.crowd_reach_scale = std::max(quality.crowd_reach_scale, 0.0f);
     settings.ambient_occlusion = project.ambient_occlusion && quality.ambient_occlusion;
     settings.temporal = project.temporal && quality.temporal_anti_aliasing;
     settings.volumetric_fog = project.volumetric_fog && quality.volumetric_fog;
     settings.screen_reflections = project.screen_reflections && quality.screen_reflections;
+    settings.water_reflections = project.water_reflections && quality.screen_reflections;
     return settings;
 }
 
@@ -1648,6 +1710,13 @@ struct Pipelines {
     OwnedPipeline decal_color;
     OwnedPipeline decal_surface;
     OwnedPipeline light_pattern;
+    // Choosing crowds' copies (ADR 0190). Only where the device can.
+    OwnedPipeline crowd_draws;
+    OwnedPipeline crowd;
+    // The scene copied, for water to be drawn over it (ADR 0192).
+    OwnedPipeline scene_copy;
+    OwnedPipeline water;
+    OwnedPipeline water_fog;
     // The frame onto the window through a color matrix (ADR 0103).
     OwnedPipeline color_filter;
     std::vector<WindowPipeline> window;
@@ -1800,6 +1869,9 @@ public:
         m_patterns.reset();
         m_box_corners.reset();
         m_box_indices.reset();
+        m_crowd_draw_buffer.reset();
+        m_crowd_instances.reset();
+        m_crowd_first_pass.reset();
     }
 
     core::Result<void> start(rhi::Device& device) override {
@@ -1906,6 +1978,14 @@ public:
     core::Result<BakedRoomId> load_baked_light(BakedRoom room) override;
     void unload_baked_light(BakedRoomId room) override {
         m_rooms.erase(room);
+    }
+
+    bool draws_water() const override {
+        return m_pipelines != nullptr && m_pipelines->water.exists() && m_water_grid.exists();
+    }
+
+    bool draws_crowds() const override {
+        return m_pipelines != nullptr && m_pipelines->crowd.exists();
     }
 
     std::string_view describe() const override {
@@ -2235,13 +2315,40 @@ private:
     // A signature of the shadow casters `view_projection` sees, as the shadow pass would draw them:
     // equal signatures draw the same. None when one of them is skinned, as poses change each frame,
     // or moved by the game's shader.
-    [[nodiscard]] std::optional<std::uint64_t> caster_signature(std::span<const MeshDraw> meshes,
+    [[nodiscard]] std::optional<std::uint64_t> caster_signature(const Frame& frame,
                                                                 const Mat4& view_projection) const;
+
+    // Has the graphics card choose the copies of crowds that each view draws: the camera, which is
+    // view 0, and with their shadows, the sun's cascades and then the lights' views (ADR 0190).
+    void prepare_crowds(rhi::CommandList& commands, const Frame& frame,
+                        std::span<const core::Frustum> cascades, bool every_light, bool first_pass,
+                        FrameStats& stats);
+    // Makes room for that many chosen copies.
+    bool make_crowd_room(std::uint32_t instances, std::uint32_t first_pass);
+    // Draws those of one view that belong in the pass.
+    void draw_crowds(rhi::CommandList& commands, const Frame& frame, Pass pass, std::uint32_t view,
+                     FrameStats& stats);
 
     // Sends a material shader's time and parameters for the draws that follow, or says there is no
     // room left for them this frame.
     bool send_material_block(rhi::CommandList& commands, const MaterialShader& shader,
                              std::span<const std::byte> parameters);
+    // What is bound for the parts drawn before, so that it is bound once for all that share it.
+    struct Bound {
+        rhi::PipelineHandle pipeline;
+        rhi::BufferHandle vertices;
+        rhi::BufferHandle indices;
+        MaterialShaderId shader = 0;
+        const std::byte* parameters = nullptr;
+    };
+    // Binds what drawing the part in the pass needs, but for its instances. False when there is no
+    // room for its shader's parameters.
+    bool bind_part(rhi::CommandList& commands, const MeshDraw& mesh, Pass pass, Bound& bound);
+    // Whether the pass draws the part with the game's shader.
+    [[nodiscard]] bool uses_shader(const MeshDraw& mesh, Pass pass) const {
+        return is_shadow(pass) ? casts_material_shadow(mesh)
+                               : material_shader(mesh.shader) != nullptr;
+    }
     // Draws the parts, or the shadow casters among them, that `view` sees, when one is given,
     // with one instanced draw for the parts that share a range of indices and a texture.
     void draw_meshes(rhi::CommandList& commands, std::span<const MeshDraw> meshes, Pass pass,
@@ -2348,6 +2455,15 @@ private:
     bool m_fog_used = false;
     // One texel pointing straight out of the surface, for parts without a normal map.
     OwnedTexture m_flat_normal;
+    // The camera's place and directions, for the passes over the whole screen (ADR 0163).
+    void place_screen(const View& plain, const Mat4& drawn, const Mat4& last);
+    // The stretches of water in view, over the scene as drawn so far, in a pass of their own
+    // (ADR 0192). `bind_scene` binds what lit surfaces read.
+    [[nodiscard]] core::Result<void> make_water_grid();
+    [[nodiscard]] bool prepare_water(const Frame& frame, const core::Frustum* bounds);
+    template <typename BindScene> void draw_water(rhi::CommandList& commands, const Frame& frame,
+                                                  BindScene&& bind_scene, FrameStats& stats);
+
     // The square every particle is drawn as, and what draw_particles reuses between frames.
     OwnedBuffer m_quad_corners;
     OwnedBuffer m_quad_indices;
@@ -2440,6 +2556,33 @@ private:
     BakedRoomId m_last_room = 0;
     OwnedTexture m_room_light;
     std::vector<std::pair<float, std::uint32_t>> m_room_order;
+
+    // Crowds (ADR 0190): the draws the graphics card fills in, the copies it chose, as the lit pass
+    // and shadows read them and as the first pass does, and the frame's draws.
+    // Water's grid, the scene without water, and the stretches in view this frame.
+    OwnedBuffer m_water_grid;
+    OwnedBuffer m_water_grid_indices;
+    std::uint32_t m_water_grid_count = 0;
+    OwnedTexture m_water_scene;
+    std::vector<std::uint32_t> m_water_in_view;
+
+    OwnedBuffer m_crowd_draw_buffer;
+    OwnedBuffer m_crowd_instances;
+    OwnedBuffer m_crowd_first_pass;
+    std::uint32_t m_crowd_room = 0;
+    std::uint32_t m_crowd_first_pass_room = 0;
+    struct CrowdDraw {
+        std::uint32_t crowd = 0;
+        std::uint32_t view = 0;
+        std::uint32_t first_instance = 0;
+        std::uint32_t room = 0;
+        std::uint32_t first_index = 0;
+        std::uint32_t index_count = 0;
+    };
+    std::vector<CrowdDraw> m_crowd_draws;
+    std::vector<CrowdUniforms> m_crowd_runs;
+    bool m_crowds_failed = false;
+    bool m_warned_crowds = false;
 
     // The fog's boxes (ADR 0164): the light in each, one of which each frame writes while it reads
     // the other, and those added up. Made for the first frame whose fog lights shine into.
@@ -3236,6 +3379,23 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
         return {};
     };
 
+    if (m_device->supports_compute() && m_device->supports_indirect_draws()) {
+        for (const auto& [name, kept] :
+             {std::pair{"hd_crowd_draws_compute.comp", &made.crowd_draws},
+              std::pair{"hd_crowd_compute.comp", &made.crowd}}) {
+            const core::Result<rhi::ShaderHandle> code = shader(name, rhi::ShaderStage::Compute);
+            if (!code.has_value()) {
+                return code.error();
+            }
+            const core::Result<rhi::PipelineHandle> created =
+                m_device->create_compute_pipeline(code.value());
+            if (!created.has_value()) {
+                return created.error();
+            }
+            *kept = OwnedPipeline(*m_device, created.value());
+        }
+    }
+
     LitPipelines& first = made.prepass;
     for (const auto& [name, skinned, sided] :
          {std::tuple{"hd_prepass", false, &first.forward},
@@ -3275,6 +3435,8 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
           std::tuple{"hd_temporal", m_project.temporal, k_history_format, &made.temporal},
           std::tuple{"hd_last_scene", m_project.screen_reflections, k_history_format,
                      &made.last_scene},
+          std::tuple{"hd_last_scene", m_project.hdr_format.has_value(), k_history_format,
+                     &made.scene_copy},
           std::tuple{"hd_fog_light", m_project.volumetric_fog, k_fog_format, &made.fog_light},
           std::tuple{"hd_fog_sum", m_project.volumetric_fog, k_fog_format, &made.fog_sum},
           std::tuple{"hd_light_pattern", m_device->supports_render_target(k_pattern_format),
@@ -3299,6 +3461,31 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
 
     static constexpr std::array k_box_attributes{
         rhi::VertexAttribute{0, rhi::VertexFormat::Float3, 0}};
+    for (const auto& [name, kept] :
+         {std::pair{"hd_water", &made.water}, std::pair{"hd_water_fog", &made.water_fog}}) {
+        // Its waves are mostly for scenes with a wide range of light, and need a copy of it.
+        if (!m_project.hdr_format.has_value()) {
+            break;
+        }
+        const std::array<OwnedPipeline*, 1> out{kept};
+        const core::Result<void> created =
+            pipeline(name,
+                     rhi::PipelineDesc{.vertex_stride = sizeof(Vec3),
+                                       .attributes = k_box_attributes,
+                                       .cull = rhi::CullMode::None,
+                                       .color_target = m_project.hdr_format,
+                                       .depth_target = k_depth_format},
+                     out);
+        if (!created.has_value()) {
+            return created;
+        }
+    }
+    if (m_project.hdr_format.has_value() && !m_water_grid.exists()) {
+        const core::Result<void> grid = make_water_grid();
+        if (!grid.has_value()) {
+            return grid;
+        }
+    }
     static constexpr std::array k_decal_attributes = [] {
         std::array<rhi::VertexAttribute, sizeof(DecalInstance) / sizeof(Vec4)> attributes{};
         for (std::uint32_t index = 0; index < attributes.size(); ++index) {
@@ -3572,8 +3759,9 @@ void ForwardRenderer::prepare_meshes(const Frame& frame, bool boxes) {
     }
 }
 
-std::optional<std::uint64_t> ForwardRenderer::caster_signature(std::span<const MeshDraw> meshes,
+std::optional<std::uint64_t> ForwardRenderer::caster_signature(const Frame& frame,
                                                                const Mat4& view_projection) const {
+    const std::span<const MeshDraw> meshes = frame.meshes;
     const bool cull = m_settings.culling && m_world_bounds.size() == meshes.size();
     const core::Frustum seen = core::frustum_from(view_projection);
     // FNV-1a over what decides each caster's drawing.
@@ -3627,6 +3815,30 @@ std::optional<std::uint64_t> ForwardRenderer::caster_signature(std::span<const M
         mix_float(mesh.material.base_color.w);
         mix(mesh.material.base_color_texture.index);
         mix(mesh.material.base_color_texture.generation);
+    }
+    for (const Crowd& crowd : draws_crowds() ? frame.crowds : std::span<const Crowd>{}) {
+        const MeshDraw& mesh = crowd.mesh;
+        if (!in_pass(mesh, Pass::Shadow) && !in_pass(mesh, Pass::ShadowMasked)) {
+            continue;
+        }
+        const bool seen_any = std::ranges::any_of(crowd.cells, [&](const CrowdCell& cell) {
+            return core::intersects(seen, cell.bounds) &&
+                   distance_to(cell.bounds, m_eye) <
+                       crowd.shadow_reach * m_settings.crowd_reach_scale;
+        });
+        if (!seen_any) {
+            continue;
+        }
+        if (casts_material_shadow(mesh) && mesh.shader_moves) {
+            return std::nullopt;
+        }
+        // Which copies are near enough changes as the camera moves, so every half a meter.
+        mix(crowd.copies.index);
+        mix(crowd.copies.generation);
+        mix(mesh.first_index);
+        for (const float along : {m_eye.x, m_eye.y, m_eye.z}) {
+            mix_float(std::floor(along * 2.0f));
+        }
     }
     return hash;
 }
@@ -3766,7 +3978,7 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
                               CachedSquare& cached) {
         const Mat4 in_atlas = atlas.into(square, seen.view_projection);
         const std::optional<std::uint64_t> signature =
-            caster_signature(frame.meshes, seen.view_projection);
+            caster_signature(frame, seen.view_projection);
         const bool keep = m_settings.shadow_cache && !m_shadow_map_fresh && cached.valid &&
                           signature.has_value() && *signature == cached.signature;
         cached.valid = signature.has_value();
@@ -4253,6 +4465,352 @@ bool ForwardRenderer::send_material_block(rhi::CommandList& commands, const Mate
     return true;
 }
 
+bool ForwardRenderer::bind_part(rhi::CommandList& commands, const MeshDraw& mesh, Pass pass,
+                                Bound& bound) {
+    const bool casters = is_shadow(pass);
+    const bool shaded = uses_shader(mesh, pass);
+    rhi::PipelineHandle wanted;
+    if (shaded) {
+        MaterialShader& shader = *material_shader(mesh.shader);
+        wanted = material_pipeline(
+            shader, MaterialVariant{.shadow = casters,
+                                    .alpha_mode = mesh.material.alpha_mode,
+                                    .skinned = !mesh.joint_matrices.empty(),
+                                    .double_sided = !casters && mesh.material.double_sided,
+                                    .light_shadows =
+                                        !casters && !is_prepass(pass) && m_light_shadows_in_frame,
+                                    .fog = !casters && !is_prepass(pass) && m_fog_in_frame,
+                                    .prepass = is_prepass(pass)});
+        // Its time and parameters, when they aren't those of the draw before.
+        if (wanted.is_valid() &&
+            (bound.shader != mesh.shader || bound.parameters != mesh.shader_parameters.data())) {
+            if (!send_material_block(commands, shader, mesh.shader_parameters)) {
+                return false;
+            }
+            bound.shader = mesh.shader;
+            bound.parameters = mesh.shader_parameters.data();
+        }
+    }
+    if (!wanted.is_valid()) {
+        // The standard surface's: skinned or not, and for lit passes, one- or double-sided.
+        const bool skinned = !mesh.joint_matrices.empty();
+        const Pipelines& made = *m_pipelines;
+        switch (pass) {
+        case Pass::Shadow:
+            wanted = (skinned ? made.shadow_skinned : made.shadow).get();
+            break;
+        case Pass::ShadowMasked:
+            wanted = (skinned ? made.shadow_masked_skinned : made.shadow_masked).get();
+            break;
+        case Pass::Prepass:
+        case Pass::PrepassMasked:
+            wanted = lit_pipeline(made.prepass, mesh);
+            break;
+        case Pass::Opaque:
+        case Pass::Masked:
+        case Pass::Blend:
+            wanted = lit_pipeline(m_light_shadows_in_frame && made.lit_light_shadows.has_value()
+                                      ? *made.lit_light_shadows
+                                      : made.lit,
+                                  mesh);
+            break;
+        }
+    }
+    if (wanted != bound.pipeline) {
+        bind(commands, wanted);
+        bound.pipeline = wanted;
+    }
+    if (mesh.vertices != bound.vertices) {
+        commands.bind_vertex_buffer(mesh.vertices);
+        bound.vertices = mesh.vertices;
+    }
+    if (mesh.indices != bound.indices) {
+        commands.bind_index_buffer(mesh.indices, rhi::IndexFormat::UInt32);
+        bound.indices = mesh.indices;
+    }
+    if ((pass == Pass::ShadowMasked || pass == Pass::PrepassMasked) && !shaded) {
+        commands.bind_texture(mesh.material.base_color_texture);
+    } else if (pass != Pass::Shadow && pass != Pass::Prepass) {
+        const MeshMaterial& material = mesh.material;
+        commands.bind_texture(material.base_color_texture);
+        // Without a normal map, a flat one, which leaves the surface's normal as it is.
+        commands.bind_texture(k_normal_slot, material.normal_texture.is_valid()
+                                                 ? material.normal_texture
+                                                 : m_flat_normal.get());
+        commands.bind_texture(k_metallic_roughness_slot, material.metallic_roughness_texture);
+        commands.bind_texture(k_occlusion_slot, material.occlusion_texture);
+        commands.bind_texture(k_emissive_slot, material.emissive_texture);
+    }
+    return true;
+}
+
+bool ForwardRenderer::make_crowd_room(std::uint32_t instances, std::uint32_t first_pass) {
+    const auto make = [&](std::size_t bytes) -> OwnedBuffer {
+        const core::Result<rhi::BufferHandle> buffer = m_device->create_buffer(
+            rhi::BufferUsage::Storage, std::vector<std::byte>(bytes, std::byte{0}));
+        if (!buffer.has_value()) {
+            DREAM_LOG_ERROR("Crowds aren't drawn, as there is no memory to choose their copies in: "
+                            "{}",
+                            buffer.error().message);
+            m_crowds_failed = true;
+            return {};
+        }
+        return OwnedBuffer(*m_device, buffer.value());
+    };
+    if (!m_crowd_draw_buffer.exists()) {
+        m_crowd_draw_buffer =
+            make(std::size_t{k_most_crowd_draws} * 2 * rhi::k_storage_element_size);
+    }
+    // Room to spare, so that it is made again a few times and not in every frame.
+    const auto grow = [&](OwnedBuffer& buffer, std::uint32_t& room, std::uint32_t wanted) {
+        if (buffer.exists() && room >= wanted) {
+            return;
+        }
+        room = std::min(std::bit_ceil(std::max(wanted, 1024u)), k_most_crowd_instances);
+        buffer.reset();
+        buffer = make(std::size_t{room} * sizeof(InstanceData));
+    };
+    grow(m_crowd_instances, m_crowd_room, instances);
+    grow(m_crowd_first_pass, m_crowd_first_pass_room, std::max(first_pass, 1u));
+    return !m_crowds_failed;
+}
+
+void ForwardRenderer::prepare_crowds(rhi::CommandList& commands, const Frame& frame,
+                                     std::span<const core::Frustum> cascades, bool every_light,
+                                     bool first_pass, FrameStats& stats) {
+    m_crowd_draws.clear();
+    m_crowd_runs.clear();
+    if (frame.crowds.empty() || !draws_crowds() || m_crowds_failed) {
+        return;
+    }
+    DREAM_PROFILE_ZONE("Choose the copies of crowds");
+    // As in prepare_meshes: how many pixels a meter is at a meter from the camera.
+    const Mat4& matrix = frame.view->view_projection;
+    const Vec3 row{matrix.columns[0].y, matrix.columns[1].y, matrix.columns[2].y};
+    const float pixels_per_unit = core::length(row) * static_cast<float>(frame.size.height) * 0.5f;
+    const Vec3 eye = frame.view->eye;
+    std::uint32_t instances = 0;
+
+    const auto choose = [&](const core::Frustum& seen, std::uint32_t view) {
+        for (std::uint32_t index = 0; index < frame.crowds.size(); ++index) {
+            const Crowd& crowd = frame.crowds[index];
+            const MeshDraw& mesh = crowd.mesh;
+            const bool camera = view == 0;
+            const float full_reach = crowd.reach * m_settings.crowd_reach_scale;
+            const float reach =
+                camera ? full_reach
+                       : std::min(crowd.shadow_reach * m_settings.crowd_reach_scale, full_reach);
+            if (mesh.material.alpha_mode == AlphaMode::Blend || (!camera && !mesh.casts_shadows) ||
+                !crowd.copies.is_valid() || !(reach > 0.0f)) {
+                continue;
+            }
+            const Vec3 middle = (mesh.bounds.min + mesh.bounds.max) * 0.5f;
+            const float radius = core::length(mesh.bounds.max - mesh.bounds.min) * 0.5f;
+
+            // The versions, each from how many of the model's sizes away.
+            std::array<MeshLod, k_crowd_versions> versions{
+                MeshLod{.first_index = mesh.first_index, .index_count = mesh.index_count}};
+            std::array<float, k_crowd_versions> from{};
+            std::size_t version_count = 1;
+            if (m_settings.lod_error > 0.0f) {
+                for (const MeshLod& lod : mesh.lods) {
+                    if (version_count == k_crowd_versions) {
+                        // The simplest, in place of the last.
+                        --version_count;
+                    }
+                    from[version_count] =
+                        std::max(lod.error * pixels_per_unit / m_settings.lod_error,
+                                 from[version_count - 1]);
+                    versions[version_count] = lod;
+                    ++version_count;
+                }
+            }
+
+            CrowdUniforms run{
+                .planes = seen.planes,
+                .eye = extend(eye, reach),
+                .ball = extend(middle, radius),
+                // Its reach for shadows ends as sharply as the shadows of far cascades do.
+                .simpler_from =
+                    Vec4{from[1], from[2], from[3],
+                         camera || reach == full_reach ? reach * std::clamp(crowd.fade, 0.0f, 1.0f)
+                                                       : 0.0f},
+                .base_color = mesh.material.base_color,
+                .material = Vec4{mesh.material.metallic, mesh.material.roughness,
+                                 mesh.material.normal_scale, mesh.material.occlusion_strength},
+                .emissive = extend(mesh.material.emissive, material_features(mesh.material)),
+                .values = mesh.shader != 0
+                              ? Vec4{mesh.entity_values.x, mesh.entity_values.y,
+                                     mesh.more_entity_values.x, mesh.more_entity_values.y}
+                              : Vec4{},
+                .more = Vec4{mesh.material.alpha_cutoff,
+                             mesh.takes_decals ? mesh.material.base_color.w
+                                               : -1.0f - mesh.material.base_color.w,
+                             0.0f, 0.0f},
+            };
+
+            // The cells in view, and how many copies each version may get from them.
+            const std::size_t first_run = m_crowd_runs.size();
+            std::array<std::uint32_t, k_crowd_versions> rooms{};
+            std::uint32_t copies = 0;
+            std::uint32_t in_run = 0;
+            std::size_t cells = 0;
+            const auto end_run = [&] {
+                if (in_run > 0) {
+                    run.run[3] = in_run;
+                    m_crowd_runs.push_back(run);
+                }
+                run.cells = {};
+                in_run = 0;
+                cells = 0;
+            };
+            for (const CrowdCell& cell : crowd.cells) {
+                if (cell.count == 0 || !core::intersects(seen, cell.bounds)) {
+                    continue;
+                }
+                const float nearest = distance_to(cell.bounds, eye);
+                if (nearest >= reach) {
+                    continue;
+                }
+                const Vec3 corner{std::max(std::abs(cell.bounds.min.x - eye.x),
+                                           std::abs(cell.bounds.max.x - eye.x)),
+                                  std::max(std::abs(cell.bounds.min.y - eye.y),
+                                           std::abs(cell.bounds.max.y - eye.y)),
+                                  std::max(std::abs(cell.bounds.min.z - eye.z),
+                                           std::abs(cell.bounds.max.z - eye.z))};
+                // A little more each way than the shader's sums could differ by.
+                const float low =
+                    nearest / std::max(cell.largest_scale, 1e-6f) * 0.999f - radius - 0.01f;
+                const float high =
+                    core::length(corner) / std::max(cell.smallest_scale, 1e-6f) * 1.001f - radius +
+                    0.01f;
+                for (std::size_t version = 0; version < version_count; ++version) {
+                    const bool last = version + 1 == version_count;
+                    if (high >= from[version] && (last || low < from[version + 1])) {
+                        rooms[version] += cell.count;
+                    }
+                }
+                copies += cell.count;
+                // Cells whose copies follow on are one.
+                if (cells > 0 && run.cells[cells - 1][0] + run.cells[cells - 1][1] == cell.first) {
+                    run.cells[cells - 1][1] += cell.count;
+                } else {
+                    if (cells == k_crowd_cells_per_run) {
+                        end_run();
+                    }
+                    run.cells[cells++] = {cell.first, cell.count};
+                }
+                in_run += cell.count;
+            }
+            end_run();
+            if (copies == 0) {
+                continue;
+            }
+            // No version is ever drawn before the full one's place is given, however far away.
+            std::uint32_t wanted = 0;
+            for (const std::uint32_t room : rooms) {
+                wanted += room;
+            }
+            if (instances + wanted > k_most_crowd_instances ||
+                m_crowd_draws.size() + version_count > k_most_crowd_draws) {
+                m_crowd_runs.resize(first_run);
+                stats.crowd_dropped += copies;
+                if (!m_warned_crowds) {
+                    DREAM_LOG_WARNING(
+                        "A frame has more copies of plants and such than fit, so some "
+                        "aren't drawn; give them a shorter reach or more space");
+                    m_warned_crowds = true;
+                }
+                continue;
+            }
+            (camera ? stats.crowd_copies : stats.crowd_shadows) += copies;
+            const auto first_draw = static_cast<std::uint32_t>(m_crowd_draws.size());
+            std::array<std::uint32_t, k_crowd_versions> firsts{};
+            for (std::size_t version = 0; version < version_count; ++version) {
+                firsts[version] = instances;
+                m_crowd_draws.push_back(CrowdDraw{.crowd = index,
+                                                  .view = view,
+                                                  .first_instance = instances,
+                                                  .room = rooms[version],
+                                                  .first_index = versions[version].first_index,
+                                                  .index_count = versions[version].index_count});
+                instances += rooms[version];
+            }
+            for (std::size_t at = first_run; at < m_crowd_runs.size(); ++at) {
+                m_crowd_runs[at].firsts = firsts;
+                m_crowd_runs[at].rooms = rooms;
+                m_crowd_runs[at].run[0] = first_draw;
+                m_crowd_runs[at].run[1] = static_cast<std::uint32_t>(version_count);
+                m_crowd_runs[at].run[2] = camera && first_pass ? 1 : 0;
+            }
+        }
+    };
+    choose(core::frustum_from(matrix), 0);
+    const std::uint32_t seen_by_camera = instances;
+    for (std::size_t cascade = 0; cascade < cascades.size(); ++cascade) {
+        choose(cascades[cascade], static_cast<std::uint32_t>(1 + cascade));
+    }
+    for (std::size_t light = 0; light < m_shadow_views.size(); ++light) {
+        if (every_light || m_shadow_views[light].redraw) {
+            choose(core::frustum_from(m_shadow_views[light].view_projection),
+                   static_cast<std::uint32_t>(1 + k_max_cascades + light));
+        }
+    }
+    if (m_crowd_draws.empty() || !make_crowd_room(instances, first_pass ? seen_by_camera : 0)) {
+        m_crowd_draws.clear();
+        return;
+    }
+
+    commands.bind_storage_buffer(1, m_crowd_draw_buffer.get());
+    commands.bind_storage_buffer(2, m_crowd_instances.get());
+    commands.bind_storage_buffer(3, m_crowd_first_pass.get());
+    commands.bind_storage_buffer(0, frame.crowds[m_crowd_draws.front().crowd].copies);
+    for (std::size_t first = 0; first < m_crowd_draws.size(); first += k_crowd_draws_per_run) {
+        CrowdDrawUniforms uniforms;
+        const std::size_t count = std::min(k_crowd_draws_per_run, m_crowd_draws.size() - first);
+        for (std::size_t at = 0; at < count; ++at) {
+            const CrowdDraw& draw = m_crowd_draws[first + at];
+            uniforms.draws[at] = {static_cast<std::uint32_t>(first + at), draw.index_count,
+                                  draw.first_index, 0};
+        }
+        uniforms.count[0] = static_cast<std::uint32_t>(count);
+        commands.set_uniforms(std::as_bytes(std::span(&uniforms, 1)));
+        commands.dispatch(m_pipelines->crowd_draws.get(), {1, 1, 1});
+    }
+    rhi::BufferHandle bound;
+    for (const CrowdUniforms& run : m_crowd_runs) {
+        const rhi::BufferHandle copies = frame.crowds[m_crowd_draws[run.run[0]].crowd].copies;
+        if (copies != bound) {
+            commands.bind_storage_buffer(0, copies);
+            bound = copies;
+        }
+        commands.set_uniforms(std::as_bytes(std::span(&run, 1)));
+        commands.dispatch(m_pipelines->crowd.get(), {(run.run[3] + 63) / 64, 1, 1});
+    }
+    for (std::uint32_t slot = 0; slot < rhi::k_storage_slots; ++slot) {
+        commands.bind_storage_buffer(slot, {});
+    }
+}
+
+void ForwardRenderer::draw_crowds(rhi::CommandList& commands, const Frame& frame, Pass pass,
+                                  std::uint32_t view, FrameStats& stats) {
+    Bound bound;
+    for (std::size_t index = 0; index < m_crowd_draws.size(); ++index) {
+        const CrowdDraw& draw = m_crowd_draws[index];
+        const MeshDraw& mesh = frame.crowds[draw.crowd].mesh;
+        if (draw.view != view || draw.room == 0 || !in_pass(mesh, pass) ||
+            !bind_part(commands, mesh, pass, bound)) {
+            continue;
+        }
+        commands.bind_instance_buffer(is_prepass(pass) ? m_crowd_first_pass.get()
+                                                       : m_crowd_instances.get(),
+                                      std::uint64_t{draw.first_instance} * sizeof(InstanceData));
+        commands.draw_indexed_indirect(m_crowd_draw_buffer.get(),
+                                       std::uint64_t{index} * 2 * rhi::k_storage_element_size);
+        ++stats.draw_calls;
+    }
+}
+
 void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const MeshDraw> meshes,
                                   Pass pass, const core::Frustum* view, FrameStats& stats) {
     const bool casters = is_shadow(pass);
@@ -4279,9 +4837,6 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         return;
     }
 
-    const auto with_shader = [&](const MeshDraw& mesh) {
-        return casters ? casts_material_shadow(mesh) : material_shader(mesh.shader) != nullptr;
-    };
     // Parts that draw the same indices with the same textures and sides become one draw, whatever
     // their material's factors. Opaque shadows ignore textures; cut-out ones need the base color.
     // Parts drawn with a game's shader also share its parameters, by where they are in memory, and
@@ -4290,7 +4845,7 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         const MeshDraw& mesh = meshes[index];
         const Chosen& chosen = m_chosen[index];
         const MeshMaterial& material = mesh.material;
-        const bool shaded = with_shader(mesh);
+        const bool shaded = uses_shader(mesh, pass);
         // The passes that draw no light read textures only to cut holes.
         const bool plain = pass == Pass::Shadow || pass == Pass::Prepass;
         const auto texture = [&](rhi::TextureHandle handle) {
@@ -4329,33 +4884,7 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
                                  [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
     }
 
-    // The pass's pipeline for a part: skinned or not, and for lit passes, one- or double-sided.
-    const auto pipeline_for = [&](const MeshDraw& mesh) {
-        const bool skinned = !mesh.joint_matrices.empty();
-        const Pipelines& made = *m_pipelines;
-        switch (pass) {
-        case Pass::Shadow:
-            return (skinned ? made.shadow_skinned : made.shadow).get();
-        case Pass::ShadowMasked:
-            return (skinned ? made.shadow_masked_skinned : made.shadow_masked).get();
-        case Pass::Prepass:
-        case Pass::PrepassMasked:
-            return lit_pipeline(made.prepass, mesh);
-        case Pass::Opaque:
-        case Pass::Masked:
-        case Pass::Blend:
-            break;
-        }
-        return lit_pipeline(m_light_shadows_in_frame && made.lit_light_shadows.has_value()
-                                ? *made.lit_light_shadows
-                                : made.lit,
-                            mesh);
-    };
-    rhi::PipelineHandle bound_pipeline;
-    rhi::BufferHandle bound_vertices;
-    rhi::BufferHandle bound_indices;
-    MaterialShaderId sent_shader = 0;
-    const std::byte* sent_parameters = nullptr;
+    Bound bound;
     for (std::size_t first = 0; first < m_order.size();) {
         std::size_t last = first + 1;
         while (last < m_order.size() && last - first < k_max_instances_per_draw &&
@@ -4372,58 +4901,11 @@ void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const Me
         const auto count = static_cast<std::uint32_t>(last - first);
         first = last;
 
-        rhi::PipelineHandle wanted;
-        if (with_shader(mesh)) {
-            MaterialShader& shader = *material_shader(mesh.shader);
-            wanted = material_pipeline(
-                shader, MaterialVariant{.shadow = casters,
-                                        .alpha_mode = mesh.material.alpha_mode,
-                                        .skinned = !mesh.joint_matrices.empty(),
-                                        .double_sided = !casters && mesh.material.double_sided,
-                                        .light_shadows = !casters && !is_prepass(pass) &&
-                                                         m_light_shadows_in_frame,
-                                        .fog = !casters && !is_prepass(pass) && m_fog_in_frame,
-                                        .prepass = is_prepass(pass)});
-            // Its time and parameters, when they aren't those of the draw before.
-            if (wanted.is_valid() &&
-                (sent_shader != mesh.shader || sent_parameters != mesh.shader_parameters.data())) {
-                if (!send_material_block(commands, shader, mesh.shader_parameters)) {
-                    continue;
-                }
-                sent_shader = mesh.shader;
-                sent_parameters = mesh.shader_parameters.data();
-            }
-        }
-        if (!wanted.is_valid()) {
-            wanted = pipeline_for(mesh);
-        }
-        if (wanted != bound_pipeline) {
-            bind(commands, wanted);
-            bound_pipeline = wanted;
+        if (!bind_part(commands, mesh, pass, bound)) {
+            continue;
         }
         if (!mesh.joint_matrices.empty() && !casters) {
             stats.skinned += count;
-        }
-        if (mesh.vertices != bound_vertices) {
-            commands.bind_vertex_buffer(mesh.vertices);
-            bound_vertices = mesh.vertices;
-        }
-        if (mesh.indices != bound_indices) {
-            commands.bind_index_buffer(mesh.indices, rhi::IndexFormat::UInt32);
-            bound_indices = mesh.indices;
-        }
-        if ((pass == Pass::ShadowMasked || pass == Pass::PrepassMasked) && !with_shader(mesh)) {
-            commands.bind_texture(mesh.material.base_color_texture);
-        } else if (pass != Pass::Shadow && pass != Pass::Prepass) {
-            const MeshMaterial& material = mesh.material;
-            commands.bind_texture(material.base_color_texture);
-            // Without a normal map, a flat one, which leaves the surface's normal as it is.
-            commands.bind_texture(k_normal_slot, material.normal_texture.is_valid()
-                                                     ? material.normal_texture
-                                                     : m_flat_normal.get());
-            commands.bind_texture(k_metallic_roughness_slot, material.metallic_roughness_texture);
-            commands.bind_texture(k_occlusion_slot, material.occlusion_texture);
-            commands.bind_texture(k_emissive_slot, material.emissive_texture);
         }
         if (!commands.bind_instances(std::as_bytes(std::span(m_batch)))) {
             if (!m_warned_instances) {
@@ -5118,7 +5600,8 @@ void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
     m_history_usable = false;
     m_last_scene.reset();
     m_last_scene_view.reset();
-    // Made again by the next frame with decals.
+    // Made again by the next frame with water, or with decals.
+    m_water_scene.reset();
     m_decal_color.reset();
     m_decal_surface.reset();
     if (!m_prepass) {
@@ -5397,6 +5880,139 @@ void ForwardRenderer::draw_screen(rhi::CommandList& commands, rhi::PipelineHandl
     commands.end_render_pass();
 }
 
+void ForwardRenderer::place_screen(const View& plain, const Mat4& drawn, const Mat4& last) {
+    const Mat4 clip_to_world = core::inverse(drawn).value_or(Mat4{});
+    const Vec4 middle = clip_to_world * Vec4{0.0f, 0.0f, 0.0f, 1.0f};
+    const Vec3 forward =
+        core::normalized(Vec3{middle.x, middle.y, middle.z} * (1.0f / middle.w) - plain.eye);
+    // The view's rows are the camera's axes, scaled by the projection.
+    const Mat4& matrix = plain.view_projection;
+    const Vec3 across{matrix.columns[0].x, matrix.columns[1].x, matrix.columns[2].x};
+    const Vec3 above{matrix.columns[0].y, matrix.columns[1].y, matrix.columns[2].y};
+    m_screen = ScreenUniforms{
+        .clip_to_world = clip_to_world,
+        .clip_to_last = last * core::inverse(plain.view_projection).value_or(Mat4{}),
+        .eye = extend(plain.eye, plain.z_near),
+        .forward = extend(forward, plain.z_far),
+        .right = extend(core::normalized(across), core::length(across) * 0.5f),
+        .up = extend(core::normalized(above), core::length(above) * 0.5f),
+        .size = Vec4{static_cast<float>(m_hdr_size.width), static_cast<float>(m_hdr_size.height),
+                     0.0f, 0.0f},
+        .occlusion =
+            Vec4{m_settings.occlusion_radius, m_settings.occlusion_strength,
+                 m_settings.temporal ? static_cast<float>(m_frame_number % k_jitter_cycle) : 0.0f,
+                 0.0f},
+        .temporal = Vec4{}};
+}
+
+core::Result<void> ForwardRenderer::make_water_grid() {
+    constexpr std::uint32_t k_points = k_water_grid_cells + 1;
+    std::vector<Vec3> points;
+    points.reserve(std::size_t{k_points} * k_points);
+    const auto line = [](std::uint32_t at) {
+        return static_cast<float>(at) / static_cast<float>(k_water_grid_cells) * 2.0f - 1.0f;
+    };
+    for (std::uint32_t z = 0; z < k_points; ++z) {
+        for (std::uint32_t x = 0; x < k_points; ++x) {
+            points.push_back({line(x), 0.0f, line(z)});
+        }
+    }
+    std::vector<std::uint32_t> indices;
+    indices.reserve(std::size_t{k_water_grid_cells} * k_water_grid_cells * 6);
+    for (std::uint32_t z = 0; z < k_water_grid_cells; ++z) {
+        for (std::uint32_t x = 0; x < k_water_grid_cells; ++x) {
+            const std::uint32_t first = z * k_points + x;
+            indices.insert(indices.end(), {first, first + k_points, first + k_points + 1, first,
+                                           first + k_points + 1, first + 1});
+        }
+    }
+    const core::Result<rhi::BufferHandle> grid =
+        m_device->create_buffer(rhi::BufferUsage::Vertex, std::as_bytes(std::span(points)));
+    if (!grid.has_value()) {
+        return grid.error();
+    }
+    m_water_grid = OwnedBuffer(*m_device, grid.value());
+    const core::Result<rhi::BufferHandle> order =
+        m_device->create_buffer(rhi::BufferUsage::Index, std::as_bytes(std::span(indices)));
+    if (!order.has_value()) {
+        m_water_grid.reset();
+        return order.error();
+    }
+    m_water_grid_indices = OwnedBuffer(*m_device, order.value());
+    m_water_grid_count = static_cast<std::uint32_t>(indices.size());
+    return {};
+}
+
+bool ForwardRenderer::prepare_water(const Frame& frame, const core::Frustum* bounds) {
+    m_water_in_view.clear();
+    if (frame.water.empty() || !draws_water() || !m_pipelines->scene_copy.exists()) {
+        return false;
+    }
+    for (std::uint32_t index = 0; index < frame.water.size(); ++index) {
+        const WaterSurface& surface = frame.water[index];
+        // Sharp crests are up to half as high again.
+        float high = 0.0f;
+        for (const Vec4& wave : surface.waves) {
+            high += std::max(wave.w, 0.0f) * 1.5f;
+        }
+        const Vec3 around{surface.half_size.x, high, surface.half_size.y};
+        if (bounds == nullptr ||
+            core::intersects(
+                *bounds, core::transformed(surface.to_world, core::Aabb{around * -1.0f, around}))) {
+            m_water_in_view.push_back(index);
+        }
+    }
+    if (m_water_in_view.empty()) {
+        return false;
+    }
+    if (!m_water_scene.exists()) {
+        m_water_scene = make_target(m_hdr_size, k_history_format);
+    }
+    return m_water_scene.exists();
+}
+
+template <typename BindScene>
+void ForwardRenderer::draw_water(rhi::CommandList& commands, const Frame& frame,
+                                 BindScene&& bind_scene, FrameStats& stats) {
+    DREAM_PROFILE_ZONE("Water");
+    draw_screen(commands, m_pipelines->scene_copy.get(), m_water_scene.get(), m_hdr_size,
+                [&] { commands.bind_texture(m_hdr_color.get()); });
+    commands.begin_render_pass(rhi::RenderTargets{.color = m_hdr_color.get(),
+                                                  .depth = m_hdr_depth.get(),
+                                                  .clear_color = std::nullopt,
+                                                  .clear_depth = std::nullopt});
+    bind_scene();
+    commands.bind_pipeline(m_fog_in_frame ? m_pipelines->water_fog.get()
+                                          : m_pipelines->water.get());
+    commands.bind_texture(m_water_scene.get());
+    commands.bind_vertex_buffer(m_water_grid.get());
+    commands.bind_index_buffer(m_water_grid_indices.get(), rhi::IndexFormat::UInt32);
+    const float turn = m_settings.temporal
+                           ? static_cast<float>(m_frame_number % k_jitter_cycle) * 0.61803399f
+                           : 0.0f;
+    for (const std::uint32_t index : m_water_in_view) {
+        const WaterSurface& surface = frame.water[index];
+        const std::array<Vec4, 4>& columns = surface.to_world.columns;
+        const WaterUniforms uniforms{
+            .middle = {columns[3].x, columns[3].y, columns[3].z, surface.round ? 1.0f : 0.0f},
+            .axis = {columns[0].x, columns[0].z, surface.half_size.x, surface.half_size.y},
+            .color = extend(surface.color, std::max(surface.clarity, 0.01f)),
+            .surface = {surface.roughness, surface.refraction, surface.foam, surface.ripples},
+            .drift = {surface.drift[0].x, surface.drift[0].y, surface.drift[1].x,
+                      surface.drift[1].y},
+            .forward = {m_screen.forward.x, m_screen.forward.y, m_screen.forward.z,
+                        m_settings.water_reflections ? m_settings.reflection_distance * 2.0f
+                                                     : 0.0f},
+            .screen = {static_cast<float>(m_hdr_size.width), static_cast<float>(m_hdr_size.height),
+                       turn - std::floor(turn), 0.0f},
+            .waves = surface.waves};
+        commands.set_draw_uniforms(std::as_bytes(std::span(&uniforms, 1)));
+        commands.draw_indexed(m_water_grid_count);
+        ++stats.draws;
+        ++stats.water;
+    }
+}
+
 void ForwardRenderer::draw_prepass(rhi::CommandList& commands, const Frame& frame,
                                    FrameUniforms uniforms, const core::Frustum* bounds) {
     const View& plain = *frame.view;
@@ -5417,25 +6033,7 @@ void ForwardRenderer::draw_prepass(rhi::CommandList& commands, const Frame& fram
         m_last_camera.has_value() ? m_last_camera->view_projection : plain.view_projection;
     m_last_camera = LastCamera{plain.view_projection, plain.eye, forward};
 
-    // The view's rows are the camera's axes, scaled by the projection.
-    const Mat4& matrix = plain.view_projection;
-    const Vec3 across{matrix.columns[0].x, matrix.columns[1].x, matrix.columns[2].x};
-    const Vec3 above{matrix.columns[0].y, matrix.columns[1].y, matrix.columns[2].y};
-    m_screen = ScreenUniforms{
-        .clip_to_world = clip_to_world,
-        .clip_to_last = last * core::inverse(plain.view_projection).value_or(Mat4{}),
-        .eye = extend(plain.eye, plain.z_near),
-        .forward = extend(forward, plain.z_far),
-        .right = extend(core::normalized(across), core::length(across) * 0.5f),
-        .up = extend(core::normalized(above), core::length(above) * 0.5f),
-        .size = Vec4{static_cast<float>(m_hdr_size.width), static_cast<float>(m_hdr_size.height),
-                     0.0f, 0.0f},
-        .occlusion =
-            Vec4{m_settings.occlusion_radius, m_settings.occlusion_strength,
-                 m_settings.temporal ? static_cast<float>(m_frame_number % k_jitter_cycle) : 0.0f,
-                 0.0f},
-        .temporal = Vec4{}};
-
+    place_screen(plain, drawn, last);
     uniforms.cascades[0] = plain.view_projection;
     uniforms.cascades[1] = last;
     uniforms.cascades[2].columns[0].x =
@@ -5454,6 +6052,8 @@ void ForwardRenderer::draw_prepass(rhi::CommandList& commands, const Frame& fram
         FrameStats counted_later;
         draw_meshes(commands, frame.meshes, Pass::Prepass, bounds, counted_later);
         draw_meshes(commands, frame.meshes, Pass::PrepassMasked, bounds, counted_later);
+        draw_crowds(commands, frame, Pass::Prepass, 0, counted_later);
+        draw_crowds(commands, frame, Pass::PrepassMasked, 0, counted_later);
         commands.end_render_pass();
     }
     if (m_occlusion.exists()) {
@@ -5900,6 +6500,14 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         stats.shadow_views_kept = static_cast<std::uint32_t>(
             std::ranges::count(m_shadow_views, false, &ShadowView::redraw));
     }
+    if constexpr (k_hd) {
+        if (uniforms.has_value()) {
+            prepare_crowds(commands, frame,
+                           std::span<const core::Frustum>(cascade_bounds)
+                               .first(shadows ? m_settings.shadow_cascades : 0),
+                           whole_map, prepass, stats);
+        }
+    }
     if (shadows || redraws_lights) {
         // Each cascade, then each view of a spot or point light drawn again, into its own part of
         // the map, kept there by a scissor. Parts nothing is drawn into hold the far plane: lit.
@@ -5921,29 +6529,34 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         };
         const ShadowAtlas atlas = shadow_atlas(m_settings);
         FrameUniforms caster_uniforms = *uniforms;
-        const auto draw_casters = [&](const Mat4& into_map, const core::Frustum* bounds) {
+        const auto draw_casters = [&](const Mat4& into_map, const core::Frustum* bounds,
+                                      std::uint32_t view) {
             caster_uniforms.view_or_fog = into_map.columns;
             commands.bind_pipeline(m_pipelines->shadow.get());
             commands.set_uniforms(std::as_bytes(std::span(&caster_uniforms, 1)));
             draw_meshes(commands, frame.meshes, Pass::Shadow, bounds, stats);
+            draw_crowds(commands, frame, Pass::Shadow, view, stats);
             // Cut-out casters, which need their base color's alpha.
             commands.bind_pipeline(m_pipelines->shadow_masked.get());
             commands.set_uniforms(std::as_bytes(std::span(&caster_uniforms, 1)));
             draw_meshes(commands, frame.meshes, Pass::ShadowMasked, bounds, stats);
+            draw_crowds(commands, frame, Pass::ShadowMasked, view, stats);
         };
         for (std::uint32_t cascade = 0; shadows && cascade < m_settings.shadow_cascades;
              ++cascade) {
             clear_square(atlas.cascade(cascade));
-            draw_casters(uniforms->cascades[cascade], culling ? &cascade_bounds[cascade] : nullptr);
+            draw_casters(uniforms->cascades[cascade], culling ? &cascade_bounds[cascade] : nullptr,
+                         1 + cascade);
         }
         if (light_shadows) {
-            for (const ShadowView& view : m_shadow_views) {
+            for (std::uint32_t index = 0; index < m_shadow_views.size(); ++index) {
+                const ShadowView& view = m_shadow_views[index];
                 if (!view.redraw && !whole_map) {
                     continue;
                 }
                 clear_square(view.square);
                 const core::Frustum seen = core::frustum_from(view.view_projection);
-                draw_casters(view.in_atlas, culling ? &seen : nullptr);
+                draw_casters(view.in_atlas, culling ? &seen : nullptr, 1 + k_max_cascades + index);
             }
         }
         commands.end_render_pass();
@@ -5954,10 +6567,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     const bool soft_particles = hdr && m_hdr_color.exists() && m_hdr_depth.exists() &&
                                 m_settings.soft_particles > 0.0f &&
                                 m_pipelines->particles_soft.exists() && !frame.particles.empty();
-    const auto draw_lit_scene = [&] {
-        if (!uniforms.has_value()) {
-            return;
-        }
+    const auto bind_lit_scene = [&] {
         bind(commands, m_pipelines->lit.forward.one_sided.get());
         commands.set_uniforms(uniform_bytes());
         if (uniforms->environment.x > 0.0f) {
@@ -5989,13 +6599,28 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         if (m_light_texture.exists()) {
             commands.bind_texture(k_light_slot, m_light_texture.get());
         }
+    };
+    const core::Frustum* const bounds = camera_bounds ? &*camera_bounds : nullptr;
+    const bool water =
+        k_hd && hdr && m_hdr_color.exists() && uniforms.has_value() && prepare_water(frame, bounds);
+    const auto draw_solid_scene = [&] {
+        if (!uniforms.has_value()) {
+            return;
+        }
+        bind_lit_scene();
         // Opaque, then cut-out, then blended over both. Each pass binds its own pipelines.
-        const core::Frustum* const bounds = camera_bounds ? &*camera_bounds : nullptr;
         draw_meshes(commands, frame.meshes, Pass::Opaque, bounds, stats);
         draw_meshes(commands, frame.meshes, Pass::Masked, bounds, stats);
+        draw_crowds(commands, frame, Pass::Opaque, 0, stats);
+        draw_crowds(commands, frame, Pass::Masked, 0, stats);
         // The environment where no opaque surface is, before what blends over it.
         if (draw_sky(commands, frame, uniform_bytes())) {
             commands.set_uniforms(uniform_bytes());
+        }
+    };
+    const auto draw_blended_scene = [&] {
+        if (!uniforms.has_value()) {
+            return;
         }
         draw_meshes(commands, frame.meshes, Pass::Blend, bounds, stats);
         if (soft_particles) {
@@ -6022,7 +6647,16 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                                .depth = m_hdr_depth.get(),
                                .clear_color = clear_color,
                                .clear_depth = prepass ? std::nullopt : std::optional(1.0f)});
-        draw_lit_scene();
+        draw_solid_scene();
+        if (water) {
+            commands.end_render_pass();
+            if (!prepass) {
+                place_screen(*given.view, uniforms->view_projection, given.view->view_projection);
+            }
+            // Leaves its own pass begun, for what blends over the water too.
+            draw_water(commands, frame, bind_lit_scene, stats);
+        }
+        draw_blended_scene();
         commands.end_render_pass();
         if (soft_particles) {
             commands.begin_render_pass(rhi::RenderTargets{.color = m_hdr_color.get(),
@@ -6104,7 +6738,8 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         }
     } else {
         begin_window_pass(commands, clear_color);
-        draw_lit_scene();
+        draw_solid_scene();
+        draw_blended_scene();
     }
 
     if (frame.sprite_view.has_value()) {

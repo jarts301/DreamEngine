@@ -549,11 +549,13 @@ public:
             return invalid("A storage buffer holds 16-byte elements");
         }
         const VkBufferUsageFlags kind =
-            usage == BufferUsage::Vertex  ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
-            : usage == BufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-                                          // Draws may also read it as instances (ADR 0080).
-                                          : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+            usage == BufferUsage::Vertex ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+            : usage == BufferUsage::Index
+                ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+                // Draws may also read it as instances (ADR 0080).
+                : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                      // And what to draw (ADR 0189).
+                      VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         const VkBufferCreateInfo buffer_info{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = contents.size(),
@@ -700,6 +702,10 @@ public:
             return vulkan_error("Creating a shader", result);
         }
         return handle_cast<ShaderTag>(m_shaders.create(resource));
+    }
+
+    bool supports_indirect_draws() const override {
+        return true;
     }
 
     bool supports_compute() const override {
@@ -3195,8 +3201,9 @@ private:
         const bool fragments_read =
             m_storage_fragment_frame.has_value() &&
             m_frame_number - *m_storage_fragment_frame < k_frames_in_flight;
-        // Draws may read storage buffers as instances too, before their vertex shaders (ADR 0080).
-        barrier(VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+        // Draws may read storage buffers as instances too, before their vertex shaders (ADR 0080),
+        // and what to draw before that (ADR 0189).
+        barrier(VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
                     (fragments_read ? k_shaders
                                     : VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
                                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
@@ -3208,9 +3215,10 @@ private:
         flush_descriptors(VK_PIPELINE_BIND_POINT_COMPUTE);
         vkCmdDispatch(m_recording, groups[0], groups[1], groups[2]);
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                k_shaders | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                k_shaders | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                    VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-                    VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+                    VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
         // The next draw binds the descriptors for drawing again.
         m_descriptors_dirty = true;
     }
@@ -3276,6 +3284,17 @@ private:
                                 std::uint32_t instance_count) override {
         flush_descriptors();
         vkCmdDrawIndexed(m_recording, index_count, instance_count, first_index, 0, 0);
+    }
+
+    void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) override {
+        const BufferResource* const resource =
+            m_buffers.get(handle_cast<BufferResource>(arguments));
+        DREAM_VERIFY(resource != nullptr, "Drawing what a buffer that doesn't exist says");
+        DREAM_VERIFY(offset % k_storage_element_size == 0,
+                     "What to draw starts at a multiple of 16 bytes");
+        flush_descriptors();
+        vkCmdDrawIndexedIndirect(m_recording, resource->buffer, offset, 1,
+                                 sizeof(DrawIndexedArguments));
     }
 
     void set_scissor(std::optional<ScissorRect> rect) override {

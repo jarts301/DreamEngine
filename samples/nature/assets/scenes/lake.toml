@@ -1,0 +1,215 @@
+# A lake among wooded hills (docs/guides/nature.md). The hills are the forest sample's rock, laid flat
+# and sunk, and the plants its leaves, small as bushes and large on trunks. They grow where the
+# ground isn't too steep or under water. Barrels and a raft float on the waves.
+
+[entities.camera.transform]
+position = [6.0, 4.6, 27.0]
+
+[entities.camera.camera]
+vertical_fov = 50.0
+target = [-1.0, 1.2, 0.0]
+
+[entities.sun.directional_light]
+direction = [0.55, -0.5, 0.75]
+intensity = 1.6
+
+[entities.above.sky]
+haze = 1.4
+ground = [0.08, 0.09, 0.06]
+tints_fog = true
+
+[entities.air.fog]
+density = 0.006
+falloff = 0.05
+
+[entities.breeze.wind]
+direction = [1.0, 0.0, 0.35]
+strength = 1.0
+
+[entities.lake.water]
+size = [260.0, 260.0]
+color = [0.015, 0.075, 0.07]
+clarity = 3.0
+waves = 0.16
+wave_length = 5.0
+foam = 0.25
+
+[entities.bottom.transform]
+position = [0.0, -4.0, 0.0]
+scale = [150.0, 1.0, 150.0]
+
+[entities.bottom.mesh]
+model = "assets:/models/block.glb"
+tint = [0.3, 0.27, 0.2]
+
+[entities.near_left.transform]
+position = [-17.0, -1.6, 13.0]
+rotation = [0.0, 20.0, 0.0]
+scale = [15.0, 3.0, 11.0]
+
+[entities.near_left.mesh]
+model = "assets:/models/rock.glb"
+tint = [0.3, 0.31, 0.2]
+
+[entities.near_right.transform]
+position = [19.0, -1.8, 15.0]
+rotation = [0.0, 70.0, 0.0]
+scale = [13.0, 3.4, 10.0]
+
+[entities.near_right.mesh]
+model = "assets:/models/rock.glb"
+tint = [0.3, 0.31, 0.2]
+
+[entities.far_left.transform]
+position = [-24.0, -2.0, -20.0]
+rotation = [0.0, 130.0, 0.0]
+scale = [24.0, 6.5, 15.0]
+
+[entities.far_left.mesh]
+model = "assets:/models/rock.glb"
+tint = [0.27, 0.3, 0.18]
+
+[entities.far_right.transform]
+position = [25.0, -2.0, -22.0]
+rotation = [0.0, 200.0, 0.0]
+scale = [22.0, 8.0, 17.0]
+
+[entities.far_right.mesh]
+model = "assets:/models/rock.glb"
+tint = [0.27, 0.3, 0.18]
+
+[entities.far_middle.transform]
+position = [0.0, -2.4, -44.0]
+rotation = [0.0, 300.0, 0.0]
+scale = [30.0, 10.0, 16.0]
+
+[entities.far_middle.mesh]
+model = "assets:/models/rock.glb"
+tint = [0.27, 0.3, 0.18]
+
+[entities.island.transform]
+position = [3.0, -1.5, -6.0]
+rotation = [0.0, 40.0, 0.0]
+scale = [5.0, 2.3, 4.0]
+
+[entities.island.mesh]
+model = "assets:/models/rock.glb"
+tint = [0.32, 0.32, 0.22]
+
+# Trunks and leaves have the same area, spacing, scale and seed, so they stand in the same places.
+[entities.trunks.transform]
+position = [0.0, 0.0, -16.0]
+
+[entities.trunks.plants]
+model = "assets:/models/trunk.glb"
+size = [100.0, 84.0]
+ground = ["near_left", "near_right", "far_left", "far_right", "far_middle", "island"]
+spacing = 3.2
+scale = [0.8, 1.5]
+lowest = 0.5
+steepest = 28.0
+bare = 0.45
+patch_size = 14.0
+seed = 7
+reach = 160.0
+shadow_reach = 45.0
+tint = [0.5, 0.4, 0.3]
+
+[entities.leaves.transform]
+position = [0.0, 0.0, -16.0]
+
+[entities.leaves.plants]
+model = "assets:/models/canopy.glb"
+size = [100.0, 84.0]
+ground = ["near_left", "near_right", "far_left", "far_right", "far_middle", "island"]
+spacing = 3.2
+scale = [0.8, 1.5]
+lift = 2.4
+lowest = 0.5
+steepest = 28.0
+bare = 0.45
+patch_size = 14.0
+seed = 7
+reach = 160.0
+shadow_reach = 45.0
+tint = [0.75, 0.85, 0.5]
+
+[entities.bushes.transform]
+position = [0.0, 0.0, -16.0]
+
+[entities.bushes.plants]
+model = "assets:/models/canopy.glb"
+size = [100.0, 84.0]
+ground = ["near_left", "near_right", "far_left", "far_right", "far_middle", "island"]
+spacing = 0.55
+scale = [0.1, 0.3]
+lowest = 0.12
+steepest = 50.0
+bare = 0.3
+patch_size = 5.0
+tilt = 0.5
+shade = 0.45
+seed = 3
+reach = 60.0
+shadow_reach = 20.0
+tint = [0.7, 0.9, 0.45]
+
+[entities.stones.transform]
+position = [0.0, 0.0, -16.0]
+
+[entities.stones.plants]
+model = "assets:/models/rock.glb"
+size = [100.0, 84.0]
+ground = ["near_left", "near_right", "far_left", "far_right", "far_middle", "island"]
+spacing = 2.2
+scale = [0.06, 0.3]
+lowest = -0.5
+steepest = 70.0
+bare = 0.35
+tilt = 1.0
+seed = 11
+reach = 70.0
+shadow_reach = 20.0
+tint = [0.6, 0.6, 0.58]
+
+[entities.raft.transform]
+position = [-3.5, 0.0, 9.0]
+rotation = [0.0, 25.0, 0.0]
+scale = [1.3, 0.12, 0.9]
+
+[entities.raft.mesh]
+model = "assets:/models/block.glb"
+tint = [0.45, 0.33, 0.2]
+in_baked_light = false
+
+[entities.raft.floats]
+over = 0.1
+size = [2.4, 1.7]
+
+[entities.crate.transform]
+position = [1.8, 0.0, 11.5]
+rotation = [0.0, -20.0, 0.0]
+scale = [0.35, 0.35, 0.35]
+
+[entities.crate.mesh]
+model = "assets:/models/crate.glb"
+tint = [1.0, 1.0, 1.0]
+in_baked_light = false
+
+[entities.crate.floats]
+over = 0.08
+size = [0.7, 0.7]
+
+[entities.buoy.transform]
+position = [6.5, 0.0, 8.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [0.35, 0.35, 0.35]
+
+[entities.buoy.mesh]
+model = "assets:/models/ball.glb"
+tint = [0.9, 0.25, 0.1]
+in_baked_light = false
+
+[entities.buoy.floats]
+over = 0.1
+size = [0.7, 0.7]

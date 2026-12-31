@@ -73,6 +73,9 @@ decide (ADRs [0177](../docs/adr/0177-navigation.md), [0178](../docs/adr/0178-per
 `runtime::LightBaking`, which needs `light_baker` listed, works out the light of a world's rooms and writes
 it to files, which a `baked_light` in the scene reads
 ([ADR 0187](../docs/adr/0187-baked-light.md), and the [guide](../docs/guides/baked-light.md)).
+`runtime::Vegetation` and `runtime::Waters`, which need `vegetation` and `water` listed, grow a scene's
+`plants` and move its `water` and what `floats` on it (ADRs [0191](../docs/adr/0191-vegetation.md) and
+[0192](../docs/adr/0192-water.md), and the [nature guide](../docs/guides/nature.md)).
 `runtime::InverseKinematics` and `runtime::Ragdolls`, which need `inverse_kinematics` and `ragdoll`
 listed, change poses after their clips: feet that stand on the ground, heads that look at things and
 bodies that fall limp (ADRs [0183](../docs/adr/0183-inverse-kinematics.md) and

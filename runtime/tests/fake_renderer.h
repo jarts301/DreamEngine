@@ -35,6 +35,12 @@ struct FakeTrailBatch {
     renderer::ParticleBlend blend = renderer::ParticleBlend::Additive;
 };
 
+// One crowd, with its cells copied (ADR 0190).
+struct FakeCrowd {
+    renderer::Crowd crowd;
+    std::vector<renderer::CrowdCell> cells;
+};
+
 // A copy of one frame, which only lives during render.
 struct FakeFrame {
     platform::SurfaceSize size;
@@ -53,6 +59,8 @@ struct FakeFrame {
     std::vector<renderer::Decal> decals;
     std::optional<renderer::ColorGrading> grading;
     std::vector<renderer::BakedLight> baked_light;
+    std::vector<FakeCrowd> crowds;
+    std::vector<renderer::WaterSurface> water;
     std::vector<FakeParticleBatch> particles;
     std::vector<FakeTrailBatch> trails;
     std::optional<core::Mat4> sprite_view;
@@ -84,6 +92,9 @@ struct FakeRendererState {
     bool draws_baked_light = false;
     std::vector<renderer::BakedRoom> rooms;
     std::vector<renderer::BakedRoomId> unloaded_rooms;
+    // Whether it draws crowds and water (ADR 0190, 0192).
+    bool draws_crowds = false;
+    bool draws_water = false;
 };
 
 // A renderer module that records what the runtime gives it, and only clears the window.
@@ -113,6 +124,14 @@ public:
     bool set_upscaler(upscaler::Upscaler& upscaler) override {
         m_state.upscaler = &upscaler;
         return m_state.takes_upscaler;
+    }
+
+    bool draws_crowds() const override {
+        return m_state.draws_crowds;
+    }
+
+    bool draws_water() const override {
+        return m_state.draws_water;
     }
 
     bool draws_baked_light() const override {
@@ -167,6 +186,8 @@ public:
                        .decals = {frame.decals.begin(), frame.decals.end()},
                        .grading = frame.grading,
                        .baked_light = {frame.baked_light.begin(), frame.baked_light.end()},
+                       .crowds = {},
+                       .water = {frame.water.begin(), frame.water.end()},
                        .particles = {},
                        .sprite_view = frame.sprite_view,
                        .sprites = {},
@@ -175,6 +196,9 @@ public:
         for (const renderer::MeshDraw& mesh : frame.meshes) {
             copy.shader_parameters.emplace_back(mesh.shader_parameters.begin(),
                                                 mesh.shader_parameters.end());
+        }
+        for (const renderer::Crowd& crowd : frame.crowds) {
+            copy.crowds.push_back({crowd, {crowd.cells.begin(), crowd.cells.end()}});
         }
         for (const renderer::ParticleBatch& batch : frame.particles) {
             copy.particles.push_back(

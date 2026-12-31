@@ -47,6 +47,9 @@ struct FakeDeviceState {
     // given to start from.
     std::optional<std::vector<std::byte>> pipeline_cache;
     std::optional<std::vector<std::byte>> given_cache;
+    // Whether the device says it runs compute shaders, and the buffers made for them.
+    bool computes = false;
+    int storage_buffers = 0;
 };
 
 class FakeDevice final : public rhi::Device, private rhi::CommandList {
@@ -108,8 +111,13 @@ public:
         return seconds;
     }
 
-    core::Result<rhi::BufferHandle> create_buffer(rhi::BufferUsage,
+    bool supports_compute() const override {
+        return m_state.computes;
+    }
+
+    core::Result<rhi::BufferHandle> create_buffer(rhi::BufferUsage usage,
                                                   std::span<const std::byte>) override {
+        m_state.storage_buffers += usage == rhi::BufferUsage::Storage ? 1 : 0;
         return rhi::BufferHandle{.index = 0, .generation = 1};
     }
 

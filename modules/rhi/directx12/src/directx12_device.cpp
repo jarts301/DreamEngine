@@ -78,8 +78,9 @@ constexpr D3D12_RESOURCE_STATES k_shader_read =
 
 // Storage buffers not being written wait in this state, ready for any shader to read and for draws
 // to read as instances (ADR 0080).
-constexpr D3D12_RESOURCE_STATES k_storage_read =
-    k_shader_read | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+constexpr D3D12_RESOURCE_STATES k_storage_read = k_shader_read |
+                                                 D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+                                                 D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
 
 static_assert(k_max_push_constant_size % 4 == 0);
 constexpr UINT k_push_constant_values = static_cast<UINT>(k_max_push_constant_size / 4);
@@ -709,6 +710,10 @@ public:
         return handle_cast<ShaderTag>(m_shaders.create(std::move(resource)));
     }
 
+    bool supports_indirect_draws() const override {
+        return true;
+    }
+
     bool supports_compute() const override {
         return true;
     }
@@ -1204,6 +1209,17 @@ private:
                 return created.error();
             }
             (compute ? m_compute_root_signature : m_root_signature) = std::move(created).value();
+        }
+
+        // What draw_indexed_indirect reads (ADR 0189).
+        const D3D12_INDIRECT_ARGUMENT_DESC draw{.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED};
+        const D3D12_COMMAND_SIGNATURE_DESC draws{.ByteStride = sizeof(DrawIndexedArguments),
+                                                 .NumArgumentDescs = 1,
+                                                 .pArgumentDescs = &draw};
+        if (const HRESULT made =
+                m_device->CreateCommandSignature(&draws, nullptr, IID_PPV_ARGS(&m_draw_signature));
+            FAILED(made)) {
+            return directx_error("Creating the layout of indirect draws", made);
         }
 
         const D3D12_DESCRIPTOR_HEAP_DESC textures{
@@ -2580,6 +2596,25 @@ private:
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                 std::uint32_t instance_count) override {
+        flush_instances();
+        m_list->DrawIndexedInstanced(index_count, instance_count, first_index, 0, 0);
+    }
+
+    void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) override {
+        const BufferResource* const resource =
+            m_buffers.get(handle_cast<BufferResource>(arguments));
+        DREAM_VERIFY(resource != nullptr && resource->state == k_storage_read,
+                     "Drawing what a buffer that isn't a storage buffer says");
+        DREAM_VERIFY(offset % k_storage_element_size == 0 &&
+                         offset + sizeof(DrawIndexedArguments) <= resource->size,
+                     "What to draw starts at a multiple of 16 bytes, inside the buffer");
+        flush_instances();
+        m_list->ExecuteIndirect(m_draw_signature.Get(), 1, resource->buffer.Get(), offset, nullptr,
+                                0);
+    }
+
+    // Binds what an instanced draw reads.
+    void flush_instances() {
         DREAM_VERIFY(m_in_pass, "Drawing outside a render pass");
         DREAM_VERIFY(m_bound_instance_stride == 0 || m_instance_view.has_value(),
                      "Drawing instances without instances bound");
@@ -2591,7 +2626,6 @@ private:
             view.StrideInBytes = m_bound_instance_stride;
             m_list->IASetVertexBuffers(1, 1, &view);
         }
-        m_list->DrawIndexedInstanced(index_count, instance_count, first_index, 0, 0);
     }
 
     void set_scissor(std::optional<ScissorRect> rect) override {
@@ -2659,6 +2693,7 @@ private:
     EventHandle m_fence_event;
 
     ComPtr<ID3D12RootSignature> m_root_signature;
+    ComPtr<ID3D12CommandSignature> m_draw_signature;
     ComPtr<ID3D12RootSignature> m_compute_root_signature;
     ComPtr<ID3D12DescriptorHeap> m_texture_heap;
     ComPtr<ID3D12DescriptorHeap> m_target_heap;

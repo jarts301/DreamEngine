@@ -206,3 +206,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0186](0186-fog-in-patches.md) | Fog that gathers in patches and drifts, and fog in places of its own, in `forward_hd` |
 | [0187](0187-baked-light.md) | A `light_baker` interface with `path_traced`: light for rooms worked out beforehand, kept in points and a picture |
 | [0188](0188-reflections-from-the-screen.md) | Reflections of what the last frame showed, in `forward_hd` |
+| [0189](0189-indirect-draws.md) | Draws whose numbers a compute shader writes, in `rhi` |
+| [0190](0190-crowds.md) | Crowds in `forward_hd`: the graphics card chooses which of thousands of copies to draw, and how simple |
+| [0191](0191-vegetation.md) | A `vegetation` interface with `instanced`: plants that cover the ground by a few settings |
+| [0192](0192-water.md) | A `water` interface with `waves`: lakes that show their bottom, mirror their shores and carry what floats |

@@ -5,7 +5,9 @@
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
 #include "dream/renderer/baked_light.h"
+#include "dream/renderer/crowd.h"
 #include "dream/renderer/material_shader.h"
+#include "dream/renderer/water_surface.h"
 #include "dream/rhi/rhi.h"
 #include "dream/ui/draw_list.h"
 #include "dream/upscaler/upscaler.h"
@@ -150,6 +152,23 @@ struct MeshDraw {
     // False for a part known to be out of the camera's sight, such as behind a wall (ADR 0172). It
     // still casts its shadow.
     bool in_sight = true;
+};
+
+// One part drawn in thousands of places, such as grass, for which the graphics card itself works
+// out which are in view and how simple each may be (ADR 0190).
+struct Crowd {
+    // What is drawn. Its `model`, `joint_matrices`, `id` and `in_sight` aren't used, and it can't
+    // be blended.
+    MeshDraw mesh;
+    // A storage buffer of CrowdCopy, and the cells that share them out.
+    rhi::BufferHandle copies;
+    std::span<const CrowdCell> cells;
+    // How far from the camera copies are drawn, in meters, and how much of that, at its end, they
+    // shrink away over.
+    float reach = 80.0f;
+    float fade = 0.2f;
+    // How far from the camera they cast shadows.
+    float shadow_reach = 30.0f;
 };
 
 // How a material that uses one of the game's shaders is drawn, for prepare_material_shader.
@@ -520,6 +539,10 @@ struct Frame {
     std::span<const FogPatch> fog_patches{};
     // The nearest are drawn when there are more than a renderer takes (ADR 0187).
     std::span<const BakedLight> baked_light{};
+    // Only for a renderer whose draws_crowds is true (ADR 0190).
+    std::span<const Crowd> crowds{};
+    // Only for a renderer whose draws_water is true (ADR 0192).
+    std::span<const WaterSurface> water{};
 };
 
 // What one frame drew, for profiling and tests.
@@ -567,6 +590,13 @@ struct FrameStats {
     std::uint32_t decals = 0;
     // Rooms in view whose light was worked out beforehand.
     std::uint32_t baked_rooms = 0;
+    // Copies of crowds given to the graphics card to choose from, for the camera and for shadows,
+    // and those left out for being more than the renderer takes.
+    std::uint32_t crowd_copies = 0;
+    std::uint32_t crowd_shadows = 0;
+    std::uint32_t crowd_dropped = 0;
+    // Stretches of water drawn.
+    std::uint32_t water = 0;
     // Whether an upscaler made the scene's picture as large as the window.
     bool upscaled = false;
 };
@@ -612,6 +642,8 @@ struct Quality {
     bool screen_reflections = true;
     // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
     float lod_error_scale = 1.0f;
+    // Multiplies how far from the camera copies of crowds are drawn, and cast shadows (ADR 0190).
+    float crowd_reach_scale = 1.0f;
 
     friend bool operator==(const Quality&, const Quality&) = default;
 };
@@ -705,6 +737,18 @@ public:
     // Lets go of it, between frames.
     virtual void unload_baked_light(BakedRoomId room) {
         (void)room;
+    }
+
+    // An optional capability (ADR 0190): whether it draws Frame::crowds, once load_shaders is done.
+    // By default it doesn't, and copies are drawn as meshes of their own.
+    [[nodiscard]] virtual bool draws_crowds() const {
+        return false;
+    }
+
+    // An optional capability (ADR 0192): whether it draws Frame::water, once load_shaders is done.
+    // By default it doesn't, and water is drawn as a flat mesh.
+    [[nodiscard]] virtual bool draws_water() const {
+        return false;
     }
 
     // A line for the log, saying what the renderer chose for this device, such as its HDR format
