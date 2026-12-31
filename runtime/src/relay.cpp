@@ -507,7 +507,7 @@ void RelayServer::take_back(PeerId peer, Client& client, std::uint8_t channels,
     if (room == m_rooms.end() || room->second.host != 0 || channels != room->second.channels ||
         key.size() != room->second.key.size() ||
         !core::same_in_constant_time(key, room->second.key)) {
-        refuse(peer, std::format("Room {} is gone: host a new one", readable(code)));
+        refuse(peer, std::format("Room {} is gone: host a new one", code));
         return;
     }
     room->second.host = peer;
@@ -636,12 +636,15 @@ void RelayServer::left(PeerId peer) {
 }
 
 void RelayServer::refuse(PeerId peer, std::string_view reason) {
+    // It may quote what the peer sent, such as a room's code, which the log takes no line breaks
+    // from.
+    const std::string shown = readable(reason);
     ++m_stats.refused;
-    DREAM_LOG_INFO("Refused peer {}: {}", peer, reason);
+    DREAM_LOG_INFO("Refused peer {}: {}", peer, shown);
     if (const auto client = m_clients.find(peer); client != m_clients.end()) {
         client->second.refused = true;
     }
-    control(peer, Out(Message::Refused).text(readable(reason)).bytes());
+    control(peer, Out(Message::Refused).text(shown).bytes());
     m_network.disconnect(peer);
 }
 

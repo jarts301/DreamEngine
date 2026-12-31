@@ -34,6 +34,8 @@ struct FakeState {
     bool screen_keyboard = false;
     std::map<std::string, std::vector<std::byte>, std::less<>> assets;
     std::map<std::string, std::vector<std::byte>, std::less<>> user_files;
+    // User files that exist and can't be read, as while another program holds them.
+    std::vector<std::string> unreadable;
     // What file_version reports for assets, once a test turns it on: the version given here, 1 for
     // other assets that exist, and 0 for missing ones. Off, it reports nothing, as an APK does.
     bool reports_versions = false;
@@ -119,6 +121,10 @@ public:
 
     core::Result<std::vector<std::byte>> read_file(platform::FileRoot root,
                                                    std::string_view path) override {
+        if (root == platform::FileRoot::User &&
+            std::ranges::find(m_state.unreadable, path) != m_state.unreadable.end()) {
+            return core::Error{core::ErrorCode::IoError, std::format("Could not read '{}'", path)};
+        }
         const auto& files = root == platform::FileRoot::Assets ? m_state.assets : m_state.user_files;
         const auto file = files.find(path);
         if (file == files.end()) {

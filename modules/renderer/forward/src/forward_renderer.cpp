@@ -676,7 +676,6 @@ using OwnedShader = Owned<rhi::ShaderHandle, &rhi::Device::destroy_shader>;
 using OwnedPipeline = Owned<rhi::PipelineHandle, &rhi::Device::destroy_pipeline>;
 using OwnedBuffer = Owned<rhi::BufferHandle, &rhi::Device::destroy_buffer>;
 
-// What the project's [renderer] table and the device choose (ADR 0028, 0029).
 // The lights' texture: 256 texels across, of four floats each, and as many rows as fit the
 // lights, the clusters and their lists (ADR 0037). Its first three texels describe the rest:
 //
@@ -774,6 +773,7 @@ constexpr std::uint32_t k_first_cluster_texel =
 static_assert(k_first_cluster_texel + (k_clusters[0] * k_clusters[1] * k_clusters[2] + 1) / 2 <
               k_light_texture_width * k_light_texture_height);
 
+// What the project's [renderer] table and the device choose (ADR 0028, 0029).
 struct Settings {
     std::optional<rhi::TextureFormat> hdr_format;
     ToneMapping tone_mapping = ToneMapping::PbrNeutral;
@@ -1567,7 +1567,6 @@ LightKey light_key(const Light& light) {
                      light.direction.z, light.range, light.inner_angle, light.outer_angle}};
 }
 
-// Every shader and pipeline, made from the compiled shader files together, and replaced together.
 // A pipeline for parts drawn one side only, and one for double-sided parts.
 struct SidedPipelines {
     OwnedPipeline one_sided;
@@ -1661,6 +1660,7 @@ struct FogTwin {
     bool failed = false;
 };
 
+// Every shader and pipeline, made from the compiled shader files together, and replaced together.
 struct Pipelines {
     std::vector<OwnedShader> shaders;
     // Lit parts without spot and point lights' shadows, and, only where lights may cast shadows,

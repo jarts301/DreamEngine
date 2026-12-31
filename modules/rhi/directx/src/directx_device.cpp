@@ -206,9 +206,6 @@ struct TextureResource {
     bool dynamic = false;
 };
 
-// A graphics device on Direct3D 11, feature level 11.0, presenting with the DXGI flip model that
-// Windows 10 introduced. Direct3D 11 manages memory, synchronization and mipmaps itself, which is
-// why the backend is short next to the Vulkan one.
 // One frame's GPU timing queries.
 struct FrameTimingQueries {
     ComPtr<ID3D11Query> disjoint;
@@ -219,6 +216,9 @@ struct FrameTimingQueries {
 // How many measured frames are kept for take_gpu_frame_seconds before the oldest are dropped.
 constexpr std::size_t k_kept_gpu_frame_times = 16;
 
+// A graphics device on Direct3D 11, feature level 11.0, presenting with the DXGI flip model that
+// Windows 10 introduced. Direct3D 11 manages memory, synchronization and mipmaps itself, which is
+// why the backend is short next to the Vulkan one.
 class DirectXDevice final : public Device, private CommandList {
 public:
     DirectXDevice() = default;
@@ -329,8 +329,6 @@ public:
         }
     }
 
-    // Without tearing, frames with vsync off still don't wait: the newest one is shown at the next
-    // refresh, as Vulkan's mailbox mode does.
     // Whether Windows can show frames mid-refresh, which windows need for vsync off to take
     // effect at once: Windows 10 1607 and later, with a driver that allows it.
     bool supports_tearing() const {
@@ -342,6 +340,8 @@ public:
                allowed != FALSE;
     }
 
+    // Without tearing, frames with vsync off still don't wait: the newest one is shown at the next
+    // refresh, as Vulkan's mailbox mode does.
     bool set_vsync(bool enabled) override {
         m_vsync = enabled;
         return true;

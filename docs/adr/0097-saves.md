@@ -26,6 +26,9 @@ player's devices, and left the device's own saves to this step.
   Reading takes the good copy with the highest sequence, and says when it had to pass over a
   damaged one (`from_backup`), so a game can tell the player recent progress was lost. When the
   folder can't be read, writing fails rather than guess which copy is safe to replace.
+  `Platform::read_file` tells the two apart: `NotFound` for a file that isn't there, and `IoError`
+  for one that is and can't be read, as while another program holds it. And `write_user_file`
+  replaces a file only once the new one is closed, since on a full disk that is what fails.
 - **`null`** keeps saves in memory for the run, for demos that start afresh and for tests.
 - **The runtime's `Saves`** is what games use. It is given the game's current save format version
   and a migration per older version, each upgrading data from one version to the next; loading an

@@ -4,11 +4,16 @@
 
 #include <doctest/doctest.h>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <ostream> // Needed for doctest to print std::string_view.
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#include <share.h>
+#endif
 
 using namespace dream;
 using dream::runtime::VirtualFileSystem;
@@ -81,6 +86,36 @@ TEST_CASE_FIXTURE(Fixture, "VirtualFileSystem rejects unsafe paths") {
 TEST_CASE_FIXTURE(Fixture, "VirtualFileSystem allows dots inside names") {
     state.assets["a..b/c.d.txt"] = bytes("x");
     CHECK(files.read("assets:/a..b/c.d.txt").has_value());
+}
+
+TEST_CASE_FIXTURE(Fixture, "A file in an asset folder that can't be opened isn't an empty one") {
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() / "dream_vfs_held_file_test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path file = folder / "main.toml";
+    std::ofstream(file, std::ios::binary) << "being saved";
+    files.add_asset_folder(folder);
+#if defined(_WIN32)
+    // As a program does that is saving it.
+    std::FILE* const held = _wfsopen(file.c_str(), L"rb", _SH_DENYRW);
+    REQUIRE(held != nullptr);
+#else
+    std::filesystem::permissions(file, std::filesystem::perms::none);
+#endif
+    // Those with every permission, as in a container, read it anyway.
+    if (!std::ifstream(file).is_open()) {
+        const auto read = files.read("assets:/main.toml");
+        REQUIRE_FALSE(read.has_value());
+        CHECK(read.error().code == core::ErrorCode::IoError);
+    }
+#if defined(_WIN32)
+    std::fclose(held);
+#else
+    std::filesystem::permissions(file, std::filesystem::perms::owner_all);
+#endif
+    CHECK(files.read("assets:/main.toml").value() == bytes("being saved"));
+    std::filesystem::remove_all(folder);
 }
 
 TEST_CASE_FIXTURE(Fixture, "Asset folders on disk are read before the platform's assets") {

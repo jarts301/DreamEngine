@@ -102,13 +102,10 @@ struct State {
 };
 extern State g_state;
 
-// Whether a report is being written or has been, so a crash while reporting, or a second crash
-// in another thread, doesn't start another. Each handler calls begin_report first.
-enum class Progress : int { Idle, Reporting, Reported };
-
-// Returns true if this call should write the report. If another thread is writing one, this
-// waits for the process to end. If one was written already, it returns false and the crash can
-// carry on to end the program.
+// Each handler calls this first, so that a second crash doesn't start a second report. Returns true
+// if this call should write the report. If another thread is writing one, this waits for the
+// process to end. If one was written already, or this thread crashed again while it wrote one, this
+// returns false and the crash can carry on to end the program.
 [[nodiscard]] bool begin_report() noexcept;
 void end_report() noexcept;
 void reset_progress() noexcept;

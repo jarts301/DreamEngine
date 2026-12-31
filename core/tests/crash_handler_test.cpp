@@ -1,4 +1,5 @@
 #include "dream/core/crash_handler.h"
+#include "dream/core/utf8.h"
 
 // The internals that run after a crash, tested here because a real crash can't be inside a test.
 #include "crash_report.h"
@@ -12,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <csignal>
@@ -197,6 +199,33 @@ TEST_CASE("fixed text stops quietly when full") {
     }
     CHECK(text.view().size() < 320);
     CHECK(text.view().starts_with("Access violation"));
+}
+
+TEST_CASE("a crash while a report is written doesn't wait for that report") {
+    crash::reset_progress();
+    CHECK(crash::begin_report());
+    // The same thread again: nobody else will finish the report, so waiting would never end.
+    CHECK_FALSE(crash::begin_report());
+    crash::end_report();
+    CHECK_FALSE(crash::begin_report());
+    bool other_reports = true;
+    std::thread([&] { other_reports = crash::begin_report(); }).join();
+    CHECK_FALSE(other_reports);
+    crash::reset_progress();
+    CHECK(crash::begin_report());
+    crash::reset_progress();
+}
+
+TEST_CASE("long crash details are cut between characters") {
+    // 3 bytes each, which don't end where a detail's 223 bytes do.
+    std::string sound;
+    while (sound.size() < 300) {
+        sound += "\xE9\x9F\xB3";
+    }
+    set_crash_detail("Song", sound);
+    const std::string details = write_to_string(&crash::write_details);
+    CHECK(details.find("Song: " + sound.substr(0, 222) + "\n") != std::string::npos);
+    CHECK(is_utf8(details));
 }
 
 TEST_CASE("crash report names hold the time and the process") {

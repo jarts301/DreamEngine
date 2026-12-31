@@ -1041,6 +1041,9 @@ the `macos-release` preset, it zips the `.app` and its `.dSYM` the same way. On 
 the APK, the App Bundle that Google Play takes (also `<game>_aab`), and the library's symbols; the
 bundle carries them for Play too. Release builds keep their symbols, apart from what ships.
 
+On Windows, a game runs from a folder with any name, also one with letters that the system's language
+lacks, from Windows 10 1903 on ([ADR 0189](docs/adr/0189-any-folder-name-on-windows.md)).
+
 Android releases are signed with the game's upload key, kept outside every repository:
 `dream upload-key <folder>` makes one, and `DREAM_ANDROID_SIGNING` names its `signing.properties`.
 Without it, the release and the bundle stop; `debug` instead makes one to test, which Google Play
@@ -1237,11 +1240,11 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `audio` | `miniaudio`, `portaudio`, `null` | all | `miniaudio`, `null` | PortAudio has no Android output, and no groups, effects or echo ([Sound](docs/guides/sound.md)). |
 | `ui` | `rmlui`, `markup`, `null` | all | all | Both read the same RML and RCSS files. `markup` is the engine's own library, without `box-shadow` ([ADR 0148](docs/adr/0148-box-shadows.md)). |
 | `debug_ui` | `imgui`, `null` | all | all | |
-| `editor_panel` | `hierarchy`, `prefabs`, `inspector` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
+| `editor_panel` | `hierarchy`, `prefabs`, `inspector`, `null` | all | — | The editor's panels: every one listed is created. Only the editor lists them; see [Edit scenes](#edit-scenes). |
 | `editor_tool` | `handles`, `null` | all | — | What the pointer does in the editor's scene view: `handles` moves, turns and scales, with snapping; `null` only selects. Only the editor lists it; see [The editor](docs/guides/editor.md). |
 | `platform` | `sdl3`, `headless`, `null` | all | all | `headless` is for dedicated servers: no window, real files, HTTP requests through the system's client, and it runs until stopped; see [Dedicated servers](docs/guides/dedicated-servers.md). |
 | `profiler` | `timeline`, `null` | all | all | `timeline` saves a trace to open in Perfetto; see [Profiling](#profiling). |
-| `asset_source` | `bundles`, `files` | all | all | Where assets are read from: `bundles` ships a project's bundles apart and reads them while mounted. Optional; without it the platform reads them. See [Asset database and bundles](#asset-database-and-bundles). |
+| `asset_source` | `bundles`, `files`, `null` | all | all | Where assets are read from: `bundles` ships a project's bundles apart and reads them while mounted. Optional; without it the platform reads them. See [Asset database and bundles](#asset-database-and-bundles). |
 | `tile_map_format` | `tiled`, `null` | all | all | Reads maps made in a map editor: `tiled` reads Tiled's JSON maps and tilesets. Optional; see [2D games](docs/guides/sprites.md). |
 | `achievements` | `local`, `null` | all | all | A store's achievements, as events once a frame; `local` keeps them on the device. Stores' backends are game modules. See the `stores` sample and [ADR 0094](docs/adr/0094-store-services.md). |
 | `billing` | `local`, `null` | all | all | In-app purchases, as events once a frame; `local` sells what its configuration lists, for free, to test a game's shop. Stores' backends are game modules (ADR 0094). |
@@ -1249,7 +1252,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `cloud_saves` | `local`, `null` | all | all | Named save slots shared by a player's devices, with conflicts for the game to resolve; `local` plays the cloud in the user folder, and tries conflicts with two device names. Stores' backends are game modules (ADR 0095). |
 | `presence` | `local`, `null` | all | all | What friends see the player doing, sent at most once a frame; `local` logs it. Stores' backends are game modules ([ADR 0096](docs/adr/0096-presence-and-ads.md)). |
 | `ads` | `local`, `null` | all | all | Banners, full-screen and rewarded ads by placement, as events once a frame, not personalized until the game says so; `local` plays an ad's events without showing one. Ad networks' backends are game modules (ADR 0096). |
-| `save_storage` | `local_files`, `null` | all | all | Where saves are kept: `local_files` keeps two copies of each slot with checksums, so a write cut short never loses the last good one. The runtime's `Saves` upgrades old save formats and copies saves to `cloud_saves`. See the `saves` sample and [ADR 0097](docs/adr/0097-saves.md). |
+| `save_storage` | `local_files`, `null` | all | all | Where saves are kept: `local_files` keeps two copies of each slot with checksums, so a write cut short, or a full disk, never loses the last good one. The runtime's `Saves` upgrades old save formats and copies saves to `cloud_saves`. See the `saves` sample and [ADR 0097](docs/adr/0097-saves.md). |
 | `benchmark` | `shading`, `null` | all | all | Measures how fast the GPU is while the game runs, for the runtime's `GraphicsQuality` to choose a preset: `shading` times lit, textured pixels drawn off screen. Optional; without it the choice goes by the machine's memory ([ADR 0105](docs/adr/0105-graphics-quality.md)). |
 | `net_transport` | `enet`, `loopback`, `null` | all | all | Connections, with reliable and unreliable channels, and searches for hosts on the local network: `enet` sends them over UDP, and punches through a host's router toward a player the relay told it of, `loopback` within the program, for tests. The runtime's `Network` can make any of them a worse network, with `[network.simulate]`, and encrypts them with a `net_crypto` module. See the `arcade_duo` sample and [ADR 0114](docs/adr/0114-net-transport.md). |
 | `net_crypto` | `sodium`, `null` | all | all | Encrypts every message the `Network` sends: `sodium` uses libsodium for keys agreed for each connection, a host's identity that players can insist on, and sealed messages. See [ADR 0118](docs/adr/0118-encrypted-transport.md). |

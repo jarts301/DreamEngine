@@ -13,8 +13,9 @@ and ADRs when it starts.
 
 DreamEngine is built so that any capability can be swapped by editing a project's `dream.toml`.
 Every feature is an **interface** in `interfaces/`, with one or more **backends** in `modules/`,
-always including a `null` backend. The build compiles only the backends a project lists, and the
-first one that starts at run time is used ([ADR 0006](adr/0006-module-system.md)).
+always including a `null` backend, which CI checks (`tools/check_layers.py`). The build compiles
+only the backends a project lists, and the first one that starts at run time is used
+([ADR 0006](adr/0006-module-system.md)).
 
 Only the mandatory core, which every game needs and no game would swap, is not modular:
 
@@ -165,7 +166,7 @@ saved progress, music and settings, built this way and played on PC and phones.
 | Networking | Players on one local network or a dedicated server: connections over UDP through ENet, messages that must arrive and messages better lost than late, hosts found without typing an address, and a simulated worse network to test with; worlds kept in sync, with interpolation and prediction; servers in a Linux container; every message encrypted, and a server's identity checked. |
 | Workflow | Hot reload of shaders, models and textures; profiling; memory budgets; crash reports with stack traces and minidumps, uploaded to Sentry or Backtrace from Windows and Android; analytics, once the player agrees; screenshot tests. |
 | Power | A frame limit, and a lower one on battery, which also asks a phone's display to slow to match. |
-| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, and an Android APK and App Bundle, signed with the game's upload key for Google Play (ADR 0136); each with the game's icon, made from one image (ADR 0138). |
+| Shipping | Release builds with their symbols kept apart: a PC folder with the executable and `assets.pak`, which runs wherever it is put, whatever the folder is called (ADR 0189), and an Android APK and App Bundle, signed with the game's upload key for Google Play (ADR 0136); each with the game's icon, made from one image (ADR 0138). |
 
 Good fits today: puzzle and physics games, arcade and casual mobile games, 2D platformers and
 pixel-art games, top-down 2D games, small 3D scenes with props and animated characters, games
@@ -198,7 +199,7 @@ Not yet possible without writing engine code first:
 | Spatial structures | Very large open worlds (areas that load around the player, and rooms left out while out of sight, exist: ADR 0171, 0172) | Other modules of `visibility` |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
 | Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback, server authority with cheat checks, names, friends, lobbies and bans, a relay for players who host behind NAT, IPv6, reconnecting to a running match, matches only between players of one game version, limits on new connections, relays in several regions, the files and guide for hosting the services, matches checked between Macs, iPhones, Android phones and PCs, ranked play, with results, ratings, history, leaderboards and a sample's ranked mode, lobbies and friends that change as they happen over Nakama's realtime socket, players who meet on the relay connected directly where their routers allow, and each player sent only what they may see, exist: ADRs 0114, 0115, 0117 to 0123, 0125 to 0135) | The services running with a cloud provider, played from phones on mobile data, which also checks direct connections between phones on different networks; physics in rollback; Steam networking (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)) |
-| Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); assets, scenes and a level's areas load in the background, with their bundles (ADR 0170, 0171); still missing: bundles downloaded on demand, and textures by level of detail |
+| Asset streaming | Big games can't load everything at start | `asset_source`: `bundles`, `files` and `null` exist (ADR 0047); assets, scenes and a level's areas load in the background, with their bundles (ADR 0170, 0171); still missing: bundles downloaded on demand, and textures by level of detail |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
 
@@ -545,7 +546,7 @@ Android, macOS and iOS.
 | Achievements and billing | The first two store interfaces, with `null` and `local` backends, and the runtime's `Achievements` and `Billing`; Toppler Valley uses the `local` ones | ADR [0094](adr/0094-store-services.md) | `stores` |
 | Leaderboards and cloud saves | The next two, with conflicts between devices' saves for the game to resolve | ADR [0095](adr/0095-leaderboards-and-cloud-saves.md) | `stores`, `saves` |
 | Presence and ads | The last two; ads stay unpersonalized until the game says the player consented | ADR [0096](adr/0096-presence-and-ads.md) | `stores` |
-| Saves | `save_storage` with `local_files`, two copies of each slot with checksums, and `null`; the runtime's `Saves`, which upgrades old save formats step by step and copies saves to `cloud_saves` | ADR [0097](adr/0097-saves.md) | `saves` |
+| Saves | `save_storage` with `local_files`, two copies of each slot with checksums, and `null`; files that can't be read, or a full disk, never cost the player the ones kept; the runtime's `Saves`, which upgrades old save formats step by step and copies saves to `cloud_saves` | ADR [0097](adr/0097-saves.md) | `saves` |
 | Localization | `localization` with `po`, gettext's files, and `null`; the runtime's `Localization`, which starts in the system's language, falls back to the default language's text, fills in placeholders and chooses plural forms | ADR [0098](adr/0098-localization.md) | `localization` |
 | Display modes | Windowed, borderless and exclusive full screen with the screen's resolutions, as sharp and as large as the desktop on Retina Macs, as optional platform capabilities `sdl3` has on desktops; `set_vsync` on Vulkan, Direct3D 11 and 12, and OpenGL; the runtime's `Display`, which applies the player's choice at once and keeps it in `user:/settings/display.toml` | ADR [0099](adr/0099-display-modes.md) | `display`, `settings_menu` |
 | Translated UI documents | Elements marked `data-text="key"` show their key's text, translated again in place when the language changes, with the language's font loaded | ADR [0100](adr/0100-translating-ui-documents.md) | `ui`, `settings_menu` |

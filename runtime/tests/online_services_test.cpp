@@ -137,6 +137,15 @@ TEST_CASE("Online services send modes with the game's version, and leave a lobby
     CHECK(fake.left == 1);
     CHECK(online.lobby()->id == "b");
 
+    // Its version comes from another player's game, so it can't add lines to the log.
+    fake.coming.push_back(Event{.kind = EventKind::LobbyChanged,
+                                .lobby = {.id = "d", .code = "P5SV9", .mode = "duo@1\n[ERROR]"}});
+    online.update();
+    REQUIRE(online.events().size() == 1);
+    CHECK(online.events()[0].message ==
+          "That lobby plays version 1?[ERROR] and this game is version 1.4");
+    CHECK(fake.left == 2);
+
     fake.coming.push_back(Event{.kind = EventKind::UpdateRequired, .text = "1.5"});
     online.update();
     CHECK(online.update_required() == "1.5");

@@ -63,6 +63,16 @@ std::vector<Event> poll(OnlineService& service) {
 
 } // namespace
 
+TEST_CASE("A device's id that can't be read isn't replaced") {
+    Files files;
+    core::UserFiles held = files.user_files();
+    held.read = [](std::string_view) -> core::Result<std::string> {
+        return core::Error{core::ErrorCode::IoError, "in use"};
+    };
+    CHECK_FALSE(make()->start({.files = held}).has_value());
+    CHECK(files.stored.empty());
+}
+
 TEST_CASE("Signing in keeps the device's id, so the player is the same next time") {
     Files files;
     std::string first;
@@ -336,6 +346,15 @@ TEST_CASE("A lobby gathers friends, and starts them together on a free server") 
     REQUIRE(ana.find(EventKind::MatchFound) != nullptr);
     REQUIRE(ben.find(EventKind::MatchFound) != nullptr);
     CHECK(ben.find(EventKind::MatchFound)->match.port == 27200);
+
+    // Its players are on their way there: it isn't started again, on a server or the relay.
+    ana.service->start_lobby();
+    ana.service->start_lobby_on_relay("K7QX2", {});
+    ana.take();
+    ben.take();
+    REQUIRE(ana.find(EventKind::Failed) != nullptr);
+    CHECK(ana.find(EventKind::Failed)->message.find("has started") != std::string::npos);
+    CHECK(ben.find(EventKind::MatchFound) == nullptr);
 
     // The owner leaves: Ben owns it.
     ana.service->leave_lobby();

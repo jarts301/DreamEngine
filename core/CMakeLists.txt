@@ -74,6 +74,7 @@ if(DREAM_BUILD_TESTS)
             tests/profile_disabled_test.cpp
             tests/profile_test.cpp
             tests/result_test.cpp
+            tests/utf8_test.cpp
             tests/version_test.cpp
         LIBRARIES
             dream::core

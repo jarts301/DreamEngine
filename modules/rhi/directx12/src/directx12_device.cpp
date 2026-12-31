@@ -494,8 +494,6 @@ public:
         }
     }
 
-    // Without tearing, frames with vsync off still don't wait: the newest one is shown at the next
-    // refresh, as Vulkan's mailbox mode does.
     // Whether Windows can show frames mid-refresh, which windows need for vsync off to take
     // effect at once: Windows 10 1607 and later, with a driver that allows it.
     bool supports_tearing() const {
@@ -507,6 +505,8 @@ public:
                allowed != FALSE;
     }
 
+    // Without tearing, frames with vsync off still don't wait: the newest one is shown at the next
+    // refresh, as Vulkan's mailbox mode does.
     bool set_vsync(bool enabled) override {
         m_vsync = enabled;
         return true;
@@ -1182,11 +1182,9 @@ private:
                     ? by_preference->EnumAdapterByGpuPreference(
                           index, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter))
                     : m_factory->EnumAdapters1(index, &adapter);
-            if (found == DXGI_ERROR_NOT_FOUND) {
-                return nullptr;
-            }
+            // DXGI_ERROR_NOT_FOUND after the last one. Any other error would come for every index.
             if (FAILED(found)) {
-                continue;
+                return nullptr;
             }
             DXGI_ADAPTER_DESC1 desc{};
             adapter->GetDesc1(&desc);

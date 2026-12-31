@@ -249,14 +249,31 @@ def test_lobby(nakama, ana, ben):
           any(m["text"] == "hello there" and m["name"] == ben.name for m in status["messages"]))
     check("both are ready", all(member["ready"] for member in status["lobby"]["members"]))
     refused("only the owner starts", lambda: ben.rpc("dream_lobby_start"), "owner")
-    server_id = "test-" + uuid.uuid4().hex[:8]
-    nakama.server("dream_server_heartbeat", {
-        "id": server_id, "address": "203.0.113.9", "port": 27999, "key": "ab" * 32,
-        "mode": "test-lobby", "players": 0})
+    # Two servers: whichever of them the lobby gets, the other must stay free.
+    servers = {27998: "test-" + uuid.uuid4().hex[:8], 27999: "test-" + uuid.uuid4().hex[:8]}
+    for port, server_id in servers.items():
+        nakama.server("dream_server_heartbeat", {
+            "id": server_id, "address": "203.0.113.9", "port": port, "key": "ab" * 32,
+            "mode": "test-lobby", "players": 0})
     ana.rpc("dream_lobby_start")
     match = ben.rpc("dream_lobby_status", {"after": 1}).get("match")
     check("a started lobby gives every member the server",
-          match is not None and match["port"] == 27999)
+          match is not None and match["port"] in servers)
+    refused("a started lobby isn't started again", lambda: ana.rpc("dream_lobby_start"), "started")
+    refused("nor on a relay",
+            lambda: ana.rpc("dream_lobby_start", {"relay": "K7QX2", "key": ""}), "started")
+    check("its match stays", ben.rpc("dream_lobby_status", {"after": 1}).get("match") == match)
+    cy, dee = nakama.player(), nakama.player()
+    other = cy.rpc("dream_lobby_create", {"mode": "test-lobby"})["lobby"]
+    dee.rpc("dream_lobby_join", {"lobby": other["code"]})
+    cy.rpc("dream_lobby_ready", {"ready": True})
+    dee.rpc("dream_lobby_ready", {"ready": True})
+    cy.rpc("dream_lobby_start")
+    other_match = dee.rpc("dream_lobby_status", {"after": 0}).get("match")
+    check("the other server is still free for another lobby",
+          other_match is not None and {other_match["port"], match["port"]} == set(servers))
+    cy.rpc("dream_lobby_leave")
+    dee.rpc("dream_lobby_leave")
     refused("a started lobby takes no one else",
             lambda: nakama.player().rpc("dream_lobby_join", {"lobby": lobby["code"]}), "started")
     ana.rpc("dream_lobby_leave")
@@ -266,10 +283,11 @@ def test_lobby(nakama, ana, ben):
     ben.rpc("dream_lobby_leave")
     check("the last to leave closes it",
           ben.rpc("dream_lobby_status", {"after": 0}).get("gone") is True)
-    # The server goes, so later runs don't find it free.
-    nakama.server("dream_server_heartbeat", {
-        "id": server_id, "address": "203.0.113.9", "port": 27999, "key": "ab" * 32,
-        "mode": "test-lobby-gone", "players": 1})
+    # The servers go, so later runs don't find them free.
+    for port, server_id in servers.items():
+        nakama.server("dream_server_heartbeat", {
+            "id": server_id, "address": "203.0.113.9", "port": port, "key": "ab" * 32,
+            "mode": "test-lobby-gone", "players": 1})
 
 
 def test_realtime(nakama, ana, ben):

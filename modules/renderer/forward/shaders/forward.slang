@@ -75,7 +75,7 @@ Sampler2D emissive_texture : register(t6) : register(s6);
 // texel by texel, so without a sampler. Texture slot 1: binding 2 / register t1.
 [[vk::binding(2, 0)]]
 Texture2D<float4> light_data : register(t1);
-static const int k_light_texture_width = 256;
+static const uint k_light_texture_width = 256;
 #define DREAM_LIGHT_DATA 1
 
 #if defined(DREAM_HD)
@@ -316,34 +316,34 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
     }
     const float4 setup = light_texel(1);
     const float3 forward = light_texel(2).xyz;
-    const int tiles_x = int(counts.y + 0.5);
-    const int tiles_y = int(counts.z + 0.5);
-    const int slices = int(counts.w + 0.5);
+    const uint tiles_x = uint(counts.y + 0.5);
+    const uint tiles_y = uint(counts.z + 0.5);
+    const uint slices = uint(counts.w + 0.5);
 
     // The cluster, found as the renderer filled them: by the point's place on screen, which every
     // graphics API agrees on, and its depth along the camera's view.
     const float4 clip = mul(frame.view_projection, float4(world_position, 1.0));
     const float2 ndc = clip.xy / max(clip.w, 1e-5);
-    const int x = clamp(int((ndc.x * 0.5 + 0.5) * float(tiles_x)), 0, tiles_x - 1);
-    const int y = clamp(int((ndc.y * 0.5 + 0.5) * float(tiles_y)), 0, tiles_y - 1);
+    const uint x = min(uint(saturate(ndc.x * 0.5 + 0.5) * float(tiles_x)), tiles_x - 1);
+    const uint y = min(uint(saturate(ndc.y * 0.5 + 0.5) * float(tiles_y)), tiles_y - 1);
     const float depth = dot(world_position - frame.camera_position.xyz, forward);
-    const int z = clamp(int(log(max(depth, setup.x) / setup.x) * setup.y), 0, slices - 1);
-    const int cluster = (z * tiles_y + y) * tiles_x + x;
-    const float4 entry = light_texel(int(setup.z + 0.5) + cluster / 2);
+    const uint z = min(uint(log(max(depth, setup.x) / setup.x) * setup.y), slices - 1);
+    const uint cluster = (z * tiles_y + y) * tiles_x + x;
+    const float4 entry = light_texel(uint(setup.z + 0.5) + cluster / 2);
     const float2 list = (cluster % 2) == 0 ? entry.xy : entry.zw;
-    const int first = int(list.x + 0.5);
-    const int count = int(list.y + 0.5);
-    const int index_start = int(setup.w + 0.5);
+    const uint first = uint(list.x + 0.5);
+    const uint count = uint(list.y + 0.5);
+    const uint index_start = uint(setup.w + 0.5);
 
-    for (int item = 0; item < count; ++item) {
-        const int slot = first + item;
+    for (uint item = 0; item < count; ++item) {
+        const uint slot = first + item;
         const float4 packed = light_texel(index_start + slot / 4);
         // Picked out by branches rather than `packed[slot % 4]`: a Mali GPU's compiler copies a
         // vector indexed by a variable to memory, and the loads cost more than the rest (ADR 0076).
-        const int lane = slot % 4;
+        const uint lane = slot % 4;
         const float2 pair = lane < 2 ? packed.xy : packed.zw;
-        const int light = int(((lane % 2) == 0 ? pair.x : pair.y) + 0.5);
-        const int base = 3 + light * 5;
+        const uint light = uint(((lane % 2) == 0 ? pair.x : pair.y) + 0.5);
+        const uint base = 3 + light * 5;
         const float4 position_range = light_texel(base);
         const float4 color_type = light_texel(base + 1);
 
@@ -409,8 +409,8 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
 #if !defined(DREAM_WATER)
 #if defined(DREAM_HD)
 // Which images of the screen there are to read: 1 for ambient occlusion, 2 for decals.
-int screen_images() {
-    return int(frame.direction_to_light.w + 0.5) / 256;
+uint screen_images() {
+    return uint(frame.direction_to_light.w + 0.5) / 256;
 }
 
 // Puts the decals on the pixel (ADR 0165), over what its material gives. Blended parts have none.
@@ -456,7 +456,7 @@ float3 bounced(float occlusion, float3 color) {
 
 // The same for reflections, which come from fewer directions the smoother the surface: Lagarde's.
 float reflected_occlusion(float occlusion, float n_dot_v, float roughness) {
-    return saturate(pow(n_dot_v + occlusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + occlusion);
+    return saturate(pow(max(n_dot_v + occlusion, 0.0), exp2(-16.0 * roughness - 1.0)) - 1.0 + occlusion);
 }
 #endif
 

@@ -19,6 +19,7 @@ elseif(MSVC)
     target_compile_options(dream_icon_cook PRIVATE /permissive- /utf-8 /EHs-c- /GR-)
     target_compile_definitions(dream_icon_cook PRIVATE _HAS_EXCEPTIONS=0 NOMINMAX
         _CRT_SECURE_NO_WARNINGS)
+    target_sources(dream_icon_cook PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../cmake/utf8.manifest")
 else()
     target_compile_options(dream_icon_cook PRIVATE -fno-exceptions -fno-rtti)
 endif()

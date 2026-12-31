@@ -66,6 +66,8 @@ public:
     ~WinHttpSocket() override {
         WinHttpSocket::close();
     }
+    WinHttpSocket(const WinHttpSocket&) = delete;
+    WinHttpSocket& operator=(const WinHttpSocket&) = delete;
 
     bool send_text(std::string_view text, std::string& error) override {
         if (m_closed) {
@@ -73,7 +75,7 @@ public:
             return false;
         }
         const DWORD sent =
-            WinHttpWebSocketSend(m_socket.get(), WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+            WinHttpWebSocketSend(m_socket, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
                                  const_cast<char*>(text.data()), static_cast<DWORD>(text.size()));
         if (sent != NO_ERROR) {
             error = std::format("Sending on the WebSocket: Windows error {}", sent);
@@ -89,7 +91,7 @@ public:
             DWORD read = 0;
             WINHTTP_WEB_SOCKET_BUFFER_TYPE type{};
             const DWORD received =
-                WinHttpWebSocketReceive(m_socket.get(), chunk, sizeof(chunk), &read, &type);
+                WinHttpWebSocketReceive(m_socket, chunk, sizeof(chunk), &read, &type);
             if (received != NO_ERROR) {
                 error = m_closed ? std::string("The WebSocket is closed")
                                  : std::format("The WebSocket broke: Windows error {}", received);
@@ -99,7 +101,7 @@ public:
                 USHORT code = 0;
                 DWORD reason_size = 0;
                 char reason[128]{};
-                WinHttpWebSocketQueryCloseStatus(m_socket.get(), &code, reason, sizeof(reason),
+                WinHttpWebSocketQueryCloseStatus(m_socket, &code, reason, sizeof(reason),
                                                  &reason_size);
                 error = reason_size > 0 ? std::format("The server closed the WebSocket ({}: {})",
                                                       code, std::string_view(reason, reason_size))
@@ -126,15 +128,15 @@ public:
         }
         // Sends the close without waiting for the server's; closing the handle then ends a receive
         // that is waiting.
-        WinHttpWebSocketShutdown(m_socket.get(), WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr,
-                                 0);
-        WinHttpCloseHandle(m_socket.release());
+        WinHttpWebSocketShutdown(m_socket, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+        WinHttpCloseHandle(m_socket);
     }
 
 private:
     Handle m_session;
     Handle m_connection;
-    Handle m_socket;
+    // Closed once, by close(), from any thread: a call that uses it after that fails.
+    const HINTERNET m_socket;
     std::atomic<bool> m_closed{false};
 };
 
