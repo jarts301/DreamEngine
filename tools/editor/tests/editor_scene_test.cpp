@@ -335,6 +335,60 @@ TEST_CASE_FIXTURE(PrefabFixture, "Copies name each other, not the ones they were
     CHECK(scene.problem().empty());
 }
 
+TEST_CASE_FIXTURE(PrefabFixture, "Renaming an entity renames it where others name it") {
+    REQUIRE(scene.add_prefab("assets:/prefabs/lamp.toml").has_value());
+    scene.add_component("lid", "tied");
+    scene.set_setting("lid", "tied", "to", std::string("crate"));
+    scene.set_setting("lid", "tied", "note", std::string("lid"));
+    scene.add_component("crate", "tied");
+    scene.set_setting("crate", "tied", "to", std::string("lamp/bulb"));
+    // A part of a copy, tied to an entity outside it by a change in the copy.
+    scene.add_component("lamp/pole", "tied");
+    scene.set_setting("lamp/pole", "tied", "to", std::string("crate"));
+    REQUIRE(scene.problem().empty());
+
+    REQUIRE(scene.rename_entity("crate", "box").has_value());
+    CHECK(scene.problem().empty());
+    CHECK(scene.setting("lid", "tied", "to") == core::ConfigValue{std::string("box")});
+    CHECK(scene.setting("lamp/pole", "tied", "to") == core::ConfigValue{std::string("box")});
+    REQUIRE(scene.rename_entity("lid", "cover").has_value());
+    // The same word where it names nothing stays.
+    CHECK(scene.setting("cover", "tied", "note") == core::ConfigValue{std::string("lid")});
+
+    // A copy's new name is part of its parts' names.
+    scene.select("lamp/bulb");
+    REQUIRE(scene.rename_entity("lamp", "light").has_value());
+    CHECK(scene.problem().empty());
+    CHECK(scene.selected() == "light/bulb");
+    CHECK(scene.setting("box", "tied", "to") == core::ConfigValue{std::string("light/bulb")});
+    CHECK(scene.setting("light/pole", "tied", "to") == core::ConfigValue{std::string("box")});
+
+    // While the world can't be built, twice.
+    scene.add_component("cover", "spin");
+    scene.set_setting("cover", "spin", "speed", std::string("fast"));
+    REQUIRE_FALSE(scene.problem().empty());
+    REQUIRE(scene.rename_entity("box", "chest").has_value());
+    REQUIRE(scene.rename_entity("chest", "crate").has_value());
+    CHECK(scene.setting("cover", "tied", "to") == core::ConfigValue{std::string("crate")});
+    scene.remove_component("cover", "spin");
+    CHECK(scene.problem().empty());
+}
+
+TEST_CASE_FIXTURE(PrefabFixture, "Copies of a prefab and what is tied to its parts stay together") {
+    REQUIRE(scene.add_prefab("assets:/prefabs/lamp.toml").has_value());
+    scene.add_component("crate", "tied");
+    scene.set_setting("crate", "tied", "to", std::string("lamp/bulb"));
+    scene.add_component("lamp/pole", "tied");
+    scene.set_setting("lamp/pole", "tied", "to", std::string("crate"));
+    REQUIRE(scene.problem().empty());
+    select_all({"crate", "lamp"});
+    scene.duplicate_selected();
+    CHECK(scene.problem().empty());
+    CHECK(scene.setting("crate_2", "tied", "to") == core::ConfigValue{std::string("lamp_2/bulb")});
+    CHECK(scene.setting("lamp_2/pole", "tied", "to") == core::ConfigValue{std::string("crate_2")});
+    CHECK(scene.setting("crate", "tied", "to") == core::ConfigValue{std::string("lamp/bulb")});
+}
+
 TEST_CASE_FIXTURE(PrefabFixture, "A prefab's copies are edited apart from it") {
     CHECK(scene.prefabs() == std::vector<std::string>{"assets:/prefabs/lamp.toml"});
     scene.set_place_for_new({4.0f, 0.0f, 1.0f});
