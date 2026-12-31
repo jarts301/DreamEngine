@@ -164,14 +164,17 @@ public:
 
 private:
     core::Result<void> load_scene(runtime::App& app) {
-        m_camera.attach(nullptr, nullptr);
-        m_physics.attach(nullptr);
         auto world = app.scenes().load("assets:/scenes/house.toml");
         if (!world.has_value()) {
             return world.error();
         }
-        // Stops what the last one played before it is gone.
+        // The camera and the physics leave the old world before it goes, and what it played stops,
+        // the music with it: the new one starts with the radio.
+        m_camera.attach(nullptr, nullptr);
+        m_physics.attach(nullptr);
         m_audio.update(nullptr);
+        m_music.stop(0.0f);
+        m_plays = false;
         m_world = std::move(world).value();
         m_hero = m_world->find("hero");
         m_body = m_world->find("hero_body");

@@ -262,23 +262,31 @@ std::uint8_t buttons_of(std::span<const std::byte> input) {
     return input.empty() ? 0 : static_cast<std::uint8_t>(input[0]);
 }
 
-// "host", "host:port" or "[v6 address]:port", and the port given or `port`.
+// "host", "host:port", "[v6 address]" or "[v6 address]:port": the host, without brackets, and the
+// port given or `port`.
 std::pair<std::string, std::uint16_t> split_address(std::string_view text, std::uint16_t port) {
-    const std::size_t colon = text.rfind(':');
-    const bool bracketed = !text.empty() && text.front() == '[';
-    if (colon == std::string_view::npos || (!bracketed && text.find(':') != colon) ||
-        (bracketed && (colon == 0 || text[colon - 1] != ']'))) {
-        return {std::string(text), port};
+    std::string_view host = text;
+    std::string_view number;
+    if (const std::size_t bracket = text.find(']');
+        text.starts_with('[') && bracket != std::string_view::npos) {
+        host = text.substr(1, bracket - 1);
+        number = text.substr(bracket + 1);
+        if (!number.empty() && number.front() != ':') {
+            return {std::string(text), port};
+        }
+    } else if (const std::size_t colon = text.find(':');
+               colon != std::string_view::npos && colon == text.rfind(':')) {
+        host = text.substr(0, colon);
+        number = text.substr(colon);
     }
+    if (number.empty()) {
+        return {std::string(host), port};
+    }
+    number.remove_prefix(1);
     std::uint16_t given = 0;
-    const std::string_view number = text.substr(colon + 1);
     const auto parsed = std::from_chars(number.data(), number.data() + number.size(), given);
     if (parsed.ec != std::errc{} || parsed.ptr != number.data() + number.size() || given == 0) {
         return {std::string(text), port};
-    }
-    std::string_view host = text.substr(0, colon);
-    if (bracketed) {
-        host = host.substr(1, host.size() - 2);
     }
     return {std::string(host), given};
 }
@@ -415,6 +423,9 @@ public:
         for (End& end : m_ends) {
             if (end.rollback.playing() && end.rollback.disconnected()) {
                 end.rollback.stop();
+                // The lobby again, as at the start: a host there hosts no more until it is asked.
+                end.network.close();
+                end.other = 0;
                 set_status("The other player left");
                 show_lobby(true);
             }
@@ -711,6 +722,7 @@ private:
             break;
         case Event::Kind::Disconnected:
             if (event.peer == end.other && !end.rollback.playing() && first) {
+                end.other = 0;
                 set_status("Couldn't reach the other player");
                 show_lobby(true);
             }

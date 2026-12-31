@@ -151,12 +151,13 @@ public:
 
 private:
     core::Result<void> load_scene(runtime::App& app) {
-        m_camera.attach(nullptr, nullptr);
-        m_physics.attach(nullptr);
         auto world = app.scenes().load("assets:/scenes/steps.toml");
         if (!world.has_value()) {
             return world.error();
         }
+        // The camera and the physics leave the old world before it goes.
+        m_camera.attach(nullptr, nullptr);
+        m_physics.attach(nullptr);
         m_world = std::move(world).value();
         runtime::Registry& registry = m_world->registry();
         m_ball = m_world->find("ball");

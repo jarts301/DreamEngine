@@ -362,7 +362,9 @@ private:
                     m_physics.set_gravity(Vec3{0.0f, m_gravity, 0.0f});
                 }
                 if (tools.button("Restart")) {
-                    (void)restart(app);
+                    if (core::Result<void> restarted = restart(app); !restarted.has_value()) {
+                        DREAM_LOG_ERROR("{}", restarted.error().message);
+                    }
                 }
             }
             tools.end_window();

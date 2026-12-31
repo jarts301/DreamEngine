@@ -268,24 +268,31 @@ core::Result<void> read_target(runtime::ComponentContext& context) {
     return {};
 }
 
-// "host", "host:port" or "[v6 address]:port", and the port given or `port`.
+// "host", "host:port", "[v6 address]" or "[v6 address]:port": the host, without brackets, and the
+// port given or `port`.
 std::pair<std::string, std::uint16_t> split_address(std::string_view text, std::uint16_t port) {
-    const std::size_t colon = text.rfind(':');
-    const bool bracketed = !text.empty() && text.front() == '[';
-    if (colon == std::string_view::npos ||
-        (!bracketed && text.find(':') != colon) ||
-        (bracketed && (colon == 0 || text[colon - 1] != ']'))) {
-        return {std::string(text), port};
+    std::string_view host = text;
+    std::string_view number;
+    if (const std::size_t bracket = text.find(']');
+        text.starts_with('[') && bracket != std::string_view::npos) {
+        host = text.substr(1, bracket - 1);
+        number = text.substr(bracket + 1);
+        if (!number.empty() && number.front() != ':') {
+            return {std::string(text), port};
+        }
+    } else if (const std::size_t colon = text.find(':');
+               colon != std::string_view::npos && colon == text.rfind(':')) {
+        host = text.substr(0, colon);
+        number = text.substr(colon);
     }
+    if (number.empty()) {
+        return {std::string(host), port};
+    }
+    number.remove_prefix(1);
     std::uint16_t given = 0;
-    const std::string_view number = text.substr(colon + 1);
     const auto parsed = std::from_chars(number.data(), number.data() + number.size(), given);
     if (parsed.ec != std::errc{} || parsed.ptr != number.data() + number.size() || given == 0) {
         return {std::string(text), port};
-    }
-    std::string_view host = text.substr(0, colon);
-    if (bracketed) {
-        host = host.substr(1, host.size() - 2);
     }
     return {std::string(host), given};
 }
@@ -621,8 +628,8 @@ public:
         } else if (m_scripted) {
             run_script(app);
         } else if (app.input().was_pressed("throw") && !m_interface.wants_pointer() &&
-                   !m_lobby_shown && !m_standings_shown && !m_results_shown && !m_account_shown &&
-                   m_role != Role::Server) {
+                   !m_lobby_shown && !m_friends_shown && !m_standings_shown && !m_results_shown &&
+                   !m_account_shown && m_role != Role::Server) {
             const auto pointer = app.input().pointer_position();
             throw_from(app, pointer.x, pointer.y);
         }
@@ -1050,6 +1057,8 @@ private:
     // Hosting, as a player (Role::Host) or as a server without one (Role::Server). False, with the
     // reason in the status, when the port couldn't be opened.
     bool start_hosting(Role role, bool relay = false) {
+        // A search under way would find this very host, and join it.
+        m_joining = false;
         const bool server = role == Role::Server;
         const core::Result<void> hosting = m_host_network.host(net_transport::HostDesc{
             .address = relay ? std::string("relay") : m_bind,
@@ -2862,7 +2871,9 @@ private:
         }
         m_audio.play(m_click_sound, audio::PlayDesc{.bus = audio::Bus::Interface});
         if (event.element_id == "host") {
-            start_hosting(Role::Host);
+            if (m_role == Role::Alone && m_guests[0].host == 0) {
+                start_hosting(Role::Host);
+            }
         } else if (event.element_id == "join") {
             start_joining({});
         } else if (event.element_id == "host_online") {
@@ -2891,6 +2902,7 @@ private:
                    on_account_click(event.element_id)) {
             // The friends panel's, the standings' and the results', or the player's own.
         } else if (event.element_id == "alone") {
+            m_joining = false;
             show_lobby(false);
         } else if (event.element_id == "restart") {
             if (m_role == Role::Guest) {

@@ -228,8 +228,9 @@ private:
 
         const runtime::InputActions::PointerPosition pointer = app.input().pointer_position();
         const platform::SurfaceSize size = app.surface_size();
-        // The top strip of a touch screen holds the two switches.
-        if (pointer.y < 0.12f * static_cast<float>(size.height)) {
+        // The top strip of a touch screen holds the two switches. With a keyboard they have keys.
+        if (app.input().last_source() == runtime::InputActions::Source::Touch &&
+            pointer.y < 0.12f * static_cast<float>(size.height)) {
             if (pointer.x < 0.5f * static_cast<float>(size.width)) {
                 switch_scene();
             } else {
