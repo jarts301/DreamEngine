@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -554,7 +555,6 @@ int make_project(const std::vector<std::string_view>& arguments) {
     return 0;
 }
 
-
 // The version line in a game's find_package(DreamEngine <major>.<minor>[.<patch>] ...).
 const std::regex& find_package_pattern() {
     static const std::regex pattern(R"(find_package\(\s*DreamEngine\s+(\d+)\.(\d+)(\.\d+)?)");
@@ -602,8 +602,16 @@ int update_project(const std::vector<std::string_view>& arguments) {
         return fail(std::format("'{}' has no find_package(DreamEngine <version> ...)",
                                 lists_path.string()));
     }
-    const int wanted_major = std::stoi(match[1].str());
-    const int wanted_minor = std::stoi(match[2].str());
+    int wanted_major = 0;
+    int wanted_minor = 0;
+    for (const auto& [group, number] : {std::pair(1, &wanted_major), std::pair(2, &wanted_minor)}) {
+        const std::string digits = match[static_cast<std::size_t>(group)].str();
+        if (std::from_chars(digits.data(), digits.data() + digits.size(), *number).ec !=
+            std::errc{}) {
+            return fail(std::format("'{}' asks for a DreamEngine version that can't be: {}",
+                                    lists_path.string(), digits));
+        }
+    }
     const int sdk_major = static_cast<int>(version.major_number);
     const int sdk_minor = static_cast<int>(version.minor_number);
     if (std::pair(wanted_major, wanted_minor) > std::pair(sdk_major, sdk_minor)) {

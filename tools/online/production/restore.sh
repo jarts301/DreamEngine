@@ -10,7 +10,11 @@ test -f "$backup" || { echo "No backup at $backup"; exit 1; }
 compose="docker compose -f services.yml"
 $compose stop nakama
 # Inside the database's container, which trusts its own socket: no password on a command line.
-$compose exec -T database \
-    pg_restore --username postgres --dbname nakama --clean --if-exists --no-owner < "$backup"
+if ! $compose exec -T database \
+    pg_restore --username postgres --dbname nakama --clean --if-exists --no-owner < "$backup"; then
+    echo "The restore failed, and the database may hold only a part of $backup. Nakama stays" \
+        "stopped: restore again, or start it with '$compose start nakama'" >&2
+    exit 1
+fi
 $compose start nakama
 echo "Restored $backup"

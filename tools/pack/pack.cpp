@@ -98,7 +98,7 @@ int main(int argc, char** argv) {
     std::map<std::string, std::vector<std::string>> bundles;
     std::optional<dream::core::AssetDatabase> database;
     if (const std::optional<std::vector<char>> text = read_file(folder / "asset_database.toml");
-        text.has_value() && fs::exists(folder / "asset_database.toml")) {
+        text.has_value() && fs::exists(folder / "asset_database.toml", error)) {
         dream::core::Result<dream::core::AssetDatabase> parsed = dream::core::AssetDatabase::parse(
             std::string_view(text->data(), text->size()));
         if (!parsed.has_value()) {

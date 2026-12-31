@@ -137,6 +137,51 @@ TEST_CASE("The inspector renames, reparents, and adds and removes components") {
     CHECK(nothing.showed("Select an entity to see its components"));
 }
 
+TEST_CASE("Text left by selecting another entity goes to the one it was typed for") {
+    const std::unique_ptr<EditorPanel> panel = make_panel();
+    FakeScene scene = crate_scene();
+    FakeUi typing;
+    panel->draw(typing, scene);
+
+    // The press that leaves the field also selects the ground, before the inspector is drawn.
+    scene.select("ground");
+    FakeUi leaving;
+    leaving.typing = true;
+    leaving.typed["Name"] = "box";
+    leaving.typed["axis##spin.axis"] = "x";
+    panel->draw(leaving, scene);
+    CHECK(scene.selected() == "ground");
+    REQUIRE(scene.find("ground") != nullptr);
+    CHECK(scene.find("crate") == nullptr);
+    CHECK(scene.setting("box", "spin", "axis") == ConfigValue{std::string("x")});
+
+    // Only once: then the selected one is shown, even while something is typed elsewhere.
+    FakeUi after;
+    after.typing = true;
+    after.typed["Name"] = "floor";
+    panel->draw(after, scene);
+    CHECK(scene.selected() == "floor");
+    CHECK(scene.find("box") != nullptr);
+
+    // One that is gone isn't drawn again.
+    scene.remove_entity("floor");
+    scene.select("box");
+    FakeUi gone;
+    gone.typing = true;
+    panel->draw(gone, scene);
+    CHECK(gone.showed("axis##spin.axis"));
+}
+
+TEST_CASE("The inspector shows whole numbers too large for its control as the largest") {
+    const std::unique_ptr<EditorPanel> panel = make_panel();
+    FakeScene scene = crate_scene();
+    scene.set_setting("crate", "spin", "turns", std::int64_t{5'000'000'000});
+    FakeUi ui;
+    panel->draw(ui, scene);
+    // Shown, not changed.
+    CHECK(scene.setting("crate", "spin", "turns") == ConfigValue{std::int64_t{5'000'000'000}});
+}
+
 TEST_CASE("The inspector changes a prefab's entity for its copy, and takes the change back") {
     const std::unique_ptr<EditorPanel> panel = make_panel();
     FakeScene scene;
