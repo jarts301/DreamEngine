@@ -48,7 +48,7 @@ class HostingScriptsTest(unittest.TestCase):
         self.program("docker", 'case "$*" in\n'
                                '    *config*) echo relay ;;\n'
                                '    *"ps -q"*) echo 0123 ;;\n'
-                               f"    inspect*) echo '{state}' ;;\n"
+                               f"    inspect*) printf '%s\\n' '{state}' ;;\n"
                                'esac\n')
 
     def test_all_well(self):
