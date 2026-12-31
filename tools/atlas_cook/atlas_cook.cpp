@@ -204,6 +204,7 @@ int main(int argc, char** argv) {
         out << '"' << image.name << "\" = [" << image.x << ", " << image.y << ", " << image.width
             << ", " << image.height << "]\n";
     }
+    out.close();
     if (!out) {
         return fail("can't write " + output_atlas.string());
     }

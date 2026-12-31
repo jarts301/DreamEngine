@@ -82,6 +82,7 @@ bool write_file(const std::filesystem::path& path, std::span<const std::byte> by
     std::filesystem::create_directories(path.parent_path(), ignored);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.close();
     return static_cast<bool>(out);
 }
 

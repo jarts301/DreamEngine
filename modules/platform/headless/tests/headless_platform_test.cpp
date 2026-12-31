@@ -114,6 +114,43 @@ TEST_CASE("The headless platform reads assets from a folder and keeps user files
     CHECK_FALSE(platform->write_user_file("../escape.toml", bytes_of("no")).has_value());
 }
 
+TEST_CASE("The headless platform tells a file that can't be read from one that isn't there") {
+    const Folder folder("unreadable");
+    fs::create_directories(folder.path / "data" / "saves" / "slot.sav");
+    const std::unique_ptr<platform::Platform> platform =
+        create(std::format("[platform.headless]\ndata = '{}'\n", toml_path(folder.path / "data")));
+    const auto missing = platform->read_file(platform::FileRoot::User, "saves/none.sav");
+    REQUIRE_FALSE(missing.has_value());
+    CHECK(missing.error().code == core::ErrorCode::NotFound);
+    const auto nowhere = platform->read_file(platform::FileRoot::User, "none/none.sav");
+    REQUIRE_FALSE(nowhere.has_value());
+    CHECK(nowhere.error().code == core::ErrorCode::NotFound);
+    // A folder in its place is there, and never reads.
+    const auto unreadable = platform->read_file(platform::FileRoot::User, "saves/slot.sav");
+    REQUIRE_FALSE(unreadable.has_value());
+    CHECK(unreadable.error().code == core::ErrorCode::IoError);
+    // Nor can it be replaced, which leaves nothing behind.
+    CHECK_FALSE(platform->write_user_file("saves/slot.sav", bytes_of("new")).has_value());
+    CHECK(fs::is_directory(folder.path / "data" / "saves" / "slot.sav"));
+    CHECK_FALSE(fs::exists(folder.path / "data" / "saves" / "slot.sav.tmp"));
+}
+
+#if defined(__linux__)
+TEST_CASE("The headless platform keeps the old file when the disk is full") {
+    const Folder folder("full");
+    fs::create_directories(folder.path / "data");
+    const std::unique_ptr<platform::Platform> platform =
+        create(std::format("[platform.headless]\ndata = '{}'\n", toml_path(folder.path / "data")));
+    REQUIRE(platform->write_user_file("slot.sav", bytes_of("old")).has_value());
+    // Taking the file's bytes, and failing as they are written out, which is when it closes.
+    fs::create_symlink("/dev/full", folder.path / "data" / "slot.sav.tmp");
+    REQUIRE_FALSE(platform->write_user_file("slot.sav", bytes_of("new")).has_value());
+    const auto kept = platform->read_file(platform::FileRoot::User, "slot.sav");
+    REQUIRE(kept.has_value());
+    CHECK(text_of(kept.value()) == "old");
+}
+#endif
+
 TEST_CASE("The headless platform reads assets from an archive") {
     Folder folder("archive");
     const fs::path archive_path = folder.path / "server.pak";

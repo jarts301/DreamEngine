@@ -75,6 +75,8 @@ all of this.
 `find_match` signs in first if needed, so a game rarely calls it alone. The id is kept in the user
 file `online_device.txt`: deleting it makes the player a new one. A program that plays more than
 one player, as a check does, gives each its own file: `initialize(app, "online_device_2.txt")`.
+When the file is there and can't be read, such as while another program holds it, `initialize` fails
+rather than make the player a new one; the game can try again.
 
 `SignedIn` carries the player's id (Nakama's user id), their name, and the session token. A banned
 player's sign-in fails, saying for how long and why.

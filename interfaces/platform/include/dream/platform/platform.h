@@ -183,7 +183,9 @@ public:
     // Sleeps until an event arrives. Used while paused, to avoid draining the battery.
     [[nodiscard]] virtual Event wait_event() = 0;
 
-    // `path` is relative to `root`, uses forward slashes, and has no "." or ".." parts.
+    // `path` is relative to `root`, uses forward slashes, and has no "." or ".." parts. The error is
+    // NotFound only for a file that isn't there, and IoError for one that is and can't be read, such
+    // as while another program holds it: what keeps a player's files makes new ones for NotFound.
     [[nodiscard]] virtual core::Result<std::vector<std::byte>>
     read_file(FileRoot root, std::string_view path) = 0;
 

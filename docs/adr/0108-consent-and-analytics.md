@@ -21,7 +21,7 @@ Transparency's prompt, and the User Messaging Platform for ads.
   `ConsentChanged` when one changes. Analytics, crash uploads and `Ads::use_consent` follow it.
 - **Nothing is sent until the player agrees.** A project can set a purpose to `"opt_out"` in
   `[consent]`, which allows it until they refuse. That is the project's decision to make, where the
-  law lets it.
+  law lets it. While the kept answers can't be read, nothing is allowed, as they may be refusals.
 - **The game asks**, on a screen of its own: `needs_asking` says whether there is anything to ask,
   and `set` keeps an answer. The settings menu shows a checkbox for each purpose the game lists a
   module for, so players can change their mind.

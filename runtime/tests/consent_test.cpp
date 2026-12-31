@@ -179,6 +179,28 @@ TEST_CASE("A project can allow a purpose until the player refuses") {
     CHECK_FALSE(Consent::allowed_at_start(wrong.app, Purpose::Analytics));
 }
 
+TEST_CASE("Nothing is allowed while the player's answers can't be read") {
+    Fixture fixture("[consent]\ncrash_reports = \"opt_out\"");
+    {
+        Consent consent;
+        REQUIRE(consent.initialize(fixture.app, nullptr).has_value());
+        consent.set(Purpose::CrashReports, false);
+    }
+    const std::string path(Consent::k_answers_path.substr(std::string_view("user:/").size()));
+    const std::string kept = fixture.file(path);
+    REQUIRE_FALSE(kept.empty());
+    fixture.platform.unreadable.push_back(path);
+    CHECK_FALSE(Consent::allowed_at_start(fixture.app, Purpose::CrashReports));
+    {
+        Consent consent;
+        REQUIRE(consent.initialize(fixture.app, nullptr).has_value());
+        CHECK_FALSE(consent.allowed(Purpose::CrashReports));
+        CHECK_FALSE(consent.needs_asking());
+    }
+    // What the player answered is still there, for when it can be.
+    CHECK(fixture.file(path) == kept);
+}
+
 TEST_CASE("Kept answers that don't read count as not asked") {
     const Consent::Answers none{};
     CHECK(Consent::parse("analytics = ") == none);

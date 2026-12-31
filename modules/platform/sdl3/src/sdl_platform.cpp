@@ -378,7 +378,10 @@ public:
         std::size_t size = 0;
         void* const data = SDL_LoadFile(full_path.value().c_str(), &size);
         if (data == nullptr) {
-            return sdl_error(core::ErrorCode::NotFound, std::format("Could not read '{}'", path));
+            const std::string problem = SDL_GetError();
+            return core::Error{is_there(root, full_path.value()) ? core::ErrorCode::IoError
+                                                                 : core::ErrorCode::NotFound,
+                               std::format("Could not read '{}': {}", path, problem)};
         }
 
         const auto* const bytes = static_cast<const std::byte*>(data);
@@ -537,7 +540,6 @@ public:
         return sdl3::open_websocket(request);
     }
 
-    // Modification times, in nanoseconds. Assets inside the APK or an archive have none.
     std::optional<std::string> program_folder() const override {
 #if defined(SDL_PLATFORM_ANDROID)
         return std::nullopt;
@@ -547,6 +549,7 @@ public:
 #endif
     }
 
+    // Modification times, in nanoseconds. Assets inside the APK or an archive have none.
     std::optional<std::int64_t> file_version(FileRoot root, std::string_view path) override {
 #if defined(SDL_PLATFORM_ANDROID)
         if (root == FileRoot::Assets) {
@@ -586,16 +589,42 @@ public:
 
         // Writing to a temporary name first means a crash can't leave a half-written file.
         const std::string temporary = target + ".tmp";
-        if (!SDL_SaveFile(temporary.c_str(), data.data(), data.size())) {
-            return sdl_error(core::ErrorCode::IoError, std::format("Could not write '{}'", path));
+        std::string failed;
+        if (!save_file(temporary, data)) {
+            failed = "write";
+        } else if (!SDL_RenamePath(temporary.c_str(), target.c_str())) {
+            failed = "replace";
+        } else {
+            return {};
         }
-        if (!SDL_RenamePath(temporary.c_str(), target.c_str())) {
-            return sdl_error(core::ErrorCode::IoError, std::format("Could not replace '{}'", path));
-        }
-        return {};
+        const core::Error error =
+            sdl_error(core::ErrorCode::IoError, std::format("Could not {} '{}'", failed, path));
+        SDL_RemovePath(temporary.c_str());
+        return error;
     }
 
 private:
+    // As SDL_SaveFile, which doesn't tell when closing the file fails. The last of the data is only
+    // written then, so on a full disk half a file would pass for a whole one.
+    static bool save_file(const std::string& full_path, std::span<const std::byte> data) {
+        SDL_IOStream* const stream = SDL_IOFromFile(full_path.c_str(), "wb");
+        if (stream == nullptr) {
+            return false;
+        }
+        const bool written = SDL_WriteIO(stream, data.data(), data.size()) == data.size();
+        return SDL_CloseIO(stream) && written;
+    }
+
+    // Whether a file that couldn't be read exists. Not asked of an APK's, which nothing else holds.
+    static bool is_there([[maybe_unused]] FileRoot root, const std::string& full_path) {
+#if defined(SDL_PLATFORM_ANDROID)
+        if (root == FileRoot::Assets) {
+            return false;
+        }
+#endif
+        return SDL_GetPathInfo(full_path.c_str(), nullptr);
+    }
+
     core::Result<std::string> resolve(FileRoot root, std::string_view path) {
         if (root == FileRoot::User) {
             return user_root(path);

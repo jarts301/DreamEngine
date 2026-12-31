@@ -13,6 +13,7 @@ if(DREAM_BUILD_TESTS)
         SOURCES
             tests/test_main.cpp
             tests/display_modes_test.cpp
+            tests/files_test.cpp
         LIBRARIES
             dream::module_platform_sdl3
             SDL3::SDL3

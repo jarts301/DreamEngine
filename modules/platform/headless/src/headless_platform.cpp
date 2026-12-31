@@ -132,12 +132,20 @@ std::optional<fs::path> find_program_folder() {
 }
 
 core::Result<std::vector<std::byte>> read_whole_file(const fs::path& path, std::string_view name) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    std::error_code error;
+    if (fs::status(path, error).type() == fs::file_type::not_found) {
         return core::Error{core::ErrorCode::NotFound, std::format("No such file: {}", name)};
+    }
+    std::ifstream file(path, std::ios::binary);
+    // Linux opens a folder as a file, which then can't be read.
+    if (!file || fs::is_directory(path, error)) {
+        return core::Error{core::ErrorCode::IoError, std::format("Could not read '{}'", name)};
     }
     std::vector<char> bytes((std::istreambuf_iterator<char>(file)),
                             std::istreambuf_iterator<char>());
+    if (file.bad()) {
+        return core::Error{core::ErrorCode::IoError, std::format("Could not read '{}'", name)};
+    }
     std::vector<std::byte> contents(bytes.size());
     std::memcpy(contents.data(), bytes.data(), bytes.size());
     return contents;
@@ -344,15 +352,20 @@ public:
             std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
             file.write(reinterpret_cast<const char*>(data.data()),
                        static_cast<std::streamsize>(data.size()));
+            // What a full disk has no room for may fail only here.
+            file.close();
             if (!file) {
+                fs::remove(temporary, error);
                 return core::Error{core::ErrorCode::IoError,
                                    std::format("Could not write '{}'", path)};
             }
         }
         fs::rename(temporary, target, error);
         if (error) {
+            const std::string reason = error.message();
+            fs::remove(temporary, error);
             return core::Error{core::ErrorCode::IoError,
-                               std::format("Could not replace '{}': {}", path, error.message())};
+                               std::format("Could not replace '{}': {}", path, reason)};
         }
         return {};
     }
