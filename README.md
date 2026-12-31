@@ -922,8 +922,9 @@ two fights to the frame, one with a player dropping for three seconds in the mid
 
 ## Screenshot tests
 
-A `[screenshot]` table in a game's `dream.toml` captures one frame, saves it next to the program,
-and compares it with a reference image, failing the run if they differ by more than a tolerance:
+A `[screenshot]` table in a game's `dream.toml` captures one frame, saves it as `screenshot.png` in
+the folder the game was started from (on phones, the app's own files), and compares it with a
+reference image, failing the run if they differ by more than a tolerance:
 
 ```toml
 [screenshot]
