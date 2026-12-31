@@ -413,14 +413,17 @@ jobs:
       # The first APK downloads what Gradle needs once; the other five then
       # build in parallel from those downloads.
       - name: Package the samples as APKs
+        id: apks
         run: |
           python3 tools/retry.py --if-download-fails -- \
             cmake --build --preset android-arm64-debug --target dream_hello_game_apk
           cmake --build --preset android-arm64-debug --target dream_cube_apk dream_render_demo_apk \
             dream_physics_demo_apk dream_arcade_demo_apk dream_toppler_apk
 
+      # Only once the packages were made: a cache is never written again, so a part of the downloads
+      # would stay a part.
       - name: Save Gradle's downloads
-        if: always() && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: steps.apks.outcome == 'success' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
