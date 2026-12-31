@@ -9,8 +9,10 @@ one, runs for over 25 seconds or takes over 2 GB is kept in <build>/fuzz/found/<
 running the fuzzer's program with that file as its only argument does it again.
 
 --same tries the same inputs every time, from the seeds alone, so a pull request passes or fails by
-what it changes and not by luck. --public prints nothing of what was found but the fuzzer's name,
-since a public log would tell everyone how to crash the games that are out.
+what it changes and not by luck. It empties its corpus first, so it takes no --corpus.
+
+--public prints nothing of what was found but the fuzzer's name, since a public log would tell
+everyone how to crash the games that are out.
 
 The status is 0 when no fuzzer found anything, 1 when one did, and 2 when one couldn't run.
 """
@@ -101,6 +103,8 @@ def main(arguments=None):
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--public", action="store_true", help="don't print what was found")
     options = parser.parse_args(arguments)
+    if options.same and options.corpus:
+        parser.error("--same starts from the seeds alone and would empty the --corpus folder")
 
     build = options.build.resolve()
     # --same empties its corpus, so it has one of its own.
