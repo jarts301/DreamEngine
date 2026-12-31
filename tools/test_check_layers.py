@@ -14,6 +14,7 @@ class CheckLayersTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.write("interfaces/physics/CMakeLists.txt", "dream_add_interface(physics)\n")
+        self.write("modules/physics/null/CMakeLists.txt", "dream_add_module(physics null)\n")
 
     def write(self, relative, text):
         path = self.root / relative
@@ -178,6 +179,22 @@ class CheckLayersTest(unittest.TestCase):
 
     def test_cmake_comments_are_ignored(self):
         self.assert_clean("core/CMakeLists.txt", "# Used by dream::runtime later.\n")
+
+    def test_every_interface_needs_a_null_module(self):
+        self.write("interfaces/audio/CMakeLists.txt", "dream_add_interface(audio)\n")
+        self.write("modules/audio/mixer/CMakeLists.txt", "dream_add_module(audio mixer)\n")
+        self.assertEqual(
+            check_repository(self.root),
+            ["interfaces/audio: needs a null module, in modules/audio/null"],
+        )
+        self.assert_clean("modules/audio/null/CMakeLists.txt", "dream_add_module(audio null)\n")
+
+    def test_objective_c_is_checked_too(self):
+        self.assert_violation(
+            "modules/physics/jolt/src/a.mm",
+            '#import "dream/runtime/app.h"\n',
+            "modules must not include",
+        )
 
     def test_commented_include_is_ignored(self):
         self.assert_clean("core/src/a.cpp", '// #include "dream/runtime/app.h"\n')

@@ -13,8 +13,9 @@ and ADRs when it starts.
 
 DreamEngine is built so that any capability can be swapped by editing a project's `dream.toml`.
 Every feature is an **interface** in `interfaces/`, with one or more **backends** in `modules/`,
-always including a `null` backend. The build compiles only the backends a project lists, and the
-first one that starts at run time is used ([ADR 0006](adr/0006-module-system.md)).
+always including a `null` backend, which CI checks (`tools/check_layers.py`). The build compiles
+only the backends a project lists, and the first one that starts at run time is used
+([ADR 0006](adr/0006-module-system.md)).
 
 Only the mandatory core, which every game needs and no game would swap, is not modular:
 
@@ -198,7 +199,7 @@ Not yet possible without writing engine code first:
 | Spatial structures | Very large open worlds (areas that load around the player, and rooms left out while out of sight, exist: ADR 0171, 0172) | Other modules of `visibility` |
 | Saves in the stores' clouds | Players change devices (saves with checksums and upgrades exist, ADR 0097) | `cloud_saves` modules, in games (ADR 0095) |
 | Online play beyond the local network | Most multiplayer games are played over the internet (local matches, kept in sync, dedicated servers, encrypted traffic, matchmaking onto servers, rollback, server authority with cheat checks, names, friends, lobbies and bans, a relay for players who host behind NAT, IPv6, reconnecting to a running match, matches only between players of one game version, limits on new connections, relays in several regions, the files and guide for hosting the services, matches checked between Macs, iPhones, Android phones and PCs, ranked play, with results, ratings, history, leaderboards and a sample's ranked mode, lobbies and friends that change as they happen over Nakama's realtime socket, players who meet on the relay connected directly where their routers allow, and each player sent only what they may see, exist: ADRs 0114, 0115, 0117 to 0123, 0125 to 0135) | The services running with a cloud provider, played from phones on mobile data, which also checks direct connections between phones on different networks; physics in rollback; Steam networking (Phase 16, [#133](https://github.com/jarts301/DreamEngine/issues/133)) |
-| Asset streaming | Big games can't load everything at start | `asset_source`: `bundles` and `files` exist (ADR 0047); assets, scenes and a level's areas load in the background, with their bundles (ADR 0170, 0171); still missing: bundles downloaded on demand, and textures by level of detail |
+| Asset streaming | Big games can't load everything at start | `asset_source`: `bundles`, `files` and `null` exist (ADR 0047); assets, scenes and a level's areas load in the background, with their bundles (ADR 0170, 0171); still missing: bundles downloaded on demand, and textures by level of detail |
 
 What is already done is in [section 4](#4-the-plan), phase by phase, with the samples that show it.
 
