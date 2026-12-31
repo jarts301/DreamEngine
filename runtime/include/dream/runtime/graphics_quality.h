@@ -69,7 +69,7 @@ struct QualityChanged {
 //     volumetric_fog = false        # and this, light in fog.
 //     screen_reflections = false    # And this one.
 //     lod_error_scale = 2.0
-//     crowd_reach_scale = 0.5       # How far plants are drawn (ADR 0190).
+//     crowd_reach_scale = 0.5       # How far plants are drawn (ADR 0191).
 //     cost = 0.6                    # What one of the window's pixels costs in this preset, in
 //                                   # pixels of the benchmark; 1.5 for medium and 2 for high. More
 //                                   # for a game that draws a lot.

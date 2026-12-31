@@ -396,7 +396,7 @@ constexpr rhi::TextureFormat k_occlusion_format = rhi::TextureFormat::Rgba8Unorm
 // Where nothing is drawn, no motion is this large, by which hd_temporal.slang tells it.
 constexpr float k_no_motion = 1000.0f;
 
-// Crowds (ADR 0190): how many versions of a part are drawn, the full one included, how many cells a
+// Crowds (ADR 0191): how many versions of a part are drawn, the full one included, how many cells a
 // run of hd_crowd_compute.slang looks at, how many draws a run of hd_crowd_draws_compute.slang
 // starts, and the most a frame has of draws and of copies chosen, over every view.
 constexpr std::size_t k_crowd_versions = 4;
@@ -834,9 +834,9 @@ struct Settings {
     float reflection_distance = 20.0f;
     // Room for the light of rooms, in rows of 4 KB, taken once there is any (ADR 0187).
     std::uint32_t baked_light_rows = 4096;
-    // Multiplies how far crowds are drawn, which only a lowered quality changes (ADR 0190).
+    // Multiplies how far crowds are drawn, which only a lowered quality changes (ADR 0191).
     float crowd_reach_scale = 1.0f;
-    // Whether water mirrors what is on the screen, not only the sky and rooms (ADR 0192).
+    // Whether water mirrors what is on the screen, not only the sky and rooms (ADR 0193).
     bool water_reflections = true;
 };
 
@@ -1710,10 +1710,10 @@ struct Pipelines {
     OwnedPipeline decal_color;
     OwnedPipeline decal_surface;
     OwnedPipeline light_pattern;
-    // Choosing crowds' copies (ADR 0190). Only where the device can.
+    // Choosing crowds' copies (ADR 0191). Only where the device can.
     OwnedPipeline crowd_draws;
     OwnedPipeline crowd;
-    // The scene copied, for water to be drawn over it (ADR 0192).
+    // The scene copied, for water to be drawn over it (ADR 0193).
     OwnedPipeline scene_copy;
     OwnedPipeline water;
     OwnedPipeline water_fog;
@@ -2319,7 +2319,7 @@ private:
                                                                 const Mat4& view_projection) const;
 
     // Has the graphics card choose the copies of crowds that each view draws: the camera, which is
-    // view 0, and with their shadows, the sun's cascades and then the lights' views (ADR 0190).
+    // view 0, and with their shadows, the sun's cascades and then the lights' views (ADR 0191).
     void prepare_crowds(rhi::CommandList& commands, const Frame& frame,
                         std::span<const core::Frustum> cascades, bool every_light, bool first_pass,
                         FrameStats& stats);
@@ -2458,7 +2458,7 @@ private:
     // The camera's place and directions, for the passes over the whole screen (ADR 0163).
     void place_screen(const View& plain, const Mat4& drawn, const Mat4& last);
     // The stretches of water in view, over the scene as drawn so far, in a pass of their own
-    // (ADR 0192). `bind_scene` binds what lit surfaces read.
+    // (ADR 0193). `bind_scene` binds what lit surfaces read.
     [[nodiscard]] core::Result<void> make_water_grid();
     [[nodiscard]] bool prepare_water(const Frame& frame, const core::Frustum* bounds);
     template <typename BindScene> void draw_water(rhi::CommandList& commands, const Frame& frame,
@@ -2557,7 +2557,7 @@ private:
     OwnedTexture m_room_light;
     std::vector<std::pair<float, std::uint32_t>> m_room_order;
 
-    // Crowds (ADR 0190): the draws the graphics card fills in, the copies it chose, as the lit pass
+    // Crowds (ADR 0191): the draws the graphics card fills in, the copies it chose, as the lit pass
     // and shadows read them and as the first pass does, and the frame's draws.
     // Water's grid, the scene without water, and the stretches in view this frame.
     OwnedBuffer m_water_grid;

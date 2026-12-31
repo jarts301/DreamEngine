@@ -11,7 +11,7 @@
 
 namespace dream::water {
 
-// The waves on a lake, a pond or a sea (ADR 0192). They are few and plain enough that the renderer
+// The waves on a lake, a pond or a sea (ADR 0193). They are few and plain enough that the renderer
 // draws them and the game asks for the same ones, such as to know how high a boat floats.
 
 // One long, straight wave.

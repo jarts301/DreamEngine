@@ -605,7 +605,7 @@ They need `vegetation = ["instanced", "null"]` and `water = ["waves", "null"]` l
 card itself chooses which plants to draw, and the water shows its bottom, mirrors its shores and has foam.
 What has `floats` rides on its waves, and `Waters::at` tells the game how high they are.
 `samples/nature` shows them, [Nature](docs/guides/nature.md) explains them, and ADR
-[0189](docs/adr/0189-indirect-draws.md) to [0192](docs/adr/0192-water.md) record the design.
+[0190](docs/adr/0190-indirect-draws.md) to [0193](docs/adr/0193-water.md) record the design.
 
 ## Fog
 
@@ -1206,7 +1206,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | Interface | Backends | Windows | Android | Notes |
 |---|---|---|---|---|
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
-| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants and water (ADR 0163 to 0166, 0187, 0188, 0190 and 0192). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
+| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants and water (ADR 0163 to 0166, 0187, 0188, 0191 and 0193). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
 | `upscaler` | `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |

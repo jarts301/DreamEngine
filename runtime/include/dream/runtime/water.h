@@ -25,7 +25,7 @@ struct FlatWater {
     std::uint32_t circle_indices = 0;
 };
 
-// A lake, a pond, a flooded hall or a stretch of sea (ADR 0192), level around its entity. The
+// A lake, a pond, a flooded hall or a stretch of sea (ADR 0193), level around its entity. The
 // entity may be turned around +Y, and its scale isn't used. In scene files, all optional:
 //
 //     [entities.lake.water]

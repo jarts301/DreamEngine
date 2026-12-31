@@ -327,7 +327,7 @@ struct ClearColor {
     float a = 1.0f;
 };
 
-// What CommandList::draw_indexed_indirect reads from a storage buffer (ADR 0189), as every API lays
+// What CommandList::draw_indexed_indirect reads from a storage buffer (ADR 0190), as every API lays
 // it out. Shaders write it as two elements, the first of them holding all but the last number.
 // The last two stay 0, as OpenGL ES 3.1 has no first instance.
 struct DrawIndexedArguments {
@@ -501,7 +501,7 @@ public:
                                         std::uint32_t instance_count) = 0;
 
     // The same, with the numbers read from a storage buffer when the draw runs, so that a dispatch
-    // before it chooses what is drawn (ADR 0189): a DrawIndexedArguments at `offset`, a multiple of
+    // before it chooses what is drawn (ADR 0190): a DrawIndexedArguments at `offset`, a multiple of
     // 16. Needs bind_index_buffer rather than bind_frame_geometry. Draws nothing where
     // Device::supports_indirect_draws is false, which is the default.
     virtual void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) {
@@ -657,7 +657,7 @@ public:
         return true;
     }
 
-    // Whether CommandList::draw_indexed_indirect draws (ADR 0189). Every backend's device does
+    // Whether CommandList::draw_indexed_indirect draws (ADR 0190). Every backend's device does
     // where supports_compute is true, the null one's running nothing.
     [[nodiscard]] virtual bool supports_indirect_draws() const {
         return false;

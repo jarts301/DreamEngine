@@ -30,7 +30,7 @@ struct GrownPlants {
     std::optional<GpuBuffer> buffer;
 };
 
-// Thousands of copies of one model on the ground around the entity (ADR 0191): grass, bushes,
+// Thousands of copies of one model on the ground around the entity (ADR 0192): grass, bushes,
 // trees, stones or rubble. The same settings always give the same plants. In scene files, all but
 // the model optional:
 //

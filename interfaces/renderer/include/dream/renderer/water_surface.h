@@ -10,7 +10,7 @@ namespace dream::renderer {
 
 inline constexpr std::size_t k_most_water_waves = 8;
 
-// A level stretch of water with waves on it (ADR 0192).
+// A level stretch of water with waves on it (ADR 0193).
 struct WaterSurface {
     // From its own space, where it lies around the origin at y = 0, to the world: a place and a
     // turn around +Y.

@@ -1,4 +1,4 @@
-# 0191. Vegetation
+# 0192. Vegetation
 
 - Status: Accepted
 - Date: 2026-12-31
@@ -20,7 +20,7 @@ gives the plants and cells of them.
 ground is the triangles of models that the scene names, so no terrain or physics is needed. Nothing is saved: the
 same settings give the same plants.
 
-**The renderer draws them as crowds** ([ADR 0190](0190-crowds.md)).
+**The renderer draws them as crowds** ([ADR 0191](0191-crowds.md)).
 
 **Two areas with one seed stand in the same places,** so a trunk and its leaves can be two models.
 

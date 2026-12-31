@@ -35,7 +35,7 @@ struct FakeTrailBatch {
     renderer::ParticleBlend blend = renderer::ParticleBlend::Additive;
 };
 
-// One crowd, with its cells copied (ADR 0190).
+// One crowd, with its cells copied (ADR 0191).
 struct FakeCrowd {
     renderer::Crowd crowd;
     std::vector<renderer::CrowdCell> cells;
@@ -92,7 +92,7 @@ struct FakeRendererState {
     bool draws_baked_light = false;
     std::vector<renderer::BakedRoom> rooms;
     std::vector<renderer::BakedRoomId> unloaded_rooms;
-    // Whether it draws crowds and water (ADR 0190, 0192).
+    // Whether it draws crowds and water (ADR 0191, 0193).
     bool draws_crowds = false;
     bool draws_water = false;
 };

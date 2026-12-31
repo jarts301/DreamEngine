@@ -1,5 +1,5 @@
 // Plants in a grid, each moved at random within its square, which spreads them evenly without
-// looking planted (ADR 0191). Everything about one follows from its square and the seed, and not
+// looking planted (ADR 0192). Everything about one follows from its square and the seed, and not
 // from those before it, so moving a hill changes only what grows on it.
 
 #include "dream/core/config.h"

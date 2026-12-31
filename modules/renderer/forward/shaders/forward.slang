@@ -13,7 +13,7 @@
 // The 'forward_hd' renderer's hd_ files define DREAM_HD, to read what is drawn before this pass: how
 // much of the surroundings' light reaches each pixel (ADR 0163), the decals on it and the patterns
 // lights shine through (ADR 0165), and fog that lights shine into (ADR 0164). hd_water.slang defines
-// DREAM_WATER, and has the lights from here without the surfaces (ADR 0192).
+// DREAM_WATER, and has the lights from here without the surfaces (ADR 0193).
 //
 // The build also compiles these files once for each of the game's material shaders (ADR 0143), with
 // DREAM_MATERIAL defined: material_surface.slang then includes the game's file, and its functions

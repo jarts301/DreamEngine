@@ -554,7 +554,7 @@ public:
                 ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
                 // Draws may also read it as instances (ADR 0080).
                 : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                      // And what to draw (ADR 0189).
+                      // And what to draw (ADR 0190).
                       VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         const VkBufferCreateInfo buffer_info{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -3202,7 +3202,7 @@ private:
             m_storage_fragment_frame.has_value() &&
             m_frame_number - *m_storage_fragment_frame < k_frames_in_flight;
         // Draws may read storage buffers as instances too, before their vertex shaders (ADR 0080),
-        // and what to draw before that (ADR 0189).
+        // and what to draw before that (ADR 0190).
         barrier(VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
                     (fragments_read ? k_shaders
                                     : VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |

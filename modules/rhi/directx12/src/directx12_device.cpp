@@ -1211,7 +1211,7 @@ private:
             (compute ? m_compute_root_signature : m_root_signature) = std::move(created).value();
         }
 
-        // What draw_indexed_indirect reads (ADR 0189).
+        // What draw_indexed_indirect reads (ADR 0190).
         const D3D12_INDIRECT_ARGUMENT_DESC draw{.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED};
         const D3D12_COMMAND_SIGNATURE_DESC draws{.ByteStride = sizeof(DrawIndexedArguments),
                                                  .NumArgumentDescs = 1,

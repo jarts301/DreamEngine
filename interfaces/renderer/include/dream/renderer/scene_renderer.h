@@ -155,7 +155,7 @@ struct MeshDraw {
 };
 
 // One part drawn in thousands of places, such as grass, for which the graphics card itself works
-// out which are in view and how simple each may be (ADR 0190).
+// out which are in view and how simple each may be (ADR 0191).
 struct Crowd {
     // What is drawn. Its `model`, `joint_matrices`, `id` and `in_sight` aren't used, and it can't
     // be blended.
@@ -539,9 +539,9 @@ struct Frame {
     std::span<const FogPatch> fog_patches{};
     // The nearest are drawn when there are more than a renderer takes (ADR 0187).
     std::span<const BakedLight> baked_light{};
-    // Only for a renderer whose draws_crowds is true (ADR 0190).
+    // Only for a renderer whose draws_crowds is true (ADR 0191).
     std::span<const Crowd> crowds{};
-    // Only for a renderer whose draws_water is true (ADR 0192).
+    // Only for a renderer whose draws_water is true (ADR 0193).
     std::span<const WaterSurface> water{};
 };
 
@@ -642,7 +642,7 @@ struct Quality {
     bool screen_reflections = true;
     // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
     float lod_error_scale = 1.0f;
-    // Multiplies how far from the camera copies of crowds are drawn, and cast shadows (ADR 0190).
+    // Multiplies how far from the camera copies of crowds are drawn, and cast shadows (ADR 0191).
     float crowd_reach_scale = 1.0f;
 
     friend bool operator==(const Quality&, const Quality&) = default;
@@ -739,13 +739,13 @@ public:
         (void)room;
     }
 
-    // An optional capability (ADR 0190): whether it draws Frame::crowds, once load_shaders is done.
+    // An optional capability (ADR 0191): whether it draws Frame::crowds, once load_shaders is done.
     // By default it doesn't, and copies are drawn as meshes of their own.
     [[nodiscard]] virtual bool draws_crowds() const {
         return false;
     }
 
-    // An optional capability (ADR 0192): whether it draws Frame::water, once load_shaders is done.
+    // An optional capability (ADR 0193): whether it draws Frame::water, once load_shaders is done.
     // By default it doesn't, and water is drawn as a flat mesh.
     [[nodiscard]] virtual bool draws_water() const {
         return false;

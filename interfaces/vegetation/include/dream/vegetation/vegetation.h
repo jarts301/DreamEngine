@@ -13,7 +13,7 @@
 
 namespace dream::vegetation {
 
-// Works out where thousands of plants, stones and the like stand on the ground (ADR 0191), from a
+// Works out where thousands of plants, stones and the like stand on the ground (ADR 0192), from a
 // few numbers, so that nobody places each by hand and no file holds them. The same numbers give the
 // same plants on every machine.
 

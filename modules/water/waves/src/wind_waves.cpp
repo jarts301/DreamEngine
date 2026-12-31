@@ -1,5 +1,5 @@
 // Waves as a steady wind raises them: a few long ones along it, and shorter, lower ones that spread
-// out to its sides, none a round share of another, so that they never seem to repeat (ADR 0192).
+// out to its sides, none a round share of another, so that they never seem to repeat (ADR 0193).
 
 #include "dream/core/config.h"
 #include "dream/core/module_registry.h"

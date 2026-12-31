@@ -1,4 +1,4 @@
-# 0190. Crowds: the graphics card chooses what it draws
+# 0191. Crowds: the graphics card chooses what it draws
 
 - Status: Accepted
 - Date: 2026-12-31
@@ -17,7 +17,7 @@ They stay on the graphics card and never change. `CrowdCell`s group them by wher
 **`forward_hd` chooses in two steps.** The processor leaves out cells that are out of view or reach, tens of them. A
 compute shader looks at each copy in the rest, leaves out what the view doesn't see, picks how simple the
 model may be, and writes the instances that the usual shaders read. Then each version is one draw
-([ADR 0189](0189-indirect-draws.md)). The camera's view, the sun's shadows and lamps' shadows each get their
+([ADR 0190](0190-indirect-draws.md)). The camera's view, the sun's shadows and lamps' shadows each get their
 own.
 
 **Copies shrink away at the end of their reach** rather than vanish.

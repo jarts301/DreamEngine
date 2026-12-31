@@ -453,12 +453,12 @@ public:
         return m_last_stats.baked_rooms;
     }
 
-    // How many copies of Plants the last frame gave the graphics card to choose from (ADR 0190), or
+    // How many copies of Plants the last frame gave the graphics card to choose from (ADR 0191), or
     // drew one by one where the renderer has no such choice.
     [[nodiscard]] std::uint32_t last_plant_count() const noexcept {
         return m_last_stats.crowd_copies + m_plants_as_meshes;
     }
-    // How many stretches of water the last frame drew with waves (ADR 0192).
+    // How many stretches of water the last frame drew with waves (ADR 0193).
     [[nodiscard]] std::uint32_t last_water_count() const noexcept {
         return m_last_stats.water;
     }

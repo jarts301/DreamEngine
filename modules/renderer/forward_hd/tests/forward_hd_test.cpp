@@ -597,7 +597,7 @@ std::ptrdiff_t starting(const Hd& hd, std::string_view with) {
 
 } // namespace
 
-TEST_CASE("forward_hd has the graphics card choose a crowd's copies (ADR 0190)") {
+TEST_CASE("forward_hd has the graphics card choose a crowd's copies (ADR 0191)") {
     Hd plain(k_no_bloom);
     CHECK_FALSE(plain.renderer->draws_crowds());
 
@@ -641,7 +641,7 @@ TEST_CASE("forward_hd draws a crowd's detailed and plain versions apart") {
     CHECK(starting(hd, "indirect") == 2);
 }
 
-TEST_CASE("forward_hd draws water over a copy of the scene (ADR 0192)") {
+TEST_CASE("forward_hd draws water over a copy of the scene (ADR 0193)") {
     Hd hd(k_no_bloom);
     REQUIRE(hd.renderer->draws_water());
     const std::array meshes{part(1, {})};

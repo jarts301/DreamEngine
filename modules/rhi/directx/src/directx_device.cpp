@@ -163,7 +163,7 @@ struct BufferResource {
     // first bound so, and the dispatch it was last copied after (ADR 0080).
     ComPtr<ID3D11Buffer> instances;
     std::optional<std::uint64_t> copied_after;
-    // The same for what indirect draws read, which can't be a structured buffer either (ADR 0189).
+    // The same for what indirect draws read, which can't be a structured buffer either (ADR 0190).
     ComPtr<ID3D11Buffer> arguments;
     std::optional<std::uint64_t> arguments_copied_after;
 };

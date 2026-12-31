@@ -1,4 +1,4 @@
-# 0189. Draws whose numbers are in a buffer
+# 0190. Draws whose numbers are in a buffer
 
 - Status: Accepted
 - Date: 2026-12-31
