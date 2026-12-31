@@ -3,6 +3,9 @@
 # A rejected file stops CMake, so each invalid case runs this script again in a child process with
 # DREAM_TEST_INVALID_FILE set.
 
+# As the engine's CMakeLists.txt, whose rules what is included here has in a game's build.
+cmake_minimum_required(VERSION 3.25)
+
 include("${CMAKE_CURRENT_LIST_DIR}/../DreamModuleConfig.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../DreamCookConfig.cmake")
 
