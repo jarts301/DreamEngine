@@ -7,10 +7,12 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/environment.h"
 #include "dream/runtime/particles.h"
+#include "dream/runtime/plants.h"
 #include "dream/runtime/sight.h"
 #include "dream/runtime/sprites.h"
 #include "dream/runtime/texture.h"
 #include "dream/runtime/tile_map_files.h"
+#include "dream/runtime/water.h"
 
 #include <algorithm>
 #include <array>
@@ -1574,6 +1576,188 @@ void Renderer::release_room_light() {
     });
 }
 
+void Renderer::use_shader(const ModelAsset& model, const ModelPart& part, const MeshRenderer& mesh,
+                          renderer::MeshDraw& draw, bool crowd) {
+    if (part.material >= model.material_shaders.size()) {
+        return;
+    }
+    const ModelMaterialShader& shaded = model.material_shaders[part.material];
+    if (!shaded.shader || shaded.shader->info.id == 0) {
+        return;
+    }
+    draw.shader = shaded.shader->info.id;
+    draw.entity_values = mesh.entity_values;
+    draw.more_entity_values = mesh.more_entity_values;
+    if (shaded.moves > 0.0f) {
+        draw.shader_moves = true;
+        if (!draw.bounds.empty()) {
+            const Vec3 room{shaded.moves, shaded.moves, shaded.moves};
+            draw.bounds = core::Aabb{draw.bounds.min - room, draw.bounds.max + room};
+        }
+    }
+    m_material_uses.push_back(
+        MaterialUse{.mesh = (crowd ? m_crowds.size() : m_meshes.size()) - 1,
+                    .crowd = crowd,
+                    .material = &shaded,
+                    .own = mesh.parameters.empty() ? nullptr : &mesh.parameters});
+}
+
+void Renderer::gather_plants(const World& world, const renderer::View& view) {
+    // One by one, plants cost the processor time, so only the nearest are drawn.
+    constexpr std::size_t k_most_as_meshes = 4000;
+    const bool crowds = m_backend->draws_crowds();
+    const core::Frustum seen = core::frustum_from(view.view_projection);
+    static const MeshRenderer k_plain;
+    m_plant_cells.clear();
+    for (const auto [entity, plants] : world.registry().view<const Plants>().each()) {
+        if (plants.model == nullptr || plants.grown == nullptr || plants.grown->copies.empty()) {
+            continue;
+        }
+        if (!crowds || !plants.grown->buffer.has_value()) {
+            for (const renderer::CrowdCell& cell : plants.grown->cells) {
+                const Vec3 nearest{std::clamp(view.eye.x, cell.bounds.min.x, cell.bounds.max.x),
+                                   std::clamp(view.eye.y, cell.bounds.min.y, cell.bounds.max.y),
+                                   std::clamp(view.eye.z, cell.bounds.min.z, cell.bounds.max.z)};
+                const float distance = core::length(nearest - view.eye);
+                if (distance < plants.reach && core::intersects(seen, cell.bounds)) {
+                    m_plant_cells.push_back({distance, &plants, &cell});
+                }
+            }
+            continue;
+        }
+        const ModelAsset& model = *plants.model;
+        for (const ModelPart& part : model.parts) {
+            if (part.skin >= 0) {
+                continue;
+            }
+            renderer::MeshMaterial material = model.materials[part.material];
+            material.base_color = multiply(
+                material.base_color, core::Vec4{plants.tint.x, plants.tint.y, plants.tint.z, 1.0f});
+            m_crowds.push_back(renderer::Crowd{.mesh = {.vertices = model.vertices.get(),
+                                                        .indices = model.indices.get(),
+                                                        .first_index = part.first_index,
+                                                        .index_count = part.index_count,
+                                                        .material = material,
+                                                        .casts_shadows = plants.shadow_reach > 0.0f,
+                                                        .bounds = part.bounds,
+                                                        .lods = part.lods,
+                                                        .takes_decals = false},
+                                               .copies = plants.grown->buffer->get(),
+                                               .cells = plants.grown->cells,
+                                               .reach = plants.reach,
+                                               .shadow_reach = plants.shadow_reach});
+            use_shader(model, part, k_plain, m_crowds.back().mesh, true);
+        }
+    }
+
+    std::ranges::stable_sort(m_plant_cells, {}, &PlantCell::distance);
+    for (const PlantCell& near_by : m_plant_cells) {
+        const Plants& plants = *near_by.plants;
+        const ModelAsset& model = *plants.model;
+        const std::span<const renderer::CrowdCopy> copies =
+            std::span(plants.grown->copies).subspan(near_by.cell->first, near_by.cell->count);
+        for (const renderer::CrowdCopy& copy : copies) {
+            const float distance = core::length(copy.position - view.eye);
+            if (distance >= plants.reach) {
+                continue;
+            }
+            if (m_plants_as_meshes >= k_most_as_meshes) {
+                return;
+            }
+            ++m_plants_as_meshes;
+            // As hd_crowd_compute.slang has them shrink away.
+            const float scale =
+                copy.scale * std::min((plants.reach - distance) / (plants.reach * 0.2f), 1.0f);
+            const core::Quat turn{
+                copy.turn.x, copy.turn.y, copy.turn.z,
+                std::sqrt(std::max(1.0f - core::dot(copy.turn, copy.turn), 0.0f))};
+            const Mat4 place = core::transform(copy.position, turn, Vec3{scale, scale, scale});
+            for (const ModelPart& part : model.parts) {
+                if (part.skin >= 0) {
+                    continue;
+                }
+                renderer::MeshMaterial material = model.materials[part.material];
+                const Vec3 tint = plants.tint * copy.shade;
+                material.base_color =
+                    multiply(material.base_color, core::Vec4{tint.x, tint.y, tint.z, 1.0f});
+                m_meshes.push_back(renderer::MeshDraw{
+                    .vertices = model.vertices.get(),
+                    .indices = model.indices.get(),
+                    .first_index = part.first_index,
+                    .index_count = part.index_count,
+                    .model = place,
+                    .material = material,
+                    .casts_shadows = distance < plants.shadow_reach,
+                    .bounds = part.bounds,
+                    .lods = part.lods,
+                    .takes_decals = false,
+                });
+                use_shader(model, part, k_plain, m_meshes.back(), false);
+            }
+        }
+    }
+}
+
+void Renderer::gather_water(const World& world) {
+    for (const auto [entity, transform, water] :
+         world.registry().view<const WorldTransform, const Water>().each()) {
+        const Mat4 to_world = room_to_world(transform.matrix);
+        const core::Vec2 half = water.size * 0.5f;
+        if (!m_backend->draws_water()) {
+            if (water.flat == nullptr) {
+                continue;
+            }
+            m_meshes.push_back(renderer::MeshDraw{
+                .vertices = water.flat->vertices.get(),
+                .indices = water.flat->indices.get(),
+                .first_index = water.round ? water.flat->square_indices : 0,
+                .index_count =
+                    water.round ? water.flat->circle_indices : water.flat->square_indices,
+                .model = to_world * core::scaling(Vec3{half.x, 1.0f, half.y}),
+                .material = {.base_color = {water.color.x, water.color.y, water.color.z, 0.8f},
+                             .roughness = std::max(water.roughness, 0.1f),
+                             .alpha_mode = renderer::AlphaMode::Blend},
+                .casts_shadows = false,
+                .bounds = {Vec3{-1.0f, 0.0f, -1.0f}, Vec3{1.0f, 0.0f, 1.0f}},
+                .takes_decals = false,
+            });
+            continue;
+        }
+        renderer::WaterSurface surface{.to_world = to_world,
+                                       .half_size = half,
+                                       .round = water.round,
+                                       .color = water.color,
+                                       .clarity = water.clarity,
+                                       .roughness = water.roughness,
+                                       .refraction = water.refraction,
+                                       .foam = water.foam};
+        const std::size_t count = std::min(water.raised.size(), surface.waves.size());
+        for (std::size_t index = 0; index < count; ++index) {
+            const water::Wave& wave = water.raised[index];
+            const float steps = water::k_full_turn / wave.length;
+            surface.waves[index] = {wave.way.x * steps, wave.way.y * steps,
+                                    water::phase_at(wave, water.seconds), wave.height};
+        }
+        if (count > 0) {
+            // As steep as the waves are, up to a light chop, and with the wind.
+            float steepness = 0.0f;
+            for (std::size_t index = 0; index < count; ++index) {
+                steepness += water.raised[index].height / water.raised[index].length;
+            }
+            surface.ripples = std::min(steepness * 3.0f, 0.18f);
+            const core::Vec2 way = water.raised.front().way;
+            constexpr double k_repeats = 512.0;
+            const auto drifted = [&](double speed, core::Vec2 toward) {
+                return core::Vec2{
+                    static_cast<float>(std::fmod(water.seconds * speed * toward.x, k_repeats)),
+                    static_cast<float>(std::fmod(water.seconds * speed * toward.y, k_repeats))};
+            };
+            surface.drift = {drifted(0.35, way), drifted(0.22, core::Vec2{-way.y, way.x})};
+        }
+        m_water.push_back(surface);
+    }
+}
+
 void Renderer::place_material_parameters() {
     // Every use of one material shares its bytes, which lets the renderer draw them together, and
     // each entity with parameters of its own gets a copy with those over it.
@@ -1605,7 +1789,8 @@ void Renderer::place_material_parameters() {
     // Only now that the bytes have stopped moving.
     for (std::size_t index = 0; index < m_material_uses.size(); ++index) {
         const MaterialUse& use = m_material_uses[index];
-        m_meshes[use.mesh].shader_parameters =
+        renderer::MeshDraw& draw = use.crowd ? m_crowds[use.mesh].mesh : m_meshes[use.mesh];
+        draw.shader_parameters =
             std::span(m_material_bytes).subspan(places[index], use.material->shader->info.size);
     }
 }
@@ -1626,6 +1811,9 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
         m_material_time.value_or(m_app != nullptr ? m_app->running_seconds() : 0.0));
     m_meshes.clear();
     m_material_uses.clear();
+    m_crowds.clear();
+    m_water.clear();
+    m_plants_as_meshes = 0;
     if (const std::optional<CameraView> camera = camera_view(world, size); camera.has_value()) {
         frame.view = renderer::View{.view_projection = camera->view_projection,
                                     .eye = camera->eye,
@@ -1823,31 +2011,15 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                         !hidden(core::transformed(
                             transform.matrix, core::Aabb{bounds.min - room, bounds.max + room}));
                 }
-                if (!has_shader) {
-                    continue;
-                }
-                const ModelMaterialShader& shaded = model.material_shaders[part.material];
-                if (!shaded.shader || shaded.shader->info.id == 0) {
-                    continue;
-                }
-                draw.shader = shaded.shader->info.id;
-                draw.entity_values = mesh.entity_values;
-                draw.more_entity_values = mesh.more_entity_values;
-                if (shaded.moves > 0.0f) {
-                    draw.shader_moves = true;
-                    if (!draw.bounds.empty()) {
-                        const Vec3 room{shaded.moves, shaded.moves, shaded.moves};
-                        draw.bounds = core::Aabb{draw.bounds.min - room, draw.bounds.max + room};
-                    }
-                }
-                m_material_uses.push_back(
-                    MaterialUse{.mesh = m_meshes.size() - 1,
-                                .material = &shaded,
-                                .own = mesh.parameters.empty() ? nullptr : &mesh.parameters});
+                use_shader(model, part, mesh, draw, false);
             }
         }
+        gather_plants(world, *frame.view);
+        gather_water(world);
         place_material_parameters();
         frame.meshes = m_meshes;
+        frame.crowds = m_crowds;
+        frame.water = m_water;
 
         // Point and spot lights, where their entities are (ADR 0037).
         m_lights.clear();

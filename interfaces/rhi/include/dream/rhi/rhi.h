@@ -327,6 +327,17 @@ struct ClearColor {
     float a = 1.0f;
 };
 
+// What CommandList::draw_indexed_indirect reads from a storage buffer (ADR 0190), as every API lays
+// it out. Shaders write it as two elements, the first of them holding all but the last number.
+// The last two stay 0, as OpenGL ES 3.1 has no first instance.
+struct DrawIndexedArguments {
+    std::uint32_t index_count = 0;
+    std::uint32_t instance_count = 0;
+    std::uint32_t first_index = 0;
+    std::int32_t vertex_offset = 0;
+    std::uint32_t first_instance = 0;
+};
+
 // How a pipeline's depth test compares what it draws with what is there.
 enum class DepthCompare : std::uint8_t {
     Less,
@@ -489,6 +500,15 @@ public:
     virtual void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                         std::uint32_t instance_count) = 0;
 
+    // The same, with the numbers read from a storage buffer when the draw runs, so that a dispatch
+    // before it chooses what is drawn (ADR 0190): a DrawIndexedArguments at `offset`, a multiple of
+    // 16. Needs bind_index_buffer rather than bind_frame_geometry. Draws nothing where
+    // Device::supports_indirect_draws is false, which is the default.
+    virtual void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) {
+        (void)arguments;
+        (void)offset;
+    }
+
     // Limits drawing to a rectangle, or with nullopt to the whole surface, which is also how each
     // render pass starts.
     virtual void set_scissor(std::optional<ScissorRect> rect) = 0;
@@ -635,6 +655,12 @@ public:
     // shaders blend them themselves.
     [[nodiscard]] virtual bool filters_depth_compares() const {
         return true;
+    }
+
+    // Whether CommandList::draw_indexed_indirect draws (ADR 0190). Every backend's device does
+    // where supports_compute is true, the null one's running nothing.
+    [[nodiscard]] virtual bool supports_indirect_draws() const {
+        return false;
     }
 
     // A pipeline that runs a compute shader, for CommandList::dispatch. An error where

@@ -1,0 +1,104 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample.
+[app]
+window = "hidden"
+title = "Dream Nature Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+# Each frame moves the scene on by this many seconds, however long it took, so that the leaves
+# and the waves are the same everywhere.
+step = 0.016667
+quit_after_frames = @QUIT_AFTER@
+@VIEW@
+
+[input.actions]
+quit = ["key:escape"]
+orbit_left = ["key:a"]
+orbit_right = ["key:d"]
+zoom_in = ["key:w"]
+zoom_out = ["key:s"]
+drag = ["mouse:left"]
+plants = ["key:1"]
+weather = ["key:2"]
+pause = ["key:space"]
+
+[renderer]
+bloom = true
+bloom_intensity = 0.4
+bloom_threshold = 1.5
+ambient_occlusion = true
+
+# As far as the trees on the other shore: the shadows of what is further end where these do.
+[renderer.shadows]
+distance = 90.0
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+# Simpler versions of each model (docs/adr/0032, 0042), which the many small bushes need most.
+[lods]
+levels = 3
+reduction = 0.3
+min_triangles = 64
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+vegetation = ["instanced"]
+water = ["waves"]
+mesh_simplifier = ["meshoptimizer"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+vegetation = ["instanced"]
+water = ["waves"]
+mesh_simplifier = ["meshoptimizer"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+vegetation = ["instanced"]
+water = ["waves"]
+mesh_simplifier = ["meshoptimizer"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+vegetation = ["instanced"]
+water = ["waves"]
+mesh_simplifier = ["meshoptimizer"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+sky = ["atmosphere"]
+vegetation = ["instanced"]
+water = ["waves"]
+mesh_simplifier = ["meshoptimizer"]
+texture_decoder = ["ktx", "null"]
+
+[audio]
+muted = true

@@ -50,6 +50,10 @@ struct FakeDeviceState {
     std::vector<std::optional<float>> depth_clears;
     // What each pass that clears its color, into textures or the window, cleared it to.
     std::vector<rhi::ClearColor> color_clears;
+    // Whether the device runs compute shaders and takes draws from buffers.
+    bool computes = false;
+    // The uniforms of every dispatch.
+    std::vector<std::vector<std::byte>> dispatched;
 };
 
 class FakeDevice final : public rhi::Device, private rhi::CommandList {
@@ -93,9 +97,22 @@ public:
         return seconds;
     }
 
+    bool supports_compute() const override {
+        return m_state.computes;
+    }
+    bool supports_indirect_draws() const override {
+        return m_state.computes;
+    }
+    core::Result<rhi::PipelineHandle> create_compute_pipeline(rhi::ShaderHandle) override {
+        m_state.pipelines.emplace_back();
+        return rhi::PipelineHandle{
+            .index = static_cast<std::uint32_t>(m_state.pipelines.size() - 1), .generation = 1};
+    }
+
     core::Result<rhi::BufferHandle> create_buffer(rhi::BufferUsage,
                                                   std::span<const std::byte>) override {
-        return rhi::BufferHandle{.index = 0, .generation = 1};
+        // Told apart only where buffers are what a test looks at.
+        return rhi::BufferHandle{.index = m_state.computes ? ++m_next_buffer : 0, .generation = 1};
     }
 
     core::Result<rhi::TextureHandle> create_texture(const rhi::TextureDesc& desc,
@@ -247,10 +264,15 @@ private:
         m_state.calls.push_back(std::format("draw {}+{} x{}", first, count, instances));
     }
 
+    void draw_indexed_indirect(rhi::BufferHandle arguments, std::uint64_t offset) override {
+        m_state.calls.push_back(std::format("indirect {} from {}", arguments.index, offset));
+    }
+
     void bind_storage_buffer(std::uint32_t slot, rhi::BufferHandle buffer) override {
         m_state.calls.push_back(std::format("storage {} at {}", buffer.index, slot));
     }
     void dispatch(rhi::PipelineHandle pipeline, std::array<std::uint32_t, 3> groups) override {
+        m_state.dispatched.push_back(m_state.last_uniforms);
         m_state.calls.push_back(std::format("dispatch {} {}x{}x{}", pipeline.index, groups[0],
                                             groups[1], groups[2]));
     }
@@ -261,6 +283,7 @@ private:
     }
 
     FakeDeviceState& m_state;
+    std::uint32_t m_next_buffer = 100;
     std::uint32_t m_next_texture = 0;
     std::optional<rhi::CapturedFrame> m_captured;
     bool m_capture_requested = false;

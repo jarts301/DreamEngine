@@ -28,6 +28,7 @@
 namespace dream::runtime {
 
 class App;
+struct Plants;
 struct SpriteScratch;
 
 // Interface layers, drawn over the scene in this order.
@@ -452,6 +453,16 @@ public:
         return m_last_stats.baked_rooms;
     }
 
+    // How many copies of Plants the last frame gave the graphics card to choose from (ADR 0191), or
+    // drew one by one where the renderer has no such choice.
+    [[nodiscard]] std::uint32_t last_plant_count() const noexcept {
+        return m_last_stats.crowd_copies + m_plants_as_meshes;
+    }
+    // How many stretches of water the last frame drew with waves (ADR 0193).
+    [[nodiscard]] std::uint32_t last_water_count() const noexcept {
+        return m_last_stats.water;
+    }
+
     // How many point and spot lights the last frame was lit with, and how many in view were left
     // out for being more than the renderer module takes (ADR 0037).
     [[nodiscard]] std::uint32_t last_light_count() const noexcept {
@@ -537,6 +548,15 @@ private:
     // Has the module let go of the light that nothing uses any more.
     void release_room_light();
 
+    // Gives a part the game's shader for its material, if it has one, with the values of the
+    // entity it is of.
+    struct MaterialUse;
+    void use_shader(const ModelAsset& model, const ModelPart& part, const MeshRenderer& mesh,
+                    renderer::MeshDraw& draw, bool crowd);
+    // Gathers the world's plants: as crowds, or where the renderer draws none, the nearest as
+    // meshes.
+    void gather_plants(const World& world, const renderer::View& view);
+    void gather_water(const World& world);
     // Writes each material's parameters for the game's shaders, for the parts gathered in m_meshes.
     void place_material_parameters();
 
@@ -564,13 +584,24 @@ private:
     std::vector<renderer::MeshDraw> m_meshes;
     // The parameters of the frame's material shaders (ADR 0143), and which parts use them.
     struct MaterialUse {
+        // Into m_meshes, or for a crowd, m_crowds.
         std::size_t mesh = 0;
+        bool crowd = false;
         const ModelMaterialShader* material = nullptr;
         // The entity's own, or null.
         const MaterialParameters* own = nullptr;
     };
     std::vector<MaterialUse> m_material_uses;
     std::vector<std::byte> m_material_bytes;
+    std::vector<renderer::Crowd> m_crowds;
+    struct PlantCell {
+        float distance = 0.0f;
+        const Plants* plants = nullptr;
+        const renderer::CrowdCell* cell = nullptr;
+    };
+    std::vector<PlantCell> m_plant_cells;
+    std::uint32_t m_plants_as_meshes = 0;
+    std::vector<renderer::WaterSurface> m_water;
     std::vector<renderer::Light> m_lights;
     std::vector<std::pair<std::int32_t, renderer::Decal>> m_ordered_decals;
     std::vector<renderer::Decal> m_decals;

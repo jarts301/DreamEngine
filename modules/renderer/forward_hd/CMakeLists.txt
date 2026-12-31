@@ -50,6 +50,10 @@ dream_add_module(renderer forward_hd
         shaders/hd_decal_color.slang
         shaders/hd_decal_surface.slang
         shaders/hd_light_pattern.slang
+        shaders/hd_crowd_draws_compute.slang
+        shaders/hd_crowd_compute.slang
+        shaders/hd_water.slang
+        shaders/hd_water_fog.slang
         shaders/hd_tonemap.slang
     # The game's material shaders are compiled through these (ADR 0143).
     MATERIAL_VERTEX_SHADERS

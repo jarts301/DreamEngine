@@ -163,6 +163,9 @@ struct BufferResource {
     // first bound so, and the dispatch it was last copied after (ADR 0080).
     ComPtr<ID3D11Buffer> instances;
     std::optional<std::uint64_t> copied_after;
+    // The same for what indirect draws read, which can't be a structured buffer either (ADR 0190).
+    ComPtr<ID3D11Buffer> arguments;
+    std::optional<std::uint64_t> arguments_copied_after;
 };
 
 struct ShaderResource {
@@ -608,6 +611,10 @@ public:
 
     void destroy_pipeline(PipelineHandle pipeline) override {
         m_pipelines.destroy(handle_cast<PipelineResource>(pipeline));
+    }
+
+    bool supports_indirect_draws() const override {
+        return supports_compute();
     }
 
     bool supports_compute() const override {
@@ -1760,23 +1767,11 @@ private:
                      "Binding instances from a buffer that isn't a storage buffer");
         DREAM_VERIFY(offset % k_storage_element_size == 0,
                      "Instances start at a multiple of 16 bytes");
-        if (resource->instances == nullptr) {
-            D3D11_BUFFER_DESC desc{};
-            resource->buffer->GetDesc(&desc);
-            desc.Usage = D3D11_USAGE_DEFAULT;
-            desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-            desc.MiscFlags = 0;
-            desc.StructureByteStride = 0;
-            // Should it fail, draws read no instances, which Direct3D 11 reads as zeros.
-            if (FAILED(m_device->CreateBuffer(&desc, nullptr, &resource->instances))) {
-                m_instance_buffer = nullptr;
-                return;
-            }
-        }
-        // Copied once after each dispatch that may have written it.
-        if (resource->copied_after != m_dispatches) {
-            m_context->CopyResource(resource->instances.Get(), resource->buffer.Get());
-            resource->copied_after = m_dispatches;
+        // Should it fail, draws read no instances, which Direct3D 11 reads as zeros.
+        if (!copy_storage(*resource, resource->instances, resource->copied_after,
+                          D3D11_BIND_VERTEX_BUFFER, 0)) {
+            m_instance_buffer = nullptr;
+            return;
         }
         m_instance_buffer = resource->instances;
         m_instance_offset = static_cast<UINT>(offset);
@@ -1784,6 +1779,50 @@ private:
 
     void draw_indexed_instanced(std::uint32_t first_index, std::uint32_t index_count,
                                 std::uint32_t instance_count) override {
+        flush_instances();
+        m_context->DrawIndexedInstanced(index_count, instance_count, first_index, 0, 0);
+    }
+
+    void draw_indexed_indirect(BufferHandle arguments, std::uint64_t offset) override {
+        BufferResource* const resource = m_buffers.get(handle_cast<BufferResource>(arguments));
+        DREAM_VERIFY(resource != nullptr && resource->write != nullptr,
+                     "Drawing what a buffer that isn't a storage buffer says");
+        DREAM_VERIFY(offset % k_storage_element_size == 0,
+                     "What to draw starts at a multiple of 16 bytes");
+        if (!copy_storage(*resource, resource->arguments, resource->arguments_copied_after, 0,
+                          D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS)) {
+            return;
+        }
+        flush_instances();
+        m_context->DrawIndexedInstancedIndirect(resource->arguments.Get(),
+                                                static_cast<UINT>(offset));
+    }
+
+    // Copies a storage buffer once after each dispatch that may have written it, into one for uses
+    // that a structured buffer can't have. False if that one can't be made.
+    bool copy_storage(const BufferResource& storage, ComPtr<ID3D11Buffer>& copy,
+                      std::optional<std::uint64_t>& copied_after, UINT bind_flags,
+                      UINT misc_flags) {
+        if (copy == nullptr) {
+            D3D11_BUFFER_DESC desc{};
+            storage.buffer->GetDesc(&desc);
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = bind_flags;
+            desc.MiscFlags = misc_flags;
+            desc.StructureByteStride = 0;
+            if (FAILED(m_device->CreateBuffer(&desc, nullptr, &copy))) {
+                return false;
+            }
+        }
+        if (copied_after != m_dispatches) {
+            m_context->CopyResource(copy.Get(), storage.buffer.Get());
+            copied_after = m_dispatches;
+        }
+        return true;
+    }
+
+    // Binds what an instanced draw reads.
+    void flush_instances() {
         DREAM_VERIFY(m_in_pass, "Drawing outside a render pass");
         flush_vertex_buffer();
         // Set with each draw, since the stride comes from the pipeline bound now. A pipeline with
@@ -1793,7 +1832,6 @@ private:
             m_context->IASetVertexBuffers(1, 1, &buffer, &m_bound_instance_stride,
                                           &m_instance_offset);
         }
-        m_context->DrawIndexedInstanced(index_count, instance_count, first_index, 0, 0);
     }
 
     void set_scissor(std::optional<ScissorRect> rect) override {

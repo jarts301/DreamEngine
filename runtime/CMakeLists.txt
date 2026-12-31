@@ -34,6 +34,8 @@ add_library(dream_runtime STATIC
     src/shape_surface.cpp
     src/sight.cpp
     src/skies.cpp
+    src/plants.cpp
+    src/water.cpp
     src/world_memory.cpp
     src/display.cpp
     src/graphics_quality.cpp
@@ -112,7 +114,9 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_camera_rig
     dream::interface_level_streaming
     dream::interface_light_baker
+    dream::interface_vegetation
     dream::interface_visibility
+    dream::interface_water
     dream::interface_world_state
     dream::interface_interaction
     dream::interface_inverse_kinematics
@@ -143,6 +147,8 @@ if(DREAM_BUILD_TESTS)
             tests/crash_uploads_test.cpp
             tests/baked_light_test.cpp
             tests/environment_test.cpp
+            tests/plants_test.cpp
+            tests/water_test.cpp
             tests/event_bus_test.cpp
             tests/gamepad_test.cpp
             tests/vibration_test.cpp

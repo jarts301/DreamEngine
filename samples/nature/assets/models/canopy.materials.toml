@@ -1,0 +1,5 @@
+# The leaves sway in the scene's wind (docs/guides/material-shaders.md).
+[canopy]
+shader = "sway"
+moves = 0.35
+strength = 0.18

@@ -207,3 +207,7 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0187](0187-baked-light.md) | A `light_baker` interface with `path_traced`: light for rooms worked out beforehand, kept in points and a picture |
 | [0188](0188-reflections-from-the-screen.md) | Reflections of what the last frame showed, in `forward_hd` |
 | [0189](0189-any-folder-name-on-windows.md) | Windows gives every program its paths as UTF-8, so games run from a folder with any name |
+| [0190](0190-indirect-draws.md) | Draws whose numbers a compute shader writes, in `rhi` |
+| [0191](0191-crowds.md) | Crowds in `forward_hd`: the graphics card chooses which of thousands of copies to draw, and how simple |
+| [0192](0192-vegetation.md) | A `vegetation` interface with `instanced`: plants that cover the ground by a few settings |
+| [0193](0193-water.md) | A `water` interface with `waves`: lakes that show their bottom, mirror their shores and carry what floats |
