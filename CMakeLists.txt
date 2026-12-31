@@ -174,5 +174,8 @@ if(DREAM_INSTALL_SDK)
     install(DIRECTORY cmake core docs interfaces libraries modules runtime templates tools
         DESTINATION .
         PATTERN "__pycache__" EXCLUDE
-        PATTERN "*.pyc" EXCLUDE)
+        PATTERN "*.pyc" EXCLUDE
+        # What someone who hosts from this copy of the sources keeps there, secrets among it (ADR
+        # 0130): git ignores it, and an SDK must never carry it.
+        REGEX "/online/production/(secrets|backups|\\.env)$" EXCLUDE)
 endif()
