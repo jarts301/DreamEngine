@@ -162,6 +162,7 @@ private:
     void begin_render_pass(const ClearColor& /*color*/) override {
         DREAM_VERIFY(m_in_frame && !m_in_pass, "Render pass started in the wrong place");
         m_in_pass = true;
+        m_pipeline_bound = false;
         m_pass = PipelineInfo{};
         m_pass_textures = {};
     }
@@ -180,6 +181,7 @@ private:
                           color->desc.height == depth->desc.height),
                      "A pass's targets must be the same size");
         m_in_pass = true;
+        m_pipeline_bound = false;
         m_pass = PipelineInfo{};
         if (color != nullptr) {
             m_pass.color = color->desc.format;
