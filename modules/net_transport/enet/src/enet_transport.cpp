@@ -35,17 +35,19 @@
 
 #include <algorithm>
 #include <array>
-#include <iterator>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace dream::modules {
@@ -58,6 +60,8 @@ constexpr std::string_view k_answer = "DREAMNET1!";
 // Peers a transport that only connects can have at once.
 constexpr std::size_t k_most_outgoing = 8;
 constexpr std::size_t k_most_channels = 16;
+// The longest that closing waits for the other ends to answer the last messages.
+constexpr std::chrono::milliseconds k_last_messages{250};
 
 // ENet is set up once for the program, while any transport needs it.
 std::mutex g_users_mutex;
@@ -521,7 +525,7 @@ public:
     }
 
     void close() override {
-        // Each peer is told at once; none waits for an answer.
+        deliver_last_messages();
         for (const auto& [id, peer] : m_peers) {
             enet_peer_disconnect_now(peer, 0);
         }
@@ -544,6 +548,31 @@ public:
     }
 
 private:
+    // An end that reads "disconnected" drops the messages it hasn't handed over yet, and one sent
+    // right behind them is read with them: a goodbye would always be lost (ADR 0128). So each peer
+    // answers what it was sent before it is told, or has had its time to.
+    void deliver_last_messages() {
+        const auto waits = [this] {
+            return std::ranges::any_of(m_peers, [](const auto& entry) {
+                ENetPeer* const peer = entry.second;
+                return (peer->state == ENET_PEER_STATE_CONNECTED ||
+                        peer->state == ENET_PEER_STATE_DISCONNECT_LATER) &&
+                       enet_peer_has_outgoing_commands(peer) != 0;
+            });
+        };
+        const auto until = std::chrono::steady_clock::now() + k_last_messages;
+        std::vector<Event> unread;
+        while (waits() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            for (ENetHost* const host : {m_host, m_outgoing}) {
+                if (host != nullptr) {
+                    service(host, unread);
+                }
+            }
+            unread.clear();
+        }
+    }
+
     void answer_searches() {
         if (m_answers == ENET_SOCKET_NULL) {
             return;

@@ -4,8 +4,10 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace dream::modules {
@@ -47,6 +49,36 @@ TEST_CASE("Messages report how they were sent") {
         }
     }
     CHECK(pair.guest->stats(to_host).round_trip_ms >= 0.0);
+}
+
+TEST_CASE("What is sent right before closing arrives, before Disconnected") {
+    PeerId to_host = 0;
+    checks::Pair pair = checks::connected(&make, 40325, to_host);
+    // As another program would be: it goes on while this end closes, and reads what came every few
+    // milliseconds, so the message and the end of the connection come together.
+    std::thread host([&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline &&
+               checks::count(pair.host_heard, Event::Kind::Disconnected) == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            pair.host->poll(pair.host_heard);
+        }
+    });
+    CHECK(pair.guest->send(to_host, 0, Delivery::Reliable, checks::bytes({9})).has_value());
+    pair.guest->close();
+    host.join();
+    REQUIRE(checks::count(pair.host_heard, Event::Kind::Received) == 1);
+    CHECK(pair.host_heard[pair.host_heard.size() - 2].data == checks::bytes({9}));
+    CHECK(pair.host_heard.back().kind == Event::Kind::Disconnected);
+}
+
+TEST_CASE("Closing doesn't wait long for an end that doesn't answer") {
+    PeerId to_host = 0;
+    checks::Pair pair = checks::connected(&make, 40328, to_host);
+    CHECK(pair.guest->send(to_host, 0, Delivery::Reliable, checks::bytes({9})).has_value());
+    const auto start = std::chrono::steady_clock::now();
+    pair.guest->close();
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
 }
 
 TEST_CASE("An address the network doesn't know is refused") {

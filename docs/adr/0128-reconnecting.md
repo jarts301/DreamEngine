@@ -59,7 +59,10 @@ builds it from `[network.reconnect]`, on by default.
   A player's new connection then gets in while its old one, dead without a word, still holds a
   place in the transport. A new player still finds the match full while one is away.
 - **Leaving on purpose** isn't a drop: `disconnect` and `close` send a goodbye first, and the other
-  end gets Disconnected at once. Kicks, bans and anti-cheat disconnects stay immediate.
+  end gets Disconnected at once. Kicks, bans and anti-cheat disconnects stay immediate. ENet drops
+  the messages it hasn't handed over when it reads that the other end disconnected, so closing
+  waits for the goodbye to be answered before it says so, a quarter of a second at most: without
+  that, quitting a game always looked like a drop, and the others waited for nothing.
 
 Each message gains a byte for its kind, and a reliable one 1 to 10 more for its number. Both ends
 must agree on `enabled`.
