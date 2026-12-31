@@ -191,6 +191,7 @@ core::Result<void> GraphicsQuality::read_presets(const core::Config& config) {
                     .soft_particles = false,
                     .ambient_occlusion = false,
                     .volumetric_fog = false,
+                    .screen_reflections = false,
                     .lod_error_scale = 2.0f},
         .cost = 0.6f};
     m_presets[static_cast<std::size_t>(QualityPreset::Medium)] = {
@@ -221,6 +222,7 @@ core::Result<void> GraphicsQuality::read_presets(const core::Config& config) {
               read_flag(config, key("ambient_occlusion"), quality.ambient_occlusion),
               read_flag(config, key("temporal_anti_aliasing"), quality.temporal_anti_aliasing),
               read_flag(config, key("volumetric_fog"), quality.volumetric_fog),
+              read_flag(config, key("screen_reflections"), quality.screen_reflections),
               read_number(config, key("lod_error_scale"), 0.0f, 100.0f, quality.lod_error_scale),
               read_number(config, key("cost"), 0.0f, 1000.0f, settings.cost)}) {
             if (!read.has_value()) {

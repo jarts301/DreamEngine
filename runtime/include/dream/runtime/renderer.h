@@ -7,6 +7,7 @@
 #include "dream/renderer/scene_renderer.h"
 #include "dream/rhi/rhi.h"
 #include "dream/runtime/asset_manager.h"
+#include "dream/runtime/baked_light.h"
 #include "dream/runtime/color_filter.h"
 #include "dream/runtime/debug_lines.h"
 #include "dream/runtime/material_shader.h"
@@ -21,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 namespace dream::runtime {
@@ -79,6 +81,9 @@ struct MeshRenderer {
     // Whether decals show on it, where the renderer draws them (ADR 0165). Models that move their
     // vertices with a skeleton never have them.
     bool takes_decals = true;
+    // Whether it stands still, so that light is worked out with it in place (ADR 0187). Turn it off
+    // for what the game moves or takes away, such as doors.
+    bool in_baked_light = true;
 };
 
 // Sunlight. Only the first one in a world is used.
@@ -180,6 +185,9 @@ struct PointLight {
     // Whether it casts shadows, where the renderer draws them (ADR 0060). Off by default: each one
     // draws the scene's casters six times, once along each axis.
     bool casts_shadows = false;
+    // Whether what it lights gives light on, where that is worked out beforehand (ADR 0187). Turn
+    // it off for one that the game moves, or turns on and off.
+    bool in_baked_light = true;
 };
 
 // A light that shines in a cone along its entity's -Z axis, as cameras look (ADR 0037).
@@ -197,6 +205,8 @@ struct SpotLight {
     // `forward_hd` (ADR 0165): white where all its light passes. It fills the square around the
     // outer angle's cone, and turns with the entity.
     AssetRef<TextureAsset> pattern{};
+    // As PointLight's.
+    bool in_baked_light = true;
 };
 
 // A picture laid over the scene's surfaces, such as a stain, a crack or a poster, and lit as part
@@ -328,6 +338,7 @@ class Sight;
 //     entity_values = [0.5, 0.0]        # Optional, for the game's material shaders (ADR 0143).
 //     more_entity_values = [1.0, 0.0]   # Optional, two more for them.
 //     takes_decals = true               # Optional: whether decals show on it (ADR 0165).
+//     in_baked_light = true             # Optional: false for what the game moves (ADR 0187).
 //
 //     [entities.lamp.mesh.parameters]   # Optional, in place of the model's material file's.
 //     strength = 0.4
@@ -348,6 +359,7 @@ class Sight;
 //     intensity = 2.0
 //     range = 6.0
 //     casts_shadows = true              # Off by default (ADR 0060).
+//     in_baked_light = true             # False for one that changes (ADR 0187). Spots have it too.
 //
 //     [entities.torch.spot_light]       # Points along the entity's -Z axis.
 //     color = [1.0, 1.0, 1.0]           # All optional.
@@ -366,7 +378,8 @@ class Sight;
 // "environment" (dream/runtime/environment.h) lights the scene from an HDR image of its
 // surroundings (ADR 0040), a "fog" hides what is far, or lies low (ADR 0146),
 // a "wind" moves what the game's material shaders have it move (ADR 0147), a "decal" lays a picture
-// over surfaces (ADR 0165), and a "color_grading" finishes the scene's colors (ADR 0166).
+// over surfaces (ADR 0165), a "color_grading" finishes the scene's colors (ADR 0166), and a
+// "baked_light" lights a room with light worked out beforehand (ADR 0187).
 //
 // How many point and spot lights are drawn depends on the renderer module: `forward` takes the 16
 // nearest, and `forward_plus` 256 (ADR 0037).
@@ -432,6 +445,11 @@ public:
     // Whether an upscaler made the last frame's scene as large as the window (ADR 0167).
     [[nodiscard]] bool was_upscaled() const noexcept {
         return m_last_stats.upscaled;
+    }
+
+    // How many rooms the last frame drew with light worked out beforehand (ADR 0187).
+    [[nodiscard]] std::uint32_t last_baked_room_count() const noexcept {
+        return m_last_stats.baked_rooms;
     }
 
     // How many point and spot lights the last frame was lit with, and how many in view were left
@@ -514,6 +532,11 @@ public:
 private:
     class UiTextures;
 
+    // The module's number for a room's light, which it gets the first time. 0 for none.
+    [[nodiscard]] renderer::BakedRoomId room_light(const BakedLightAsset& light);
+    // Has the module let go of the light that nothing uses any more.
+    void release_room_light();
+
     // Writes each material's parameters for the game's shaders, for the parts gathered in m_meshes.
     void place_material_parameters();
 
@@ -552,6 +575,13 @@ private:
     std::vector<std::pair<std::int32_t, renderer::Decal>> m_ordered_decals;
     std::vector<renderer::Decal> m_decals;
     std::vector<renderer::FogPatch> m_fog_patches;
+    std::vector<renderer::BakedLight> m_baked_light;
+    // The light of rooms that the module has, or refused, by where it is in memory.
+    struct RoomLight {
+        std::weak_ptr<const std::vector<std::byte>> texels;
+        renderer::BakedRoomId id = 0;
+    };
+    std::unordered_map<const void*, RoomLight> m_room_light;
     std::vector<renderer::ParticleBatch> m_particles;
     std::vector<renderer::TrailBatch> m_trails;
     std::vector<renderer::SpriteQuad> m_sprite_quads;

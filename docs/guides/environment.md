@@ -113,7 +113,7 @@ day, dusk and night by changing the `environment` and the sun, using the table i
 | The scene looks the same as without one | The `environment` failed to load (the log says), or another entity's comes first | Check the path; keep one |
 | Everything is too bright or flat | The image is bright, as many HDRIs are | Lower `intensity` |
 | Metals reflect a sun where there is no highlight | The image's sun and the light disagree | Turn the environment with `rotation`, or move the light |
-| Objects indoors reflect the sky | One environment lights everything | Use a dark interior environment for interior scenes |
+| Objects indoors reflect the sky | One environment lights everything | On PCs, give the room [light of its own](baked-light.md); elsewhere, use a dark environment for interior scenes |
 | Everything glows | The threshold is below the scene's lit surfaces | Raise `bloom_threshold` |
 | Nothing glows | No HDR (phones without float targets), bloom off, or nothing above the threshold | Check the log line that describes the renderer |
 | Glowing squares that flicker | A very small, very bright highlight | It is already softened; lower the light or roughen the surface |
@@ -122,8 +122,6 @@ day, dusk and night by changing the `environment` and the sun, using the table i
 
 Each of these is a later step on the roadmap:
 
-- Reflection probes, for interiors and for reflections that change from place to place.
-- Reflections of the scene's own objects (screen-space reflections).
 - Shadowing of environment light, beyond ambient occlusion maps.
 - Preparing environments at build time instead of as they load.
 - A sharp sky: the sky behind the scene is drawn from the same 256 x 128 image the lighting uses,

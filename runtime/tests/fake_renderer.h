@@ -52,6 +52,7 @@ struct FakeFrame {
     std::vector<renderer::Light> lights;
     std::vector<renderer::Decal> decals;
     std::optional<renderer::ColorGrading> grading;
+    std::vector<renderer::BakedLight> baked_light;
     std::vector<FakeParticleBatch> particles;
     std::vector<FakeTrailBatch> trails;
     std::optional<core::Mat4> sprite_view;
@@ -78,6 +79,11 @@ struct FakeRendererState {
     std::map<std::string, renderer::MaterialShaderInfo, std::less<>> material_shaders;
     std::vector<std::string> material_loads;
     std::vector<renderer::MaterialShaderUse> material_uses;
+    // Whether it draws the light of rooms, those it was given, whose numbers are their places from
+    // 1, and the numbers it was told to let go of (ADR 0187).
+    bool draws_baked_light = false;
+    std::vector<renderer::BakedRoom> rooms;
+    std::vector<renderer::BakedRoomId> unloaded_rooms;
 };
 
 // A renderer module that records what the runtime gives it, and only clears the window.
@@ -107,6 +113,21 @@ public:
     bool set_upscaler(upscaler::Upscaler& upscaler) override {
         m_state.upscaler = &upscaler;
         return m_state.takes_upscaler;
+    }
+
+    bool draws_baked_light() const override {
+        return m_state.draws_baked_light;
+    }
+
+    core::Result<renderer::BakedRoomId> load_baked_light(renderer::BakedRoom room) override {
+        // Only its shape, as a real one lets go of the rest once the graphics card has it.
+        room.texels = nullptr;
+        m_state.rooms.push_back(std::move(room));
+        return static_cast<renderer::BakedRoomId>(m_state.rooms.size());
+    }
+
+    void unload_baked_light(renderer::BakedRoomId room) override {
+        m_state.unloaded_rooms.push_back(room);
     }
 
     bool draws_material_shaders() const override {
@@ -145,6 +166,7 @@ public:
                        .lights = {frame.lights.begin(), frame.lights.end()},
                        .decals = {frame.decals.begin(), frame.decals.end()},
                        .grading = frame.grading,
+                       .baked_light = {frame.baked_light.begin(), frame.baked_light.end()},
                        .particles = {},
                        .sprite_view = frame.sprite_view,
                        .sprites = {},

@@ -44,6 +44,7 @@ dream_add_module(renderer forward_hd
         shaders/hd_ambient_occlusion.slang
         shaders/hd_ambient_occlusion_blur.slang
         shaders/hd_temporal.slang
+        shaders/hd_last_scene.slang
         shaders/hd_fog_light.slang
         shaders/hd_fog_sum.slang
         shaders/hd_decal_color.slang

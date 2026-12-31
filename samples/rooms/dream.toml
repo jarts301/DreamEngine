@@ -1,0 +1,84 @@
+[app]
+organization = "DreamEngine"
+name = "DreamRooms"
+title = "Dream Rooms"
+width = 1280
+height = 720
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+forward = ["key:w", "gamepad:left_stick_up"]
+back = ["key:s", "gamepad:left_stick_down"]
+left = ["key:a", "gamepad:left_stick_left"]
+right = ["key:d", "gamepad:left_stick_right"]
+turn_left = ["key:left", "gamepad:right_stick_left"]
+turn_right = ["key:right", "gamepad:right_stick_right"]
+look_up = ["key:up", "gamepad:right_stick_up"]
+look_down = ["key:down", "gamepad:right_stick_down"]
+drag = ["mouse:left", "touch"]
+baked = ["key:1", "gamepad:west"]
+reflections = ["key:2", "gamepad:north"]
+bake = ["key:b"]
+pause = ["key:space", "gamepad:south"]
+
+# Keeps what the driver makes of the shaders, so later runs start sooner (ADR 0168).
+[rhi]
+pipeline_cache = true
+
+[renderer]
+bloom = true
+bloom_intensity = 0.4
+bloom_threshold = 1.5
+screen_reflections = true
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+light_baker = ["path_traced", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+sky = ["atmosphere", "null"]
+light_baker = ["path_traced", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+light_baker = ["path_traced", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_hd", "forward", "null"]
+sky = ["atmosphere", "null"]
+light_baker = ["path_traced", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+sky = ["atmosphere", "null"]
+light_baker = ["path_traced", "null"]
+texture_decoder = ["ktx", "null"]
+
+# What the editor opens (ADR 0046): dream_editor samples/rooms
+[editor]
+scene = "assets:/scenes/rooms.toml"
+game = "dream_rooms"
+assets = ["assets", "../assets", "../assets_3d"]
+build = "../../build/windows-debug"

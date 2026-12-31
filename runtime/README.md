@@ -70,6 +70,9 @@ decide (ADRs [0177](../docs/adr/0177-navigation.md), [0178](../docs/adr/0178-per
 [0179](../docs/adr/0179-behavior.md), and the [enemies guide](../docs/guides/enemies.md)).
 `runtime::Skies`, which needs `sky` listed, makes the scene's surroundings from where its sun is
 ([ADR 0185](../docs/adr/0185-skies.md), and the [sky guide](../docs/guides/sky.md)).
+`runtime::LightBaking`, which needs `light_baker` listed, works out the light of a world's rooms and writes
+it to files, which a `baked_light` in the scene reads
+([ADR 0187](../docs/adr/0187-baked-light.md), and the [guide](../docs/guides/baked-light.md)).
 `runtime::InverseKinematics` and `runtime::Ragdolls`, which need `inverse_kinematics` and `ragdoll`
 listed, change poses after their clips: feet that stand on the ground, heads that look at things and
 bodies that fall limp (ADRs [0183](../docs/adr/0183-inverse-kinematics.md) and

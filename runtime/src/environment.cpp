@@ -1,13 +1,13 @@
 #include "dream/runtime/environment.h"
 
 #include "dream/core/job_system.h"
+#include "dream/core/math/half.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/profile.h"
 #include "dream/runtime/scene_loader.h"
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <charconv>
 #include <cstring>
@@ -44,28 +44,6 @@ void rgbe_to_float(const std::uint8_t* rgbe, float* rgb) {
     rgb[0] = (static_cast<float>(rgbe[0]) + 0.5f) * scale;
     rgb[1] = (static_cast<float>(rgbe[1]) + 0.5f) * scale;
     rgb[2] = (static_cast<float>(rgbe[2]) + 0.5f) * scale;
-}
-
-// A float as an IEEE half, rounded to nearest, saturating at the largest finite value.
-std::uint16_t to_half(float value) {
-    value = std::clamp(value, -65504.0f, 65504.0f);
-    const auto bits = std::bit_cast<std::uint32_t>(value);
-    const std::uint32_t sign = (bits >> 16) & 0x8000u;
-    const std::int32_t exponent = static_cast<std::int32_t>((bits >> 23) & 0xffu) - 127 + 15;
-    std::uint32_t mantissa = bits & 0x7fffffu;
-    if (exponent <= 0) {
-        if (exponent < -10) {
-            return static_cast<std::uint16_t>(sign);
-        }
-        mantissa = (mantissa | 0x800000u) >> (1 - exponent);
-        return static_cast<std::uint16_t>(sign | ((mantissa + 0x1000u) >> 13));
-    }
-    std::uint32_t half = sign | (static_cast<std::uint32_t>(exponent) << 10) | (mantissa >> 13);
-    // Round to nearest, which may carry into the exponent, as it should.
-    if ((mantissa & 0x1fffu) > 0x1000u || ((mantissa & 0x1fffu) == 0x1000u && (half & 1u))) {
-        ++half;
-    }
-    return static_cast<std::uint16_t>(std::min<std::uint32_t>(half, sign | 0x7bffu));
 }
 
 // The direction at the middle of a texel of an equirectangular image, as environment.slang maps
@@ -296,8 +274,8 @@ void append_level(const Plane& plane, std::vector<std::byte>& bytes) {
     bytes.resize(start + plane.texels.size() * 8);
     std::byte* out = bytes.data() + start;
     for (const Vec3& texel : plane.texels) {
-        const std::array<std::uint16_t, 4> half{to_half(texel.x), to_half(texel.y),
-                                                to_half(texel.z), to_half(1.0f)};
+        const std::array<std::uint16_t, 4> half{core::to_half(texel.x), core::to_half(texel.y),
+                                                core::to_half(texel.z), core::to_half(1.0f)};
         std::memcpy(out, half.data(), 8);
         out += 8;
     }
@@ -481,6 +459,28 @@ TextureData prefilter_environment(const HdrImage& image, core::JobSystem* jobs) 
     return data;
 }
 
+HdrImage environment_surroundings(const TextureData& environment) {
+    constexpr std::uint32_t k_part = 4;
+    HdrImage small{k_base_width / k_part, k_base_height / k_part, {}};
+    small.pixels.assign(std::size_t{small.width} * small.height * 3, 0.0f);
+    if (environment.pixels.size() < std::size_t{k_base_width} * k_base_height * 8) {
+        return small;
+    }
+    for (std::uint32_t y = 0; y < k_base_height; ++y) {
+        for (std::uint32_t x = 0; x < k_base_width; ++x) {
+            std::array<std::uint16_t, 3> half{};
+            std::memcpy(half.data(),
+                        environment.pixels.data() + (std::size_t{y} * k_base_width + x) * 8, 6);
+            const std::size_t to = (std::size_t{y / k_part} * small.width + x / k_part) * 3;
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                small.pixels[to + channel] +=
+                    core::from_half(half[channel]) / static_cast<float>(k_part * k_part);
+            }
+        }
+    }
+    return small;
+}
+
 void register_environment(SceneLoader& scenes, AssetManager& assets, rhi::Device& device) {
     rhi::Device* const target = &device;
     assets.register_background_loader<EnvironmentAsset>(
@@ -504,7 +504,8 @@ void register_environment(SceneLoader& scenes, AssetManager& assets, rhi::Device
                     }
                     return std::optional<EnvironmentAsset>(
                         EnvironmentAsset{.radiance = GpuTexture(*target, texture.value()),
-                                         .levels = data->desc.mip_levels});
+                                         .levels = data->desc.mip_levels,
+                                         .surroundings = environment_surroundings(*data)});
                 });
         });
     scenes.register_component(

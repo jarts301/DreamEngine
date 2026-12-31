@@ -86,7 +86,11 @@ void register_components(SceneLoader& scenes) {
          FieldInfo{.name = "takes_decals",
                    .kind = FieldKind::Flag,
                    .fallback = true,
-                   .help = "Whether decals show on it"}});
+                   .help = "Whether decals show on it"},
+         FieldInfo{.name = "in_baked_light",
+                   .kind = FieldKind::Flag,
+                   .fallback = true,
+                   .help = "Whether light is baked with it in place; off for what moves"}});
     scenes.register_component(
         "camera", &read_camera,
         {FieldInfo{.name = "vertical_fov",
@@ -277,6 +281,11 @@ void register_components(SceneLoader& scenes) {
                               .kind = FieldKind::Flag,
                               .fallback = false,
                               .help = "Each one draws the scene's shadow casters six times"});
+    const FieldInfo in_baked_light{.name = "in_baked_light",
+                                   .kind = FieldKind::Flag,
+                                   .fallback = true,
+                                   .help = "Off for what the game moves or changes"};
+    point.push_back(in_baked_light);
     scenes.register_component("point_light", &read_point_light, std::move(point));
     std::vector<FieldInfo> spot = light;
     spot.push_back(FieldInfo{.name = "inner_angle",
@@ -299,6 +308,7 @@ void register_components(SceneLoader& scenes) {
                              .kind = FieldKind::Asset,
                              .fallback = std::string(),
                              .help = "A picture it shines through, with forward_hd"});
+    spot.push_back(in_baked_light);
     scenes.register_component("spot_light", &read_spot_light, std::move(spot));
 
     const auto number = [](const char* name, double fallback, float minimum, float maximum,
@@ -464,10 +474,14 @@ core::Result<void> read_mesh(ComponentContext& context) {
         parameters.set(name, numbers.value());
     }
     warn_about_parameters(*model.value(), parameters, path.value());
+    const core::Result<bool> in_baked_light = context.data.flag("in_baked_light", true);
+    if (!in_baked_light.has_value()) {
+        return in_baked_light.error();
+    }
     context.world.registry().emplace<MeshRenderer>(
         context.entity, std::move(model).value(), extend(tint.value(), 1.0f), casts_shadows.value(),
         std::move(parameters), entity_values.value(), more_entity_values.value(),
-        takes_decals.value());
+        takes_decals.value(), in_baked_light.value());
     return {};
 }
 
@@ -676,8 +690,8 @@ core::Result<LightFields> read_light_fields(const ComponentContext& context) {
 }
 
 core::Result<void> read_point_light(ComponentContext& context) {
-    if (core::Result<void> known =
-            context.data.check_keys({"color", "intensity", "range", "casts_shadows"});
+    if (core::Result<void> known = context.data.check_keys(
+            {"color", "intensity", "range", "casts_shadows", "in_baked_light"});
         !known.has_value()) {
         return known;
     }
@@ -689,18 +703,23 @@ core::Result<void> read_point_light(ComponentContext& context) {
     if (!casts_shadows.has_value()) {
         return casts_shadows.error();
     }
+    const core::Result<bool> in_baked_light = context.data.flag("in_baked_light", true);
+    if (!in_baked_light.has_value()) {
+        return in_baked_light.error();
+    }
     context.world.registry().emplace_or_replace<PointLight>(
         context.entity, PointLight{.color = fields.value().color,
                                    .intensity = fields.value().intensity,
                                    .range = fields.value().range,
-                                   .casts_shadows = casts_shadows.value()});
+                                   .casts_shadows = casts_shadows.value(),
+                                   .in_baked_light = in_baked_light.value()});
     return {};
 }
 
 core::Result<void> read_spot_light(ComponentContext& context) {
     if (core::Result<void> known =
             context.data.check_keys({"color", "intensity", "range", "inner_angle", "outer_angle",
-                                     "casts_shadows", "pattern"});
+                                     "casts_shadows", "pattern", "in_baked_light"});
         !known.has_value()) {
         return known;
     }
@@ -732,6 +751,7 @@ core::Result<void> read_spot_light(ComponentContext& context) {
     light.casts_shadows = casts_shadows.value();
     SettingReader read(context.data);
     read_texture(read, context.assets, "pattern", light.pattern);
+    read.flag("in_baked_light", light.in_baked_light);
     if (core::Result<void> done = read.result(); !done.has_value()) {
         return done;
     }
@@ -1473,11 +1493,13 @@ core::Result<void> Renderer::initialize(App& app,
                 return prepared.error();
             }
             struct Work {
+                std::string path;
                 ModelData data;
                 PreparedModel prepared;
                 ModelUpload upload;
             };
             const auto work = std::make_shared<Work>(Work{
+                .path = std::string(context.path),
                 .data = std::move(data).value(),
                 .prepared = std::move(prepared).value(),
                 .upload = ModelUpload(*device),
@@ -1490,6 +1512,7 @@ core::Result<void> Renderer::initialize(App& app,
                     if (!asset.has_value() || !asset.value().has_value()) {
                         return asset;
                     }
+                    asset.value()->path = work->path;
                     asset.value()->material_shaders =
                         load_material_shaders(loading, work->data, *drawing);
                     if (!drawing->draws_material_shaders() && !*said_no_shaders &&
@@ -1520,7 +1543,35 @@ core::Result<void> Renderer::initialize(App& app,
     }
     register_tile_map_files(app.scenes(), app.assets(), m_tile_map_format.get());
     register_environment(app.scenes(), app.assets(), *device);
+    register_baked_light(app.scenes(), app.assets());
     return {};
+}
+
+renderer::BakedRoomId Renderer::room_light(const BakedLightAsset& light) {
+    const auto [found, added] = m_room_light.try_emplace(light.room.texels.get());
+    if (added) {
+        found->second.texels = light.room.texels;
+        const core::Result<renderer::BakedRoomId> id = m_backend->load_baked_light(light.room);
+        if (id.has_value()) {
+            found->second.id = id.value();
+        } else {
+            DREAM_LOG_WARNING("A room is drawn without its baked light: {}", id.error().message);
+        }
+    }
+    return found->second.id;
+}
+
+void Renderer::release_room_light() {
+    std::erase_if(m_room_light, [this](const auto& entry) {
+        const RoomLight& light = entry.second;
+        if (!light.texels.expired()) {
+            return false;
+        }
+        if (light.id != 0) {
+            m_backend->unload_baked_light(light.id);
+        }
+        return true;
+    });
 }
 
 void Renderer::place_material_parameters() {
@@ -1657,6 +1708,33 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                                      .drift = patch.drift});
         }
         frame.fog_patches = m_fog_patches;
+
+        release_room_light();
+        m_baked_light.clear();
+        for (const auto [entity, transform, light] :
+             world.registry().view<const WorldTransform, const BakedLight>().each()) {
+            if (light.map == nullptr || !m_backend->draws_baked_light()) {
+                continue;
+            }
+            const BakedLightAsset& map = *light.map;
+            const Mat4 to_world = room_to_world(transform.matrix);
+            const Vec3 around = map.half_size + Vec3{light.fade, light.fade, light.fade};
+            if (hidden(core::transformed(to_world, core::Aabb{around * -1.0f, around}))) {
+                continue;
+            }
+            const renderer::BakedRoomId id = room_light(map);
+            const std::optional<Mat4> to_room = core::inverse(to_world);
+            if (id != 0 && to_room.has_value()) {
+                m_baked_light.push_back({.room = id,
+                                         .to_room = *to_room,
+                                         .half_size = map.half_size,
+                                         .inset = map.inset,
+                                         .fade = light.fade,
+                                         .brightness = light.brightness,
+                                         .eye = map.eye});
+            }
+        }
+        frame.baked_light = m_baked_light;
 
         const auto gradings = world.registry().view<const ColorGrading>();
         if (const Entity look = gradings.front(); look != k_no_entity) {

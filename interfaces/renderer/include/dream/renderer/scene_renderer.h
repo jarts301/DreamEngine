@@ -4,6 +4,7 @@
 #include "dream/core/math/matrix.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
+#include "dream/renderer/baked_light.h"
 #include "dream/renderer/material_shader.h"
 #include "dream/rhi/rhi.h"
 #include "dream/ui/draw_list.h"
@@ -517,6 +518,8 @@ struct Frame {
     std::optional<ColorGrading> grading{};
     // The nearest are drawn when there are more than a renderer takes. They need no `fog`.
     std::span<const FogPatch> fog_patches{};
+    // The nearest are drawn when there are more than a renderer takes (ADR 0187).
+    std::span<const BakedLight> baked_light{};
 };
 
 // What one frame drew, for profiling and tests.
@@ -562,6 +565,8 @@ struct FrameStats {
     std::uint32_t trail_segments = 0;
     // Decals in view, drawn over the scene's surfaces.
     std::uint32_t decals = 0;
+    // Rooms in view whose light was worked out beforehand.
+    std::uint32_t baked_rooms = 0;
     // Whether an upscaler made the scene's picture as large as the window.
     bool upscaled = false;
 };
@@ -572,6 +577,7 @@ struct Features {
     bool ambient_occlusion = false;
     bool temporal_anti_aliasing = false;
     bool volumetric_fog = false;
+    bool screen_reflections = false;
     // An upscaler, for a render_scale below 1.
     bool upscaling = false;
 
@@ -602,6 +608,8 @@ struct Quality {
     bool temporal_anti_aliasing = true;
     // Light that shows in the fog. Without it, the fog is drawn as other renderers do (ADR 0164).
     bool volumetric_fog = true;
+    // Reflections of what is on screen (ADR 0188).
+    bool screen_reflections = true;
     // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
     float lod_error_scale = 1.0f;
 
@@ -678,6 +686,25 @@ public:
         (void)shader;
         (void)use;
         return {};
+    }
+
+    // An optional capability (ADR 0187): whether it draws light worked out for rooms beforehand,
+    // which the next two functions load. By default it doesn't.
+    [[nodiscard]] virtual bool draws_baked_light() const {
+        return false;
+    }
+
+    // Keeps a room's light for Frame::baked_light to name. It reaches the graphics card over some
+    // frames, and is drawn from then on. Fails when it isn't whole, or there is no room left.
+    [[nodiscard]] virtual core::Result<BakedRoomId> load_baked_light(BakedRoom room) {
+        (void)room;
+        return core::Error{core::ErrorCode::NotFound,
+                           "The renderer module draws no light worked out beforehand"};
+    }
+
+    // Lets go of it, between frames.
+    virtual void unload_baked_light(BakedRoomId room) {
+        (void)room;
     }
 
     // A line for the log, saying what the renderer chose for this device, such as its HDR format

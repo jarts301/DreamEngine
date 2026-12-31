@@ -245,19 +245,19 @@ enum class CullMode : std::uint8_t { None, Back, Front };
 // | 2        | depth comparison, less or equal, linear, clamped | set 0, binding 3                   | t2, s2               |
 // | 3 to 6   | linear, mipmaps, repeating                       | set 0, bindings 4 to 7             | t3 to t6, s3 to s6   |
 // | 7        | linear, mipmaps, repeating                       | set 0, binding 9                   | t7, s7               |
-// | 8 to 12  | linear, clamped to the edge                      | set 0, bindings 14 to 18           | t12 to t16, s8 to s12 |
+// | 8 to 14  | linear, clamped to the edge                      | set 0, bindings 14 to 20           | t12 to t18, s8 to s14 |
 //
 // clang-format on
 // Slot 2 takes a Depth32Float texture, read with a shader's shadow sampler: Sampler2DShadow in
 // Slang. Slot 1 can also take one, such as the scene's depth for soft particles (ADR 0058): it is
 // then read without filtering, as phones can't filter depth, so read it at texel centers. Slots 3
 // to 6 are for a material's other textures, such as its normal map. Slot 7 is for the scene's
-// environment (ADR 0040); binding 8 was already the per-draw block's, so it skips it. Slots 8 to 12
-// are for what a renderer draws for its lit surfaces to read, such as ambient occlusion, decals and
-// fog (ADR 0163, 0164); bindings 10 to 13, and registers t8 to t11, were already the storage
-// buffers', so they skip those. With all of them, a shader stays within the 16 textures that every
-// device takes.
-inline constexpr std::uint32_t k_texture_slots = 13;
+// environment (ADR 0040); binding 8 was already the per-draw block's, so it skips it. Slots 8 to 14
+// are for what a renderer draws for its lit surfaces to read, such as ambient occlusion, decals,
+// fog and the light of rooms (ADR 0163, 0164, 0187, 0188); bindings 10 to 13, and registers t8 to
+// t11, were already the storage buffers', so they skip those. With all of them, a shader stays
+// within the 16 textures that every device takes.
+inline constexpr std::uint32_t k_texture_slots = 15;
 inline constexpr std::uint32_t k_shadow_slot = 2;
 inline constexpr std::uint32_t k_depth_read_slot = 1;
 

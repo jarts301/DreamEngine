@@ -96,6 +96,11 @@ static const float k_pi = 3.14159265;
 #include "environment.slang"
 #include "shadows.slang"
 
+#if defined(DREAM_HD)
+#include "room_light.slang"
+#include "screen_reflections.slang"
+#endif
+
 #if defined(DREAM_FOG)
 #include "fog.slang"
 #endif
@@ -606,7 +611,30 @@ float4 fragment_main(VertexOutput input) : SV_Target {
 #if defined(DREAM_HD)
     const half3 direct_diffuse = diffuse_light;
     const half3 direct_specular = specular_light;
-#endif
+    // Light from all around, which occlusion darkens: the environment's, or without one the same
+    // from every side; in rooms whose light was worked out, that in its place (ADR 0187); and over
+    // both, what the screen shows of what is mirrored (ADR 0188).
+    const float3 reflected = reflect(-to_camera, normal);
+    float3 received = float3(ambient, ambient, ambient);
+    float3 mirrored = received;
+    if (frame.environment.x > 0.0) {
+        const float2 turn = frame.environment.zw;
+        const float last = frame.environment.y;
+        received = environment_light(normal, turn, last) * frame.environment.x;
+        mirrored = environment_light(reflected, turn, roughness * (last - 1.0)) *
+                   frame.environment.x;
+    }
+    const RoomLight room =
+        room_light(input.world_position, geometric, normal, reflected, roughness);
+    received = received * (1.0 - room.matte_share) + room.matte;
+    mirrored = mirrored * (1.0 - room.mirrored_share) + room.mirrored;
+    const float4 on_screen = screen_reflection(input.world_position, geometric, to_camera,
+                                               reflected, roughness, input.position.xy);
+    mirrored = lerp(mirrored, on_screen.rgb, on_screen.a);
+    diffuse_light += diffuse_color * relaxed(received * occlusion);
+    specular_light +=
+        ambient_specular(f0, roughness, n_dot_v) * relaxed(mirrored * occlusion);
+#else
     if (frame.environment.x > 0.0) {
         // Light from the surroundings, which occlusion darkens: the matte level toward the normal,
         // and the reflection from the level for the surface's roughness.
@@ -623,6 +651,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         diffuse_light += diffuse_color * half(ambient * occlusion);
         specular_light += ambient_specular(f0, roughness, n_dot_v) * half(ambient * occlusion);
     }
+#endif
 
 #if defined(DREAM_HD)
     // Only the light from all around is kept out: the sun and lamps have shadows of their own.

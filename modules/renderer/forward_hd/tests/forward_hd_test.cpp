@@ -424,6 +424,101 @@ TEST_CASE("forward_hd copies the picture a light shines through once") {
     CHECK(hd.target_passes() == 5);
 }
 
+namespace {
+
+BakedRoom baked_room(std::array<std::uint32_t, 3> points, bool picture) {
+    const std::size_t rows = baked_point_rows(points) + (picture ? k_baked_picture_rows : 0);
+    return {.points = points,
+            .picture = picture,
+            .texels = std::make_shared<const std::vector<std::byte>>(rows * k_baked_width *
+                                                                     k_baked_texel_bytes)};
+}
+
+} // namespace
+
+TEST_CASE("forward_hd draws the light of rooms once the graphics card has all of it (ADR 0187)") {
+    Hd hd(k_no_bloom);
+    CHECK(hd.renderer->draws_baked_light());
+    BakedRoom room = baked_room({4, 4, 4}, true);
+    const std::weak_ptr<const std::vector<std::byte>> texels = room.texels;
+    const auto id = hd.renderer->load_baked_light(std::move(room));
+    REQUIRE_MESSAGE(id.has_value(), id.error().message);
+    const std::array lights{BakedLight{.room = id.value(), .half_size = {3.0f, 3.0f, 3.0f}}};
+    hd.more.baked_light = lights;
+    const std::array meshes{part(1, Vec3{})};
+
+    const auto bound = [&] {
+        return std::ranges::any_of(hd.state.calls, [](const std::string& call) {
+            return call.ends_with(" at 13") && call != "bind_texture 0 at 13";
+        });
+    };
+    // 139 rows, of which a frame sends 128, and it is drawn from the frame after the last.
+    CHECK(hd.draw(meshes).baked_rooms == 0);
+    CHECK_FALSE(texels.expired());
+    CHECK(hd.draw(meshes).baked_rooms == 0);
+    CHECK(texels.expired());
+    CHECK_FALSE(bound());
+    CHECK(hd.draw(meshes).baked_rooms == 1);
+    CHECK(bound());
+
+    SUBCASE("not when it is out of view") {
+        const std::array away{BakedLight{.room = id.value(),
+                                         .to_room = core::translation(Vec3{0.0f, 0.0f, -50.0f}),
+                                         .half_size = {3.0f, 3.0f, 3.0f}}};
+        hd.more.baked_light = away;
+        CHECK(hd.draw(meshes).baked_rooms == 0);
+    }
+    SUBCASE("nor once it is let go of") {
+        hd.renderer->unload_baked_light(id.value());
+        CHECK(hd.draw(meshes).baked_rooms == 0);
+    }
+}
+
+TEST_CASE("forward_hd takes rooms while there is space, and only whole ones") {
+    Hd hd("[renderer]\nbaked_light_rows = 256\n");
+    CHECK_FALSE(hd.renderer->load_baked_light({}).has_value());
+    CHECK_FALSE(hd.renderer->load_baked_light(baked_room({1, 4, 4}, false)).has_value());
+    BakedRoom cut = baked_room({4, 4, 4}, false);
+    cut.points = {8, 8, 8};
+    CHECK_FALSE(hd.renderer->load_baked_light(cut).has_value());
+
+    // 90 rows each.
+    const auto first = hd.renderer->load_baked_light(baked_room({10, 8, 8}, false));
+    REQUIRE(first.has_value());
+    REQUIRE(hd.renderer->load_baked_light(baked_room({10, 8, 8}, false)).has_value());
+    CHECK_FALSE(hd.renderer->load_baked_light(baked_room({10, 8, 8}, false)).has_value());
+    // The space of one that is gone is used again.
+    hd.renderer->unload_baked_light(first.value());
+    CHECK(hd.renderer->load_baked_light(baked_room({10, 8, 8}, false)).has_value());
+}
+
+TEST_CASE("forward_hd keeps each frame for the next one's reflections, when asked (ADR 0188)") {
+    const std::array meshes{part(1, Vec3{})};
+    const auto reads_last = [](const Hd& hd) {
+        return std::ranges::any_of(hd.state.calls, [](const std::string& call) {
+            return call.ends_with(" at 14") && call != "bind_texture 0 at 14";
+        });
+    };
+    Hd without(k_no_bloom);
+    without.draw(meshes);
+    const auto passes = without.target_passes();
+    CHECK_FALSE(without.renderer->features().screen_reflections);
+
+    Hd hd("[renderer]\nbloom = false\nscreen_reflections = true\n");
+    CHECK(hd.renderer->features().screen_reflections);
+    hd.draw(meshes);
+    CHECK(hd.target_passes() == passes + 1);
+    CHECK_FALSE(reads_last(hd));
+    hd.draw(meshes);
+    CHECK(reads_last(hd));
+
+    // A lower quality leaves them out.
+    REQUIRE(hd.renderer->set_quality(Quality{.screen_reflections = false}));
+    hd.draw(meshes);
+    CHECK(hd.target_passes() == passes);
+    CHECK_FALSE(reads_last(hd));
+}
+
 TEST_CASE("forward_hd refuses settings it doesn't know") {
     CHECK_FALSE(Hd("[renderer]\ndecals = 1\n").started.has_value());
     CHECK_FALSE(Hd("[renderer]\nvolumetric_fog = \"on\"\n").started.has_value());

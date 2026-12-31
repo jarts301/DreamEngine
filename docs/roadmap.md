@@ -176,7 +176,7 @@ Not yet possible without writing engine code first:
 - **Characters:** facial morph targets, and moving hair and cloth (skeletal animation with fades
   between clips, animation graphs that blend them, root motion, animation events, crowds, clips built
   at build time, feet that fit the ground, heads that look at things and ragdolls exist).
-- **Rendering:** reflection probes for interiors (one environment lights the whole scene),
+- **Rendering:** light in rooms that changes as the game runs (it is baked beforehand),
   visual effects beyond particles, very large open worlds (culling, instancing and LODs exist, and
   levels that load in areas, but no spatial structures or streaming of textures).
 - **2D:** lit sprites (sprites, sprite sheets, atlases, tile maps with collisions, parallax,
@@ -711,12 +711,13 @@ memory, and use what new ones have.
 | Sound | Groups, muffling, echo and starting on the same sample in `audio`, with `miniaudio`; `acoustics` with `rooms`, for sound through doors and walls; `music` with `layers`, for scores that follow the game; and `null` for each. `Acoustics` and `Music` in the runtime, and `sound_room` and `sound_opening` in scenes | ADR [0180](adr/0180-sound-groups-effects-and-echo.md), [0181](adr/0181-acoustics.md), [0182](adr/0182-layered-music.md), [Sound](guides/sound.md) | `acoustics` |
 | Bodies that fit the ground | `inverse_kinematics` with `analytic`, for feet on stairs and slopes and heads that look at things; `ragdoll` with `jointed`, for bodies that fall limp and get up; `null` for each; and a swing-twist joint in `physics3d`, with `jolt`. `InverseKinematics` and `Ragdolls` in the runtime, and `legs`, `look_at` and `ragdoll` in scenes | ADR [0183](adr/0183-inverse-kinematics.md), [0184](adr/0184-ragdolls.md), [Bodies that fit the ground](guides/bodies.md) | `bodies` |
 | Skies and drifting fog | `sky` with `atmosphere` and `null`, `Skies` in the runtime and a `sky` in scenes: the sky, its light and the sun's color from where the sun is, made by a few threads beside the game. In `forward_hd`, fog that gathers in patches and drifts, and `fog_patch` for fog in one place | ADR [0185](adr/0185-skies.md), [0186](adr/0186-fog-in-patches.md), [Skies](guides/sky.md), [Fog](guides/fog.md) | `skies` |
+| Light for rooms | `light_baker` with `path_traced` and `null`: light that goes from wall to wall, worked out while a level is made, as points in a grid and a picture for reflections. `LightBaking` in the runtime, `baked_light` in scenes and "Bake light" in the editor. In `forward_hd`, that light, and reflections of what is on the screen | ADR [0187](adr/0187-baked-light.md), [0188](adr/0188-reflections-from-the-screen.md), [Light for rooms](guides/baked-light.md) | `rooms` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 5 | Light and nature | Skies and drifting fog are done. First, `light_baker` with `path_traced`, reflection probes and reflections from the screen; then water, `vegetation` with `instanced`, drawing decided on the GPU, and mesh shaders where the card has them; then `texture_streaming` with `mips` | Step 2 |
+| 5 | Light and nature | Skies, drifting fog and light for rooms are done. First, water, `vegetation` with `instanced`, drawing decided on the GPU, and mesh shaders where the card has them; then `texture_streaming` with `mips` | Step 2 |
 | 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
 | 7 | New graphics cards | Ray-traced shadows, reflections and indirect light, upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
 | 8 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
@@ -785,6 +786,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 18 | [combat](../samples/combat) | Animation graphs with a layer for the arms, a sword held by a joint, and what it hits | Characters and cameras (18) |
 | 18 | [enemies](../samples/enemies) | Guards who walk around walls, see, hear, chase, search and give up | Animation graphs and characters (18) |
 | 18 | [skies](../samples/skies) | A sky that follows the sun from day to night, and mist in drifting patches | Light in fog (18) |
+| 18 | [rooms](../samples/rooms) | Two rooms with baked light, a ball that mirrors its room, and a floor that mirrors the screen | Skies, decals and color grading (18) |
 | 18 | [bodies](../samples/bodies) | Feet on stairs and slopes, heads that follow a ball, and people who fall limp and get up | Animation graphs and characters (18) |
 | 18 | [acoustics](../samples/acoustics) | A radio behind a door, a hall that echoes, and music that follows the game | Animation graphs and characters (18) |
 | 18 | [graphics_hd](../samples/graphics_hd) | Ambient occlusion, temporal anti-aliasing, light in fog, decals, a lamp that shines through a picture, color grading and upscaling, each with a key that turns it off | Environment lighting and animation (12) |
@@ -825,7 +827,6 @@ commercial release on Steam, Google Play or the App Store, it most needs:
 - code signing on Windows, depots on Steam and App Store uploads; signed Android releases exist
   (Phase 15);
 - notarization and TestFlight, which wait on a paid Apple developer account (Phase 14);
-- reflection probes (Phase 12);
 - an asset browser in the editor (Phase 13).
 
 Online, games already play on one local network or on dedicated servers that matchmaking hands

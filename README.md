@@ -18,6 +18,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Lighting](docs/guides/lighting.md) | The sun, point lights and spot lights: placing them, their shadows, and how bright to make them |
 | [Environment lighting and bloom](docs/guides/environment.md) | Light from the surroundings, from environment images, and bloom |
 | [Skies](docs/guides/sky.md) | A sky that follows the sun, through day, dusk and night, and lights the scene |
+| [Light for rooms](docs/guides/baked-light.md) | Light that goes from wall to wall and around corners, worked out while you make a level, and reflections of the room and of what is on screen |
 | [Fog](docs/guides/fog.md) | A haze over what is far, mist lying in a valley or drifting in patches, and a glow toward the sun |
 | [Particles](docs/guides/particles.md) | Emitters and their settings, flipbooks, trails and effect files, on the CPU or the GPU, and how to make common effects |
 | [Compute shaders](docs/guides/compute.md) | Work on the GPU that isn't drawing: storage buffers, dispatches, reading results in a draw |
@@ -430,7 +431,7 @@ has `_opengl_check` and `_opengles_check` programs on Windows. See
 [ADR 0026](docs/adr/0026-opengl.md).
 
 Every backend can draw into textures and read them in later passes: float color targets for HDR,
-depth targets for shadow maps, seven texture slots, one with a shadow comparison sampler, and
+depth targets for shadow maps, 15 texture slots, one with a shadow comparison sampler, and
 depth-only pipelines. `samples/render_targets` uses them all, and its picture matches one reference on every
 backend. See [ADR 0027](docs/adr/0027-render-targets.md).
 
@@ -529,6 +530,7 @@ then add what only this renderer draws:
 - **Decals**, such as stains, cracks and puddles, laid over surfaces and lit with them.
 - **Lights that shine through a picture**, such as blinds or leaves.
 - **Color grading**, by a few numbers or a table made in an image editor.
+- **[Light for rooms](#light-for-rooms)**, worked out beforehand, and reflections of what is on screen.
 
 For slower graphics cards, `upscaler = ["fsr", "null"]` draws the scene smaller than the window and
 makes it larger with AMD's FSR 1. `[rhi] pipeline_cache = true` keeps compiled shaders between runs,
@@ -563,6 +565,23 @@ With `sky = ["atmosphere"]` listed, a `sky` in the scene takes the picture's pla
 where the sun is, so a game only turns its light, and the sky, the light on everything, the sun's color
 and the fog's follow, from noon to night. New skies are made beside the game, on threads of their own. `samples/skies` shows it, [Skies](docs/guides/sky.md) explains
 it, and [ADR 0185](docs/adr/0185-skies.md) records the design.
+
+## Light for rooms
+
+A `baked_light` around a room keeps the sky out of it, and holds how light goes on in there from wall to
+wall and around corners, with a picture of the room for smooth things to mirror:
+
+```toml
+[entities.hall.baked_light]
+map = "assets:/light/hall.light"
+size = [12.0, 4.0, 8.0]
+```
+
+The editor's *Bake light* works it out while you make the level, and the game only reads the file. With
+`[renderer] screen_reflections = true`, smooth floors also mirror what is on the screen. `forward_hd` draws both.
+`samples/rooms` shows them, [Light for rooms](docs/guides/baked-light.md) explains them, and ADR
+[0187](docs/adr/0187-baked-light.md) and [0188](docs/adr/0188-reflections-from-the-screen.md) record the
+design.
 
 ## Fog
 
@@ -1166,7 +1185,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | Interface | Backends | Windows | Android | Notes |
 |---|---|---|---|---|
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
-| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals and color grading (ADR 0163 to 0166). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
+| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light and reflections from the screen (ADR 0163 to 0166, 0187 and 0188). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
 | `upscaler` | `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
@@ -1186,6 +1205,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `perception` | `senses`, `null` | all | all | What enemies see and hear, how sure they are and what they remember; `null` notices nobody. Optional; see [Enemies](docs/guides/enemies.md#seeing-and-hearing). |
 | `behavior` | `tree`, `null` | all | all | Decides what enemies do: `tree` by behavior trees in files; `null` nothing. Optional; see [Enemies](docs/guides/enemies.md#deciding). |
 | `sky` | `atmosphere`, `null` | all | all | The sky and its light from where the sun is; `null` is gray. Optional; see [Skies](docs/guides/sky.md). |
+| `light_baker` | `path_traced`, `null` | all | all | Works out the light of rooms while a level is made, by following rays on the processor; `null` gives none. A finished game needs none; see [Light for rooms](docs/guides/baked-light.md). |
 | `inverse_kinematics` | `analytic`, `null` | all | all | Bends poses to fit the ground and to look at things; `null` leaves them to their clips. Optional; see [Bodies that fit the ground](docs/guides/bodies.md#feet). |
 | `ragdoll` | `jointed`, `null` | all | all | Bodies that fall limp; `null` leaves them standing. Optional, and best with `jolt`; see [Bodies that fit the ground](docs/guides/bodies.md#falling). |
 | `acoustics` | `rooms`, `null` | all | all | Where sounds in other rooms are heard from, how walls and doors muffle them and how rooms echo; `null` leaves them as they are. Optional, and needs `miniaudio`; see [Sound](docs/guides/sound.md#rooms-and-doors). |
