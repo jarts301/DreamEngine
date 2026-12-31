@@ -1139,7 +1139,7 @@ function(_dream_shader_command output source stage format what options depends)
     # card's driver may not shorten their sums (exact.slang). Slang's SPIR-V takes that only for a
     # whole stage. OpenGL ES would need an extension for it, and has no forward_hd to draw.
     cmake_path(GET source STEM source_stem)
-    if(source_stem MATCHES "^hd_(forward|prepass)" AND stage STREQUAL "vertex" AND
+    if(source_stem MATCHES "^hd_(forward|prepass)" AND stage MATCHES "^(vertex|mesh)$" AND
        slang_target MATCHES "^(spirv|glsl)$")
         list(APPEND options -fp-mode precise)
         list(JOIN options "|" joined_options)
