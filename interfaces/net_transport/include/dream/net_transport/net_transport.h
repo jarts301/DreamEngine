@@ -140,7 +140,9 @@ public:
         return core::Error{core::ErrorCode::InvalidArgument, "This transport can't punch"};
     }
 
-    // Drops every peer at once and stops hosting. Called by the destructor too.
+    // Drops every peer and stops hosting. The reliable messages sent before go first, as with
+    // disconnect: a transport may wait a moment for the other ends to have them, a quarter of a
+    // second at most. Called by the destructor too.
     virtual void close() = 0;
 };
 

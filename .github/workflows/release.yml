@@ -162,7 +162,9 @@ jobs:
       - name: Configure, build and test
         run: |
           python tools/retry.py --if-download-fails -- cmake --preset windows-release "-DDREAM_RELEASE_VERSION=$env:VERSION" -DDREAM_BUILD_GPU_CHECKS=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset windows-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --preset windows-release
 
       - name: Save vcpkg's built libraries
@@ -179,6 +181,7 @@ jobs:
         run: |
           $sdk = "$env:RUNNER_TEMP/DreamEngine-$env:VERSION"
           cmake --install build/windows-release --prefix $sdk
+          if ($LASTEXITCODE -ne 0) { throw "The SDK couldn't be installed" }
           $reported = & "$sdk/bin/dream.exe" version
           if ($reported -ne "DreamEngine $env:VERSION") { throw "The SDK says '$reported', not $env:VERSION" }
           New-Item -ItemType Directory -Force release | Out-Null

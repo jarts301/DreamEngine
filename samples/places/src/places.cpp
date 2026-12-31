@@ -113,8 +113,6 @@ public:
         ++m_frames;
         const runtime::InputActions& input = app.input();
         if (input.was_pressed("restart")) {
-            m_level.close();
-            m_memory.clear();
             if (auto begun = begin(app); !begun.has_value()) {
                 DREAM_LOG_ERROR("{}", begun.error().message);
             }
@@ -171,9 +169,6 @@ public:
 
 private:
     core::Result<void> begin(runtime::App& app) {
-        m_level.close();
-        m_camera.attach(nullptr, nullptr);
-        m_physics.attach(nullptr);
         // Of a scene that is no area's, the game opens the bundle.
         if (app.asset_source() != nullptr) {
             const auto mounted =
@@ -186,6 +181,12 @@ private:
         if (!world.has_value()) {
             return world.error();
         }
+        // The level, the camera and the physics leave the old world before it goes. What the level
+        // remembers of it as it closes goes too.
+        m_level.close();
+        m_memory.clear();
+        m_camera.attach(nullptr, nullptr);
+        m_physics.attach(nullptr);
         m_world = std::move(world).value();
         m_hero = m_world->find("hero");
         m_marked = runtime::k_no_entity;

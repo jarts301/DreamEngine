@@ -307,6 +307,9 @@ private:
         // The new scene loads before the old one goes away, so assets they share aren't reloaded.
         core::Result<std::unique_ptr<runtime::World>> world = app.scenes().load(path);
         if (!world.has_value()) {
+            if (has_bundles(app) && m_bundle != bundle) {
+                app.asset_source()->unmount(bundle);
+            }
             return world.error();
         }
         m_world = std::move(world).value();

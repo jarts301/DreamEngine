@@ -18,7 +18,8 @@ file(WRITE "${assets}/models/crate.lods" "lods")
 file(WRITE "${assets}/models/crate.clips" "clips")
 file(WRITE "${assets}/models/textures/crate.ktx2" "ktx2")
 # Its material file, naming a shader the build compiled, and one for every model of the folder.
-file(WRITE "${assets}/models/crate.materials.toml" "[wood]\nshader = \"dissolve\"\n")
+file(WRITE "${assets}/models/crate.materials.toml"
+    "[stone]\nshader = \"leaves\" # Not [yet\n[wood]\n  shader = \"dissolve\"\n")
 file(WRITE "${assets}/models/materials.toml" "[leaves]\nshader = \"leaves\"\nmoves = 0.2\n")
 foreach(shader IN ITEMS dissolve leaves)
     file(WRITE "${assets}/shaders/materials/${shader}/forward.vert.spv" "spv")
@@ -34,6 +35,9 @@ file(WRITE "${assets}/ui/menu.rml" "<rml><head><link type=\"text/rcss\" href=\"s
 file(WRITE "${assets}/ui/style.rcss" "body { decorator: image(url(\"frame.png\")); }\n")
 file(WRITE "${assets}/ui/frame.png" "png")
 file(WRITE "${assets}/notes.txt" "not an asset anything names")
+# Two files whose paths differ only in what an identifier can't have.
+file(WRITE "${assets}/items/a.toml" "model = \"assets:/models/ball.glb\"\n")
+file(WRITE "${assets}/items_a.toml" "sound = \"assets:/sounds/wind.wav\"\n")
 # A Tiled map whose image layer and tileset are beside it, and a tileset whose image was cooked.
 file(WRITE "${assets}/maps/level.tmj" "{\"type\": \"map\", \"layers\": [{\"type\": \"imagelayer\",\n \"image\": \"../ui/frame.png\"}],\n \"tilesets\": [{\"firstgid\": 1, \"source\": \"props.tsj\"}]}\n")
 file(WRITE "${assets}/maps/props.tsj" "{\"type\": \"tileset\", \"image\": \"../models/textures/crate.png\"}\n")
@@ -71,8 +75,8 @@ read_list(needs needs)
 read_list(bundles bundles)
 list(LENGTH paths count)
 list(LENGTH needs needs_count)
-if(NOT count EQUAL 25 OR NOT needs_count EQUAL 25)
-    message(FATAL_ERROR "Expected 25 files and 25 needs, not ${count} and ${needs_count}:\n${text}")
+if(NOT count EQUAL 27 OR NOT needs_count EQUAL 27)
+    message(FATAL_ERROR "Expected 27 files and 27 needs, not ${count} and ${needs_count}:\n${text}")
 endif()
 
 function(expect path kind needed bundle)
@@ -93,8 +97,11 @@ expect(models/crate.glb model
     "models/textures/crate.ktx2|models/crate.lods|models/crate.clips|models/crate.materials.toml|models/materials.toml"
     base)
 expect(models/crate.materials.toml materials
-    "shaders/materials/dissolve/forward.vert.spv|shaders/materials/dissolve/parameters.spv.toml"
+    "shaders/materials/leaves/forward.vert.spv|shaders/materials/leaves/parameters.spv.toml|\
+shaders/materials/dissolve/forward.vert.spv|shaders/materials/dissolve/parameters.spv.toml"
     base)
+expect(items/a.toml data "models/ball.glb" base)
+expect(items_a.toml data "sounds/wind.wav" base)
 expect(shaders/materials/leaves/forward.vert.spv shader "" base)
 expect(models/crate.clips clips "" base)
 expect(scenes/forest.toml scene

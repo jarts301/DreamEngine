@@ -178,6 +178,16 @@ TEST_CASE("Nothing from a peer comes after it disconnects") {
     CHECK_FALSE(network.transport->send(1, 0, Delivery::Reliable, number(1)).has_value());
 }
 
+TEST_CASE("Closing sends what a simulated network still holds") {
+    Simulated network(NetworkConditions{.latency_ms = 100.0});
+    network.at(60.0);
+    REQUIRE(network.transport->send(1, 0, Delivery::Reliable, number(5)).has_value());
+    CHECK(network.wire.sent.empty());
+    network.transport->close();
+    REQUIRE(network.wire.sent.size() == 1);
+    CHECK(number_of(network.wire.sent[0].data) == 5);
+}
+
 TEST_CASE("The network reads its simulated conditions, and refuses wrong ones") {
     const core::Config config =
         core::Config::parse("[network.simulate]\nlatency_ms = 150\njitter_ms = 20\nloss = 0.05\n")

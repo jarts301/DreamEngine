@@ -27,8 +27,9 @@ have, as its tests have on a computer. Each runs once, and passes when its log h
 
 Writes <out>/<check>.log and <out>/<check>.png for each check, <out>/<check>.crash.txt for one that
 crashed, and <out>/summary.md. Needs Xcode's devicectl, and Pillow for the comparison. Exits with
-status 1 if a check crashed, timed out or saved no picture, a sample's two pictures differ by more
-than the screenshot checks allow, or an online check's log lacks what it must have.
+status 1 if a check crashed, timed out, logged an error or took a picture that couldn't be copied, a
+sample's two pictures differ by more than the screenshot checks allow, or an online check's log
+lacks what it must have.
 """
 
 import argparse
@@ -183,6 +184,8 @@ def run_check(target: Target, bundle_id: str, app: Path, out: Path, name: str, t
         destination = out / f"{name}.png"
         if target.copy_from_data(bundle_id, source, destination):
             result["capture"] = destination
+        elif result["status"] == "ran":
+            result["status"] = "no picture"
         break
     return result
 

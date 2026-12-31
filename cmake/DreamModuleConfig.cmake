@@ -14,32 +14,19 @@
 #   <prefix>_INTERFACES          the interfaces listed for <platform>
 #   <prefix>_BACKENDS_<name>     the backends listed for interface <name>, in order
 
+include("${CMAKE_CURRENT_LIST_DIR}/DreamReadLines.cmake")
+
 function(dream_read_module_config file platform prefix)
-    file(READ "${file}" text)
-    string(REPLACE "\r" "" text "${text}")
+    dream_read_lines("${file}" lines)
 
     set(found FALSE)
     set(interfaces "")
-    set(line_number 0)
     # One of: root, other, modules.
     set(table root)
     set(table_platform "")
 
-    # Walks the lines by searching for newlines, because a CMake list would mangle the brackets and
-    # semicolons that TOML text can contain.
-    while(NOT text STREQUAL "")
-        string(FIND "${text}" "\n" line_end)
-        if(line_end EQUAL -1)
-            set(line "${text}")
-            set(text "")
-        else()
-            string(SUBSTRING "${text}" 0 ${line_end} line)
-            math(EXPR next_line "${line_end} + 1")
-            string(SUBSTRING "${text}" ${next_line} -1 text)
-        endif()
-        math(EXPR line_number "${line_number} + 1")
-        string(STRIP "${line}" line)
-
+    foreach(line_number RANGE 1 ${lines_COUNT})
+        set(line "${lines_${line_number}}")
         if(line STREQUAL "" OR line MATCHES "^#")
             continue()
         endif()
@@ -84,7 +71,7 @@ function(dream_read_module_config file platform prefix)
                 set(${prefix}_BACKENDS_${interface} "${backends}" PARENT_SCOPE)
             endif()
         endif()
-    endwhile()
+    endforeach()
 
     set(${prefix}_FOUND ${found} PARENT_SCOPE)
     set(${prefix}_INTERFACES "${interfaces}" PARENT_SCOPE)

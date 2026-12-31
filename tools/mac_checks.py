@@ -79,7 +79,9 @@ def run_check(program: Path, out: Path, name: str, timeout: int) -> dict:
         result["detail"] = result["detail"] or "no picture compared"
     capture = CAPTURE.search(log)
     saved = [program.parent / (capture[1] or capture[2])] if capture else []
-    saved += sorted(program.parent.glob("*_screenshot.png"))
+    if "Screenshot" in log:
+        # A picture that matched isn't named. A run that took none may leave an earlier run's.
+        saved += sorted(program.parent.glob("*_screenshot.png"))
     for picture in saved:
         if picture.is_file():
             shutil.copyfile(picture, out / f"{name}.png")
