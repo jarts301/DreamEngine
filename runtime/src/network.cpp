@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -218,7 +219,10 @@ std::uint16_t SimulatedTransport::port() const {
 }
 
 void SimulatedTransport::close() {
-    m_outgoing.clear();
+    // What was sent before goes first here too, such as a goodbye.
+    std::erase_if(m_outgoing,
+                  [this](const Outgoing& message) { return !m_peers.contains(message.peer); });
+    release_outgoing(std::numeric_limits<double>::infinity());
     m_incoming.clear();
     m_last_out.clear();
     m_last_in.clear();
