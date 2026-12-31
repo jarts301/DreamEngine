@@ -67,9 +67,25 @@ programs read theirs through `DREAM_SETTINGS_FILES`, and don't show any secret's
 logs ([Dedicated servers](dedicated-servers.md#settings-when-it-starts)).
 
 The server key in `nakama.yml` goes into the game. It identifies the game rather than guarding
-anything: anyone with the game has it. The other secrets guard everything. To change one, delete
-its file, run `make-secrets.sh` again, copy it where it goes, and run `docker compose ... up -d` on
-the machines that use it. Games don't need a new build.
+anything: anyone with the game has it. The other secrets guard everything. Games don't need a new
+build when one of those changes.
+
+To change one, delete its file and run `make-secrets.sh` again. A new `relay_secret` also goes into
+`relay.toml`, and a new `nakama_http_key` into `server.toml`: copy those to their machines. Then
+start again what uses it, on each machine, since `up -d` alone leaves running what was running, with
+the old secret:
+
+```sh
+docker compose -f services.yml up -d --force-recreate   # And relay.yml or servers.yml there.
+```
+
+That ends the matches the servers and the relay are carrying. Postgres keeps the password it first
+started with, so tell it a new `database_password` before that:
+
+```sh
+echo "ALTER USER postgres PASSWORD '$(cat secrets/database_password)'" |
+  docker compose -f services.yml exec -T database psql -U postgres
+```
 
 ### Store accounts
 
@@ -173,8 +189,9 @@ service for each match the machine plays at once.
   symbols kept from the image's build
   ([Dedicated servers](dedicated-servers.md#when-it-crashes)).
 - **Alerts.** `check.sh` checks every container of the files given, Nakama over HTTPS, and that
-  its certificate is good for a week more. With `ALERT_WEBHOOK` in `.env`, it posts what is wrong
-  there; Slack and Discord webhooks take it. Run it from cron on each machine:
+  its certificate is good for a week more. A Docker that doesn't answer is a problem too. With
+  `ALERT_WEBHOOK` in `.env`, it posts what is wrong there; Slack and Discord webhooks take it. Run
+  it from cron on each machine:
 
   ```sh
   */5 * * * * cd /srv/dream/tools/online/production && sh check.sh services.yml

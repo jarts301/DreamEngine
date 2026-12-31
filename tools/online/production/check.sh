@@ -24,7 +24,12 @@ if [ $# -eq 0 ]; then
     set -- services.yml
 fi
 for file in "$@"; do
-    for service in $(docker compose -f "$file" config --services); do
+    # Empty when Docker isn't there, or can't read the file or what it needs from .env.
+    services="$(docker compose -f "$file" config --services)" || services=""
+    if [ -z "$services" ]; then
+        add "Docker can't read the services of $file"
+    fi
+    for service in $services; do
         container="$(docker compose -f "$file" ps -q "$service")"
         if [ -z "$container" ]; then
             add "$service ($file) isn't running"
@@ -52,7 +57,7 @@ if [ -z "$problems" ]; then
 fi
 printf '%s' "$problems"
 if [ -n "${ALERT_WEBHOOK:-}" ]; then
-    text="$(hostname): $(printf '%s' "$problems" | tr '\n' ';' | sed 's/"/\\"/g')"
+    text="$(hostname): $(printf '%s' "$problems" | tr '\n' ';' | sed 's/\\/\\\\/g; s/"/\\"/g')"
     curl -fsS --max-time 10 -H 'Content-Type: application/json' \
         -d "{\"text\":\"$text\",\"content\":\"$text\"}" "$ALERT_WEBHOOK" > /dev/null ||
         echo "Couldn't post to ALERT_WEBHOOK" >&2

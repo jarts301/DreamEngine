@@ -205,6 +205,9 @@ jobs:
           test -s "$RUNNER_TEMP/scripts.txt"
           xargs -d '\n' shellcheck --severity=warning < "$RUNNER_TEMP/scripts.txt"
 
+      - name: Test the scripts for hosting the online services
+        run: python3 tools/test_hosting_scripts.py
+
   windows:
     name: Windows (windows-debug)
     needs: changes
