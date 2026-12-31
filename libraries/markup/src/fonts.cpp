@@ -226,7 +226,9 @@ const Glyph& Fonts::glyph(int face_index, float size, std::uint32_t codepoint) {
     stbtt_GetGlyphBitmapBox(&info, index, scale, scale, &x0, &y0, &x1, &y1);
     const int width = x1 - x0;
     const int height = y1 - y0;
-    if (width > 0 && height > 0 && !m_full) {
+    // One that is larger than the whole atlas can't be drawn, and trimming wouldn't make room.
+    const bool fits = width + 2 <= k_atlas_size && height + 2 <= k_atlas_size;
+    if (width > 0 && height > 0 && fits && !m_full) {
         // Shelf packing, with a pixel of space around each glyph so sampling doesn't bleed.
         if (m_shelf_x + width + 1 > k_atlas_size) {
             m_shelf_x = 1;

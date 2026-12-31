@@ -9,7 +9,9 @@
 #include <unistd.h>
 #endif
 
+#include <chrono>
 #include <string>
+#include <thread>
 
 namespace dream::editor {
 
@@ -286,8 +288,17 @@ bool Process::running() const {
 void Process::stop() {
     if (running() && m_handle != nullptr && m_handle->process > 0) {
         kill(m_handle->process, SIGTERM);
+        // A game that doesn't end by itself in five seconds is ended.
         int status = 0;
-        waitpid(m_handle->process, &status, 0);
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (waitpid(m_handle->process, &status, WNOHANG) == 0) {
+            if (std::chrono::steady_clock::now() >= limit) {
+                kill(m_handle->process, SIGKILL);
+                waitpid(m_handle->process, &status, 0);
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         m_handle->process = -1;
     }
 }

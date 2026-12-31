@@ -1004,6 +1004,9 @@ World::World(const Settings& settings) : m_impl(std::make_unique<Impl>()) {
 World::~World() = default;
 
 void World::set_gravity(Vec3 gravity) {
+    if (!is_finite(gravity)) {
+        return;
+    }
     m_impl->settings.gravity = gravity;
     for (Body& body : m_impl->bodies) {
         if (body.alive) {
@@ -1020,7 +1023,8 @@ std::optional<BodyId> World::create_body(const BodyDef& def) {
     const bool valid_material = def.friction >= 0.0f && def.restitution >= 0.0f &&
                                 def.restitution <= 1.0f && def.linear_damping >= 0.0f &&
                                 def.angular_damping >= 0.0f && std::isfinite(def.gravity_scale);
-    if (!is_valid(def.shape) || !is_finite(def.position) || !valid_material ||
+    if (!is_valid(def.shape) || !is_finite(def.position) || !is_finite(def.linear_velocity) ||
+        !is_finite(def.angular_velocity) || !valid_material ||
         (def.motion == Motion::Dynamic && !(def.mass > 0.0f && std::isfinite(def.mass)))) {
         return std::nullopt;
     }
@@ -1122,7 +1126,8 @@ void World::set_transform(BodyId id, Vec3 position, Quat rotation) {
 
 void World::move_kinematic(BodyId id, Vec3 position, Quat rotation, float step_seconds) {
     Body* const body = m_impl->find(id);
-    if (body == nullptr || body->motion != Motion::Kinematic || !(step_seconds > 0.0f)) {
+    if (body == nullptr || body->motion != Motion::Kinematic || !(step_seconds > 0.0f) ||
+        !is_finite(position)) {
         return;
     }
     rotation = normalized(rotation);
@@ -1135,7 +1140,7 @@ void World::move_kinematic(BodyId id, Vec3 position, Quat rotation, float step_s
 
 void World::set_linear_velocity(BodyId id, Vec3 velocity) {
     Body* const body = m_impl->find(id);
-    if (body != nullptr && body->moves()) {
+    if (body != nullptr && body->moves() && is_finite(velocity)) {
         body->linear_velocity = velocity;
         m_impl->wake(*body);
     }
@@ -1143,7 +1148,7 @@ void World::set_linear_velocity(BodyId id, Vec3 velocity) {
 
 void World::set_angular_velocity(BodyId id, Vec3 velocity) {
     Body* const body = m_impl->find(id);
-    if (body != nullptr && body->moves()) {
+    if (body != nullptr && body->moves() && is_finite(velocity)) {
         body->angular_velocity = velocity;
         m_impl->wake(*body);
     }
@@ -1151,7 +1156,7 @@ void World::set_angular_velocity(BodyId id, Vec3 velocity) {
 
 void World::add_force(BodyId id, Vec3 force) {
     Body* const body = m_impl->find(id);
-    if (body != nullptr && body->is_dynamic()) {
+    if (body != nullptr && body->is_dynamic() && is_finite(force)) {
         body->force += force;
         m_impl->wake(*body);
     }
@@ -1159,7 +1164,7 @@ void World::add_force(BodyId id, Vec3 force) {
 
 void World::add_impulse(BodyId id, Vec3 impulse) {
     Body* const body = m_impl->find(id);
-    if (body != nullptr && body->is_dynamic()) {
+    if (body != nullptr && body->is_dynamic() && is_finite(impulse)) {
         body->linear_velocity += impulse * body->inverse_mass;
         m_impl->wake(*body);
     }

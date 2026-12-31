@@ -51,7 +51,9 @@ TEST_CASE("waves are as high as asked, the longest first, and mostly go with the
 
 TEST_CASE("still weather has no waves, and high ones aren't steeper than water can be") {
     CHECK(raise({.height = 0.0f}).value().empty());
-    for (const Wave& wave : raise({.height = 50.0f, .longest = 5.0f}).value()) {
+    const auto high = raise({.height = 50.0f, .longest = 5.0f});
+    REQUIRE(high.has_value());
+    for (const Wave& wave : high.value()) {
         CHECK(wave.height * k_full_turn / wave.length < 0.36f);
     }
 }

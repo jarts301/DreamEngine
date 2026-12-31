@@ -6,6 +6,8 @@
 #include <format>
 #include <ostream> // Needed for doctest to print std::string_view.
 #include <string>
+#include <string_view>
+#include <vector>
 
 using namespace dream::core;
 using doctest::Approx;
@@ -97,6 +99,22 @@ unrelated = 1
 
     CHECK(result.value().keys_in("input").size() == 1);
     CHECK(result.value().keys_in("missing").empty());
+}
+
+TEST_CASE("Config lists the values outside every table") {
+    const Result<Config> result =
+        Config::parse("version = 1\nname = \"yard\"\n[input]\nfire = 2\n");
+    REQUIRE(result.has_value());
+    CHECK(result.value().keys_in("") == std::vector<std::string_view>{"name", "version"});
+}
+
+TEST_CASE("Config doesn't take nan for a number") {
+    const Result<Config> result = Config::parse("a = nan\nb = [1.0, -nan]\nc = inf\nd = [inf]");
+    REQUIRE(result.has_value());
+    CHECK_FALSE(result.value().get_float("a").has_value());
+    CHECK_FALSE(result.value().get_float_list("b").has_value());
+    CHECK(result.value().get_float("c").has_value());
+    CHECK(result.value().get_float_list("d").has_value());
 }
 
 TEST_CASE("Config reads arrays of numbers") {

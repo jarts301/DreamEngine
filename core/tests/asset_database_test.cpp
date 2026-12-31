@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <format>
 #include <ostream> // Needed for doctest to print std::string.
 #include <string>
 #include <vector>
@@ -100,6 +101,15 @@ TEST_CASE("An asset database whose lists don't match, or that isn't TOML, is ref
         "needs = [\"\", \"\"]\nbundles = [\"base\", \"base\"]\n");
     REQUIRE_FALSE(twice.has_value());
     CHECK(twice.error().message.find("'a' is listed twice") != std::string::npos);
+    for (const char* const size : {"-1.0", "1e30", "inf"}) {
+        CAPTURE(size);
+        CHECK_FALSE(
+            AssetDatabase::parse(std::format("[assets]\npaths = [\"a\"]\nkinds = [\"file\"]\n"
+                                             "bytes = [{}]\nneeds = [\"\"]\n"
+                                             "bundles = [\"base\"]\n",
+                                             size))
+                .has_value());
+    }
     // An empty game has an empty database.
     const core::Result<AssetDatabase> empty = AssetDatabase::parse(
         "bundles = []\n[assets]\npaths = []\nkinds = []\nbytes = []\nneeds = []\nbundles = []\n");

@@ -65,6 +65,10 @@ Result<AssetDatabase> AssetDatabase::parse(std::string_view text) {
         if (!database.m_index.emplace(paths[index], index).second) {
             return database_error(std::format("'{}' is listed twice", paths[index]));
         }
+        // Up to where a double still holds every whole number.
+        if (!(bytes[index] >= 0.0 && bytes[index] <= 9007199254740992.0)) {
+            return database_error(std::format("the size of '{}' isn't one", paths[index]));
+        }
         database.m_assets.push_back(Asset{.path = paths[index],
                                           .kind = kinds[index],
                                           .bytes = static_cast<std::uint64_t>(bytes[index]),

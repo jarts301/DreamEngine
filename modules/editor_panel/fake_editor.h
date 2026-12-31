@@ -236,6 +236,8 @@ public:
     std::set<std::string> toggles;
     // Tree nodes closed, by label; the rest are open.
     std::set<std::string> closed;
+    // Whether a text field was being typed in as of the last frame.
+    bool typing = false;
 
     [[nodiscard]] bool showed(std::string_view label) const {
         return std::ranges::find(shown, label) != shown.end();
@@ -287,6 +289,9 @@ public:
     }
     bool wants_keyboard() const override {
         return false;
+    }
+    bool wants_text() const override {
+        return typing;
     }
 
     void text_disabled(std::string_view text) override {

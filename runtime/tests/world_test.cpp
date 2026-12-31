@@ -151,6 +151,76 @@ TEST_CASE("World destroys an entity's whole subtree") {
     world.destroy_entity(root);
 }
 
+TEST_CASE("World destroys the children an entity has now, however they got there") {
+    World world;
+    const Entity first = world.create_entity();
+    const Entity second = world.create_entity();
+    const Entity moved = world.create_entity();
+    const Entity freed = world.create_entity();
+    const Entity returned = world.create_entity();
+    const Entity direct = world.create_entity();
+    REQUIRE(world.set_parent(moved, first).has_value());
+    REQUIRE(world.set_parent(moved, second).has_value());
+    REQUIRE(world.set_parent(freed, first).has_value());
+    REQUIRE(world.set_parent(freed, k_no_entity).has_value());
+    REQUIRE(world.set_parent(returned, first).has_value());
+    REQUIRE(world.set_parent(returned, second).has_value());
+    REQUIRE(world.set_parent(returned, first).has_value());
+    // Not as games should, but it works.
+    world.registry().emplace<Parent>(direct, second);
+    world.registry().replace<Parent>(direct, first);
+
+    world.destroy_entity(first);
+    CHECK(world.registry().valid(moved));
+    CHECK(world.registry().valid(freed));
+    CHECK_FALSE(world.registry().valid(returned));
+    CHECK_FALSE(world.registry().valid(direct));
+
+    world.destroy_entity(second);
+    CHECK_FALSE(world.registry().valid(moved));
+    CHECK(world.registry().valid(freed));
+}
+
+TEST_CASE("World keeps an entity whose number a destroyed child had") {
+    World world;
+    const Entity parent = world.create_entity();
+    // More than are kept before the ones that are gone are cleared out.
+    for (int index = 0; index < 100; ++index) {
+        const Entity child = world.create_entity();
+        REQUIRE(world.set_parent(child, parent).has_value());
+        if (index % 2 == 0) {
+            world.destroy_entity(child);
+        } else {
+            world.registry().destroy(child);
+        }
+    }
+    const Entity last = world.create_entity();
+    REQUIRE(world.set_parent(last, parent).has_value());
+    const Entity free = world.create_entity();
+    world.destroy_entity(parent);
+    CHECK_FALSE(world.registry().valid(last));
+    CHECK(world.registry().valid(free));
+}
+
+TEST_CASE("World destroys a large scene's entities one at a time") {
+    // Quick only when each looks at its own family, and not at every entity with a parent.
+    World world;
+    const Entity root = world.create_entity();
+    std::vector<Entity> entities;
+    for (int index = 0; index < 20000; ++index) {
+        entities.push_back(world.create_entity());
+        const Entity parent = index % 4 == 0 ? root : entities[entities.size() - 2];
+        REQUIRE(world.set_parent(entities.back(), parent).has_value());
+    }
+    for (std::size_t index = 0; index < entities.size() / 2; ++index) {
+        world.destroy_entity(entities[index]);
+    }
+    CHECK_FALSE(world.registry().valid(entities[entities.size() / 2 - 1]));
+    CHECK(world.registry().valid(entities.back()));
+    world.destroy_entity(root);
+    CHECK_FALSE(world.registry().valid(entities.back()));
+}
+
 TEST_CASE("World treats many children of one parent correctly") {
     World world;
     const Entity parent = world.create_entity();

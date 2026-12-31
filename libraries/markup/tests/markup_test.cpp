@@ -243,6 +243,75 @@ TEST_CASE_FIXTURE(Fixture, "markup cascades by specificity, and reacts to classe
     CHECK_FALSE(ui.set_class(document, "missing", "hot", true));
 }
 
+TEST_CASE_FIXTURE(Fixture, "markup forgets hover and focus when a document is hidden") {
+    const DocumentId document =
+        load(R"(<div id="button"></div><input id="field" type="text"/>)",
+             "div { display: block; width: 100px; height: 100px; background-color: #0000ff; } "
+             "#button:hover { background-color: #ff0000; } "
+             "#button:active { background-color: #ffffff; } "
+             "input { display: block; width: 100px; height: 30px; background-color: #0000ff; } "
+             "input:focus { background-color: #00ff00; }");
+    const auto drew = [&](std::uint32_t color) {
+        for (const Vertex& vertex : ui.render().vertices) {
+            if ((vertex.color & 0xffffffu) == color) {
+                return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(ui.focus(document, "field"));
+    ui.pointer_moved(50.0f, 50.0f);
+    frame();
+    CHECK(drew(0x0000ffu)); // Red, as the vertices hold it.
+    CHECK(drew(0x00ff00u));
+
+    // Hidden while it is pointed at, as a menu's button hides its menu, and shown again after the
+    // pointer has moved away.
+    ui.hide(document);
+    ui.pointer_moved(500.0f, 500.0f);
+    frame();
+    ui.show(document);
+    frame();
+    CHECK_FALSE(drew(0x0000ffu));
+    CHECK_FALSE(drew(0x00ff00u));
+    CHECK_FALSE(ui.wants_text());
+
+    // Hidden while it is pressed.
+    ui.pointer_moved(50.0f, 50.0f);
+    ui.pointer_button(Button::Left, true);
+    frame();
+    CHECK(drew(0xffffffu));
+    ui.hide(document);
+    ui.pointer_button(Button::Left, false);
+    ui.show(document);
+    ui.pointer_moved(500.0f, 500.0f);
+    frame();
+    CHECK_FALSE(drew(0xffffffu));
+    CHECK_FALSE(drew(0x0000ffu));
+}
+
+TEST_CASE_FIXTURE(Fixture, "markup draws no letters larger than its font texture") {
+    // Wide and flat, so only its width is too much; and one too tall.
+    for (const char* letter : {"_", "M"}) {
+        CAPTURE(letter);
+        load(std::string("<div>small</div><div class=\"huge\">") + letter + "</div>",
+             "div { display: block; } .huge { font-size: 3500px; }");
+        for (const Vertex& vertex : ui.render().vertices) {
+            REQUIRE(vertex.u >= 0.0f);
+            REQUIRE(vertex.u <= 1.0f);
+            REQUIRE(vertex.v >= 0.0f);
+            REQUIRE(vertex.v <= 1.0f);
+        }
+        // The texture isn't made again each frame for a letter that never fits.
+        const TextureId last = host.next;
+        for (int i = 0; i < 3; ++i) {
+            frame();
+            CHECK_FALSE(ui.render().vertices.empty());
+        }
+        CHECK(host.next == last);
+    }
+}
+
 TEST_CASE_FIXTURE(Fixture, "markup reports clicks by the nearest element with an id") {
     const DocumentId document =
         load(R"(<div id="button"><span>press</span></div><div class="anonymous">nothing</div>)",
@@ -395,6 +464,31 @@ TEST_CASE_FIXTURE(Fixture, "markup shows images at their size") {
     const Bounds bounds = drawn();
     CHECK(bounds.right - bounds.left == doctest::Approx(40.0f));
     CHECK(bounds.bottom - bounds.top == doctest::Approx(20.0f));
+}
+
+TEST_CASE_FIXTURE(Fixture, "markup releases the images that text takes the place of") {
+    host.files["assets:/ui/logo.png"] = "png";
+    const DocumentId document =
+        load(R"(<div id="set"><img src="logo.png"/></div>)"
+             R"(<div data-text="key"><span><img src="logo.png"/></span></div>)",
+             "div { display: block; }");
+    static_cast<void>(ui.render());
+    // Both images, and the font texture.
+    REQUIRE(host.live.size() == 3);
+    REQUIRE(ui.set_text(document, "set", "text"));
+    CHECK(host.live.size() == 2);
+    REQUIRE(ui.translate(document, [](std::string_view) { return std::string("text"); }));
+    CHECK(host.live.size() == 1);
+}
+
+TEST_CASE_FIXTURE(Fixture,
+                  "markup keeps the caret between characters when a field's value is set") {
+    const DocumentId document = load(R"(<input id="name" type="text" value="abc"/>)");
+    REQUIRE(ui.focus(document, "name"));
+    // After "abc", which is inside the second letter of the new value.
+    REQUIRE(ui.set_value(document, "name", "\xc3\xa1\xc3\xa9\xc3\xad"));
+    REQUIRE(ui.text("x"));
+    CHECK(ui.value(document, "name") == std::optional<std::string>("\xc3\xa1x\xc3\xa9\xc3\xad"));
 }
 
 // The arcade demo's own interface files, read from the samples, must lay out as their style sheet

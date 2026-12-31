@@ -75,6 +75,13 @@ TEST_CASE("The area the viewer is in and its neighbors load, the nearest first")
     CHECK(row.wishes[2].priority > row.wishes[0].priority);
 }
 
+TEST_CASE("The next level's neighbors load, even from an area with the same number") {
+    Row levels("");
+    CHECK(levels.at(5.0f) == "LLUU");
+    levels.streaming->set_areas(row());
+    CHECK(levels.at(5.0f) == "LLUU");
+}
+
 TEST_CASE("Between areas the last one still counts") {
     Row row("");
     CHECK(row.at(5.0f) == "LLUU");

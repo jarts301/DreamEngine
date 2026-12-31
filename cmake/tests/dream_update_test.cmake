@@ -96,4 +96,13 @@ run_dream(1 update --path "${game}")
 if(NOT output MATCHES "newer than this SDK")
     message(FATAL_ERROR "A newer line wasn't refused:\n${output}")
 endif()
+
+# Nor is one whose version is too large to be a number.
+string(REGEX REPLACE "find_package\\(DreamEngine [0-9.]+"
+    "find_package(DreamEngine 99999999999.0" impossible "${lists}")
+file(WRITE "${game}/CMakeLists.txt" "${impossible}")
+run_dream(1 update --path "${game}")
+if(NOT output MATCHES "a DreamEngine version that can't be")
+    message(FATAL_ERROR "An impossible version wasn't refused:\n${output}")
+endif()
 run_dream(1 update --path "${OUTPUT}/nothing")

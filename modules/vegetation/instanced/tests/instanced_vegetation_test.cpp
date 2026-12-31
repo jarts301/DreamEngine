@@ -99,7 +99,8 @@ TEST_CASE("plants stand on the ground, and none where it is too steep, low or hi
         CHECK(plant.position.x <= 4.0f);
     }
     planting.steepest = 0.4f;
-    for (const Plant& plant : grow(planting, Hill{0.5f}).value().plants) {
+    const Grown flat = grow(planting, Hill{0.5f}).value();
+    for (const Plant& plant : flat.plants) {
         CHECK(plant.position.x <= 0.0f);
     }
 }
@@ -130,7 +131,8 @@ TEST_CASE("patches are left bare, and boxes are kept free") {
 
     const std::array<core::Aabb, 1> house{core::Aabb{{-5.0f, 0.0f, -5.0f}, {5.0f, 3.0f, 5.0f}}};
     planting.keep_off = house;
-    for (const Plant& plant : grow(planting, Hill{}).value().plants) {
+    const Grown again = grow(planting, Hill{}).value();
+    for (const Plant& plant : again.plants) {
         CHECK((std::abs(plant.position.x) > 5.0f || std::abs(plant.position.z) > 5.0f));
     }
 }

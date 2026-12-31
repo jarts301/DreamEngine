@@ -769,7 +769,7 @@ public:
 
     void hide(DocumentHandle document) override {
         if (Document* const found = find(document)) {
-            m_scroller = nullptr;
+            m_scroller.reset();
             found->element->Hide();
             m_search_focus = true;
         }
@@ -777,7 +777,7 @@ public:
 
     void close(DocumentHandle document) override {
         if (Document* const found = find(document)) {
-            m_scroller = nullptr;
+            m_scroller.reset();
             m_by_element.erase(found->element);
             m_entered.clear();
             found->element->RemoveEventListener(Rml::EventId::Click, this);
@@ -879,8 +879,10 @@ public:
                                                                                          : 0;
                     const bool was_scrolling = m_scrolling;
                     if (button == 0) {
-                        m_scroller =
+                        Rml::Element* const scroller =
                             value.pressed ? scroller_at(m_context->GetHoverElement()) : nullptr;
+                        m_scroller = scroller != nullptr ? scroller->GetObserverPtr()
+                                                         : Rml::ObserverPtr<Rml::Element>{};
                         m_drag_start = m_pointer_y;
                         m_scrolling = false;
                     }
@@ -1407,7 +1409,7 @@ private:
     bool drag_scroll(float y) {
         const float moved = y - m_pointer_y;
         m_pointer_y = y;
-        if (m_scroller == nullptr) {
+        if (!m_scroller) {
             return false;
         }
         float distance = moved;
@@ -1587,7 +1589,7 @@ private:
     float m_pointer_x = 0.0f;
     float m_pointer_y = 0.0f;
     float m_drag_start = 0.0f;
-    Rml::Element* m_scroller = nullptr;
+    Rml::ObserverPtr<Rml::Element> m_scroller;
     bool m_scrolling = false;
     // Whether documents changed since focus_first last found nothing to focus.
     bool m_search_focus = true;

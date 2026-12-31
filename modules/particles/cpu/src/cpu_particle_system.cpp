@@ -6,13 +6,13 @@
 #include "dream/core/math/matrix.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/module_registry.h"
+#include "dream/particles/check_emitter.h"
 #include "dream/particles/particles.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <memory>
 #include <span>
 #include <utility>
@@ -25,10 +25,6 @@ using core::Mat4;
 using core::Vec3;
 using core::Vec4;
 using namespace particles;
-
-// More than this many in one emitter is almost always a mistake, and would fill the renderer's
-// per-frame memory on its own.
-constexpr std::uint32_t k_max_particles_per_emitter = 65536;
 
 // Longer steps are cut to this, so a stall doesn't throw particles far through the world.
 constexpr float k_longest_step = 0.25f;
@@ -82,9 +78,6 @@ struct State {
     float trail_clock = 0.0f;
 };
 
-// The most points one particle's trail keeps.
-constexpr std::uint32_t k_max_trail_points = 32;
-
 struct Emitter {
     EmitterDesc desc;
     Random random;
@@ -102,41 +95,8 @@ struct Emitter {
     bool ended = false;
 };
 
-core::Error invalid(std::string message) {
-    return core::Error{core::ErrorCode::InvalidArgument, std::move(message)};
-}
-
 bool finite(float value) {
     return std::isfinite(value);
-}
-
-// Keys at times from 0 to 1, in order, at most k_max_curve_keys of them, whose values `value_ok`
-// accepts.
-template <typename CurveType, typename Check>
-bool curve_ok(const CurveType& curve, Check value_ok) {
-    if (curve.count > k_max_curve_keys) {
-        return false;
-    }
-    float last = 0.0f;
-    for (std::uint32_t index = 0; index < curve.count; ++index) {
-        const auto& key = curve.keys[index];
-        if (!finite(key.time) || key.time < last || key.time > 1.0f || !value_ok(key.value)) {
-            return false;
-        }
-        last = key.time;
-    }
-    return true;
-}
-
-bool curve_ok(const Curve& curve) {
-    return curve_ok(curve, [](float value) { return finite(value) && value >= 0.0f; });
-}
-
-bool curve_ok(const ColorCurve& curve) {
-    return curve_ok(curve, [](const Vec3& value) {
-        return finite(value.x) && finite(value.y) && finite(value.z) && value.x >= 0.0f &&
-               value.y >= 0.0f && value.z >= 0.0f;
-    });
 }
 
 // A curve's value at `t`, from 0 to 1: its keys' values, with straight lines between them.
@@ -153,67 +113,6 @@ template <typename CurveType> auto sample(const CurveType& curve, float t) {
         }
     }
     return keys[curve.count - 1].value;
-}
-
-core::Result<void> check(const EmitterDesc& desc) {
-    const auto range_ok = [](Range range) {
-        return finite(range.min) && finite(range.max) && range.min <= range.max;
-    };
-    if (!finite(desc.rate) || desc.rate < 0.0f) {
-        return invalid("A particle emitter's rate must be 0 or more");
-    }
-    if (!finite(desc.duration) || desc.duration < 0.0f) {
-        return invalid("A particle emitter's duration must be 0 or more");
-    }
-    if (desc.max_particles == 0 || desc.max_particles > k_max_particles_per_emitter) {
-        return invalid(std::format("A particle emitter's max_particles must be from 1 to {}",
-                                   k_max_particles_per_emitter));
-    }
-    if (!range_ok(desc.lifetime) || desc.lifetime.min <= 0.0f) {
-        return invalid("A particle emitter's lifetime must be above 0, with its smallest first");
-    }
-    for (const Range range : {desc.speed, desc.size, desc.rotation, desc.spin}) {
-        if (!range_ok(range)) {
-            return invalid("A particle emitter's ranges must have their smallest value first");
-        }
-    }
-    if (desc.size.min < 0.0f || !finite(desc.end_size) || desc.end_size < 0.0f) {
-        return invalid("A particle emitter's sizes must be 0 or more");
-    }
-    if (!finite(desc.cone_angle) || desc.cone_angle < 0.0f || desc.cone_angle > core::k_pi) {
-        return invalid("A particle emitter's cone angle must be from 0 to pi radians");
-    }
-    if (!finite(desc.drag) || desc.drag < 0.0f) {
-        return invalid("A particle emitter's drag must be 0 or more");
-    }
-    for (const float extent : {desc.extents.x, desc.extents.y, desc.extents.z}) {
-        if (!finite(extent) || extent < 0.0f) {
-            return invalid("A particle emitter's extents must be 0 or more");
-        }
-    }
-    const std::uint64_t grid = std::uint64_t{desc.frame_columns} * desc.frame_rows;
-    if (desc.frame_columns == 0 || desc.frame_rows == 0 || grid > 4096 ||
-        desc.frame_count > grid) {
-        return invalid("A particle emitter's flipbook has 1 to 4096 frames in its grid, and uses "
-                       "no more than it has");
-    }
-    if (!finite(desc.trail_seconds) || desc.trail_seconds < 0.0f || !finite(desc.trail_width) ||
-        desc.trail_width < 0.0f || desc.trail_points < 2 ||
-        desc.trail_points > k_max_trail_points) {
-        return invalid(std::format("A particle emitter's trail lasts 0 seconds or more, with 2 to "
-                                   "{} points, and a width of 0 or more",
-                                   k_max_trail_points));
-    }
-    if (!finite(desc.frame_rate) || desc.frame_rate < 0.0f) {
-        return invalid("A particle emitter's frame_rate must be 0 or more");
-    }
-    if (!curve_ok(desc.color_over_life) || !curve_ok(desc.alpha_over_life) ||
-        !curve_ok(desc.size_over_life) || !curve_ok(desc.speed_over_life)) {
-        return invalid(std::format("A particle emitter's curves have at most {} keys, at times "
-                                   "from 0 to 1 in order, with values of 0 or more",
-                                   k_max_curve_keys));
-    }
-    return {};
 }
 
 // The flipbook frames an emitter uses.
@@ -356,7 +255,7 @@ void write_drawn(Emitter& emitter, const Mat4& transform) {
 class CpuParticleSystem final : public ParticleSystem {
 public:
     core::Result<EmitterHandle> create_emitter(const EmitterDesc& desc) override {
-        if (core::Result<void> valid = check(desc); !valid.has_value()) {
+        if (core::Result<void> valid = check_emitter(desc); !valid.has_value()) {
             return valid.error();
         }
         return retag<EmitterTag>(
@@ -376,7 +275,6 @@ public:
         const float step = finite(seconds) ? std::clamp(seconds, 0.0f, k_longest_step) : 0.0f;
         const EmitterDesc& desc = emitter->desc;
 
-        // The living move on, and the dead go, keeping the order of the rest.
         const float keep = std::exp(-desc.drag * step);
         // The living move on, and the dead go, keeping the order of the rest and their trails.
         const bool trails = desc.trail_seconds > 0.0f;
@@ -437,7 +335,9 @@ public:
                 if (desc.duration > 0.0f && !desc.loop) {
                     within = std::min(step, desc.duration - emitter->cycle_time);
                 }
-                emitter->owed += desc.rate * std::max(0.0f, within);
+                // Limited to what a whole number holds, however high the rate.
+                emitter->owed =
+                    std::min(emitter->owed + desc.rate * std::max(0.0f, within), 1.0e9f);
                 const auto due = static_cast<std::uint32_t>(emitter->owed);
                 emitter->owed -= static_cast<float>(due);
                 emit(*emitter, transform, due, within);

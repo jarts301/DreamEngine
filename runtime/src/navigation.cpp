@@ -11,10 +11,12 @@
 #include "shape_surface.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <format>
 #include <span>
+#include <string>
 #include <utility>
 
 namespace dream::runtime {
@@ -130,8 +132,10 @@ core::Result<std::uint32_t> read_level_layers(const core::Config& config) {
     if (!names.has_value() || names->empty()) {
         return mistake("Setting 'navigation.layers' must be a list of layers' names");
     }
+    // Without the setting, Physics3D has this one layer.
+    static const std::array<std::string, 1> k_default_layers{"default"};
     const std::span<const std::string> known =
-        config.get_string_list("physics3d.layers").value_or(std::span<const std::string>{});
+        config.get_string_list("physics3d.layers").value_or(k_default_layers);
     std::uint32_t bits = 0;
     for (const std::string& name : *names) {
         const auto found = std::ranges::find(known, name);

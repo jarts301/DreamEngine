@@ -179,6 +179,13 @@ public:
         SoundData data;
         data.stream = stream;
         data.channels = decoder.outputChannels;
+        const auto no_audio = [] {
+            return core::Error{core::ErrorCode::InvalidArgument, "The sound has no audio in it"};
+        };
+        if (data.channels == 0) {
+            ma_decoder_uninit(&decoder);
+            return no_audio();
+        }
         ma_uint64 frames = 0;
         ma_decoder_get_length_in_pcm_frames(&decoder, &frames);
         data.length_seconds = static_cast<float>(frames) / static_cast<float>(rate);
@@ -204,8 +211,8 @@ public:
         }
         ma_decoder_uninit(&decoder);
 
-        if (data.channels == 0 || (!stream && data.frame_count == 0)) {
-            return core::Error{core::ErrorCode::InvalidArgument, "The sound has no audio in it"};
+        if (!stream && data.frame_count == 0) {
+            return no_audio();
         }
         return handle_cast<SoundTag>(m_sounds.create(std::move(data)));
     }

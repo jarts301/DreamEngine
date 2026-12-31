@@ -204,6 +204,9 @@ void Replication::stop() {
     }
     m_role = Role::None;
     m_inputs.clear();
+    // The next start's guests can have the same peers' numbers.
+    m_input_credit.clear();
+    m_input_reports.clear();
     m_teams.clear();
     m_viewpoints.clear();
     m_host = 0;
