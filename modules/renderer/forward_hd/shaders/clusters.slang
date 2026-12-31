@@ -20,7 +20,7 @@ struct ClusterDraw {
 [[vk::binding(8, 0)]]
 ConstantBuffer<ClusterDraw> cluster_draw;
 
-// As renderer::ClusterData lays it out. A cluster is three elements: the ball around it; the cone
+// As renderer::MeshClusters lays them out. A cluster is three elements: the ball around it; the cone
 // of its triangles' normals; and its first vertex, its first triangle, and how many of each.
 [[vk::binding(10, 0)]]
 StructuredBuffer<uint4> clusters;

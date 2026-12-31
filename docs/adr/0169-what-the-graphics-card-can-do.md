@@ -32,6 +32,6 @@ A feature needing more than the baseline is asked for here first, and everything
 
 ## Consequences
 
-- No renderer traces rays or uses mesh shaders yet. Those come in steps 5 and 7 of the phase, and
+- No renderer traces rays or uses mesh shaders yet (`forward_hd` uses them since [ADR 0194](0194-mesh-shaders.md)). Those come in steps 5 and 7 of the phase, and
   ask here.
 - The engine's own settings menu shows presets only, which suit every card, so nothing changes there.

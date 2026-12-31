@@ -26,7 +26,8 @@ dream_add_game(my_game
 For that, list a renderer module, such as `renderer = ["forward"]`, under `[modules.<platform>]`.
 See [ADR 0030](../docs/adr/0030-renderer-module.md). Listing a `mesh_simplifier` as well, such as
 `mesh_simplifier = ["meshoptimizer"]`, gives models simpler versions for the renderer to draw far
-away ([ADR 0032](../docs/adr/0032-instancing-and-lods.md)). Listing a `tangent_generator`, such as
+away ([ADR 0032](../docs/adr/0032-instancing-and-lods.md)), and a `mesh_clusterer` splits very detailed ones into
+clusters for mesh shaders ([ADR 0194](../docs/adr/0194-mesh-shaders.md)). Listing a `tangent_generator`, such as
 `tangent_generator = ["mikktspace"]`, makes tangents for normal maps on models that have none
 ([ADR 0033](../docs/adr/0033-pbr-materials-and-normal-maps.md)); the
 [materials guide](../docs/guides/materials.md) explains how to make models whose materials look

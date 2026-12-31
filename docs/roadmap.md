@@ -304,8 +304,8 @@ happened in them, there are things to use, and the editor has handles, copying a
 them. So is its fourth: enemies walk around walls, see, hear and decide; sound comes through doors and
 echoes as the room does, and music follows the game; feet stand on stairs and slopes, heads look at
 things, and bodies fall limp. Of its fifth, light and nature, skies that follow the sun, mist that
-drifts, light for rooms, plants that cover the ground and water with waves are done, and mesh shaders
-are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+drifts, light for rooms, plants that cover the ground and water with waves are done, and so are mesh
+shaders for detailed models; textures by level of detail are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -347,7 +347,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, bodies that fit the ground and fall limp, skies that follow the sun over drifting mist, light for rooms, and plants and water | The rest of light and nature, next; cinematics, ray tracing and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, bodies that fit the ground and fall limp, skies that follow the sun over drifting mist, light for rooms, plants and water, and mesh shaders | Textures by level of detail, next; cinematics, ray tracing and frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -714,12 +714,13 @@ memory, and use what new ones have.
 | Skies and drifting fog | `sky` with `atmosphere` and `null`, `Skies` in the runtime and a `sky` in scenes: the sky, its light and the sun's color from where the sun is, made by a few threads beside the game. In `forward_hd`, fog that gathers in patches and drifts, and `fog_patch` for fog in one place | ADR [0185](adr/0185-skies.md), [0186](adr/0186-fog-in-patches.md), [Skies](guides/sky.md), [Fog](guides/fog.md) | `skies` |
 | Light for rooms | `light_baker` with `path_traced` and `null`: light that goes from wall to wall, worked out while a level is made, as points in a grid and a picture for reflections. `LightBaking` in the runtime, `baked_light` in scenes and "Bake light" in the editor. In `forward_hd`, that light, and reflections of what is on the screen | ADR [0187](adr/0187-baked-light.md), [0188](adr/0188-reflections-from-the-screen.md), [Light for rooms](guides/baked-light.md) | `rooms` |
 | Plants and water | `vegetation` with `instanced`, for thousands of plants on the ground by a few settings; `water` with `waves`, for lakes and flooded rooms; and `null` for each. `Vegetation` and `Waters` in the runtime, and `plants`, `water` and `floats` in scenes. In `forward_hd`, crowds that the graphics card chooses from by itself, with indirect draws in every graphics API, and water that shows its bottom and mirrors its shores | ADR [0190](adr/0190-indirect-draws.md), [0191](adr/0191-crowds.md), [0192](adr/0192-vegetation.md), [0193](adr/0193-water.md), [Nature](guides/nature.md) | `nature` |
+| Mesh shaders | `mesh_clusterer` with `meshoptimizer` and `null`: detailed models in clusters, of which `forward_hd` leaves out those out of view or facing away, with `vulkan` on cards that have mesh shaders. Others draw as before | ADR [0194](adr/0194-mesh-shaders.md), [Graphics for PCs](guides/pc-graphics.md#very-detailed-models) | `nature` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 5 | Light and nature | Skies, drifting fog, light for rooms, plants and water are done. First, mesh shaders where the card has them; then `texture_streaming` with `mips` | Step 2 |
+| 5 | Light and nature | Skies, drifting fog, light for rooms, plants, water and mesh shaders are done. Left: `texture_streaming` with `mips` | Step 2 |
 | 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
 | 7 | New graphics cards | Ray-traced shadows, reflections and indirect light, upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
 | 8 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
@@ -850,8 +851,8 @@ The editor fills such places with handles and prefabs, and enemies find their wa
 and decide what to do. Sound comes through doors and echoes as the room does, and music follows the
 game. Feet stand on stairs and slopes, heads look at things, and bodies fall limp. Skies
 follow the sun, and mist drifts under them. Light goes on
-from wall to wall in rooms, plants cover the ground, and lakes have waves that things float on. Mesh shaders come
-next (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
+from wall to wall in rooms, plants cover the ground, and lakes have waves that things float on. Very detailed models
+are drawn with mesh shaders on cards that have them (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.
