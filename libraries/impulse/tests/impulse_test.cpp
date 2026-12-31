@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -259,6 +260,31 @@ TEST_CASE("Worlds given the same input give the same output") {
         return result;
     };
     CHECK(simulate() == simulate());
+}
+
+TEST_CASE("Motion that isn't a number is ignored") {
+    World world;
+    const BodyId body = box_at(world, Vec3{0.0f, 5.0f, 0.0f});
+    const BodyId platform =
+        world.create_body(BodyDef{.shape = Box{}, .motion = Motion::Kinematic}).value();
+    for (const float wrong :
+         {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        const Vec3 bad{0.0f, wrong, 0.0f};
+        world.set_gravity(bad);
+        world.set_linear_velocity(body, bad);
+        world.set_angular_velocity(body, bad);
+        world.add_force(body, bad);
+        world.add_impulse(body, bad);
+        world.move_kinematic(platform, bad, Quat{}, 0.1f);
+        CHECK_FALSE(world.create_body(BodyDef{.shape = Box{}, .linear_velocity = bad}).has_value());
+        CHECK_FALSE(
+            world.create_body(BodyDef{.shape = Box{}, .angular_velocity = bad}).has_value());
+    }
+    world.step(1.0f / 60.0f);
+    CHECK(is_finite(world.state(body)->position));
+    CHECK(is_finite(world.state(body)->angular_velocity));
+    CHECK(is_finite(world.state(platform)->position));
+    CHECK(world.state(body)->position.y < 5.0f);
 }
 
 TEST_CASE("Invalid definitions are refused") {

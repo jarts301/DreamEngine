@@ -230,13 +230,32 @@ struct Context::Impl {
         return result;
     }
 
-    // Drops pointers into a part of a tree that is about to go.
+    // Drops pointers into a part of a tree that is about to go or be hidden. What they pointed at,
+    // and what that is in, no longer looks hovered, pressed or focused when it is shown again.
     void forget(const Element& subtree) {
+        if (contains(subtree, hover)) {
+            set_chain(hover, &Element::hover, false);
+        }
+        if (contains(subtree, pressed)) {
+            set_chain(pressed, &Element::active, false);
+        }
+        if (contains(subtree, focus)) {
+            focus->focus = false;
+        }
         for (Element** pointer : {&hover, &pressed, &focus, &dragging, &scroller}) {
             if (*pointer != nullptr && contains(subtree, *pointer)) {
                 *pointer = nullptr;
             }
         }
+    }
+
+    // Takes out what is inside an element, with the pointers to it and its images.
+    void clear_children(Element& element) {
+        for (const auto& child : element.children) {
+            forget(*child);
+            release_images(*child);
+        }
+        element.children.clear();
     }
 
     void release_images(Element& element) {
@@ -603,10 +622,7 @@ bool Context::set_text(DocumentId id, std::string_view element_id, std::string_v
         m_impl->error = "No element with id '" + std::string(element_id) + "'";
         return false;
     }
-    for (const auto& child : element->children) {
-        m_impl->forget(*child);
-    }
-    element->children.clear();
+    m_impl->clear_children(*element);
     auto node = std::make_unique<Element>();
     node->text = std::string(text);
     element->add_child(std::move(node));
@@ -623,10 +639,7 @@ bool Context::translate(DocumentId id,
     const auto visit = [&](auto& self, Element& element) -> void {
         const auto key = element.attributes.find("data-text");
         if (!element.internal && key != element.attributes.end()) {
-            for (const auto& child : element.children) {
-                m_impl->forget(*child);
-            }
-            element.children.clear();
+            m_impl->clear_children(element);
             auto node = std::make_unique<Element>();
             node->text = translate(key->second);
             element.add_child(std::move(node));
@@ -704,6 +717,12 @@ bool Context::set_value(DocumentId id, std::string_view element_id, std::string_
     case Control::Text:
     case Control::Password:
         element->value = value;
+        // The caret stays where it was, but not past the end or inside a character.
+        element->caret = std::min(element->caret, element->value.size());
+        while (element->caret > 0 && element->caret < element->value.size() &&
+               (static_cast<unsigned char>(element->value[element->caret]) & 0xc0u) == 0x80u) {
+            --element->caret;
+        }
         break;
     default:
         element->attributes["value"] = std::string(value);
