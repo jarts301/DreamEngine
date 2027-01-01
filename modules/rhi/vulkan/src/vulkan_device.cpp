@@ -712,7 +712,13 @@ public:
     }
 
     bool supports_indirect_draws() const override {
+#if defined(__APPLE__) && TARGET_OS_SIMULATOR
+        // MoltenVK refuses them in the iPhone Simulator, whose GPU is older to Metal than any
+        // iPhone's that games run on, and then loses the device.
+        return false;
+#else
         return true;
+#endif
     }
 
     bool supports_mesh_draws() const override {
