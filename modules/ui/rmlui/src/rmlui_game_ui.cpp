@@ -816,6 +816,14 @@ public:
         return {};
     }
 
+    bool set_opacity(DocumentHandle document, std::string_view element_id, float opacity) override {
+        Rml::Element* const element = find_element(document, element_id);
+        return element != nullptr &&
+               element->SetProperty(
+                   Rml::PropertyId::Opacity,
+                   Rml::Property(std::clamp(opacity, 0.0f, 1.0f), Rml::Unit::NUMBER));
+    }
+
     std::optional<std::string> value(DocumentHandle document,
                                      std::string_view element_id) const override {
         Rml::Element* const element = find_element(document, element_id);

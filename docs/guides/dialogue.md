@@ -85,6 +85,8 @@ if (m_talk.is_talking()) {
 
 The game can read and change the story's variables: `m_talk.is_set("met")`, `m_talk.set("coins", std::int64_t{5})`.
 
+To have people move, and the camera cut between them, as they speak, see [Cinematics](cinematics.md).
+
 ## Translating
 
 Write the story in one language, and give each line and choice a name with `id:`

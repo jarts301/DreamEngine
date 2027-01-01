@@ -1,0 +1,21 @@
+<rml>
+<head>
+    <title>Cinematic</title>
+    <link type="text/rcss" href="cinematic.rcss"/>
+</head>
+<body>
+    <div id="black"/>
+    <div id="bars">
+        <div class="bar" id="top"/>
+        <div class="bar" id="bottom"/>
+    </div>
+    <div id="said">
+        <div id="speaker"/>
+        <div id="text"/>
+        <div id="choices">
+            <button id="choice0"/>
+            <button id="choice1"/>
+        </div>
+    </div>
+</body>
+</rml>

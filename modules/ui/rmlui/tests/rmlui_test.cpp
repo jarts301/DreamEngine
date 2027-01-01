@@ -194,6 +194,8 @@ TEST_CASE_FIXTURE(Fixture, "RmlUi changes text, classes and reads values") {
     CHECK(ui->set_text(menu, "score", "42 <points>").has_value());
     CHECK(ui->set_class(menu, "play", "highlighted", true).has_value());
     CHECK_FALSE(ui->set_text(menu, "missing", "x").has_value());
+    CHECK(ui->set_opacity(menu, "play", 0.25f));
+    CHECK_FALSE(ui->set_opacity(menu, "missing", 0.25f));
     CHECK(std::stof(ui->value(menu, "volume").value()) == doctest::Approx(0.5f));
     CHECK(ui->value(menu, "name") == "Ann");
     CHECK_FALSE(ui->value(menu, "missing").has_value());

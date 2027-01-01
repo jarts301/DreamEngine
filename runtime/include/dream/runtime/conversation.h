@@ -4,6 +4,7 @@
 #include "dream/dialogue/dialogue.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -86,6 +87,10 @@ public:
     [[nodiscard]] const Said& line() const noexcept {
         return m_line;
     }
+    // Another number each time something new is said, and as it ends.
+    [[nodiscard]] std::uint64_t turn() const noexcept {
+        return m_turn;
+    }
     // As much of its text as has come yet.
     [[nodiscard]] std::string_view shown() const noexcept;
     [[nodiscard]] bool is_all_shown() const noexcept;
@@ -143,6 +148,7 @@ private:
     Options m_options;
 
     bool m_talking = false;
+    std::uint64_t m_turn = 0;
     Said m_line;
     std::vector<Said> m_choices;
     // How many of the line's bytes show, and the part of a letter that time has paid for.

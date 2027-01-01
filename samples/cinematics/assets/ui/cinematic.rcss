@@ -1,0 +1,77 @@
+body {
+    width: 100%;
+    height: 100%;
+    font-family: LatoLatin;
+    font-size: 20dp;
+    color: #ffffff;
+}
+
+div {
+    display: block;
+}
+
+#black {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    background-color: #000000;
+}
+
+.bar {
+    position: absolute;
+    width: 100%;
+    height: 10%;
+    background-color: #000000;
+}
+
+#top {
+    top: 0;
+}
+
+#bottom {
+    bottom: 0;
+}
+
+#said {
+    position: absolute;
+    left: 50%;
+    bottom: 12%;
+    box-sizing: border-box;
+    width: 640dp;
+    max-width: 94%;
+    transform: translateX(-50%);
+    padding: 10dp 18dp;
+    text-align: center;
+    background-color: #10141d99;
+    border-radius: 8dp;
+}
+
+#said.silent {
+    display: none;
+}
+
+#speaker {
+    font-weight: bold;
+    color: #ffd75e;
+}
+
+button {
+    display: none;
+    padding: 7dp 14dp;
+    margin-top: 6dp;
+    background-color: #2d4f7ccc;
+    border-radius: 6dp;
+}
+
+button.offered {
+    display: block;
+}
+
+button:hover {
+    background-color: #4874b0e6;
+}
+
+button:focus-visible {
+    background-color: #ffd75e;
+    color: #1b2333;
+}

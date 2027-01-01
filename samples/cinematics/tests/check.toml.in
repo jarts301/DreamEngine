@@ -1,0 +1,88 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample. They play
+# the cinematic in steps up to a moment of its last shot, with the lamp lit, and hold there.
+[app]
+window = "hidden"
+title = "Dream Cinematics Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+time = 7.8
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+go_on = ["key:space", "mouse:left", "touch", "gamepad:south"]
+first = ["key:1"]
+second = ["key:2"]
+play = ["key:p"]
+skip = ["key:k"]
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+audio = ["null"]
+dialogue = ["ink"]
+cinematics = ["timeline"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+audio = ["null"]
+dialogue = ["ink"]
+cinematics = ["timeline"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+audio = ["null"]
+dialogue = ["ink"]
+cinematics = ["timeline"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+audio = ["null"]
+dialogue = ["ink"]
+cinematics = ["timeline"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+audio = ["null"]
+dialogue = ["ink"]
+cinematics = ["timeline"]
+texture_decoder = ["ktx", "null"]
+
+[audio]
+muted = true
