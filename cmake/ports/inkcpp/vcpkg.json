@@ -1,0 +1,22 @@
+{
+  "name": "inkcpp",
+  "version-date": "2026-11-30",
+  "description": "Runs stories written in Ink, inkle's language for interactive stories.",
+  "homepage": "https://github.com/JBenda/inkcpp",
+  "license": "MIT",
+  "dependencies": [
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ],
+  "features": {
+    "tools": {
+      "description": "inkcpp_cl, which makes the files inkcpp reads from what inklecate compiled"
+    }
+  }
+}

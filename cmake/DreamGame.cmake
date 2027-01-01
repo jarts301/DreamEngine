@@ -251,6 +251,8 @@ function(dream_add_game name)
             ${asset_dirs})
     endif()
     _dream_cook_atlases(${name} "${generated_assets}" "${ARG_CONFIG}" packed_folders ${asset_dirs})
+    _dream_cook_stories(${name} "${generated_assets}" "${ARG_CONFIG}" stories_compiled
+        ${asset_dirs})
     _dream_remove_stale_assets(${name} "${generated_assets}")
     list(APPEND asset_dirs ${shader_dirs} "${generated_assets}")
 
@@ -297,14 +299,14 @@ function(dream_add_game name)
     add_custom_target(${name}_assets
         COMMAND ${CMAKE_COMMAND} "-DSOURCES=${joined_dirs}" "-DDESTINATION=${staged_dir}"
             "-DCOOKED=${textures_cooked}" "-DCOOKED_MODELS=${models_cooked}"
-            "-DLEAVE_OUT=${packed_folders}"
+            "-DLEAVE_OUT=${packed_folders}" "-DCOMPILED_STORIES=${stories_compiled}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamStageAssets.cmake"
         COMMAND ${CMAKE_COMMAND} "-DASSETS=${staged_dir}" "-DPLATFORM=${DREAM_PLATFORM}"
             "-DTEXTURE_COOKER=${texture_cooker}" "-DBUNDLES=${bundles}"
             "-DMATERIAL_SHADERS=${material_names}"
             -P "${DreamEngine_SOURCE_DIR}/cmake/DreamAssetDatabase.cmake"
         VERBATIM)
-    foreach(made IN ITEMS shaders material_shaders textures model_images models atlases)
+    foreach(made IN ITEMS shaders material_shaders textures model_images models atlases stories)
         if(TARGET ${name}_${made})
             add_dependencies(${name}_assets ${name}_${made})
         endif()

@@ -6,7 +6,7 @@ This document has three parts:
   Store and similar stores;
 - the plan to close those gaps, including macOS, iOS and online play.
 
-It reflects the repository on 2026-12-29. The plan is a proposal: each phase gets its own decisions
+It reflects the repository on 2027-01-01. The plan is a proposal: each phase gets its own decisions
 and ADRs when it starts.
 
 ## 1. The rule every plan follows: everything is a module
@@ -83,8 +83,8 @@ AI as a placeholder that starts with `[PH]`, until a person replaces it
    ```
 
    This builds a Windows executable, or on Android a native library and a `<name>_apk` target. It
-   compiles the game's Slang shaders for every graphics backend it lists, cooks its textures, stages
-   its assets, makes its icon for each platform (ADR 0138), and on PC adds a `<name>_package`
+   compiles the game's Slang shaders for every graphics backend it lists, cooks its textures,
+   compiles its stories (ADR 0196), stages its assets, makes its icon for each platform (ADR 0138), and on PC adds a `<name>_package`
    target that writes `assets.pak`.
 3. **Write `dream.toml`.** It sets the window, the module lists per platform, input bindings, and
    each system's settings:
@@ -716,13 +716,14 @@ memory, and use what new ones have.
 | Plants and water | `vegetation` with `instanced`, for thousands of plants on the ground by a few settings; `water` with `waves`, for lakes and flooded rooms; and `null` for each. `Vegetation` and `Waters` in the runtime, and `plants`, `water` and `floats` in scenes. In `forward_hd`, crowds that the graphics card chooses from by itself, with indirect draws in every graphics API, and water that shows its bottom and mirrors its shores | ADR [0190](adr/0190-indirect-draws.md), [0191](adr/0191-crowds.md), [0192](adr/0192-vegetation.md), [0193](adr/0193-water.md), [Nature](guides/nature.md) | `nature` |
 | Mesh shaders | `mesh_clusterer` with `meshoptimizer` and `null`: detailed models in clusters, of which `forward_hd` leaves out those out of view or facing away, with `vulkan` on cards that have mesh shaders. Others draw as before | ADR [0194](adr/0194-mesh-shaders.md), [Graphics for PCs](guides/pc-graphics.md#very-detailed-models) | `nature` |
 | Textures by level of detail | `texture_streaming` with `mips` and `null`: models' textures in memory only as sharp as the view needs, within a budget; read and decoded beside the game, a part of the file at a time | ADR [0195](adr/0195-texture-streaming.md), [Texture streaming](guides/texture-streaming.md) | `texture_streaming` |
+| Conversations | `dialogue` with `ink`, for stories written in inkle's Ink and compiled by the build, and `null`; `Conversation` in the runtime, with who speaks, translations and saves | ADR [0196](adr/0196-dialogue.md), [Conversations](guides/dialogue.md) | `dialogue` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 5 | Light and nature | Done: skies, drifting fog, light for rooms, plants, water, mesh shaders and textures by level of detail | Step 2 |
-| 6 | Telling a story | `cinematics` with `timeline`, `dialogue` with `ink`, morph targets for faces, and simple moving bones for hair and cloth | Step 1 |
+| 6 | Telling a story | `cinematics` with `timeline`, morph targets for faces, and simple moving bones for hair and cloth. Done: conversations | Step 1 |
 | 7 | New graphics cards | Ray-traced shadows, reflections and indirect light, upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
 | 8 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
 | 9 | Consoles | One at a time, as private modules | Each maker's approval and hardware (Phase 17) |
@@ -789,6 +790,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 18 | [places](../samples/places) | Rooms that load and unload behind doors while the game runs, aren't drawn while out of sight, and stay as they were left | Bundles (13), characters and cameras (18) |
 | 18 | [combat](../samples/combat) | Animation graphs with a layer for the arms, a sword held by a joint, and what it hits | Characters and cameras (18) |
 | 18 | [enemies](../samples/enemies) | Guards who walk around walls, see, hear, chase, search and give up | Animation graphs and characters (18) |
+| 18 | [dialogue](../samples/dialogue) | A conversation with choices, in two languages, that lights a lamp | The UI (5) and localization (15) |
 | 18 | [skies](../samples/skies) | A sky that follows the sun from day to night, and mist in drifting patches | Light in fog (18) |
 | 18 | [rooms](../samples/rooms) | Two rooms with baked light, a ball that mirrors its room, and a floor that mirrors the screen | Skies, decals and color grading (18) |
 | 18 | [nature](../samples/nature) | Thousands of plants on hills, and a lake with waves that a raft floats on | Skies (18), wind and material shaders (12) |

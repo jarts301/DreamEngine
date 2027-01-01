@@ -1,0 +1,8 @@
+{
+  "name": "inklecate",
+  "version": "1.2.1",
+  "description": "The compiler of Ink, inkle's language for interactive stories.",
+  "homepage": "https://github.com/inkle/ink",
+  "license": "MIT",
+  "supports": "(windows & x64) | (linux & x64) | osx"
+}

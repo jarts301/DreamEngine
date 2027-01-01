@@ -1,0 +1,40 @@
+# The dialogue sample's Spanish text: a placeholder, marked [PH], until a person writes it. Each
+# key is a line's "id:" in assets/dialogue/keeper.ink, and {coins} the story's variable.
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Keeper"
+msgstr "[PH] Guardián"
+
+msgid "who"
+msgstr "[PH] ¿Quién anda ahí? No veo nada."
+
+msgid "again"
+msgstr "[PH] Otra vez tú."
+
+msgid "better"
+msgstr "[PH] Así está mejor. Te quedan {coins} monedas."
+
+msgid "dark"
+msgstr "[PH] La lámpara se apagó. El aceite cuesta una moneda."
+
+msgid "ask_who"
+msgstr "[PH] ¿Quién eres?"
+
+msgid "keeper"
+msgstr "[PH] Cuido la lámpara. Nadie más quiso hacerlo."
+
+msgid "pay"
+msgstr "[PH] Aquí tienes una moneda."
+
+msgid "put_out"
+msgstr "[PH] Apágala."
+
+msgid "bye"
+msgstr "[PH] Adiós."
+
+msgid "mind"
+msgstr "[PH] Cuidado con el escalón."

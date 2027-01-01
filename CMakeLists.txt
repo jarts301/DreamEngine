@@ -77,6 +77,7 @@ include(cmake/DreamSanitizers.cmake)
 include(cmake/DreamTargets.cmake)
 include(cmake/DreamModules.cmake)
 include(cmake/DreamGame.cmake)
+include(cmake/DreamStories.cmake)
 
 if(DREAM_BUILD_TESTS)
     enable_testing()

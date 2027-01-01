@@ -58,7 +58,8 @@ public:
     [[nodiscard]] virtual core::Result<void> start(StoryHandle story, std::string_view place) = 0;
 
     // The next line, or nothing when the player has to choose, or the conversation is over. Fails
-    // on a mistake in the story that only shows as it runs, which ends the conversation.
+    // on a mistake in the story that only shows as it runs, which ends the conversation, with the
+    // variables as they were when it began.
     // What the story asks of the game on the way to a line, it asks here.
     [[nodiscard]] virtual core::Result<std::optional<Line>> next(StoryHandle story) = 0;
 

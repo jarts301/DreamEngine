@@ -213,3 +213,4 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0193](0193-water.md) | A `water` interface with `waves`: lakes that show their bottom, mirror their shores and carry what floats |
 | [0194](0194-mesh-shaders.md) | A `mesh_clusterer` interface with `meshoptimizer`, and mesh shaders in `rhi` and `forward_hd`: detailed models drawn without the parts that aren't seen |
 | [0195](0195-texture-streaming.md) | A `texture_streaming` interface with `mips`: models' textures in memory only as sharp as the view needs |
+| [0196](0196-dialogue.md) | A `dialogue` interface with `ink`: conversations written in Ink, which the build compiles, in the player's language |

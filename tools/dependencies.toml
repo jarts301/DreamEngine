@@ -30,6 +30,12 @@ sources = [{ repository = "https://gitlab.com/bzip2/bzip2", ref = "bzip2-${VERSI
 sources = [{ repository = "https://github.com/freetype/freetype", ref = "VER-2-14-3" }]
 version = "2.14.3"
 
+# A program for the build machine, as inkle builds it, with .NET's runtime (MIT) in it.
+[ports.inklecate]
+version = "1.2.1"
+license = "MIT"
+sources = [{ repository = "https://github.com/inkle/ink", ref = "v${VERSION}" }]
+
 # Most of it is Apache 2.0; the rest is what it builds in: Basis Universal, astc-encoder and
 # dfdutils (Apache 2.0 or MIT), lodepng (zlib) and parts under BSD licenses. Our port leaves out
 # etcdec, which isn't open source.

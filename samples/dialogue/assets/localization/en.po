@@ -1,0 +1,10 @@
+# The dialogue sample's English. The story's own text is in English, so only the name is here: a
+# placeholder, marked [PH], until a person writes it.
+msgid ""
+msgstr ""
+"Language: en\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Keeper"
+msgstr "[PH] Keeper"

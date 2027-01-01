@@ -21,8 +21,8 @@
 #   .tmj, .tsj    Tiled maps and tilesets: the images and tilesets they name, beside them.
 #   .atlas        A sprite atlas the build packed: its image, beside it.
 #
-# A PNG the build cooked is needed as its .ktx2, the file the game reads. Paths are relative to the
-# assets folder, with forward slashes.
+# A PNG the build cooked is needed as its .ktx2, the file the game reads, and a story written in Ink as
+# its .inkb (ADR 0196). Paths are relative to the assets folder, with forward slashes.
 
 # A script has no project to set its policies, and before CMake 4 it would run with the oldest.
 cmake_minimum_required(VERSION 3.25)
@@ -44,13 +44,15 @@ list(REMOVE_ITEM files "${database_name}")
 list(SORT files)
 
 # The path of a file a reference names, or empty when the assets don't have it: as named, as the
-# cooked .ktx2 of a PNG, or, for a name without an ending, every file it starts.
+# cooked .ktx2 of a PNG or the .inkb of a .ink, or, for a name without an ending, every file it starts.
 function(_dream_resolve reference out)
     set(found "")
     # The cooked name is worked out first: CMake expands a condition's variables before it runs.
     set(cooked "")
     if(reference MATCHES "^(.*)\\.[Pp][Nn][Gg]$")
         set(cooked "${CMAKE_MATCH_1}.ktx2")
+    elseif(reference MATCHES "\\.ink$")
+        set(cooked "${reference}b")
     endif()
     if(EXISTS "${ASSETS}/${reference}" AND NOT IS_DIRECTORY "${ASSETS}/${reference}")
         set(found "${reference}")
@@ -210,6 +212,8 @@ which isn't among the MATERIAL_SHADERS of the game's dream_add_game")
         set(kind sound)
     elseif(lower MATCHES "\\.(ttf|otf)$")
         set(kind font)
+    elseif(lower MATCHES "\\.inkb$")
+        set(kind story)
     elseif(lower MATCHES "\\.(spv|dxbc|dxil|glsl|essl)$")
         set(kind shader)
     else()
