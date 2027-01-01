@@ -42,6 +42,10 @@ void compute_main(uint3 thread : SV_DispatchThreadID) {
 }
 ```
 
+To count in one number of an element, as with `InterlockedAdd`, make the element a struct of four
+numbers. Metal can't count in one number of a vector, such as a `uint4`, and only a build on a Mac
+notices.
+
 - The entry point is `compute_main`. `numthreads` is a group's size; 64 suits phones and PCs.
 - Storage slots 0 to 3 are written at `[[vk::binding(10 + n, 0)]]` and `register(un)`, and read, by
   any shader, at the same binding and `register(t(8 + n))`:

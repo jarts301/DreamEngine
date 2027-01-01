@@ -36,9 +36,18 @@ ConstantBuffer<Uniforms> uniforms : register(b0);
 // Two elements a copy: its position and scale; its turn's x, y and z, and its shade.
 [[vk::binding(10, 0)]]
 RWStructuredBuffer<float4> copies : register(u0);
-// Two elements a draw, as rhi::DrawIndexedArguments.
+// Half of an rhi::DrawIndexedArguments, whose first half counts the instances. Its numbers are apart,
+// not a uint4, since Metal can't count in one number of a vector.
+struct HalfDraw {
+    uint index_count;
+    uint instance_count;
+    uint first_index;
+    int vertex_offset;
+};
+
+// Two elements a draw.
 [[vk::binding(11, 0)]]
-RWStructuredBuffer<uint4> draws : register(u1);
+RWStructuredBuffer<HalfDraw> draws : register(u1);
 // Ten elements an instance, as forward_renderer.cpp's InstanceData.
 [[vk::binding(12, 0)]]
 RWStructuredBuffer<float4> instances : register(u2);
@@ -126,11 +135,11 @@ void compute_main(uint3 thread : SV_DispatchThreadID) {
 
     const uint draw = (uniforms.run.x + version) * 2;
     uint at = 0;
-    InterlockedAdd(draws[draw].y, 1, at);
+    InterlockedAdd(draws[draw].instance_count, 1, at);
     if (at >= room) {
         // It never should, and then the count goes back to what there is.
         uint unused = 0;
-        InterlockedAdd(draws[draw].y, 0xFFFFFFFF, unused);
+        InterlockedAdd(draws[draw].instance_count, 0xFFFFFFFF, unused);
         return;
     }
 
