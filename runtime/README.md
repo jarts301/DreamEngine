@@ -27,7 +27,8 @@ For that, list a renderer module, such as `renderer = ["forward"]`, under `[modu
 See [ADR 0030](../docs/adr/0030-renderer-module.md). Listing a `mesh_simplifier` as well, such as
 `mesh_simplifier = ["meshoptimizer"]`, gives models simpler versions for the renderer to draw far
 away ([ADR 0032](../docs/adr/0032-instancing-and-lods.md)), and a `mesh_clusterer` splits very detailed ones into
-clusters for mesh shaders ([ADR 0194](../docs/adr/0194-mesh-shaders.md)). With a
+clusters for mesh shaders ([ADR 0194](../docs/adr/0194-mesh-shaders.md)). With a `ray_scene`, `forward_hd` finds
+shadows by rays on graphics cards that trace them ([ADR 0201](../docs/adr/0201-shadows-by-rays.md)). With a
 `texture_streaming` module, `StreamedTextures` keeps their cooked textures only as sharp as the view needs
 ([ADR 0195](../docs/adr/0195-texture-streaming.md)). Listing a `tangent_generator`, such as
 `tangent_generator = ["mikktspace"]`, makes tangents for normal maps on models that have none

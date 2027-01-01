@@ -1223,7 +1223,8 @@ endfunction()
 # Compiles Slang shaders on the build machine, so a game ships only the compiled result. `formats`
 # is the list from dream_module_shader_formats, and every shader is compiled once per format: its
 # vertex and fragment stages, or for a file whose name ends in _compute, its compute stage alone
-# (ADR 0064), or in _clusters, its task and mesh stages (ADR 0194). <out_dir_var> is set to the
+# (ADR 0064), or in _clusters, its task and mesh stages (ADR 0194). One whose name ends in _rays traces
+# them, so it is only compiled for Vulkan (ADR 0200). <out_dir_var> is set to the
 # folder holding them as shaders/<stem>.<stage><suffix>, which the game stages with its assets.
 #
 # Most games list the same shaders in the same formats, so each such set is compiled once, into a
@@ -1280,6 +1281,13 @@ function(_dream_compile_shaders target out_dir_var formats)
                     continue()
                 endif()
                 set(stages task mesh)
+                string(REPLACE "spirv_1_3" "spirv_1_4" stage_format "${format}")
+            elseif(stem MATCHES "_rays$")
+                # Only Vulkan's backend makes scenes for rays, which need SPIR-V 1.4 too.
+                if(NOT format MATCHES "\\|spirv\\|")
+                    continue()
+                endif()
+                set(stages vertex fragment)
                 string(REPLACE "spirv_1_3" "spirv_1_4" stage_format "${format}")
             else()
                 set(stages vertex fragment)

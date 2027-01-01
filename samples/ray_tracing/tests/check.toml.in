@@ -1,0 +1,85 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample.
+[app]
+window = "hidden"
+title = "Dream Ray Tracing Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+# Each frame moves the scene on by this many seconds, however long it took, so that what temporal
+# anti-aliasing adds up is the same everywhere.
+step = 0.016667
+quit_after_frames = @QUIT_AFTER@
+@VIEW@
+
+[input.actions]
+quit = ["key:escape"]
+orbit_left = ["key:a"]
+orbit_right = ["key:d"]
+zoom_in = ["key:w"]
+zoom_out = ["key:s"]
+drag = ["mouse:left"]
+traced = ["key:1"]
+pause = ["key:space"]
+
+[renderer]
+ray_traced_shadow_rays = 2
+ray_traced_sun_size = 1.5
+ray_traced_lamp_radius = 0.08
+
+[rhi]
+ray_tracing = true
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+ray_scene = ["hardware"]
+animation = ["ozz"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+ray_scene = ["hardware"]
+animation = ["ozz"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+ray_scene = ["hardware"]
+animation = ["ozz"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+ray_scene = ["hardware"]
+animation = ["ozz"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_hd"]
+ray_scene = ["hardware"]
+animation = ["ozz"]
+texture_decoder = ["ktx", "null"]
+
+[audio]
+muted = true

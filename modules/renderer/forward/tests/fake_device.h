@@ -55,6 +55,14 @@ struct FakeDeviceState {
     // Whether it has mesh shaders (ADR 0194).
     bool draws_meshes = false;
     std::vector<std::vector<std::byte>> mesh_draws;
+    // Whether it traces rays (ADR 0200), and the meshes made for them, how many were destroyed, and
+    // the instances of each scene built. A mesh's handle index is its place among those made.
+    bool traces_rays = false;
+    std::vector<rhi::RayMeshDesc> ray_meshes;
+    int ray_meshes_destroyed = 0;
+    std::vector<std::vector<rhi::RayInstance>> ray_scenes;
+    // Whether building a scene fails, as without memory.
+    bool refuse_ray_scenes = false;
     // The uniforms of every dispatch.
     std::vector<std::vector<std::byte>> dispatched;
 };
@@ -108,6 +116,20 @@ public:
     }
     bool supports_mesh_draws() const override {
         return m_state.draws_meshes;
+    }
+    bool supports_ray_scenes() const override {
+        return m_state.traces_rays;
+    }
+    core::Result<rhi::RayMeshHandle> create_ray_mesh(const rhi::RayMeshDesc& desc) override {
+        if (desc.index_count % 3 != 0) {
+            return core::Error{core::ErrorCode::InvalidArgument, "not triangles"};
+        }
+        m_state.ray_meshes.push_back(desc);
+        return rhi::RayMeshHandle{
+            .index = static_cast<std::uint32_t>(m_state.ray_meshes.size() - 1), .generation = 1};
+    }
+    void destroy_ray_mesh(rhi::RayMeshHandle) override {
+        ++m_state.ray_meshes_destroyed;
     }
     core::Result<rhi::PipelineHandle> create_compute_pipeline(rhi::ShaderHandle) override {
         m_state.pipelines.emplace_back();
@@ -286,6 +308,14 @@ private:
         m_state.dispatched.push_back(m_state.last_uniforms);
         m_state.calls.push_back(std::format("dispatch {} {}x{}x{}", pipeline.index, groups[0],
                                             groups[1], groups[2]));
+    }
+    bool build_ray_scene(std::span<const rhi::RayInstance> instances) override {
+        if (!m_state.traces_rays || m_state.refuse_ray_scenes) {
+            return false;
+        }
+        m_state.ray_scenes.emplace_back(instances.begin(), instances.end());
+        m_state.calls.push_back(std::format("ray scene {}", instances.size()));
+        return true;
     }
     void set_scissor(std::optional<rhi::ScissorRect> rect) override {
         m_state.calls.push_back(rect.has_value() ? std::format("scissor {} {} {} {}", rect->x,

@@ -1,0 +1,78 @@
+[app]
+organization = "DreamEngine"
+name = "DreamRayTracing"
+title = "Dream Ray Tracing"
+width = 1280
+height = 720
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+orbit_left = ["key:a", "gamepad:left_stick_left"]
+orbit_right = ["key:d", "gamepad:left_stick_right"]
+zoom_in = ["key:w", "gamepad:left_stick_up"]
+zoom_out = ["key:s", "gamepad:left_stick_down"]
+drag = ["mouse:left", "touch"]
+traced = ["key:1", "gamepad:west"]
+pause = ["key:space", "gamepad:south"]
+
+# Ray tracing is only turned on where a project asks for it (ADR 0200).
+[rhi]
+pipeline_cache = true
+ray_tracing = true
+
+[renderer]
+ray_traced_shadow_rays = 2
+ray_traced_sun_size = 1.5      # Three times as large as the sun, as through haze.
+ray_traced_lamp_radius = 0.08
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_hd", "forward", "null"]
+ray_scene = ["hardware", "null"]
+animation = ["ozz", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ray_scene = ["hardware", "null"]
+animation = ["ozz", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_hd", "forward", "null"]
+ray_scene = ["hardware", "null"]
+animation = ["ozz", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_hd", "forward", "null"]
+ray_scene = ["hardware", "null"]
+animation = ["ozz", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+ray_scene = ["hardware", "null"]
+animation = ["ozz", "null"]
+texture_decoder = ["ktx", "null"]
+
+# What the editor opens (ADR 0046): dream_editor samples/ray_tracing
+[editor]
+scene = "assets:/scenes/courtyard.toml"
+game = "dream_ray_tracing"
+assets = ["assets", "../assets", "../assets_3d"]
+build = "../../build/windows-debug"

@@ -312,6 +312,13 @@ half3 ambient_specular(half3 f0, float roughness, float n_dot_v) {
     return f0 * half(scale_bias.x) + half(scale_bias.y);
 }
 
+#if defined(DREAM_HD)
+// How much of the sun and of two lamps reaches the pixel, by rays, and whether rays say so (ADR
+// 0201). Set by fragment_main: what blends over the scene, and water, isn't in that image.
+static bool traced = false;
+static float3 traced_light = float3(1.0, 1.0, 1.0);
+#endif
+
 // Adds the point and spot lights of the pixel's cluster: the box of the screen it is in, at its
 // depth. Their light falls off with the square of the distance, smoothly to nothing at their
 // range, and a spot's across the edge of its cone; lights that cast shadows are hidden by them.
@@ -392,6 +399,12 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
 #if defined(DREAM_LIGHT_SHADOWS)
         // Only in the _light_shadows files' shaders: on a Mali GPU, this code makes the shader
         // slower for every pixel, even where no light casts a shadow (ADR 0063).
+#if defined(DREAM_HD)
+        if (traced && inner_shadow.y > 1.5) {
+            // One of the two lamps that rays went to.
+            falloff *= inner_shadow.y < 2.5 ? traced_light.y : traced_light.z;
+        } else
+#endif
         if (inner_shadow.y > 0.5 && falloff > 0.0) {
             falloff *= light_shadow(light_texel(base + 4), !spot, spot_direction, position_range,
                                     world_position, geometric, sqrt(distance2), inner_shadow.z);
@@ -417,7 +430,8 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
 
 #if !defined(DREAM_WATER)
 #if defined(DREAM_HD)
-// Which images of the screen there are to read: 1 for ambient occlusion, 2 for decals.
+// Which images of the screen there are to read: 1 for ambient occlusion, 2 for decals, and 4 when
+// shadows by rays are beside the first.
 uint screen_images() {
     return uint(frame.direction_to_light.w + 0.5) / 256;
 }
@@ -600,6 +614,12 @@ float4 fragment_main(VertexOutput input) : SV_Target {
 
     const float3 light = frame.light_color_and_ambient.rgb;
     const float ambient = frame.light_color_and_ambient.a;
+#if defined(DREAM_HD)
+    if ((screen_images() & 4) != 0 && !has_feature(input, k_feature_blend)) {
+        traced = true;
+        traced_light = ambient_occlusion.Load(int3(int2(input.position.xy), 0)).gba;
+    }
+#endif
 
     half3 diffuse_light = half3(half(0.0));
     half3 specular_light = half3(half(0.0));
@@ -612,8 +632,13 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         const float brdf =
             distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * k_pi;
         // The shadow lookup moves along the mesh's normal, not the mapped one.
-        const half3 lit = relaxed(
-            light * (n_dot_l * sunlight(input.world_position, geometric, input.position.xy)));
+#if defined(DREAM_HD)
+        const float sun = traced ? traced_light.x
+                                 : sunlight(input.world_position, geometric, input.position.xy);
+#else
+        const float sun = sunlight(input.world_position, geometric, input.position.xy);
+#endif
+        const half3 lit = relaxed(light * (n_dot_l * sun));
         diffuse_light = diffuse_color * (half(1.0) - f) * lit;
         specular_light = relaxed(brdf * float3(f * lit));
     }

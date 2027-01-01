@@ -300,6 +300,8 @@ TEST_CASE_FIXTURE(QualityFixture, "The project sets the first run's quality and 
         CHECK(quality.settings(QualityPreset::Low).max_shadow_resolution == 256);
         CHECK(quality.settings(QualityPreset::Low).bloom);
         CHECK_FALSE(quality.settings(QualityPreset::Low).screen_reflections);
+        CHECK_FALSE(quality.settings(QualityPreset::Low).ray_traced_shadows);
+        CHECK(quality.settings(QualityPreset::Medium).ray_traced_shadows);
         CHECK_FALSE(quality.settings(QualityPreset::Medium).screen_reflections);
         CHECK(quality.settings(QualityPreset::High).screen_reflections);
         quality.choose(QualityPreset::Medium);
