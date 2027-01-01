@@ -173,6 +173,9 @@ struct MeshDraw {
     // False for a part known to be out of the camera's sight, such as behind a wall (ADR 0172). It
     // still casts its shadow.
     bool in_sight = true;
+    // Whether its vertices differ from the last frame's in the same buffer, such as a face's (ADR
+    // 0198), so that a shadow kept from then doesn't fit.
+    bool reshaped = false;
 };
 
 // One part drawn in thousands of places, such as grass, for which the graphics card itself works

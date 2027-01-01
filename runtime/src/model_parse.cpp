@@ -282,9 +282,112 @@ std::array<std::uint8_t, 4> quantize_weights(std::array<float, 4> weights) {
     return bytes;
 }
 
+// The model's shape keys that a mesh's targets are, by their names, made the first time.
+std::vector<std::uint32_t> shape_keys_of(const cgltf_node& node, ModelData& model) {
+    const cgltf_mesh& mesh = *node.mesh;
+    const cgltf_size count = mesh.primitives_count > 0 ? mesh.primitives[0].targets_count : 0;
+    std::vector<std::uint32_t> keys;
+    for (cgltf_size target = 0; target < count; ++target) {
+        const bool named = target < mesh.target_names_count &&
+                           mesh.target_names[target] != nullptr &&
+                           mesh.target_names[target][0] != '\0';
+        const std::string name =
+            named ? std::string(mesh.target_names[target]) : std::format("key {}", target);
+        const auto found = std::ranges::find(model.shape_keys, name, &ModelShapeKey::name);
+        keys.push_back(static_cast<std::uint32_t>(found - model.shape_keys.begin()));
+        if (found == model.shape_keys.end()) {
+            // A node's own weights go before its mesh's.
+            const float weight = target < node.weights_count   ? node.weights[target]
+                                 : target < mesh.weights_count ? mesh.weights[target]
+                                                               : 0.0f;
+            model.shape_keys.push_back(ModelShapeKey{.name = name, .weight = weight, .moves = {}});
+        }
+    }
+    return keys;
+}
+
+// What a target's vertices move by, or an empty list where it has none of this kind.
+std::vector<core::Vec3> target_moves(const cgltf_morph_target& target, cgltf_attribute_type type,
+                                     std::size_t vertices) {
+    std::vector<core::Vec3> moves;
+    for (cgltf_size index = 0; index < target.attributes_count; ++index) {
+        const cgltf_attribute& attribute = target.attributes[index];
+        if (attribute.type != type || attribute.data->type != cgltf_type_vec3 ||
+            attribute.data->count != vertices) {
+            continue;
+        }
+        // At once, as Blender writes them sparsely, which cgltf reads in no other way.
+        std::vector<cgltf_float> numbers(vertices * 3);
+        if (cgltf_accessor_unpack_floats(attribute.data, numbers.data(), numbers.size()) !=
+            numbers.size()) {
+            break;
+        }
+        moves.reserve(vertices);
+        for (std::size_t at = 0; at < numbers.size(); at += 3) {
+            moves.push_back({numbers[at], numbers[at + 1], numbers[at + 2]});
+        }
+        break;
+    }
+    return moves;
+}
+
+// Reads a primitive's targets into the model's shape keys, for its vertices from `base` on, which
+// are there already. Returns whether they move any.
+bool add_targets(const cgltf_primitive& primitive, const core::Mat4& world,
+                 const core::Mat4& normal_matrix, std::span<const std::uint32_t> keys,
+                 const cgltf_accessor& normal, std::uint32_t base, ModelData& model) {
+    const std::size_t count = model.vertices.size() - base;
+    const auto finite = [](core::Vec3 value) {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    };
+    bool any = false;
+    for (std::size_t index = 0; index < std::min(keys.size(), primitive.targets_count); ++index) {
+        const cgltf_morph_target& target = primitive.targets[index];
+        const auto positions = target_moves(target, cgltf_attribute_type_position, count);
+        const auto normals = target_moves(target, cgltf_attribute_type_normal, count);
+        const auto tangents = target_moves(target, cgltf_attribute_type_tangent, count);
+        std::vector<shape_keys::Move>& moves = model.shape_keys[keys[index]].moves;
+        for (std::size_t vertex = 0; vertex < count; ++vertex) {
+            shape_keys::Move move{.vertex = base + static_cast<std::uint32_t>(vertex)};
+            if (vertex < positions.size()) {
+                move.position = core::transform_direction(world, positions[vertex]);
+            }
+            const ModelVertex& rest = model.vertices[move.vertex];
+            if (vertex < normals.size() && core::length(normals[vertex]) > 0.0f) {
+                // From the normal at rest to the whole key's, both as long as the model has them.
+                std::array<cgltf_float, 3> n{};
+                cgltf_accessor_read_float(&normal, vertex, n.data(), 3);
+                const core::Vec3 whole = core::transform_direction(
+                    normal_matrix, core::Vec3{n[0], n[1], n[2]} + normals[vertex]);
+                if (core::length(whole) > 1e-6f) {
+                    move.normal = core::normalized(whole) - rest.normal;
+                }
+            }
+            if (vertex < tangents.size() && rest.tangent.w != 0.0f) {
+                const core::Vec3 tangent{rest.tangent.x, rest.tangent.y, rest.tangent.z};
+                const core::Vec3 whole =
+                    tangent + core::transform_direction(world, tangents[vertex]);
+                if (core::length(whole) > 1e-6f) {
+                    move.tangent = core::normalized(whole) - tangent;
+                }
+            }
+            // Exporters write a zero, or nearly, for each vertex that a key leaves alone.
+            constexpr float k_still = 1e-6f;
+            if (!finite(move.position) || !finite(move.normal) || !finite(move.tangent) ||
+                (core::length(move.position) < k_still && core::length(move.normal) < 1e-4f &&
+                 core::length(move.tangent) < 1e-4f)) {
+                continue;
+            }
+            moves.push_back(move);
+            any = true;
+        }
+    }
+    return any;
+}
+
 core::Result<void> add_primitive(const cgltf_primitive& primitive, const core::Mat4& world,
                                  const core::Mat4& normal_matrix, const SkinBinding& binding,
-                                 ModelData& model,
+                                 std::span<const std::uint32_t> shape_keys, ModelData& model,
                                  std::map<const cgltf_material*, std::uint32_t>& materials,
                                  KnownImages& images, const ModelFileReader& read_file) {
     if (primitive.type != cgltf_primitive_type_triangles) {
@@ -406,6 +509,7 @@ core::Result<void> add_primitive(const cgltf_primitive& primitive, const core::M
     part.first_index = static_cast<std::uint32_t>(model.indices.size());
     part.material = material.value();
     part.skin = binding.skin;
+    part.reshapes = add_targets(primitive, world, normal_matrix, shape_keys, *normal, base, model);
     if (primitive.indices != nullptr) {
         part.index_count = static_cast<std::uint32_t>(primitive.indices->count);
         for (cgltf_size index = 0; index < primitive.indices->count; ++index) {
@@ -525,16 +629,20 @@ const cgltf_node* skeleton_ancestor(const cgltf_node* node, const SkeletonNodes&
 }
 
 // A sampler's keys, interpolated linearly as the animation module does: glTF's step keys become
-// pairs of keys a moment apart, and cubic-spline ones are sampled along their curve.
-template <typename Value, std::size_t Components>
-std::vector<animation::Key<Value>> read_keys(const cgltf_animation_sampler& sampler) {
+// pairs of keys a moment apart, and cubic-spline ones are sampled along their curve. For shape
+// keys, whose values are numbers, `of` are side by side for each time, and `which` is the one to
+// read.
+template <typename Value, std::size_t Components> std::vector<animation::Key<Value>>
+read_keys(const cgltf_animation_sampler& sampler, cgltf_size of = 1, cgltf_size which = 0) {
     const cgltf_size count = sampler.input->count;
     const bool cubic = sampler.interpolation == cgltf_interpolation_type_cubic_spline;
     const auto value_at = [&](cgltf_size key, cgltf_size part) -> Value {
         std::array<cgltf_float, 4> raw{};
-        cgltf_accessor_read_float(sampler.output, cubic ? key * 3 + part : key, raw.data(),
-                                  Components);
-        if constexpr (Components == 4) {
+        cgltf_accessor_read_float(sampler.output, (cubic ? key * 3 + part : key) * of + which,
+                                  raw.data(), Components);
+        if constexpr (Components == 1) {
+            return raw[0];
+        } else if constexpr (Components == 4) {
             return Value{raw[0], raw[1], raw[2], raw[3]};
         } else {
             return Value{raw[0], raw[1], raw[2]};
@@ -596,8 +704,11 @@ std::vector<animation::Key<Value>> read_keys(const cgltf_animation_sampler& samp
     return keys;
 }
 
-// Each glTF animation that moves the skeleton, as keys per skeleton joint.
-void read_clips(const cgltf_data& gltf, const SkeletonNodes& skeleton, ModelData& model) {
+// Each glTF animation that moves the skeleton or shows shape keys, as keys per skeleton joint and
+// per shape key. `shape_keys` has those of each mesh.
+void read_clips(const cgltf_data& gltf, const SkeletonNodes& skeleton,
+                const std::map<const cgltf_mesh*, std::vector<std::uint32_t>>& shape_keys,
+                ModelData& model) {
     for (cgltf_size index = 0; index < gltf.animations_count; ++index) {
         const cgltf_animation& source = gltf.animations[index];
         ModelClip clip;
@@ -608,6 +719,36 @@ void read_clips(const cgltf_data& gltf, const SkeletonNodes& skeleton, ModelData
         bool moves = false;
         for (cgltf_size channel = 0; channel < source.channels_count; ++channel) {
             const cgltf_animation_channel& target = source.channels[channel];
+            if (target.target_path == cgltf_animation_path_type_weights) {
+                const auto keys = target.target_node != nullptr
+                                      ? shape_keys.find(target.target_node->mesh)
+                                      : shape_keys.end();
+                if (keys == shape_keys.end() || target.sampler == nullptr ||
+                    target.sampler->input == nullptr || target.sampler->input->count == 0) {
+                    continue;
+                }
+                const std::size_t count = keys->second.size();
+                for (std::size_t which = 0; which < count; ++which) {
+                    const std::uint32_t key = keys->second[which];
+                    // Of meshes that share a key, such as a head and its teeth, the first's counts.
+                    if (std::ranges::find(clip.shape_tracks, key, &ShapeKeyTrack::key) !=
+                        clip.shape_tracks.end()) {
+                        continue;
+                    }
+                    ShapeKeyTrack track{.key = key,
+                                        .keys = read_keys<float, 1>(*target.sampler, count, which)};
+                    clip.duration = std::max(clip.duration, track.keys.back().time);
+                    // Blender writes every key of a mesh, also those that the clip leaves at rest.
+                    const float rest = model.shape_keys[key].weight;
+                    if (std::ranges::any_of(track.keys, [rest](const animation::Key<float>& at) {
+                            return at.value != rest;
+                        })) {
+                        clip.shape_tracks.push_back(std::move(track));
+                    }
+                    moves = true;
+                }
+                continue;
+            }
             const auto joint = skeleton.index.find(target.target_node);
             if (joint == skeleton.index.end() || target.sampler == nullptr ||
                 target.sampler->input == nullptr || target.sampler->input->count == 0) {
@@ -629,7 +770,7 @@ void read_clips(const cgltf_data& gltf, const SkeletonNodes& skeleton, ModelData
                 last = track.scales.back().time;
                 break;
             default:
-                continue; // Morph target weights aren't supported.
+                continue;
             }
             moves = true;
             clip.duration = std::max(clip.duration, last);
@@ -803,10 +944,15 @@ core::Result<ModelData> parse_glb(std::span<const std::byte> file,
         return static_cast<std::uint8_t>(skin.joints.size() - 1);
     };
 
+    std::map<const cgltf_mesh*, std::vector<std::uint32_t>> shape_keys;
     for (cgltf_size node_index = 0; node_index < gltf->nodes_count; ++node_index) {
         const cgltf_node& node = gltf->nodes[node_index];
         if (node.mesh == nullptr) {
             continue;
+        }
+        const std::vector<std::uint32_t> keys = shape_keys_of(node, model);
+        if (!keys.empty()) {
+            shape_keys.insert_or_assign(node.mesh, keys);
         }
 
         // A skinned mesh is in its own space, which its skin's inverse bind matrices start from,
@@ -836,15 +982,15 @@ core::Result<ModelData> parse_glb(std::span<const std::byte> file,
 
         for (cgltf_size index = 0; index < node.mesh->primitives_count; ++index) {
             if (core::Result<void> added =
-                    add_primitive(node.mesh->primitives[index], world, normal_matrix, binding,
+                    add_primitive(node.mesh->primitives[index], world, normal_matrix, binding, keys,
                                   model, materials, images, read_file);
                 !added.has_value()) {
                 return added.error();
             }
         }
     }
-    if (!model.skeleton.parents.empty()) {
-        read_clips(*gltf, skeleton, model);
+    if (!model.skeleton.parents.empty() || !shape_keys.empty()) {
+        read_clips(*gltf, skeleton, shape_keys, model);
     }
 
     if (model.parts.empty()) {
@@ -855,6 +1001,8 @@ core::Result<ModelData> parse_glb(std::span<const std::byte> file,
 
 core::Result<void> generate_tangents(ModelData& data,
                                      tangent_generator::TangentGenerator& generator) {
+    // Each vertex made below, and the one it is a copy of.
+    std::map<std::uint32_t, std::vector<std::uint32_t>> copied;
     for (const ModelPart& part : data.parts) {
         if (part.material >= data.materials.size() ||
             data.materials[part.material].normal_image < 0 ||
@@ -924,7 +1072,21 @@ core::Result<void> generate_tangents(ModelData& data,
             const auto copy_index = static_cast<std::uint32_t>(data.vertices.size());
             data.vertices.push_back(copy);
             made.push_back(copy_index);
+            copied[index].push_back(copy_index);
             index = copy_index;
+        }
+    }
+    // Shape keys move the copies as they do the vertices.
+    for (ModelShapeKey& key : data.shape_keys) {
+        const std::size_t count = copied.empty() ? 0 : key.moves.size();
+        for (std::size_t at = 0; at < count; ++at) {
+            if (const auto found = copied.find(key.moves[at].vertex); found != copied.end()) {
+                for (const std::uint32_t copy : found->second) {
+                    shape_keys::Move move = key.moves[at];
+                    move.vertex = copy;
+                    key.moves.push_back(move);
+                }
+            }
         }
     }
     return {};
@@ -940,7 +1102,7 @@ core::Result<void> make_clusters(ModelData& data, mesh_clusterer::MeshClusterer&
     for (ModelPart& part : data.parts) {
         part.first_cluster = 0;
         part.cluster_count = 0;
-        if (part.skin >= 0 || part.index_count / 3 < min_triangles ||
+        if (part.skin >= 0 || part.reshapes || part.index_count / 3 < min_triangles ||
             std::size_t{part.first_index} + part.index_count > data.indices.size()) {
             continue;
         }

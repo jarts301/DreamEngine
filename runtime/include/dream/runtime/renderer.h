@@ -318,6 +318,7 @@ struct ModelHit {
 // of their files changes.
 struct RendererShaders {};
 
+class Faces;
 class Sight;
 
 // Draws a World with the project's renderer module, chosen by its `renderer` list in dream.toml,
@@ -429,6 +430,12 @@ public:
     // with nullptr, for drawing everything in view, as at first.
     void set_sight(Sight* sight) noexcept {
         m_sight = sight;
+    }
+
+    // Draws the shapes that `faces` gives models (ADR 0198). Faces::initialize calls it. It must
+    // outlive this, or be replaced with nullptr.
+    void set_faces(Faces* faces) noexcept {
+        m_faces = faces;
     }
 
     // How many parts, lights and decals the last frame left out for being out of sight.
@@ -583,6 +590,7 @@ private:
     App* m_app = nullptr;
     std::optional<double> m_material_time;
     Sight* m_sight = nullptr;
+    Faces* m_faces = nullptr;
     std::uint32_t m_hidden = 0;
     // Before the backend, which draws with it, so it goes last.
     std::unique_ptr<upscaler::Upscaler> m_upscaler;

@@ -173,9 +173,10 @@ pixel-art games, top-down 2D games, small 3D scenes with props and animated char
 played with a gamepad, games for players on one local network, prototypes and game jams.
 
 Not yet possible without writing engine code first:
-- **Characters:** facial morph targets, and moving hair and cloth (skeletal animation with fades
-  between clips, animation graphs that blend them, root motion, animation events, crowds, clips built
-  at build time, feet that fit the ground, heads that look at things and ragdolls exist).
+- **Characters:** cloth that folds, such as flags and wide capes, and mouths that follow a voice by
+  themselves (skeletal animation with fades between clips, animation graphs that blend them, root
+  motion, animation events, crowds, clips built at build time, feet that fit the ground, heads that
+  look at things, ragdolls, expressions, and hair and coats that swing exist).
 - **Rendering:** light in rooms that changes as the game runs (it is baked beforehand),
   water that flows, visual effects beyond particles, very large open worlds (culling, instancing and LODs exist, and
   levels that load in areas and textures by level of detail, but no spatial structures).
@@ -305,7 +306,9 @@ them. So is its fourth: enemies walk around walls, see, hear and decide; sound c
 echoes as the room does, and music follows the game; feet stand on stairs and slopes, heads look at
 things, and bodies fall limp. Of its fifth, light and nature, skies that follow the sun, mist that
 drifts, light for rooms, plants that cover the ground and water with waves are done, and so are mesh
-shaders for detailed models and textures by level of detail; cinematics are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+shaders for detailed models and textures by level of detail. So is its sixth, telling a story:
+conversations, cinematics, faces with expressions, and hair and coats that swing. Ray tracing and
+what else new graphics cards can do are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -418,7 +421,7 @@ the same games. Met.
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
-| 1 | Characters | Morph targets, which Phase 18 has in its plan (blend trees came with its [step 1](adr/0161-animation-graphs.md), and [inverse kinematics](adr/0183-inverse-kinematics.md) with step 4) | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0069](adr/0069-animation-events.md), [0071](adr/0071-joints-once-per-frame.md), [0072](adr/0072-clips-built-at-build-time.md) |
+| 1 | Characters | Layers that add to those under them, and cloth that folds (blend trees came with Phase 18's [step 1](adr/0161-animation-graphs.md), [inverse kinematics](adr/0183-inverse-kinematics.md) with step 4, and [morph targets](adr/0198-shape-keys.md) with step 6) | ADR [0036](adr/0036-skeletal-animation.md), [0068](adr/0068-root-motion.md), [0069](adr/0069-animation-events.md), [0071](adr/0071-joints-once-per-frame.md), [0072](adr/0072-clips-built-at-build-time.md) |
 | 2 | Mali phones | `gpu` particles on Mali GPUs with OpenGL ES, whose trails still read their points in the vertex shader; the particles are read as instances. Timings with OpenGL ES on Mali GPUs from before ADR 0082, which made the lights sample about five times faster there, are to be measured again | ADR [0066](adr/0066-gpu-particles.md), [0079](adr/0079-lighter-gpu-particles-on-mali.md), [0080](adr/0080-gpu-particles-as-instances.md), [0082](adr/0082-buffer-writes-on-mali-opengl-es.md) |
 | 3 | Materials and environment | Reflection probes for interiors, environments prepared at build time, order-independent transparency, antialiased cut-outs; for material shaders, textures of their own, and reading what is behind a surface | ADR [0033](adr/0033-pbr-materials-and-normal-maps.md), [0034](adr/0034-transparency.md), [0040](adr/0040-environment-lighting-and-bloom.md), [0143](adr/0143-material-shaders.md) |
 | 4 | Effects | Sorted blended particles in the `gpu` module, and soft particles cheap enough for Mali phones | ADR [0038](adr/0038-particles.md), [0058](adr/0058-soft-particles.md), [0066](adr/0066-gpu-particles.md), [0067](adr/0067-gpu-trails.md) |
@@ -718,13 +721,14 @@ memory, and use what new ones have.
 | Textures by level of detail | `texture_streaming` with `mips` and `null`: models' textures in memory only as sharp as the view needs, within a budget; read and decoded beside the game, a part of the file at a time | ADR [0195](adr/0195-texture-streaming.md), [Texture streaming](guides/texture-streaming.md) | `texture_streaming` |
 | Conversations | `dialogue` with `ink`, for stories written in inkle's Ink and compiled by the build, and `null`; `Conversation` in the runtime, with who speaks, translations and saves | ADR [0196](adr/0196-dialogue.md), [Conversations](guides/dialogue.md) | `dialogue` |
 | Cinematics | `cinematics` with `timeline`, for scenes that play by themselves from a file, and `null`; `Cinematics` in the runtime, which borrows the camera and moves people, lights, sounds and conversations; `set_opacity` in `ui`, with `rmlui` | ADR [0197](adr/0197-cinematics.md), [Cinematics](guides/cinematics.md) | `cinematics` |
+| Faces, hair and cloth | `shape_keys` with `sparse`, for expressions from models' shape keys, and `spring_bones` with `damped`, for joints that swing; `null` for each; `update_buffer` in `rhi`, for vertices that change. `Faces` and `SwingingJoints` in the runtime, `face` and `swinging` in scenes, and `[faces]` in cinematics | ADR [0198](adr/0198-shape-keys.md), [0199](adr/0199-swinging-joints.md), [Faces](guides/faces.md) | `faces` |
 
 **Missing, in the order planned**
 
 | # | Area | What is missing | Builds or waits on |
 |---|---|---|---|
 | 5 | Light and nature | Done: skies, drifting fog, light for rooms, plants, water, mesh shaders and textures by level of detail | Step 2 |
-| 6 | Telling a story | Morph targets for faces, and simple moving bones for hair and cloth. Done: conversations and cinematics | Step 1 |
+| 6 | Telling a story | Done: conversations, cinematics, faces, and hair and cloth | Step 1 |
 | 7 | New graphics cards | Ray-traced shadows, reflections and indirect light, upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
 | 8 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
 | 9 | Consoles | One at a time, as private modules | Each maker's approval and hardware (Phase 17) |
@@ -793,6 +797,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 18 | [enemies](../samples/enemies) | Guards who walk around walls, see, hear, chase, search and give up | Animation graphs and characters (18) |
 | 18 | [dialogue](../samples/dialogue) | A conversation with choices, in two languages, that lights a lamp | The UI (5) and localization (15) |
 | 18 | [cinematics](../samples/cinematics) | Two people who meet, with shots, moves, lines, a light and a sound on a timeline | Conversations (18) |
+| 18 | [faces](../samples/faces) | A ball that takes shapes as a face does and blinks, and a tentacle that swings as hair would | Animation (12) |
 | 18 | [skies](../samples/skies) | A sky that follows the sun from day to night, and mist in drifting patches | Light in fog (18) |
 | 18 | [rooms](../samples/rooms) | Two rooms with baked light, a ball that mirrors its room, and a floor that mirrors the screen | Skies, decals and color grading (18) |
 | 18 | [nature](../samples/nature) | Thousands of plants on hills, and a lake with waves that a raft floats on | Skies (18), wind and material shaders (12) |

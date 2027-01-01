@@ -18,6 +18,11 @@ using namespace rhi;
 
 struct Resource {};
 
+struct BufferInfo {
+    // How much update_buffer replaces, or 0 for one that stays as it was made (ADR 0198).
+    std::size_t dynamic_size = 0;
+};
+
 struct TextureInfo {
     TextureDesc desc;
 };
@@ -66,7 +71,8 @@ public:
         if (usage == BufferUsage::Storage && contents.size() % k_storage_element_size != 0) {
             return invalid("A storage buffer holds 16-byte elements");
         }
-        return handle_cast<BufferTag>(m_buffers.create());
+        return handle_cast<BufferTag>(m_buffers.create(
+            BufferInfo{.dynamic_size = usage == BufferUsage::DynamicVertex ? contents.size() : 0}));
     }
 
     core::Result<TextureHandle> create_texture(const TextureDesc& desc,
@@ -130,7 +136,7 @@ public:
     }
 
     void destroy_buffer(BufferHandle buffer) override {
-        m_buffers.destroy(handle_cast<Resource>(buffer));
+        m_buffers.destroy(handle_cast<BufferInfo>(buffer));
     }
 
     void destroy_texture(TextureHandle texture) override {
@@ -212,7 +218,7 @@ private:
 
     void bind_storage_buffer(std::uint32_t slot, BufferHandle buffer) override {
         DREAM_VERIFY(slot < k_storage_slots, "There is no such storage slot");
-        DREAM_VERIFY(!buffer.is_valid() || m_buffers.contains(handle_cast<Resource>(buffer)),
+        DREAM_VERIFY(!buffer.is_valid() || m_buffers.contains(handle_cast<BufferInfo>(buffer)),
                      "Binding a buffer that doesn't exist");
     }
 
@@ -224,12 +230,12 @@ private:
     }
 
     void bind_vertex_buffer(BufferHandle buffer) override {
-        DREAM_VERIFY(m_buffers.contains(handle_cast<Resource>(buffer)),
+        DREAM_VERIFY(m_buffers.contains(handle_cast<BufferInfo>(buffer)),
                      "Binding a buffer that doesn't exist");
     }
 
     void bind_index_buffer(BufferHandle buffer, IndexFormat /*format*/) override {
-        DREAM_VERIFY(m_buffers.contains(handle_cast<Resource>(buffer)),
+        DREAM_VERIFY(m_buffers.contains(handle_cast<BufferInfo>(buffer)),
                      "Binding a buffer that doesn't exist");
     }
 
@@ -254,6 +260,18 @@ private:
         DREAM_VERIFY(rows.size() % row_bytes == 0 &&
                          first_row + rows.size() / row_bytes <= info->desc.height,
                      "update_texture takes whole rows within the texture");
+    }
+
+    bool update_buffer(BufferHandle buffer, std::span<const std::byte> contents) override {
+        DREAM_VERIFY(!m_in_pass, "Buffers are updated between render passes");
+        const BufferInfo* const info = m_buffers.get(handle_cast<BufferInfo>(buffer));
+        DREAM_VERIFY(info != nullptr && info->dynamic_size == contents.size(),
+                     "update_buffer replaces all of a dynamic buffer");
+        if (m_frame_vertex_bytes + contents.size() > k_max_frame_vertex_bytes) {
+            return false;
+        }
+        m_frame_vertex_bytes += contents.size();
+        return true;
     }
 
     void bind_texture(std::uint32_t slot, TextureHandle texture) override {
@@ -331,7 +349,7 @@ private:
     }
 
     core::HandlePool<TextureInfo> m_textures;
-    core::HandlePool<Resource> m_buffers;
+    core::HandlePool<BufferInfo> m_buffers;
     core::HandlePool<Resource> m_shaders;
     core::HandlePool<PipelineInfo> m_pipelines;
     PipelineInfo m_pass;

@@ -33,6 +33,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Enemies](docs/guides/enemies.md) | Walking around walls to where they are told, seeing and hearing the player, and deciding what to do |
 | [Conversations](docs/guides/dialogue.md) | What people say and what the player answers, written as a script in Ink, with translations |
 | [Cinematics](docs/guides/cinematics.md) | Scenes that play by themselves: shots, people who walk and talk, lights and sounds on a timeline, which the player can skip |
+| [Faces, hair and cloth](docs/guides/faces.md) | Expressions and blinking from a model's shape keys, and hair, coats and tails that swing |
 | [Bodies that fit the ground](docs/guides/bodies.md) | Feet on stairs and slopes, heads that look at things, and bodies that fall limp and get up again |
 | [Sound](docs/guides/sound.md) | Sounds that come through doors and echo as the room does, groups to muffle and pause, music in layers that follows the game, and what to ask a musician for |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
@@ -809,6 +810,16 @@ everything as if it had been played, and saving the file plays it again.
 [Cinematics](docs/guides/cinematics.md) explains the file, and
 [ADR 0197](docs/adr/0197-cinematics.md) records the design.
 
+## Faces, hair and cloth
+
+With `shape_keys = ["sparse"]` listed, people smile, talk and blink with the shape keys of their models, as their
+clips, the game or a cinematic say. With `spring_bones = ["damped"]`, chains of joints swing after the body, such as
+hair, coats and tails, and the wind blows them.
+
+`samples/faces` has both, with plain shapes.
+[Faces, hair and cloth](docs/guides/faces.md) explains how, and ADRs
+[0198](docs/adr/0198-shape-keys.md) and [0199](docs/adr/0199-swinging-joints.md) record the design.
+
 ## Bodies that fit the ground
 
 With `inverse_kinematics = ["analytic"]` listed, feet stand on the steps and slopes under them, whatever
@@ -1268,6 +1279,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `light_baker` | `path_traced`, `null` | all | all | Works out the light of rooms while a level is made, by following rays on the processor; `null` gives none. A finished game needs none; see [Light for rooms](docs/guides/baked-light.md). |
 | `inverse_kinematics` | `analytic`, `null` | all | all | Bends poses to fit the ground and to look at things; `null` leaves them to their clips. Optional; see [Bodies that fit the ground](docs/guides/bodies.md#feet). |
 | `ragdoll` | `jointed`, `null` | all | all | Bodies that fall limp; `null` leaves them standing. Optional, and best with `jolt`; see [Bodies that fit the ground](docs/guides/bodies.md#falling). |
+| `shape_keys` | `sparse`, `null` | all | all | Gives faces their expressions; `null` keeps them at rest. Optional; see [Faces](docs/guides/faces.md#faces). |
+| `spring_bones` | `damped`, `null` | all | all | Swings hair, coats and tails; `null` leaves them to their clips. Optional; see [Faces, hair and cloth](docs/guides/faces.md#hair-coats-and-tails). |
 | `acoustics` | `rooms`, `null` | all | all | Where sounds in other rooms are heard from, how walls and doors muffle them and how rooms echo; `null` leaves them as they are. Optional, and needs `miniaudio`; see [Sound](docs/guides/sound.md#rooms-and-doors). |
 | `music` | `layers`, `null` | all | all | Music that follows the game: `layers` by scores in files; `null` plays none. Optional; see [Sound](docs/guides/sound.md#music-that-follows-the-game). |
 | `physics2d` | `box2d`, `chipmunk`, `null` | all | all | `chipmunk` has no continuous collision. |

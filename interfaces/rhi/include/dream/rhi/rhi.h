@@ -47,13 +47,14 @@ inline constexpr std::size_t k_max_draw_uniform_size = 16 * 1024;
 // Where shaders find the block of set_draw_uniforms.
 inline constexpr std::uint32_t k_draw_uniform_binding = 8;
 
-// How many bytes CommandList::draw_vertices, bind_frame_geometry and bind_instances can take in one
-// frame, over all their calls.
+// How many bytes CommandList::draw_vertices, bind_frame_geometry, bind_instances and update_buffer
+// can take in one frame, over all their calls.
 inline constexpr std::size_t k_max_frame_vertex_bytes = 4 * 1024 * 1024;
 
 // Storage buffers are written by compute shaders and read by them and by draws (ADR 0064), as
-// arrays of 16-byte elements, float4 or uint4, so their size is a multiple of 16.
-enum class BufferUsage : std::uint8_t { Vertex, Index, Storage };
+// arrays of 16-byte elements, float4 or uint4, so their size is a multiple of 16. DynamicVertex is
+// for vertices that CommandList::update_buffer replaces (ADR 0198).
+enum class BufferUsage : std::uint8_t { Vertex, Index, Storage, DynamicVertex };
 
 // How many storage buffers a dispatch or draw can use, each at a slot (ADR 0064):
 //
@@ -467,6 +468,16 @@ public:
     // rows, and draws before it the old ones (ADR 0037).
     virtual void update_texture(TextureHandle texture, std::uint32_t first_row,
                                 std::span<const std::byte> rows) = 0;
+
+    // Replaces all that a DynamicVertex buffer holds with `contents`, as large as it was made with
+    // (ADR 0198). Only between render passes; draws in later passes read the new vertices, and
+    // draws before it the old ones. Returns false, leaving it as it was, if the contents don't fit
+    // in the frame's memory, or the backend can't, which is the default.
+    virtual bool update_buffer(BufferHandle buffer, std::span<const std::byte> contents) {
+        (void)buffer;
+        (void)contents;
+        return false;
+    }
 
     // Sets the texture that shaders read at `slot`, below k_texture_slots, for this and later draws
     // in the pass. Each pass starts with defaults, which an invalid handle also selects: plain

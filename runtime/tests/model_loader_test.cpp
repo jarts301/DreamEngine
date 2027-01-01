@@ -1156,3 +1156,152 @@ TEST_CASE("make_clusters lays a model's detailed parts out for the graphics card
     CHECK(data.clusters.data.empty());
     CHECK(data.parts[0].cluster_count == 0);
 }
+
+namespace {
+
+// The triangle with two shape keys: "smile", which lifts its second vertex by 1 and turns its
+// normal, and a nameless one, which moves its third. A clip shows the first in full at 1 second,
+// and leaves the other at its rest.
+std::vector<std::byte> shaped_glb(const char* node = R"({"mesh":0})") {
+    std::vector<std::byte> binary = triangle_binary();
+    binary.resize(104);
+    constexpr float k_lift[] = {0, 0, 0, 0, 1, 0, 0, 0, 0};
+    constexpr float k_turn[] = {0, 0, 0, 1, 0, -1, 0, 0, 0};
+    constexpr float k_other[] = {0, 0, 0, 0, 0, 0, 0, 0, 2};
+    constexpr float k_times[] = {0, 1};
+    constexpr float k_weights[] = {0, 0.25f, 1, 0.25f};
+    append<float>(binary, k_lift);    // 104
+    append<float>(binary, k_turn);    // 140
+    append<float>(binary, k_other);   // 176
+    append<float>(binary, k_times);   // 212
+    append<float>(binary, k_weights); // 220
+    return make_glb(
+        std::format(
+            R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{}],
+"meshes":[{{"weights":[0,0.25],"extras":{{"targetNames":["smile",""]}},"primitives":[{{"attributes":{},
+"indices":3,"material":0,"targets":[{{"POSITION":4,"NORMAL":5}},{{"POSITION":6}}]}}]}}],
+"materials":[{{}}],"buffers":[{{"byteLength":{}}}],
+"animations":[{{"name":"grin","samplers":[{{"input":7,"output":8}}],
+"channels":[{{"sampler":0,"target":{{"node":0,"path":"weights"}}}}]}}],
+"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},
+{{"buffer":0,"byteOffset":36,"byteLength":36}},{{"buffer":0,"byteOffset":72,"byteLength":24}},
+{{"buffer":0,"byteOffset":96,"byteLength":6}},{{"buffer":0,"byteOffset":104,"byteLength":36}},
+{{"buffer":0,"byteOffset":140,"byteLength":36}},{{"buffer":0,"byteOffset":176,"byteLength":36}},
+{{"buffer":0,"byteOffset":212,"byteLength":8}},{{"buffer":0,"byteOffset":220,"byteLength":16}}],
+"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},
+{{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}},
+{{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}},
+{{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}},
+{{"bufferView":4,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,1,0]}},
+{{"bufferView":5,"componentType":5126,"count":3,"type":"VEC3"}},
+{{"bufferView":6,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,0,2]}},
+{{"bufferView":7,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]}},
+{{"bufferView":8,"componentType":5126,"count":4,"type":"SCALAR"}}]}})",
+            node, k_attributes, binary.size()),
+        binary);
+}
+
+} // namespace
+
+TEST_CASE("parse_glb reads shape keys and the clips that show them") {
+    const core::Result<ModelData> read = parse_glb(shaped_glb());
+    REQUIRE_MESSAGE(read.has_value(), read.error().message);
+    const ModelData& model = read.value();
+    REQUIRE(model.shape_keys.size() == 2);
+    CHECK(model.shape_keys[0].name == "smile");
+    CHECK(model.shape_keys[0].weight == 0.0f);
+    CHECK(model.shape_keys[1].name == "key 1");
+    CHECK(model.shape_keys[1].weight == 0.25f);
+    REQUIRE(model.shape_keys[0].moves.size() == 1);
+    CHECK(model.shape_keys[0].moves[0].vertex == 1);
+    CHECK(model.shape_keys[0].moves[0].position.y == Approx(1.0f));
+    CHECK(model.shape_keys[0].moves[0].normal.x == Approx(1.0f));
+    CHECK(model.shape_keys[0].moves[0].normal.z == Approx(-1.0f));
+    REQUIRE(model.shape_keys[1].moves.size() == 1);
+    CHECK(model.shape_keys[1].moves[0].vertex == 2);
+    CHECK(model.parts[0].reshapes);
+
+    REQUIRE(model.clips.size() == 1);
+    CHECK(model.clips[0].name == "grin");
+    CHECK(model.clips[0].duration == 1.0f);
+    REQUIRE(model.clips[0].shape_tracks.size() == 1); // The other stays at its rest.
+    CHECK(model.clips[0].shape_tracks[0].key == 0);
+    REQUIRE(model.clips[0].shape_tracks[0].keys.size() == 2);
+    CHECK(model.clips[0].shape_tracks[0].keys[1].time == 1.0f);
+    CHECK(model.clips[0].shape_tracks[0].keys[1].value == 1.0f);
+
+    SUBCASE("with the node's transform and its own weights") {
+        const auto turned = parse_glb(
+            shaped_glb(R"({"mesh":0,"scale":[2,3,1],"translation":[5,0,0],"weights":[0.5,0]})"));
+        REQUIRE(turned.has_value());
+        CHECK(turned.value().shape_keys[0].weight == 0.5f);
+        CHECK(turned.value().shape_keys[0].moves[0].position.y == Approx(3.0f));
+        CHECK(turned.value().shape_keys[0].moves[0].position.x == Approx(0.0f));
+    }
+    SUBCASE("and keeps them on the GPU apart from the rest") {
+        ModelData both = model;
+        // A part that no key moves, before the one that they do.
+        both.vertices.insert(both.vertices.begin(), 3, ModelVertex{});
+        for (ModelShapeKey& key : both.shape_keys) {
+            for (shape_keys::Move& move : key.moves) {
+                move.vertex += 3;
+            }
+        }
+        both.indices = {0, 1, 2, 3, 4, 5, 5, 4, 3};
+        both.parts = {ModelPart{.index_count = 3, .bounds = {}},
+                      ModelPart{.first_index = 3,
+                                .index_count = 3,
+                                .bounds = {},
+                                .lods = {{.first_index = 6, .index_count = 3}},
+                                .reshapes = true}};
+        FakeDeviceState state;
+        FakeDevice device(state);
+        const core::Result<ModelAsset> asset = create_model_asset(device, both);
+        REQUIRE(asset.has_value());
+        CHECK(asset.value().shape_indices.has_value());
+        const ModelShapes& shapes = asset.value().shapes;
+        CHECK(shapes.vertices.size() == 3);
+        CHECK(shapes.vertices[1].position.x == 1.0f);
+        REQUIRE(shapes.parts.size() == 2);
+        CHECK(shapes.parts[1].first_index == 0);
+        REQUIRE(shapes.parts[1].lods.size() == 1);
+        CHECK(shapes.parts[1].lods[0].first_index == 3);
+        CHECK(shapes.keys[0].moves[0].vertex == 1);
+        // The box has room for each key.
+        CHECK(asset.value().parts[1].bounds.max.y == Approx(1.0f));
+        CHECK(asset.value().parts[1].bounds.max.z == Approx(2.0f));
+    }
+}
+
+TEST_CASE("A model whose shape keys move more than a frame can change stays at rest") {
+    ModelData data;
+    data.vertices.resize(rhi::k_max_frame_vertex_bytes / sizeof(ModelVertex) + 3);
+    for (std::uint32_t i = 0; i < data.vertices.size() / 3 * 3; ++i) {
+        data.indices.push_back(i);
+    }
+    data.materials.emplace_back();
+    data.parts.push_back(ModelPart{.index_count = static_cast<std::uint32_t>(data.indices.size()),
+                                   .bounds = {},
+                                   .reshapes = true});
+    data.shape_keys.push_back({.name = "smile", .moves = {{.vertex = 0}}});
+    FakeDeviceState state;
+    FakeDevice device(state);
+    const core::Result<ModelAsset> asset = create_model_asset(device, data);
+    REQUIRE(asset.has_value());
+    CHECK(asset.value().shapes.keys.empty());
+    CHECK_FALSE(asset.value().shape_indices.has_value());
+}
+
+TEST_CASE("generate_tangents has shape keys move its copies too") {
+    ModelData data = normal_mapped_square();
+    data.shape_keys.push_back(
+        {.name = "up",
+         .moves = {{.vertex = 0, .position = {0.0f, 1.0f, 0.0f}}, {.vertex = 1, .position = {}}}});
+    const core::Vec4 along_x{1.0f, 0.0f, 0.0f, 1.0f};
+    const core::Vec4 mirrored{-1.0f, 0.0f, 0.0f, -1.0f};
+    ListedTangents generator({along_x, along_x, along_x, mirrored, mirrored, mirrored});
+    REQUIRE(generate_tangents(data, generator).has_value());
+    REQUIRE(data.shape_keys[0].moves.size() == 3);
+    CHECK(data.shape_keys[0].moves[2].vertex == 4);
+    CHECK(data.shape_keys[0].moves[2].position.y == 1.0f);
+}

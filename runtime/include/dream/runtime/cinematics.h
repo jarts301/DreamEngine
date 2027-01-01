@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace dream::runtime {
@@ -42,13 +43,18 @@ struct CinematicAsset {
 //     on_update:  physics.update_transforms(app.fixed_step_alpha());
 //                 camera.update(app, seconds);
 //                 if (input.was_pressed("skip")) { cinematics.skip(); }
-//                 cinematics.update(*world, seconds);      // After what moves the camera and
-//                 people. animation.update(*world, seconds); world->update_transforms(); for (const
-//                 std::string& event : cinematics.events()) { ... }
+//                 // After what moves the camera and people:
+//                 cinematics.update(*world, seconds);
+//                 animation.update(*world, seconds);
+//                 faces.update(*world, seconds);           // If any.
+//                 world->update_transforms();
+//                 // And what the file has happen for the game:
+//                 react_to(cinematics.events());
 //
 // It borrows the world's active camera, which mustn't have a parent, and gives it back: what the
 // game does with the camera meanwhile shows again at the end. So the game's own camera goes on as
-// always. While is_playing, leave the player's input out.
+// always. While is_playing, leave the player's input out. What it shows on a Face goes at the end,
+// for which Faces::update comes after this.
 //
 // People are entities by the names they have in the scene. One with an AnimatorGraph lends it for
 // as long as it has clips of the cinematic, and gets it back at the end. Lights stay as the
@@ -153,6 +159,8 @@ private:
     std::optional<CameraState> m_written;
     std::unordered_map<Entity, Placed> m_came_from;
     std::unordered_map<Entity, Lent> m_lent;
+    // What faces showed of a shape key before, or nothing for what the clips did.
+    std::map<std::pair<Entity, std::string>, std::optional<float>> m_faces;
     // Those that a skip cuts off, and those that go on until the end.
     std::vector<audio::VoiceHandle> m_voices;
     std::vector<audio::VoiceHandle> m_looping;

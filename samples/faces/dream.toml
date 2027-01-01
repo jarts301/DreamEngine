@@ -1,0 +1,80 @@
+[app]
+organization = "DreamEngine"
+name = "DreamFaces"
+title = "Dream Faces"
+width = 1280
+height = 720
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+wide = ["key:1", "gamepad:west"]
+tall = ["key:2", "gamepad:north"]
+dent = ["key:3", "gamepad:east"]
+wind = ["key:e", "gamepad:right_shoulder"]
+pause = ["key:space", "gamepad:south"]
+orbit_left = ["key:a", "key:left", "gamepad:left_stick_left", "gamepad:dpad_left"]
+orbit_right = ["key:d", "key:right", "gamepad:left_stick_right", "gamepad:dpad_right"]
+zoom_in = ["key:w", "key:up", "gamepad:left_stick_up", "gamepad:right_trigger"]
+zoom_out = ["key:s", "key:down", "gamepad:left_stick_down", "gamepad:left_trigger"]
+drag = ["mouse:left", "touch"]
+
+# Keeps what the driver makes of the shaders, so later runs start sooner (ADR 0168).
+[rhi]
+pipeline_cache = true
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+animation = ["ozz"]
+shape_keys = ["sparse", "null"]
+spring_bones = ["damped", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "opengles", "null"]
+renderer = ["forward_plus", "forward", "null"]
+animation = ["ozz"]
+shape_keys = ["sparse", "null"]
+spring_bones = ["damped", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+animation = ["ozz"]
+shape_keys = ["sparse", "null"]
+spring_bones = ["damped", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+animation = ["ozz"]
+shape_keys = ["sparse", "null"]
+spring_bones = ["damped", "null"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["sdl3_gamepad", "null"]
+rhi = ["metal", "vulkan", "null"]
+renderer = ["forward_plus", "forward", "null"]
+animation = ["ozz"]
+shape_keys = ["sparse", "null"]
+spring_bones = ["damped", "null"]
+texture_decoder = ["ktx", "null"]
+
+# What the editor opens (ADR 0046): dream_editor samples/faces
+[editor]
+scene = "assets:/scenes/shapes.toml"
+game = "dream_faces"
+assets = ["assets", "../assets"]
+build = "../../build/windows-debug"

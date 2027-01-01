@@ -6,6 +6,7 @@
 #include "dream/runtime/animation.h"
 #include "dream/runtime/app.h"
 #include "dream/runtime/environment.h"
+#include "dream/runtime/faces.h"
 #include "dream/runtime/particles.h"
 #include "dream/runtime/plants.h"
 #include "dream/runtime/sight.h"
@@ -2132,6 +2133,8 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
             const Animator* const animator = world.registry().try_get<Animator>(entity);
             // The entity's number, and the part's among the model's (ADR 0163).
             std::uint64_t id = (static_cast<std::uint64_t>(entt::to_integral(entity)) + 1) << 24;
+            // Whether an earlier part's drawing gave the entity its new shape.
+            bool reshaped = false;
             for (const ModelPart& part : model.parts) {
                 ++id;
                 renderer::MeshMaterial material = model.materials[part.material];
@@ -2186,6 +2189,23 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                         bounds.empty() ||
                         !hidden(core::transformed(
                             transform.matrix, core::Aabb{bounds.min - room, bounds.max + room}));
+                }
+                if (part.reshapes && m_faces != nullptr) {
+                    const core::Aabb box = core::transformed(transform.matrix, bounds);
+                    const bool in_view =
+                        draw.in_sight && (box.empty() || core::intersects(seen, box));
+                    if (const auto shaped =
+                            m_faces->shaped(world, entity, mesh, in_view, commands)) {
+                        const ModelShapes::Part& own =
+                            model.shapes
+                                .parts[static_cast<std::size_t>(&part - model.parts.data())];
+                        draw.vertices = shaped->vertices;
+                        draw.indices = model.shape_indices->get();
+                        draw.first_index = own.first_index;
+                        draw.lods = own.lods;
+                        reshaped = reshaped || shaped->changed;
+                        draw.reshaped = reshaped;
+                    }
                 }
                 use_shader(model, part, mesh, draw, false);
                 if (!model.streamed_materials.empty()) {

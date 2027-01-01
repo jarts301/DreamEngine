@@ -50,6 +50,10 @@ struct FakeDeviceState {
     // Whether the device says it runs compute shaders, and the buffers made for them.
     bool computes = false;
     int storage_buffers = 0;
+    // Buffers made to be changed, whether they can be, and each change's contents (ADR 0198).
+    std::uint32_t dynamic_buffers = 0;
+    bool updates_buffers = true;
+    std::vector<std::vector<std::byte>> buffer_updates;
 };
 
 class FakeDevice final : public rhi::Device, private rhi::CommandList {
@@ -116,8 +120,12 @@ public:
     }
 
     core::Result<rhi::BufferHandle> create_buffer(rhi::BufferUsage usage,
-                                                  std::span<const std::byte>) override {
+                                                  std::span<const std::byte> data) override {
         m_state.storage_buffers += usage == rhi::BufferUsage::Storage ? 1 : 0;
+        if (usage == rhi::BufferUsage::DynamicVertex) {
+            m_state.buffer_updates.emplace_back(data.begin(), data.end());
+            return rhi::BufferHandle{.index = 100 + m_state.dynamic_buffers++, .generation = 1};
+        }
         return rhi::BufferHandle{.index = 0, .generation = 1};
     }
 
@@ -211,6 +219,13 @@ private:
         m_state.last_texture_update.assign(rows.begin(), rows.end());
         m_state.calls.push_back(std::format("update_texture {} {} {}", texture.index, first_row,
                                             rows.size()));
+    }
+
+    bool update_buffer(rhi::BufferHandle, std::span<const std::byte> contents) override {
+        if (m_state.updates_buffers) {
+            m_state.buffer_updates.emplace_back(contents.begin(), contents.end());
+        }
+        return m_state.updates_buffers;
     }
 
     void bind_texture(std::uint32_t slot, rhi::TextureHandle texture) override {

@@ -130,6 +130,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL on_validation_message(
 struct BufferResource {
     VkBuffer buffer = VK_NULL_HANDLE;
     VmaAllocation allocation = VK_NULL_HANDLE;
+    // How much update_buffer replaces, or 0 for one that stays as it was made (ADR 0198).
+    std::size_t dynamic_size = 0;
 };
 
 struct ShaderResource {
@@ -549,7 +551,8 @@ public:
             return invalid("A storage buffer holds 16-byte elements");
         }
         const VkBufferUsageFlags kind =
-            usage == BufferUsage::Vertex
+            usage == BufferUsage::DynamicVertex ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+            : usage == BufferUsage::Vertex
                 // Mesh shaders read vertices as they do storage buffers (ADR 0194).
                 ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
                       (m_draws_meshes ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : VkBufferUsageFlags{0})
@@ -603,6 +606,7 @@ public:
             vmaDestroyBuffer(m_allocator, resource.buffer, resource.allocation);
             return uploaded.error();
         }
+        resource.dynamic_size = usage == BufferUsage::DynamicVertex ? contents.size() : 0;
         return handle_cast<BufferTag>(m_buffers.create(resource));
     }
 
@@ -2420,7 +2424,7 @@ private:
             const VkBufferCreateInfo vertex_info{
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                 .size = k_max_frame_vertex_bytes,
-                // Also where update_texture's rows are copied from.
+                // Also where update_texture's rows and update_buffer's vertices are copied from.
                 .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                          VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
@@ -3020,6 +3024,45 @@ private:
         barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, k_shaders);
+    }
+
+    bool update_buffer(BufferHandle handle, std::span<const std::byte> contents) override {
+        DREAM_VERIFY(!m_in_pass, "Buffers are updated between render passes");
+        const BufferResource* const buffer = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(buffer != nullptr && buffer->dynamic_size == contents.size(),
+                     "update_buffer replaces all of a dynamic buffer");
+        // Through this frame's vertex memory.
+        FrameResources& frame = m_frames[m_frame_index];
+        const VkDeviceSize offset = (frame.vertex_used + 3) / 4 * 4;
+        if (offset + contents.size() > k_max_frame_vertex_bytes) {
+            return false;
+        }
+        std::memcpy(frame.vertex_memory + offset, contents.data(), contents.size());
+        vmaFlushAllocation(m_allocator, frame.vertex_allocation, offset, contents.size());
+        frame.vertex_used = offset + contents.size();
+
+        const auto barrier = [&](VkAccessFlags from_access, VkAccessFlags to_access,
+                                 VkPipelineStageFlags from_stage, VkPipelineStageFlags to_stage) {
+            const VkBufferMemoryBarrier memory_barrier{
+                .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                .srcAccessMask = from_access,
+                .dstAccessMask = to_access,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .buffer = buffer->buffer,
+                .size = VK_WHOLE_SIZE,
+            };
+            vkCmdPipelineBarrier(m_recording, from_stage, to_stage, 0, 0, nullptr, 1,
+                                 &memory_barrier, 0, nullptr);
+        };
+        // Earlier draws finish reading it before the copy, and later ones read the new vertices.
+        barrier(VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        const VkBufferCopy region{.srcOffset = offset, .size = contents.size()};
+        vkCmdCopyBuffer(m_recording, frame.vertex_buffer, buffer->buffer, 1, &region);
+        barrier(VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT);
+        return true;
     }
 
     void end_render_pass() override {

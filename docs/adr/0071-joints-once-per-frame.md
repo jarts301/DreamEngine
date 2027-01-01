@@ -76,3 +76,4 @@ row on. A texture can't grow cheaply: on Vulkan, destroying one waits for the de
   raises the setting, up to 16384. Past that, posing far characters less often, or sharing poses
   between them, would be next.
 - Clips built at build time, inverse kinematics, blend trees and morph targets remain later steps.
+  ADR 0198 adds morph targets.

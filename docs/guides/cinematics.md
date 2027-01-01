@@ -117,6 +117,19 @@ Without a move, a clip's own [root motion](animation.md) carries the person on.
 A person with an `animator_graph` gets it back at the end. Since it can't fade into a clip, change to the first clip
 on a cut.
 
+### Faces
+
+```toml
+[faces.keeper_smiles]
+entity = "keeper"
+key = "smile"               # A shape key of its model.
+at = 3.0
+times = [0, 0.4, 2, 2.6]
+values = [0, 0.8, 0.8, 0]   # From 0 for none of it to 1 for all.
+```
+
+The entity needs a `face` ([Faces, hair and cloth](faces.md)). At the end, it shows what it did before.
+
 ### Lights and sounds
 
 ```toml

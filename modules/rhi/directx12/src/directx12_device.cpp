@@ -294,6 +294,8 @@ struct BufferResource {
     UINT size = 0;
     // A storage buffer's state: readable by any shader, or written by a compute shader (ADR 0064).
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+    // Whether update_buffer replaces what it holds (ADR 0198).
+    bool dynamic = false;
 };
 
 struct ShaderResource {
@@ -645,10 +647,12 @@ public:
         std::memcpy(staging.value().mapped, contents.data(), contents.size());
 
         const D3D12_RESOURCE_STATES final_state =
-            usage == BufferUsage::Vertex  ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+            usage == BufferUsage::Vertex || usage == BufferUsage::DynamicVertex
+                ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
             : usage == BufferUsage::Index ? D3D12_RESOURCE_STATE_INDEX_BUFFER
                                           : k_storage_read;
         resource.state = final_state;
+        resource.dynamic = usage == BufferUsage::DynamicVertex;
         auto copied = run_upload([&](ID3D12GraphicsCommandList& list) {
             const D3D12_RESOURCE_BARRIER to_copy = transition(
                 resource.buffer.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -2484,6 +2488,28 @@ private:
         const D3D12_RESOURCE_BARRIER to_read =
             transition(texture->texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, k_shader_read);
         m_list->ResourceBarrier(1, &to_read);
+    }
+
+    bool update_buffer(BufferHandle handle, std::span<const std::byte> contents) override {
+        DREAM_VERIFY(!m_in_pass, "Buffers are updated between render passes");
+        const BufferResource* const buffer = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(buffer != nullptr && buffer->dynamic && buffer->size == contents.size(),
+                     "update_buffer replaces all of a dynamic buffer");
+        // Through this frame's vertex memory.
+        const std::optional<UINT> offset = copy_to_frame(contents);
+        if (!offset.has_value()) {
+            return false;
+        }
+        const D3D12_RESOURCE_BARRIER to_copy =
+            transition(buffer->buffer.Get(), buffer->state, D3D12_RESOURCE_STATE_COPY_DEST);
+        m_list->ResourceBarrier(1, &to_copy);
+        m_list->CopyBufferRegion(buffer->buffer.Get(), 0,
+                                 m_frames[m_frame_index].vertices.resource.Get(), *offset,
+                                 contents.size());
+        const D3D12_RESOURCE_BARRIER to_read =
+            transition(buffer->buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST, buffer->state);
+        m_list->ResourceBarrier(1, &to_read);
+        return true;
     }
 
     void set_draw_uniforms(std::span<const std::byte> data) override {

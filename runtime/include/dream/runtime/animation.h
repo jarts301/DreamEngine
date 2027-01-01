@@ -73,6 +73,9 @@ struct Animator {
     // Each of the model's skins' joint matrices, as posed by the last update: what the renderer
     // draws with. Animation fills them.
     std::vector<std::vector<core::Mat4>> skinning;
+    // How much of each of the model's shape keys its clips show, for a Face (ADR 0198). Animation
+    // fills it for a model that has any.
+    std::vector<float> shape_weights;
 };
 
 // A graph file's text, for AnimatorGraph.
@@ -310,6 +313,10 @@ private:
                                      Animator& animator, AnimatorGraph& graph, float step);
     [[nodiscard]] static std::int32_t root_of(const Built& built, const Animator& animator,
                                               std::size_t clip);
+    // Gives an animator what the clips in m_shape_plays show of its model's shape keys.
+    void show_shapes(const ModelAsset& model, Animator& animator) const;
+    // Plays a model whose clips only show shape keys, as it has no joints.
+    void play_shapes(const ModelAsset& model, Entity entity, Animator& animator, float step);
     // Moves what hangs on joints to where they are.
     void move_attached(Registry& registry);
     // The root's motion while a clip plays on from `time` by `step` seconds of its own.
@@ -338,6 +345,15 @@ private:
     };
     std::map<Entity, Held> m_held;
     std::vector<animation::Layer> m_layers;
+    // The same for shape keys.
+    struct ShapePlay {
+        std::size_t clip = 0;
+        float time = 0.0f;
+        float weight = 1.0f;
+        // Of an animation graph's, whose later ones go over the earlier.
+        std::size_t layer = 0;
+    };
+    std::vector<ShapePlay> m_shape_plays;
     std::vector<std::weak_ptr<PoseAdjuster>> m_adjusters;
     std::vector<core::Mat4> m_model_space;
     std::vector<AnimationEvent> m_events;

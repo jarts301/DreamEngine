@@ -667,6 +667,8 @@ Animation::Playing Animation::play_graph(const Built& built, Live& live, Entity 
             .joints = layers > 1 ? std::span<const float>(m_joint_weights[play.layer])
                                  : std::span<const float>{},
         });
+        m_shape_plays.push_back(
+            {.clip = play.clip, .time = play.time, .weight = play.weight, .layer = play.layer});
         if (play.leads) {
             pass_events(clip, entity, play.from, play.step, play.loop, m_events);
         }
@@ -685,6 +687,82 @@ Animation::Playing Animation::play_graph(const Built& built, Live& live, Entity 
         }
     }
     return playing;
+}
+
+void Animation::show_shapes(const ModelAsset& model, Animator& animator) const {
+    const std::vector<ModelShapeKey>& keys = model.shapes.keys;
+    animator.shape_weights.resize(keys.size());
+    for (std::size_t key = 0; key < keys.size(); ++key) {
+        const float rest = keys[key].weight;
+        float shown = rest;
+        const auto shown_by = [&](const ShapePlay& play) -> std::optional<float> {
+            const std::vector<ShapeKeyTrack>& tracks = model.clips[play.clip].shape_tracks;
+            const auto track =
+                std::ranges::find(tracks, static_cast<std::uint32_t>(key), &ShapeKeyTrack::key);
+            if (track == tracks.end()) {
+                return std::nullopt;
+            }
+            return sample(track->keys, rest, play.time, [](float from, float to, float part) {
+                return std::lerp(from, to, part);
+            });
+        };
+        std::size_t layers = 0;
+        for (const ShapePlay& play : m_shape_plays) {
+            layers = std::max(layers, play.layer + 1);
+        }
+        for (std::size_t layer = 0; layer < layers; ++layer) {
+            // In the first layer, a clip that doesn't move the key has it at rest. In those over
+            // it, such a clip leaves it to the layers below.
+            float total = 0.0f;
+            float sum = 0.0f;
+            for (const ShapePlay& play : m_shape_plays) {
+                if (play.layer != layer) {
+                    continue;
+                }
+                const std::optional<float> value = shown_by(play);
+                if (value.has_value() || layer == 0) {
+                    total += play.weight;
+                    sum += play.weight * value.value_or(rest);
+                }
+            }
+            if (layer == 0) {
+                shown = total > 0.0f ? sum / total : rest;
+            } else {
+                shown = shown * (1.0f - std::min(total, 1.0f)) + sum / std::max(total, 1.0f);
+            }
+        }
+        animator.shape_weights[key] = shown;
+    }
+}
+
+void Animation::play_shapes(const ModelAsset& model, Entity entity, Animator& animator,
+                            float step) {
+    m_shape_plays.clear();
+    const float moved = step * animator.speed;
+    const std::optional<std::size_t> current = clip_index(model, animator.clip);
+    if (current.has_value() && animator.playing) {
+        pass_events(model.clips[*current], entity, animator.time, moved, animator.loop, m_events);
+        animator.time = advance(animator.time, moved, model.clips[*current].duration, animator.loop,
+                                animator.playing);
+    }
+    float weight = 1.0f;
+    animator.fade_left = std::max(animator.fade_left - step, 0.0f);
+    if (animator.fade_left > 0.0f && animator.fade_length > 0.0f) {
+        if (const auto fading = clip_index(model, animator.fading_clip)) {
+            bool plays = true;
+            animator.fading_time = advance(animator.fading_time, moved,
+                                           model.clips[*fading].duration, animator.loop, plays);
+            weight = 1.0f - animator.fade_left / animator.fade_length;
+            m_shape_plays.push_back(
+                {.clip = *fading, .time = animator.fading_time, .weight = 1.0f - weight});
+        }
+    } else {
+        animator.fading_clip.clear();
+    }
+    if (current.has_value()) {
+        m_shape_plays.push_back({.clip = *current, .time = animator.time, .weight = weight});
+    }
+    show_shapes(model, animator);
 }
 
 void Animation::move_attached(Registry& registry) {
@@ -731,10 +809,16 @@ void Animation::update(World& world, double seconds) {
     }
 
     for (const auto [entity, animator, mesh] : registry.view<Animator, const MeshRenderer>().each()) {
-        if (mesh.model == nullptr || mesh.model->skeleton.parents.empty()) {
+        if (mesh.model == nullptr) {
             continue;
         }
         const ModelAsset& model = *mesh.model;
+        if (model.skeleton.parents.empty()) {
+            if (!model.shapes.keys.empty()) {
+                play_shapes(model, entity, animator, step);
+            }
+            continue;
+        }
         Built* const built = build(mesh.model);
         if (built == nullptr) {
             continue;
@@ -753,6 +837,7 @@ void Animation::update(World& world, double seconds) {
 
         // Time moves on, for the clip and for the one fading out, and with it each one's root.
         m_layers.clear();
+        m_shape_plays.clear();
         const bool moves = animator.root_motion != RootMotion::Off;
         std::int32_t root = -1;
         Motion motion;
@@ -807,12 +892,18 @@ void Animation::update(World& world, double seconds) {
                 m_layers.push_back(animation::Layer{.clip = built->clips[*fading],
                                                     .time = animator.fading_time,
                                                     .weight = fading_weight});
+                m_shape_plays.push_back(
+                    {.clip = *fading, .time = animator.fading_time, .weight = fading_weight});
                 weight = 1.0f - fading_weight;
             }
         }
         if (current.has_value()) {
             m_layers.push_back(animation::Layer{
                 .clip = built->clips[*current], .time = animator.time, .weight = weight});
+            m_shape_plays.push_back({.clip = *current, .time = animator.time, .weight = weight});
+        }
+        if (!model.shapes.keys.empty()) {
+            show_shapes(model, animator);
         }
 
         m_model_space.resize(model.skeleton.parents.size());

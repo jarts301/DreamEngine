@@ -241,6 +241,29 @@ TEST_CASE("Null device takes per-frame indexed geometry and scissors inside a pa
     CHECK(device->end_frame().has_value());
 }
 
+TEST_CASE("Null device replaces the vertices of a buffer made for it, as far as they fit") {
+    const auto device = make_device();
+    REQUIRE(device->attach_surface({}, k_size).has_value());
+    const std::vector<std::byte> large(k_max_frame_vertex_bytes - 64);
+    const std::array<std::byte, 128> small{};
+    const BufferHandle one = device->create_buffer(BufferUsage::DynamicVertex, large).value();
+    const BufferHandle other = device->create_buffer(BufferUsage::DynamicVertex, small).value();
+    const BufferHandle plain = device->create_buffer(BufferUsage::Vertex, small).value();
+
+    CommandList* commands = device->begin_frame().value();
+    REQUIRE(commands != nullptr);
+    CHECK(commands->update_buffer(one, large));
+    CHECK_FALSE(commands->update_buffer(other, small)); // No room is left in this frame.
+    REQUIRE(device->end_frame().has_value());
+
+    commands = device->begin_frame().value();
+    REQUIRE(commands != nullptr);
+    CHECK(commands->update_buffer(other, small));
+    CHECK(commands->update_buffer(one, large) == false);
+    REQUIRE(device->end_frame().has_value());
+    device->destroy_buffer(plain);
+}
+
 TEST_CASE("Null device takes draws whose numbers are in a buffer") {
     const auto device = make_device();
     REQUIRE(device->supports_indirect_draws());
