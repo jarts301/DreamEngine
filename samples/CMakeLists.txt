@@ -9,6 +9,7 @@ endif()
 
 add_subdirectory(arcade_demo)
 add_subdirectory(arcade_duo)
+add_subdirectory(cinematics)
 add_subdirectory(compute)
 add_subdirectory(cube)
 add_subdirectory(hello_game)

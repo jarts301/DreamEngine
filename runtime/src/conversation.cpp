@@ -158,6 +158,7 @@ core::Result<void> Conversation::start(std::string_view place) {
 }
 
 void Conversation::stop() {
+    m_turn += m_talking ? 1 : 0;
     m_talking = false;
     m_line = {};
     m_choices.clear();
@@ -166,6 +167,7 @@ void Conversation::stop() {
 }
 
 void Conversation::go_on() {
+    ++m_turn;
     m_choices.clear();
     // Nothing may be left to say after a choice, so what was said stays beside the next choices.
     auto next = m_module->next(m_story);

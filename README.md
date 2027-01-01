@@ -32,6 +32,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
 | [Enemies](docs/guides/enemies.md) | Walking around walls to where they are told, seeing and hearing the player, and deciding what to do |
 | [Conversations](docs/guides/dialogue.md) | What people say and what the player answers, written as a script in Ink, with translations |
+| [Cinematics](docs/guides/cinematics.md) | Scenes that play by themselves: shots, people who walk and talk, lights and sounds on a timeline, which the player can skip |
 | [Bodies that fit the ground](docs/guides/bodies.md) | Feet on stairs and slopes, heads that look at things, and bodies that fall limp and get up again |
 | [Sound](docs/guides/sound.md) | Sounds that come through doors and echo as the room does, groups to muffle and pause, music in layers that follows the game, and what to ask a musician for |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
@@ -797,6 +798,17 @@ player's language, and keeps what was said for the game's save.
 [Conversations](docs/guides/dialogue.md) explains how to write and show one, and
 [ADR 0196](docs/adr/0196-dialogue.md) records the design.
 
+## Cinematics
+
+With `cinematics = ["timeline"]` listed, `runtime::Cinematics` plays scenes by themselves. A file says what
+happens when: shots of the camera, where people walk and which clips they play, lines of a conversation,
+lights, sounds, and events for the game. Time waits while the player has to answer. Skipping leaves
+everything as if it had been played, and saving the file plays it again.
+
+`samples/cinematics` has two people who meet at night.
+[Cinematics](docs/guides/cinematics.md) explains the file, and
+[ADR 0197](docs/adr/0197-cinematics.md) records the design.
+
 ## Bodies that fit the ground
 
 With `inverse_kinematics = ["analytic"]` listed, feet stand on the steps and slopes under them, whatever
@@ -1247,6 +1259,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `hit_detection` | `sweep`, `null` | all | all | Finds what weapons hit as they swing, along the whole way between two frames; `null` finds nothing. Optional; see [Fighting](docs/guides/fighting.md). |
 | `navigation` | `recast`, `null` | all | all | Finds ways through the level for characters, with Recast and Detour, on a thread of its own; `null` finds none. Optional; see [Enemies](docs/guides/enemies.md). |
 | `dialogue` | `ink`, `null` | all | all | Runs conversations: `ink` plays those written in Ink, which the build compiles; `null` has nobody say anything. Optional; see [Conversations](docs/guides/dialogue.md). |
+| `cinematics` | `timeline`, `null` | all | all | Decides what happens when in scenes that play by themselves: `timeline` reads it from a file; `null` ends each as it begins. Optional; see [Cinematics](docs/guides/cinematics.md). |
 | `perception` | `senses`, `null` | all | all | What enemies see and hear, how sure they are and what they remember; `null` notices nobody. Optional; see [Enemies](docs/guides/enemies.md#seeing-and-hearing). |
 | `behavior` | `tree`, `null` | all | all | Decides what enemies do: `tree` by behavior trees in files; `null` nothing. Optional; see [Enemies](docs/guides/enemies.md#deciding). |
 | `sky` | `atmosphere`, `null` | all | all | The sky and its light from where the sun is; `null` is gray. Optional; see [Skies](docs/guides/sky.md). |

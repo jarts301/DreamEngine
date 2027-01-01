@@ -1,0 +1,122 @@
+# A visitor walks up to the keeper, who lights the lamp. Times are in seconds; docs/guides/cinematics.md
+# explains each table.
+return = 1.5    # The camera goes back to the game's own in the last 1.5 seconds.
+length = 11.5
+
+# The camera. It closes in while the visitor walks, looks over a shoulder at each of them, and then
+# sinks toward the lamp.
+
+[shots.wide]
+times = [0, 4.5]
+positions = [-2.2, 1.9, 6.6,
+             -1.2, 1.5, 5.0]
+targets = [-0.2, 0.9, 0]
+fov = 45
+
+[shots.keeper]
+at = 4.5
+follow = "visitor"
+positions = [-0.75, 1.75, 0.6]
+look_at = "keeper"
+targets = [0, 1.4, 0]
+fov = 38
+
+[shots.visitor]
+at = 4.6
+times = [0, 1.5]
+follow = "keeper"
+positions = [0.9, 1.75, 0.7,
+             0.8, 1.7, 0.6]
+look_at = "visitor"
+targets = [0, 1.4, 0]
+fov = 38
+
+[shots.lamp]
+at = 6.2
+blend = 1.2
+times = [0, 2.5]
+positions = [0.6, 1.5, 3.4,
+             0.5, 1.2, 3.0]
+targets = [0.5, 1.15, -0.2]
+fov = 42
+roll = [0, 4]
+
+# The visitor walks as fast as the clip's feet do, 1.2 m a second.
+
+[moves.visitor_comes]
+entity = "visitor"
+at = 0.5
+times = [0, 3]
+ease = "linear"
+positions = [-4.5, 0, 0,
+             -0.9, 0, 0]
+rotations = 90
+
+[clips.visitor_walks]
+entity = "visitor"
+at = 0.5
+clip = "walk"
+loop = true
+
+[clips.visitor_stops]
+entity = "visitor"
+at = 3.5
+clip = "idle"
+loop = true
+stay = true
+
+[moves.keeper_turns]
+entity = "keeper"
+at = 2.8
+times = [0, 0.9]
+rotations = [0, -90]
+
+[moves.keeper_to_the_lamp]
+entity = "keeper"
+at = 6.2
+times = [0, 0.8]
+rotations = [-90, 60]
+
+# What they say: a table for each line, and one that ends the last. With "wait", time stands still until
+# the player has gone past the line, or answered it. So the next shot is right after the first line.
+
+[talks.first]
+at = 4.5
+place = "meeting"
+wait = "line"
+
+[talks.question]
+at = 6.1
+wait = "line"
+
+[talks.reply]
+at = 6.2
+
+[talks.over]
+at = 10.0
+
+# The lamp flickers, and is on.
+
+[lights.lamp]
+entity = "lamp"
+at = 6.9
+times = [0, 0.1, 0.25, 0.7]
+intensity = [0, 1.8, 0.4, 2.5]
+
+[sounds.lamp]
+at = 6.9
+sound = "assets:/sounds/click.wav"
+entity = "lamp"
+
+[events.lamp_is_lit]
+at = 6.9
+
+# For the game, which darkens the screen and draws bars with them.
+
+[values.black]
+times = [0, 1.2]
+values = [1, 0]
+
+[values.bars]
+times = [0, 10, 11.5]
+values = [1, 1, 0]

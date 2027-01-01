@@ -121,6 +121,13 @@ public:
                                                        std::string_view element_id,
                                                        std::string_view name, bool enabled) = 0;
 
+    // An optional capability (ADR 0197): how much of an element and what is in it shows, from 0 to
+    // 1, such as of a black one over the screen. Returns false without it, or without the element.
+    virtual bool set_opacity(DocumentHandle /*document*/, std::string_view /*element_id*/,
+                             float /*opacity*/) {
+        return false;
+    }
+
     // A form control's value, such as a slider's or a text field's.
     [[nodiscard]] virtual std::optional<std::string> value(DocumentHandle document,
                                                            std::string_view element_id) const = 0;
