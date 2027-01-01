@@ -1,14 +1,15 @@
 # Merges a game's asset folders into one, as the game will see them. Run with cmake -P:
 #
 #   cmake -DSOURCES=<dir>|<dir>... -DDESTINATION=<dir> [-DCOOKED=ON]
-#         [-DCOOKED_MODELS=ON] [-DLEAVE_OUT=<folder>|...] -P DreamStageAssets.cmake
+#         [-DCOOKED_MODELS=ON] [-DLEAVE_OUT=<folder>|...] [-DCOMPILED_STORIES=ON]
+#         -P DreamStageAssets.cmake
 #
 # Later folders win when two have the same file. With COOKED, PNG files in a folder named
 # "textures" are left out, since the build cooked each into a .ktx2 that one of the folders holds.
 # See docs/adr/0024-texture-cooking.md. PNG files under a LEAVE_OUT folder, relative to the assets'
 # root, are left out too: the build packed them into an atlas (ADR 0052). With COOKED_MODELS, .glb
 # files come only from the last folder, where the build wrote each with its images cooked (ADR
-# 0144).
+# 0144). With COMPILED_STORIES, .ink files are left out: the build made each into a .inkb (ADR 0196).
 #
 # What the destination has that no folder does any more, such as an asset that was deleted or
 # renamed, is removed, or the game would go on finding it here and ship it. The asset database,
@@ -31,6 +32,9 @@ set(png "[^/]+\\.[Pp][Nn][Gg]$")
 set(left_out "")
 if(COOKED)
     list(APPEND left_out "^([^/]+/)*textures/([^/]+/)*${png}")
+endif()
+if(COMPILED_STORIES)
+    list(APPEND left_out "\\.ink$")
 endif()
 foreach(folder IN LISTS leave_out)
     # As a plain name.

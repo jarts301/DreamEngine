@@ -1,0 +1,90 @@
+# The checks' configuration, made into one per graphics backend by dream_add_feature_sample. They ask
+# who the keeper is and pay for the oil, which lights the lamp, and hold at the choices after that.
+[app]
+window = "hidden"
+title = "Dream Dialogue Check"
+width = 960
+height = 540
+max_fps = 0
+orientation = "landscape"  # Phones draw checks as the samples are framed.
+
+[demo]
+quit_after_frames = @QUIT_AFTER@
+answers = [0, 0]
+
+[input.actions]
+quit = ["key:escape", "gamepad:back"]
+go_on = ["key:space", "mouse:left", "touch", "gamepad:south"]
+first = ["key:1"]
+second = ["key:2"]
+third = ["key:3"]
+fourth = ["key:4"]
+language = ["key:l", "gamepad:north"]
+keep = ["key:s", "gamepad:left_shoulder"]
+back = ["key:b", "gamepad:right_shoulder"]
+
+@RHI_TABLE@
+
+@SCREENSHOT@
+
+# Only English, so the picture is the same whatever language the machine prefers.
+[localization]
+languages = ["en"]
+
+[modules.windows]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+localization = ["po"]
+dialogue = ["ink"]
+texture_decoder = ["ktx", "null"]
+
+[modules.android]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+localization = ["po"]
+dialogue = ["ink"]
+texture_decoder = ["ktx", "null"]
+
+[modules.linux]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+localization = ["po"]
+dialogue = ["ink"]
+texture_decoder = ["ktx", "null"]
+
+[modules.macos]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+localization = ["po"]
+dialogue = ["ink"]
+texture_decoder = ["ktx", "null"]
+
+[modules.ios]
+platform = ["sdl3"]
+input_device = ["null"]
+rhi = ["@RHI@"]
+renderer = ["forward_plus"]
+animation = ["ozz"]
+ui = ["rmlui"]
+localization = ["po"]
+dialogue = ["ink"]
+texture_decoder = ["ktx", "null"]
+
+[audio]
+muted = true

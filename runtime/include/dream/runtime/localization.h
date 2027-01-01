@@ -4,6 +4,7 @@
 #include "dream/localization/localization.h"
 
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -97,6 +98,16 @@ public:
     [[nodiscard]] std::string text(std::string_view key,
                                    std::initializer_list<TextArg> args = {}) const;
 
+    // The message of `key` as the file has it, its placeholders not filled in, for `fill`. Empty
+    // without one. Valid until the language changes.
+    [[nodiscard]] std::string_view message(std::string_view key) const;
+
+    // Fills in a message's placeholders with what `value_of` gives for each name, and leaves those
+    // it gives nothing for. "{{" and "}}" stand for braces.
+    [[nodiscard]] static std::string
+    fill(std::string_view message,
+         const std::function<std::optional<std::string>(std::string_view name)>& value_of);
+
     // Whether the language in use, or the default language, has a message for `key`.
     [[nodiscard]] bool has(std::string_view key) const;
 
@@ -118,8 +129,9 @@ private:
     [[nodiscard]] core::Result<localization::Catalog> load(std::string_view language) const;
     [[nodiscard]] const std::vector<std::string>* find(std::string_view key,
                                                        const localization::Catalog** from) const;
-    [[nodiscard]] std::string fill(std::string_view message, std::initializer_list<TextArg> args,
-                                   const std::string* count) const;
+    [[nodiscard]] static std::string fill_in(std::string_view message,
+                                             std::initializer_list<TextArg> args,
+                                             const std::string* count);
 
     std::unique_ptr<localization::CatalogFormat> m_format;
     App* m_app = nullptr;

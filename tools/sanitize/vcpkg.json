@@ -12,6 +12,18 @@
     "entt",
     "fast-float",
     "imgui",
+    "inkcpp",
+    {
+      "name": "inkcpp",
+      "host": true,
+      "features": [
+        "tools"
+      ]
+    },
+    {
+      "name": "inklecate",
+      "host": true
+    },
     "joltphysics",
     "ktx",
     "libsodium",

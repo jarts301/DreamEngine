@@ -238,8 +238,9 @@ const std::vector<std::string>* Localization::find(std::string_view key,
     return nullptr;
 }
 
-std::string Localization::fill(std::string_view message, std::initializer_list<TextArg> args,
-                               const std::string* count) const {
+std::string Localization::fill(
+    std::string_view message,
+    const std::function<std::optional<std::string>(std::string_view name)>& value_of) {
     std::string result;
     result.reserve(message.size());
     for (std::size_t index = 0; index < message.size(); ++index) {
@@ -252,17 +253,7 @@ std::string Localization::fill(std::string_view message, std::initializer_list<T
         if (c == '{') {
             const std::size_t close = message.find('}', index);
             if (close != std::string_view::npos) {
-                const std::string_view name = message.substr(index + 1, close - index - 1);
-                const std::string* value = nullptr;
-                if (count != nullptr && name == "n") {
-                    value = count;
-                }
-                for (const TextArg& arg : args) {
-                    if (arg.name == name) {
-                        value = &arg.value;
-                    }
-                }
-                if (value != nullptr) {
+                if (const auto value = value_of(message.substr(index + 1, close - index - 1))) {
                     result += *value;
                     index = close;
                     continue;
@@ -274,13 +265,33 @@ std::string Localization::fill(std::string_view message, std::initializer_list<T
     return result;
 }
 
+std::string Localization::fill_in(std::string_view message, std::initializer_list<TextArg> args,
+                                  const std::string* count) {
+    return fill(message, [&](std::string_view name) -> std::optional<std::string> {
+        // The last of a name counts, and any before the count.
+        for (const TextArg* arg = args.end(); arg != args.begin();) {
+            if ((--arg)->name == name) {
+                return arg->value;
+            }
+        }
+        return count != nullptr && name == "n" ? std::optional(*count) : std::nullopt;
+    });
+}
+
+std::string_view Localization::message(std::string_view key) const {
+    const localization::Catalog* from = nullptr;
+    const std::vector<std::string>* forms = find(key, &from);
+    return forms != nullptr && !forms->empty() ? std::string_view(forms->front())
+                                               : std::string_view();
+}
+
 std::string Localization::text(std::string_view key, std::initializer_list<TextArg> args) const {
     const localization::Catalog* from = nullptr;
     const std::vector<std::string>* forms = find(key, &from);
     if (forms == nullptr || forms->empty()) {
         return std::string(key);
     }
-    return fill(forms->front(), args, nullptr);
+    return fill_in(forms->front(), args, nullptr);
 }
 
 std::string Localization::plural(std::string_view key, std::uint64_t count,
@@ -289,11 +300,11 @@ std::string Localization::plural(std::string_view key, std::uint64_t count,
     const localization::Catalog* from = nullptr;
     const std::vector<std::string>* forms = find(key, &from);
     if (forms == nullptr || forms->empty()) {
-        return fill(std::format("{} {{n}}", key), args, &count_text);
+        return fill_in(std::format("{} {{n}}", key), args, &count_text);
     }
     std::size_t form = from->plural_form ? from->plural_form(count) : (count != 1 ? 1 : 0);
     form = std::min(form, forms->size() - 1);
-    return fill((*forms)[form], args, &count_text);
+    return fill_in((*forms)[form], args, &count_text);
 }
 
 std::optional<std::string> Localization::font() const {

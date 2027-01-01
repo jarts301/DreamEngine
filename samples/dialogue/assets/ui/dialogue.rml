@@ -1,0 +1,18 @@
+<rml>
+<head>
+    <title>Dialogue</title>
+    <link type="text/rcss" href="dialogue.rcss"/>
+</head>
+<body>
+    <div id="box">
+        <div id="speaker"/>
+        <div id="text"/>
+        <div id="choices">
+            <button id="choice0"/>
+            <button id="choice1"/>
+            <button id="choice2"/>
+            <button id="choice3"/>
+        </div>
+    </div>
+</body>
+</rml>

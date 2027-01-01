@@ -31,6 +31,7 @@ complete online versus game still needs on Windows, Macs, Android and iPhones is
 | [Levels](docs/guides/levels.md) | Large places made of areas that load around the player behind doors, aren't drawn while out of sight and remember what happened in them; things to use; and loading anything else in the background |
 | [Fighting](docs/guides/fighting.md) | Weapons held in a hand, the parts of others they hit, and finding out why they miss |
 | [Enemies](docs/guides/enemies.md) | Walking around walls to where they are told, seeing and hearing the player, and deciding what to do |
+| [Conversations](docs/guides/dialogue.md) | What people say and what the player answers, written as a script in Ink, with translations |
 | [Bodies that fit the ground](docs/guides/bodies.md) | Feet on stairs and slopes, heads that look at things, and bodies that fall limp and get up again |
 | [Sound](docs/guides/sound.md) | Sounds that come through doors and echo as the room does, groups to muffle and pause, music in layers that follows the game, and what to ask a musician for |
 | [Graphics for PCs](docs/guides/pc-graphics.md) | The `forward_hd` renderer: ambient occlusion, smooth edges, light in fog, decals, lights that shine through pictures, color grading and upscaling, what they cost, and a player's choice of them |
@@ -713,7 +714,8 @@ clip = "walk"
 ozz-animation (MIT) comes from an overlay port in `cmake/ports`, which the presets list, as do
 Jolt 5.7.0, newer than vcpkg's baseline has (ADR 0048), the versions of cgltf, miniaudio,
 dr_libs and brotli that fix published vulnerabilities (ADR 0139), and stb with a mistake in reading
-PNG files corrected (ADR 0142). The render
+PNG files corrected (ADR 0142), and inkcpp and inkle's `inklecate` (both MIT), which vcpkg doesn't
+have (ADR 0196). The render
 demo's tentacle has two clips; N or a gamepad's north button fades between them, and
 `samples/animation` plays them at other speeds, backward and once. A clip that walks over the
 ground carries its entity on with it, feet planted: root motion, which `samples/characters` shows
@@ -783,6 +785,17 @@ give up. The level needs no map of ways: they come from its static bodies, also 
 [Enemies](docs/guides/enemies.md) explains how to make one, and ADRs
 [0177](docs/adr/0177-navigation.md), [0178](docs/adr/0178-perception.md) and
 [0179](docs/adr/0179-behavior.md) record the design.
+
+## Conversations
+
+With `dialogue = ["ink"]` listed, people talk and the player answers. A writer writes it as a script in
+[Ink](https://www.inklestudios.com/ink/), inkle's free language, with choices, variables and calls to the
+game, and the build compiles it and points out mistakes. `runtime::Conversation` says who speaks, in the
+player's language, and keeps what was said for the game's save.
+
+`samples/dialogue` has a keeper with a lamp to light.
+[Conversations](docs/guides/dialogue.md) explains how to write and show one, and
+[ADR 0196](docs/adr/0196-dialogue.md) records the design.
 
 ## Bodies that fit the ground
 
@@ -1233,6 +1246,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `interaction` | `nearest`, `null` | all | all | Chooses what the player would use: `nearest` by distance and where they look; `null` nothing. Optional; see [Levels](docs/guides/levels.md#things-to-use). |
 | `hit_detection` | `sweep`, `null` | all | all | Finds what weapons hit as they swing, along the whole way between two frames; `null` finds nothing. Optional; see [Fighting](docs/guides/fighting.md). |
 | `navigation` | `recast`, `null` | all | all | Finds ways through the level for characters, with Recast and Detour, on a thread of its own; `null` finds none. Optional; see [Enemies](docs/guides/enemies.md). |
+| `dialogue` | `ink`, `null` | all | all | Runs conversations: `ink` plays those written in Ink, which the build compiles; `null` has nobody say anything. Optional; see [Conversations](docs/guides/dialogue.md). |
 | `perception` | `senses`, `null` | all | all | What enemies see and hear, how sure they are and what they remember; `null` notices nobody. Optional; see [Enemies](docs/guides/enemies.md#seeing-and-hearing). |
 | `behavior` | `tree`, `null` | all | all | Decides what enemies do: `tree` by behavior trees in files; `null` nothing. Optional; see [Enemies](docs/guides/enemies.md#deciding). |
 | `sky` | `atmosphere`, `null` | all | all | The sky and its light from where the sun is; `null` is gray. Optional; see [Skies](docs/guides/sky.md). |

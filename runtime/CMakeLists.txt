@@ -14,6 +14,7 @@ add_library(dream_runtime STATIC
     src/audio.cpp
     src/baked_light.cpp
     src/behaviors.cpp
+    src/conversation.cpp
     src/billing.cpp
     src/cloud_saves.cpp
     src/consent.cpp
@@ -129,6 +130,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_navigation
     dream::interface_perception
     dream::interface_behavior
+    dream::interface_dialogue
     dream::interface_animation_graph
     dream::interface_hit_detection
     dream::interface_upscaler
@@ -188,6 +190,7 @@ if(DREAM_BUILD_TESTS)
             tests/navigation_test.cpp
             tests/perception_test.cpp
             tests/behaviors_test.cpp
+            tests/conversation_test.cpp
             tests/level_test.cpp
             tests/sight_test.cpp
             tests/profiling_test.cpp
