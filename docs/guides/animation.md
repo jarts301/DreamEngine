@@ -336,7 +336,7 @@ Export with *File → Export → glTF 2.0*:
 | Data → Armature → Export Deformation Bones Only | On | Leaves out control bones. |
 | Animation → Mode | Actions | Every action becomes a clip. |
 | Animation → Sampling Animations | On, rate 1 | Bakes constraints and IK into keys the engine plays. |
-| Animation → Shape Keys | Off | Morph targets aren't supported. |
+| Animation → Shape Keys | On, if clips move the face | See [Faces](faces.md), which also needs *Apply Modifiers* off. |
 
 The engine plays keys linearly, as most exporters write them. Step keys and cubic-spline curves
 are supported too, turned into linear keys as the model loads.
@@ -438,13 +438,11 @@ many there are (ADR 0071). For crowds:
 
 ## Limits
 
-Each of these is a later step on the roadmap:
-
-- Layers that add to those under them.
-- Morph targets (shape keys), for faces.
+Layers that add to those under them are a later step on the roadmap.
 
 Feet that fit the ground, heads that look at things and bodies that fall limp are in
-[Bodies that fit the ground](bodies.md).
+[Bodies that fit the ground](bodies.md). Expressions, hair and cloth are in
+[Faces, hair and cloth](faces.md).
 
 ## How it works inside
 

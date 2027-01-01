@@ -180,4 +180,4 @@ characters' `collides_with`.
 - Hands don't reach for things by themselves. `InverseKinematics::reach` in the module can, from a
   `PoseAdjuster` of your own.
 - Someone hit doesn't flinch in one arm while they stand: a body is limp as a whole.
-- Capes, hair and chains come with a later step of the [roadmap](../roadmap.md).
+- Hair, coats and tails are in [Faces, hair and cloth](faces.md).

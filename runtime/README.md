@@ -88,6 +88,9 @@ it to files, which a `baked_light` in the scene reads
 listed, change poses after their clips: feet that stand on the ground, heads that look at things and
 bodies that fall limp (ADRs [0183](../docs/adr/0183-inverse-kinematics.md) and
 [0184](../docs/adr/0184-ragdolls.md), and the [bodies guide](../docs/guides/bodies.md)).
+`runtime::Faces` and `runtime::SwingingJoints`, which need `shape_keys` and `spring_bones` listed, show
+models' expressions, and have hair and cloth swing (ADRs [0198](../docs/adr/0198-shape-keys.md) and
+[0199](../docs/adr/0199-swinging-joints.md), and the [guide](../docs/guides/faces.md)).
 `runtime::Acoustics` and `runtime::Music`, which need `acoustics` and `music` listed and go with
 `runtime::Audio`, have sounds come through doors and echo, and music follow the game (ADRs
 [0181](../docs/adr/0181-acoustics.md) and [0182](../docs/adr/0182-layered-music.md), and the

@@ -215,3 +215,5 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0195](0195-texture-streaming.md) | A `texture_streaming` interface with `mips`: models' textures in memory only as sharp as the view needs |
 | [0196](0196-dialogue.md) | A `dialogue` interface with `ink`: conversations written in Ink, which the build compiles, in the player's language |
 | [0197](0197-cinematics.md) | A `cinematics` interface with `timeline`: scenes that play by themselves, with shots, moves, lines, lights and sounds from a file |
+| [0198](0198-shape-keys.md) | A `shape_keys` interface with `sparse`, and `rhi`'s `update_buffer`: faces that smile, talk and blink, by clips, the game and cinematics |
+| [0199](0199-swinging-joints.md) | A `spring_bones` interface with `damped`: hair, coats and tails that swing after the body, in the wind and around it |

@@ -5,8 +5,8 @@
 //
 //     [shots.door]                 # What the camera shows, until the next shot.
 //     at = 0.0                     # When it begins. 0 by default, here and below.
-//     times = [0, 4]               # Moments since then. Without them, one value for the whole
-//     shot. positions = [0, 1.6, 4,      # Three numbers for each moment.
+//     times = [0, 4]               # Moments since then. Without them, one value for all of it.
+//     positions = [0, 1.6, 4,      # Three numbers for each moment.
 //                  0, 1.6, 2]
 //     follow = "hero"              # Positions count from this entity. Optional, as all below.
 //     targets = [0, 1, 0]          # What it looks at: one place, or one for each moment.
@@ -31,6 +31,12 @@
 //     loop = false
 //     stay = false                 # Goes on after the end.
 //
+//     [faces.guard_smiles]         # Until the cinematic ends.
+//     entity = "guard"
+//     key = "smile"                # A shape key of its model.
+//     times = [0, 0.5, 3, 4]
+//     values = [0, 1, 1, 0]        # From 0 for none of it to 1 for all.
+//
 //     [lights.lamp_on]
 //     entity = "lamp"
 //     times = [0, 1]
@@ -45,9 +51,8 @@
 //     loop = false                 # Until the cinematic ends.
 //
 //     [talks.who]                  # One for each line, and one more that ends the last.
-//     place = "guard"              # Begins a conversation there. Without it, goes on to its next
-//     line. wait = "line"                # Until the player goes past it, or "end" for the
-//     conversation's.
+//     place = "guard"              # Begins a conversation there. Without it, goes on a line.
+//     wait = "line"                # Until the player goes past it, or "end" for the last line.
 //
 //     [events.opens]
 //     event = "door_opens"         # For the game. The table's name by default.
@@ -114,6 +119,12 @@ struct Move : Timed {
     Track rotations{.width = 3, .values = {}};
 };
 
+struct Shown : Timed {
+    std::string entity;
+    std::string key;
+    Track values;
+};
+
 struct Lit : Timed {
     std::string entity;
     Track intensity;
@@ -148,6 +159,7 @@ struct Cinematic {
     // Each by when it begins.
     std::vector<Shot> shots;
     std::vector<Move> moves;
+    std::vector<Shown> faces;
     std::vector<Lit> lights;
     std::vector<Value> values;
     std::vector<Cue> cues;
@@ -164,8 +176,8 @@ public:
     explicit Reader(const core::Config& config) : m_config(config) {}
 
     core::Result<Cinematic> read() {
-        constexpr std::array<std::string_view, 8> tables{"shots",  "moves", "clips",  "lights",
-                                                         "sounds", "talks", "events", "values"};
+        constexpr std::array<std::string_view, 9> tables{
+            "shots", "moves", "clips", "faces", "lights", "sounds", "talks", "events", "values"};
         for (const std::string_view table : m_config.tables_in("")) {
             if (std::ranges::find(tables, table) == tables.end()) {
                 fail(std::format("there is no table '{}' in a cinematic", table));
@@ -180,6 +192,15 @@ public:
              [this](const std::string& table, std::string_view name) { read_shot(table, name); });
         each("moves",
              [this](const std::string& table, std::string_view name) { read_move(table, name); });
+        each("faces", [this](const std::string& table, std::string_view name) {
+            known(table, {"at", "times", "ease", "entity", "key", "values"});
+            Shown face;
+            timed(table, name, face);
+            needed(table, "entity", face.entity);
+            needed(table, "key", face.key);
+            track(table, "values", face, face.values, true);
+            m_made.faces.push_back(std::move(face));
+        });
         each("lights",
              [this](const std::string& table, std::string_view name) { read_light(table, name); });
         each("values", [this](const std::string& table, std::string_view name) {
@@ -327,6 +348,7 @@ private:
         const auto by_start = [](const auto& one, const auto& other) { return one.at < other.at; };
         std::ranges::stable_sort(m_made.shots, by_start);
         std::ranges::stable_sort(m_made.moves, by_start);
+        std::ranges::stable_sort(m_made.faces, by_start);
         std::ranges::stable_sort(m_made.lights, by_start);
         std::ranges::stable_sort(m_made.values, by_start);
         std::ranges::stable_sort(m_made.cues, by_start);
@@ -345,6 +367,7 @@ private:
         };
         count(m_made.shots);
         count(m_made.moves);
+        count(m_made.faces);
         count(m_made.lights);
         count(m_made.values);
         for (const Cue& cue : m_made.cues) {
@@ -660,6 +683,13 @@ private:
             }
             stage.light(light.entity, shines);
         });
+        // One that begins later goes over an earlier one of the same key.
+        for (const Shown& face : now.faces) {
+            if (face.at <= m_time) {
+                stage.face(face.entity, face.key,
+                           sample(face.values, face.times, face.ease, m_time - face.at)[0]);
+            }
+        }
         for (const Value& value : now.values) {
             stage.value(value.name,
                         sample(value.values, value.times, value.ease, m_time - value.at)[0]);

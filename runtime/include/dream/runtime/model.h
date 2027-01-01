@@ -12,6 +12,7 @@
 #include "dream/runtime/material_shader.h"
 #include "dream/runtime/streamed_textures.h"
 #include "dream/runtime/texture.h"
+#include "dream/shape_keys/shape_keys.h"
 #include "dream/tangent_generator/tangent_generator.h"
 #include "dream/texture_decoder/texture_decoder.h"
 
@@ -126,6 +127,8 @@ struct ModelPart {
     // For a skinned part, a box per joint that moves any of its vertices, from which the posed
     // part's box is worked out each frame. create_model_asset works it out.
     std::vector<JointBounds> joint_bounds{};
+    // Whether shape keys move any of its vertices (ADR 0198).
+    bool reshapes = false;
     // Which of the model's clusters are the part's, from make_clusters, and how many. 0 for none.
     std::uint32_t first_cluster = 0;
     std::uint32_t cluster_count = 0;
@@ -165,11 +168,28 @@ struct ClipEvent {
     std::string name;
 };
 
+// A shape that parts of a model can take, such as a smile (ADR 0198). Blender calls them shape keys
+// and glTF morph targets. Those of several meshes with one name are one.
+struct ModelShapeKey {
+    std::string name;
+    // How much of it shows when nothing says otherwise, from 0 to 1.
+    float weight = 0.0f;
+    std::vector<shape_keys::Move> moves;
+};
+
+// How much of a shape key a clip shows as it plays.
+struct ShapeKeyTrack {
+    std::uint32_t key = 0;
+    std::vector<animation::Key<float>> keys;
+};
+
 // One of a model's animations, as keyframes per skeleton joint.
 struct ModelClip {
     std::string name;
     float duration = 0.0f;
     std::vector<animation::JointTrack> tracks;
+    // Only of the keys that it moves.
+    std::vector<ShapeKeyTrack> shape_tracks{};
     std::vector<ClipEvent> events; // in order of time, from the model's events file
     // The clip as the build cooked it (ADR 0072), in the model's cooked_clip_format; empty if not.
     std::vector<std::byte> cooked;
@@ -185,6 +205,8 @@ struct ModelData {
     ModelSkeleton skeleton{};
     std::vector<ModelSkin> skins{};
     std::vector<ModelClip> clips{};
+    // Their moves name `vertices`.
+    std::vector<ModelShapeKey> shape_keys{};
     // The animation module's form of the clips' cooked bytes, if they have any (ADR 0072).
     std::string cooked_clip_format{};
     // From make_clusters. Without data where no part is detailed enough.
@@ -351,14 +373,14 @@ using ModelFileReader =
 // Reads a binary glTF (.glb) file. Node transforms are baked into the vertices of static meshes,
 // and only triangles with normals are accepted. Skins, joint weights and animations are read into
 // a skeleton, skins and clips (ADR 0036): skinned meshes keep their own space, as glTF says, and
-// meshes that hang from a joint without a skin follow that joint. Morph targets are ignored. Images
-// are PNG, JPEG or KTX2, embedded or in files of their own, which `read_file` reads; textures with
-// the KHR_texture_basisu extension use their KTX2 image. Materials keep their metallic-roughness
-// factors and textures, normal map, occlusion and emission, with KHR_materials_emissive_strength,
-// and their alpha mode, alpha cutoff and double-sidedness; every texture is read with the first
-// texture coordinates. The first vertex colors, COLOR_0, are read for parts without a skin, for
-// games' material shaders (ADR 0143), white where there are none; the standard surface leaves them
-// out.
+// meshes that hang from a joint without a skin follow that joint. Morph targets, with their names
+// and weights, are read as shape keys (ADR 0198). Images are PNG, JPEG or KTX2, embedded or in
+// files of their own, which `read_file` reads; textures with the KHR_texture_basisu extension use
+// their KTX2 image. Materials keep their metallic-roughness factors and textures, normal map,
+// occlusion and emission, with KHR_materials_emissive_strength, and their alpha mode, alpha cutoff
+// and double-sidedness; every texture is read with the first texture coordinates. The first vertex
+// colors, COLOR_0, are read for parts without a skin, for games' material shaders (ADR 0143), white
+// where there are none; the standard surface leaves them out.
 [[nodiscard]] core::Result<ModelData> parse_glb(std::span<const std::byte> file,
                                                 const ModelFileReader& read_file = {});
 
@@ -370,6 +392,24 @@ struct ModelMaterialShader {
     AssetRef<MaterialShader> shader;
     float moves = 0.0f;
     MaterialParameters parameters{};
+};
+
+// What of a model its shape keys move (ADR 0198): only the vertices of those parts, so that what
+// changes each frame is small.
+struct ModelShapes {
+    // Their moves name `vertices`.
+    std::vector<ModelShapeKey> keys;
+    // At rest.
+    std::vector<ModelVertex> vertices;
+    // Of the parts below, until they are on the GPU.
+    std::vector<std::uint32_t> indices;
+    // For each of the model's parts, its indices and simpler versions over these vertices. Only
+    // used where ModelPart::reshapes.
+    struct Part {
+        std::uint32_t first_index = 0;
+        std::vector<renderer::MeshLod> lods;
+    };
+    std::vector<Part> parts;
 };
 
 // A model on the GPU, as used by runtime::MeshRenderer.
@@ -399,6 +439,10 @@ struct ModelAsset {
     // Empty for a model whose textures are all whole.
     std::vector<StreamedMaterial> streamed_materials{};
     std::vector<StreamedTextures::Ticket> streamed{};
+    // Without keys where the model has none. Faces draws them (ADR 0198), and without it, the model
+    // keeps the shape it was made with.
+    ModelShapes shapes{};
+    std::optional<GpuBuffer> shape_indices{};
 
     // A part's clusters, as the renderer takes them.
     [[nodiscard]] renderer::MeshClusters clusters_of(const ModelPart& part) const {
@@ -427,6 +471,7 @@ struct PreparedModel {
     std::vector<ModelPart> parts;
     // One for each image, and nothing for one that is there whole. Empty when all are.
     std::vector<std::optional<StreamedImage>> streamed{};
+    ModelShapes shapes{};
 };
 // With `stream_from` over 0, cooked images whose `file` is known, and that are larger than that,
 // are decoded only from the level whose longer side is still at least that long (ADR 0195).
@@ -449,6 +494,7 @@ private:
     std::optional<GpuBuffer> m_vertices;
     std::optional<GpuBuffer> m_indices;
     std::optional<GpuBuffer> m_clusters;
+    std::optional<GpuBuffer> m_shape_indices;
     std::vector<GpuTexture> m_textures;
 };
 

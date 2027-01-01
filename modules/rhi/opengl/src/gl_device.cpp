@@ -709,6 +709,8 @@ private:
 
 struct BufferResource {
     GLuint id = 0;
+    // How much update_buffer replaces, or 0 for one that stays as it was made (ADR 0198).
+    std::size_t dynamic_size = 0;
 };
 
 struct ShaderResource {
@@ -1020,7 +1022,10 @@ public:
         m_gl.BindBuffer(GL_COPY_WRITE_BUFFER, resource.id);
         m_gl.BufferData(GL_COPY_WRITE_BUFFER, static_cast<GLsizeiptr>(contents.size()),
                         contents.data(),
-                        usage == BufferUsage::Storage ? GL_DYNAMIC_COPY : GL_STATIC_DRAW);
+                        usage == BufferUsage::Storage         ? GL_DYNAMIC_COPY
+                        : usage == BufferUsage::DynamicVertex ? GL_STREAM_DRAW
+                                                              : GL_STATIC_DRAW);
+        resource.dynamic_size = usage == BufferUsage::DynamicVertex ? contents.size() : 0;
         m_gl.BindBuffer(GL_COPY_WRITE_BUFFER, 0);
         if (m_gl.GetError() == GL_OUT_OF_MEMORY) {
             m_gl.DeleteBuffers(1, &resource.id);
@@ -2349,6 +2354,20 @@ void main() {
                            static_cast<GLsizei>(row_count), GL_RGBA, pixel_type(texture->format),
                            rows.data());
         bind_on_unit(0, m_bound_textures[0]);
+    }
+
+    bool update_buffer(BufferHandle handle, std::span<const std::byte> contents) override {
+        DREAM_VERIFY(!m_in_pass, "Buffers are updated between render passes");
+        const BufferResource* const buffer = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(buffer != nullptr && buffer->dynamic_size == contents.size(),
+                     "update_buffer replaces all of a dynamic buffer");
+        // With fresh storage, so draws that still read the old vertices aren't waited for.
+        before_buffer_write();
+        m_gl.BindBuffer(GL_COPY_WRITE_BUFFER, buffer->id);
+        m_gl.BufferData(GL_COPY_WRITE_BUFFER, static_cast<GLsizeiptr>(contents.size()),
+                        contents.data(), GL_STREAM_DRAW);
+        m_gl.BindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        return true;
     }
 
     void draw_indexed(std::uint32_t index_count) override {

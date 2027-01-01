@@ -166,6 +166,8 @@ struct BufferResource {
     // The same for what indirect draws read, which can't be a structured buffer either (ADR 0190).
     ComPtr<ID3D11Buffer> arguments;
     std::optional<std::uint64_t> arguments_copied_after;
+    // How much update_buffer replaces, or 0 for one that stays as it was made (ADR 0198).
+    std::size_t dynamic_size = 0;
 };
 
 struct ShaderResource {
@@ -427,11 +429,12 @@ public:
         }
         D3D11_BUFFER_DESC desc{};
         desc.ByteWidth = static_cast<UINT>(contents.size());
-        desc.Usage = storage ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
-        desc.BindFlags = usage == BufferUsage::Vertex  ? D3D11_BIND_VERTEX_BUFFER
-                         : usage == BufferUsage::Index ? D3D11_BIND_INDEX_BUFFER
-                                                       : D3D11_BIND_SHADER_RESOURCE |
-                                                             D3D11_BIND_UNORDERED_ACCESS;
+        const bool dynamic = usage == BufferUsage::DynamicVertex;
+        desc.Usage = storage || dynamic ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
+        desc.BindFlags = usage == BufferUsage::Vertex || dynamic ? D3D11_BIND_VERTEX_BUFFER
+                         : usage == BufferUsage::Index
+                             ? D3D11_BIND_INDEX_BUFFER
+                             : D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         if (storage) {
             desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
             desc.StructureByteStride = k_storage_element_size;
@@ -440,6 +443,7 @@ public:
         data.pSysMem = contents.data();
 
         BufferResource resource;
+        resource.dynamic_size = dynamic ? contents.size() : 0;
         if (const HRESULT result = m_device->CreateBuffer(&desc, &data, &resource.buffer);
             FAILED(result)) {
             return directx_error("Creating a buffer", result);
@@ -1679,6 +1683,16 @@ private:
                             first_row + static_cast<UINT>(row_count), 1};
         m_context->UpdateSubresource(texture->texture.Get(), 0, &box, rows.data(),
                                      static_cast<UINT>(row_bytes), 0);
+    }
+
+    bool update_buffer(BufferHandle handle, std::span<const std::byte> contents) override {
+        DREAM_VERIFY(!m_in_pass, "Buffers are updated between render passes");
+        const BufferResource* const buffer = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(buffer != nullptr && buffer->dynamic_size == contents.size(),
+                     "update_buffer replaces all of a dynamic buffer");
+        // The driver copies them, and keeps the old ones for draws that still read them.
+        m_context->UpdateSubresource(buffer->buffer.Get(), 0, nullptr, contents.data(), 0, 0);
+        return true;
     }
 
     void bind_texture(std::uint32_t slot, TextureHandle handle) override {

@@ -1,0 +1,78 @@
+# A plain ball that takes shapes as a face does, whose model the game makes, and two tentacles that
+# hang from a beam and move with it: the left one swings, and the right one is stiff.
+
+[entities.camera.transform]
+position = [0.0, 2.2, 7.5]
+
+[entities.camera.camera]
+vertical_fov = 45.0
+target = [0.0, 1.35, 0.0]
+
+[entities.sun.directional_light]
+direction = [-0.5, -1.0, -0.6]
+intensity = 1.3
+ambient = 0.3
+
+[entities.breeze.wind]
+direction = [0.4, 0.0, 1.0]
+strength = 0.0
+gusts = 0.6
+
+[entities.ground.transform]
+scale = [8.0, 1.0, 8.0]
+
+[entities.ground.mesh]
+model = "assets:/models/ground.glb"
+
+[entities.ball.transform]
+position = [-2.0, 1.0, 0.0]
+scale = [0.8, 0.8, 0.8]
+
+[entities.ball.face]
+blink = ["flat"]
+blink_every = 3.0
+seconds = 0.3
+
+# The game moves it from side to side. Box models are 2 m across.
+[entities.beam.transform]
+position = [1.4, 2.75, 0.0]
+
+[entities.wood]
+parent = "beam"
+
+[entities.wood.transform]
+scale = [1.0, 0.08, 0.12]
+
+[entities.wood.mesh]
+model = "assets:/models/block.glb"
+tint = [0.45, 0.36, 0.26]
+
+[entities.loose]
+parent = "beam"
+
+[entities.loose.transform]
+position = [-0.6, 0.0, 0.0]
+rotation = [180.0, 0.0, 0.0]
+
+[entities.loose.mesh]
+model = "assets:/models/tentacle.glb"
+
+[entities.loose.animator]
+
+[entities.loose.swinging.chains.all]
+joints = ["joint0"]
+swings = 2.0
+damping = 0.2
+
+[entities.stiff]
+parent = "beam"
+
+[entities.stiff.transform]
+position = [0.6, 0.0, 0.0]
+rotation = [180.0, 0.0, 0.0]
+
+[entities.stiff.mesh]
+model = "assets:/models/tentacle.glb"
+tint = [0.6, 0.6, 0.65]
+
+[entities.stiff.animator]

@@ -80,6 +80,62 @@ float uv_per_meter(const ModelData& data, const ModelPart& part) {
     return surface > 0.0 ? static_cast<float>(std::sqrt(shown / surface)) : 0.0f;
 }
 
+// What the shape keys need, of the model's vertices only those of the parts they move.
+ModelShapes shapes_of(const ModelData& data) {
+    ModelShapes shapes;
+    if (std::ranges::none_of(data.parts, &ModelPart::reshapes)) {
+        return shapes;
+    }
+    constexpr std::uint32_t k_none = ~0U;
+    std::vector<std::uint32_t> numbers(data.vertices.size(), k_none);
+    const auto add = [&](std::uint32_t first, std::uint32_t count) {
+        const auto start = static_cast<std::uint32_t>(shapes.indices.size());
+        const std::size_t end =
+            std::min<std::size_t>(std::size_t{first} + count, data.indices.size());
+        for (std::size_t index = first; index < end; ++index) {
+            const std::uint32_t vertex = data.indices[index];
+            if (vertex >= numbers.size()) {
+                shapes.indices.push_back(0);
+                continue;
+            }
+            if (numbers[vertex] == k_none) {
+                numbers[vertex] = static_cast<std::uint32_t>(shapes.vertices.size());
+                shapes.vertices.push_back(data.vertices[vertex]);
+            }
+            shapes.indices.push_back(numbers[vertex]);
+        }
+        return start;
+    };
+    shapes.parts.resize(data.parts.size());
+    for (std::size_t index = 0; index < data.parts.size(); ++index) {
+        const ModelPart& part = data.parts[index];
+        if (!part.reshapes) {
+            continue;
+        }
+        shapes.parts[index].first_index = add(part.first_index, part.index_count);
+        for (renderer::MeshLod lod : part.lods) {
+            lod.first_index = add(lod.first_index, lod.index_count);
+            shapes.parts[index].lods.push_back(lod);
+        }
+    }
+    if (const std::size_t bytes = shapes.vertices.size() * sizeof(ModelVertex);
+        bytes > rhi::k_max_frame_vertex_bytes) {
+        DREAM_LOG_ERROR(
+            "A model's shape keys move parts of {} vertices together, and {} is the most "
+            "that a frame can change, so it stays at rest",
+            shapes.vertices.size(), rhi::k_max_frame_vertex_bytes / sizeof(ModelVertex));
+        return {};
+    }
+    shapes.keys = data.shape_keys;
+    for (ModelShapeKey& key : shapes.keys) {
+        std::erase_if(key.moves, [&](shape_keys::Move& move) {
+            move.vertex = move.vertex < numbers.size() ? numbers[move.vertex] : k_none;
+            return move.vertex == k_none;
+        });
+    }
+    return shapes;
+}
+
 } // namespace
 
 core::Result<PreparedModel> prepare_model(const rhi::Device& device, const ModelData& data,
@@ -123,6 +179,16 @@ core::Result<PreparedModel> prepare_model(const rhi::Device& device, const Model
     // Each part's bounds, for the renderer to skip parts out of view. A skinned part also gets a
     // box per joint that moves its vertices, which the posed part's box is made from.
     prepared.parts = data.parts;
+    prepared.shapes = shapes_of(data);
+    // How far shape keys take each vertex that they move, for the boxes to hold every shape.
+    std::map<std::uint32_t, core::Aabb> reached;
+    for (const ModelShapeKey& key : data.shape_keys) {
+        for (const shape_keys::Move& move : key.moves) {
+            if (move.vertex < data.vertices.size()) {
+                reached[move.vertex].add(data.vertices[move.vertex].position + move.position);
+            }
+        }
+    }
     for (ModelPart& part : prepared.parts) {
         part.bounds = {};
         part.joint_bounds.clear();
@@ -138,13 +204,21 @@ core::Result<PreparedModel> prepare_model(const rhi::Device& device, const Model
                 continue;
             }
             const ModelVertex& v = data.vertices[vertex];
-            part.bounds.add(v.position);
-            if (skinned) {
-                for (std::size_t slot = 0; slot < 4; ++slot) {
-                    if (v.weights[slot] > 0) {
-                        by_joint[v.joints[slot]].add(v.position);
+            const auto add = [&](const core::Vec3& position) {
+                part.bounds.add(position);
+                if (skinned) {
+                    for (std::size_t slot = 0; slot < 4; ++slot) {
+                        if (v.weights[slot] > 0) {
+                            by_joint[v.joints[slot]].add(position);
+                        }
                     }
                 }
+            };
+            add(v.position);
+            if (const auto found = part.reshapes ? reached.find(vertex) : reached.end();
+                found != reached.end()) {
+                add(found->second.min);
+                add(found->second.max);
             }
         }
         for (const auto& [joint, bounds] : by_joint) {
@@ -182,6 +256,16 @@ core::Result<std::optional<ModelAsset>> ModelUpload::step(const ModelData& data,
             return clusters.error();
         }
         m_clusters.emplace(m_device, clusters.value());
+        return unfinished();
+    }
+    if (!m_shape_indices.has_value() && !prepared.shapes.indices.empty()) {
+        const auto indices = m_device.create_buffer(
+            rhi::BufferUsage::Index, std::as_bytes(std::span(prepared.shapes.indices)));
+        if (!indices.has_value()) {
+            return indices.error();
+        }
+        m_shape_indices.emplace(m_device, indices.value());
+        prepared.shapes.indices = {};
         return unfinished();
     }
     if (const std::size_t index = m_textures.size(); index < data.images.size()) {
@@ -237,6 +321,10 @@ core::Result<std::optional<ModelAsset>> ModelUpload::step(const ModelData& data,
     if (m_clusters.has_value()) {
         asset.clusters.emplace(std::move(*m_clusters));
     }
+    if (m_shape_indices.has_value()) {
+        asset.shape_indices.emplace(std::move(*m_shape_indices));
+    }
+    asset.shapes = std::move(prepared.shapes);
     asset.cluster_vertices_at = data.clusters.vertices_at;
     asset.cluster_triangles_at = data.clusters.triangles_at;
     asset.skeleton = data.skeleton;

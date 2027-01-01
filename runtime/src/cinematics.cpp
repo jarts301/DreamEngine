@@ -6,6 +6,7 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
 #include "dream/runtime/conversation.h"
+#include "dream/runtime/faces.h"
 #include "dream/runtime/physics_3d.h"
 #include "dream/runtime/renderer.h"
 #include "dream/runtime/scene_loader.h"
@@ -177,6 +178,23 @@ public:
         if (!any) {
             missing(std::format("'{}' has no light", name));
         }
+    }
+
+    void face(std::string_view name, std::string_view key, float weight) override {
+        const Entity entity = find(name);
+        if (entity == k_no_entity) {
+            return;
+        }
+        Face* const face = m_registry.try_get<Face>(entity);
+        if (face == nullptr) {
+            missing(std::format("'{}' has no face", name));
+            return;
+        }
+        const auto before = face->shows.find(key);
+        m_of.m_faces.try_emplace({entity, std::string(key)}, before != face->shows.end()
+                                                                 ? std::optional(before->second)
+                                                                 : std::nullopt);
+        face->show(key, weight);
     }
 
     void sound(const cinematics::Sound& sound) override {
@@ -470,6 +488,7 @@ void Cinematics::update(World& world, float seconds) {
         m_written.reset();
         m_came_from.clear();
         m_lent.clear();
+        m_faces.clear();
         if (!m_begins && m_world != 0) {
             m_stops = true;
         }
@@ -560,6 +579,16 @@ void Cinematics::finish(World& world) {
             animator->speed = lent.animator->speed;
             animator->loop = lent.animator->loop;
             animator->playing = lent.animator->playing;
+        }
+    }
+
+    for (const auto& [shown, before] : std::exchange(m_faces, {})) {
+        Face* const face =
+            registry.valid(shown.first) ? registry.try_get<Face>(shown.first) : nullptr;
+        if (face != nullptr && before.has_value()) {
+            face->show(shown.second, *before);
+        } else if (face != nullptr) {
+            face->hide(shown.second);
         }
     }
 

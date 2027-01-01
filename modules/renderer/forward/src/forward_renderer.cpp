@@ -3898,7 +3898,7 @@ std::optional<std::uint64_t> ForwardRenderer::caster_signature(const Frame& fram
         if (cull && !core::intersects(seen, m_world_bounds[index])) {
             continue;
         }
-        if (!mesh.joint_matrices.empty()) {
+        if (!mesh.joint_matrices.empty() || mesh.reshaped) {
             return std::nullopt;
         }
         if (casts_material_shadow(mesh)) {

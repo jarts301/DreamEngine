@@ -4,6 +4,7 @@
 #include "dream/runtime/app.h"
 #include "dream/runtime/audio.h"
 #include "dream/runtime/conversation.h"
+#include "dream/runtime/faces.h"
 #include "dream/runtime/physics_3d.h"
 #include "dream/runtime/renderer.h"
 #include "dream/runtime/world.h"
@@ -310,6 +311,23 @@ TEST_CASE_FIXTURE(Fixture, "People come from where they are, with their bodies")
     end();
     check(at(guard).position, {3.0f, 0.0f, 0.0f});
     CHECK(registry().get<Animator>(guard).root_motion == RootMotion::Transform);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Faces show what a cinematic has them show, until it ends") {
+    Face& face = registry().emplace<Face>(guard);
+    face.show("frown", 0.5f);
+    play();
+    update([](cinematics::Stage& stage) {
+        stage.face("guard", "smile", 0.2f);
+        stage.face("guard", "frown", 1.0f);
+        stage.face("camera", "smile", 1.0f); // It has none.
+    });
+    update([](cinematics::Stage& stage) { stage.face("guard", "smile", 0.8f); });
+    CHECK(face.shows.at("smile") == 0.8f);
+    CHECK(face.shows.at("frown") == 1.0f);
+    end();
+    CHECK_FALSE(face.shows.contains("smile"));
+    CHECK(face.shows.at("frown") == 0.5f);
 }
 
 TEST_CASE_FIXTURE(Fixture, "People play its clips, and then go on as before") {

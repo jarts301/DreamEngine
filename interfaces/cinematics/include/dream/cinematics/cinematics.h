@@ -96,6 +96,13 @@ public:
     // `since` is how long ago it was to begin, in seconds.
     virtual void clip(const Clip& clip, float since) = 0;
     virtual void light(std::string_view entity, const Light& light) = 0;
+    // How much of a shape key an entity's model shows, such as a smile (ADR 0198), until the
+    // cinematic ends.
+    virtual void face(std::string_view entity, std::string_view key, float weight) {
+        (void)entity;
+        (void)key;
+        (void)weight;
+    }
     virtual void sound(const Sound& sound) = 0;
     virtual void event(std::string_view name) = 0;
     // Such as how dark the screen is, for the game to use as it likes.

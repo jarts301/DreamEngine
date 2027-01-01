@@ -132,6 +132,8 @@ MTLVertexFormat to_metal(VertexFormat format) {
 struct BufferResource {
     id<MTLBuffer> buffer;
     bool storage = false;
+    // Whether update_buffer replaces what it holds (ADR 0198).
+    bool dynamic = false;
 };
 
 struct TextureResource {
@@ -421,7 +423,9 @@ public:
                 return core::Error{core::ErrorCode::OutOfMemory, "Could not make a buffer"};
             }
             return handle_cast<BufferTag>(
-                m_buffers.create(BufferResource{.buffer = buffer, .storage = storage}));
+                m_buffers.create(BufferResource{.buffer = buffer,
+                                                .storage = storage,
+                                                .dynamic = usage == BufferUsage::DynamicVertex}));
         }
     }
 
@@ -1256,6 +1260,29 @@ private:
                   destinationOrigin:MTLOriginMake(0, first_row, 0)];
             [blit endEncoding];
         }
+    }
+
+    bool update_buffer(BufferHandle handle, std::span<const std::byte> contents) override {
+        DREAM_VERIFY(m_in_frame && !m_in_pass, "update_buffer goes between render passes");
+        const BufferResource* const resource = m_buffers.get(handle_cast<BufferResource>(handle));
+        DREAM_VERIFY(resource != nullptr && resource->dynamic &&
+                         resource->buffer.length == contents.size(),
+                     "update_buffer replaces all of a dynamic buffer");
+        @autoreleasepool {
+            // Copied by the GPU, so draws before it read the old vertices and later ones the new.
+            const std::optional<std::size_t> offset = copy_to_frame(contents);
+            if (!offset.has_value()) {
+                return false;
+            }
+            id<MTLBlitCommandEncoder> blit = [m_commands blitCommandEncoder];
+            [blit copyFromBuffer:m_frames[m_frame_index].geometry
+                     sourceOffset:*offset
+                         toBuffer:resource->buffer
+                destinationOffset:0
+                             size:contents.size()];
+            [blit endEncoding];
+        }
+        return true;
     }
 
     void bind_texture(std::uint32_t slot, TextureHandle handle) override {

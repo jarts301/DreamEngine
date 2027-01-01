@@ -1,0 +1,1 @@
+dream_add_interface(shape_keys)

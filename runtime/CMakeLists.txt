@@ -24,6 +24,7 @@ add_library(dream_runtime STATIC
     src/debug_lines.cpp
     src/environment.cpp
     src/event_bus.cpp
+    src/faces.cpp
     src/follow_camera.cpp
     src/hits.cpp
     src/hot_reload.cpp
@@ -67,6 +68,7 @@ add_library(dream_runtime STATIC
     src/particles.cpp
     src/perception.cpp
     src/ragdolls.cpp
+    src/swinging.cpp
     src/physics_2d.cpp
     src/physics_3d.cpp
     src/pipeline_cache.cpp
@@ -126,7 +128,9 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_interaction
     dream::interface_inverse_kinematics
     dream::interface_ragdoll
+    dream::interface_shape_keys
     dream::interface_sky
+    dream::interface_spring_bones
     dream::interface_acoustics
     dream::interface_music
     dream::interface_navigation
@@ -181,11 +185,13 @@ if(DREAM_BUILD_TESTS)
             tests/rollback_test.cpp
             tests/anti_cheat_test.cpp
             tests/physics_test.cpp
+            tests/faces_test.cpp
             tests/follow_camera_test.cpp
             tests/hits_test.cpp
             tests/interactions_test.cpp
             tests/inverse_kinematics_test.cpp
             tests/ragdolls_test.cpp
+            tests/swinging_test.cpp
             tests/skies_test.cpp
             tests/light_baking_test.cpp
             tests/acoustics_test.cpp

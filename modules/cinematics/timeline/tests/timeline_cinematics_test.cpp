@@ -50,6 +50,9 @@ public:
     void light(std::string_view entity, const Light& light) override {
         lights[std::string(entity)] = light;
     }
+    void face(std::string_view entity, std::string_view key, float weight) override {
+        faces[std::format("{} {}", entity, key)] = weight;
+    }
     void sound(const Sound& sound) override {
         said.push_back(std::format("sound {} {}", sound.sound, sound.entity));
     }
@@ -82,6 +85,7 @@ public:
     std::map<std::string, Placement> places;
     std::map<std::string, Light> lights;
     std::map<std::string, float> values;
+    std::map<std::string, float> faces;
     std::vector<std::string> said;
     bool must_answer = false;
     bool waits = false;
@@ -205,6 +209,42 @@ values = [7, 8]
     }
     CHECK(stage.values["s"] == 6.0f);
     CHECK(last > 2.99f);
+}
+
+TEST_CASE_FIXTURE(Fixture, "Faces show what they are told from when it begins") {
+    (void)play(R"(
+length = 10
+[faces.smiles]
+entity = "guard"
+key = "smile"
+at = 1
+times = [0, 2]
+values = [0, 1]
+ease = "linear"
+[faces.stops]
+entity = "guard"
+key = "smile"
+at = 5
+values = [0.25]
+[faces.frowns]
+entity = "hero"
+key = "frown"
+at = 6
+values = [1]
+)");
+    update(0.5f);
+    CHECK(stage.faces.empty());
+    update(1.5f); // 2.
+    CHECK(stage.faces["guard smile"] == Approx(0.5f));
+    update(2.0f); // 4.
+    CHECK(stage.faces["guard smile"] == 1.0f);
+    update(1.5f); // 5.5.
+    CHECK(stage.faces["guard smile"] == 0.25f);
+    CHECK(stage.faces.size() == 1);
+    module->skip(stage);
+    CHECK(stage.faces["hero frown"] == 1.0f);
+    CHECK(mistake("[faces.a]\nentity = \"guard\"\nvalues = [1]").find("needs 'key'") !=
+          std::string::npos);
 }
 
 TEST_CASE_FIXTURE(Fixture, "People and lights are moved until each is where it goes") {

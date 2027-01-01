@@ -2214,6 +2214,12 @@ TEST_CASE_FIXTURE(Fixture, "A light's shadow isn't kept over a part that a mater
     CHECK(kept() == 1);
     meshes[0].shader_moves = true;
     CHECK(kept() == 0);
+    // Nor one whose vertices have changed (ADR 0198).
+    meshes[0].shader_moves = false;
+    CHECK(kept() == 1);
+    meshes[0].reshaped = true;
+    CHECK(kept() == 0);
+    meshes[0].reshaped = false;
 
     // Cut-out ones are the same while their parameters and own numbers are.
     meshes[0].shader_moves = false;
