@@ -10,37 +10,11 @@
 
 #include "screen.slang"
 #include "scene_uniforms.slang"
+#include "ray_hits.slang"
 
 // hd_prepass.slang's: the normal is in z and w.
 [[vk::binding(4, 0)]]
 Texture2D<float4> scene_motion;
-
-[[vk::binding(21, 0)]]
-RaytracingAccelerationStructure ray_scene;
-
-static const float k_two_pi = 6.2831853;
-
-// Whether nothing is in the way.
-bool reaches(float3 from, float3 way, float far) {
-    RayDesc ray;
-    ray.Origin = from;
-    ray.Direction = way;
-    ray.TMin = 0.0;
-    ray.TMax = far;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(ray_scene, RAY_FLAG_NONE, 0xFF, ray);
-    query.Proceed();
-    return query.CommittedStatus() == COMMITTED_NOTHING;
-}
-
-// Two directions across another: Duff and others'.
-void axes_across(float3 way, out float3 right, out float3 up) {
-    const float side = way.z >= 0.0 ? 1.0 : -1.0;
-    const float a = -1.0 / (side + way.z);
-    const float b = way.x * way.y * a;
-    right = float3(1.0 + side * way.x * way.x * a, side * b, -side * way.x);
-    up = float3(b, side + way.y * way.y * a, -way.y);
-}
 
 // How much of a light is seen from a point: a disk `radius` across from its middle, `toward` away.
 // `skipped` is how much of the way, next to the light, is left out.
@@ -70,8 +44,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     }
     const float3 world = world_at(uv_of(texel), depth);
     const float3 normal = unfolded(scene_motion.Load(int3(texel, 0)).zw);
-    // Off the surface by more than depth's own steps.
-    const float3 from = world + normal * (0.002 + distance_of(depth) * 0.001);
+    const float3 from = off_surface(world, normal, distance_of(depth));
     const uint parts = uint(screen.rays.w + 0.5);
 
     // Interleaved gradient noise, moved each frame when temporal anti-aliasing averages frames.

@@ -376,6 +376,8 @@ struct ScreenUniforms {
     Vec4 rays;
     std::array<Vec4, 6> ray_lamps{};
     Vec4 ray_lamp_offsets;
+    // Reflections and light by rays (ADR 0202), as screen.slang has them.
+    Vec4 bounces;
 };
 static_assert(sizeof(ScreenUniforms) <= rhi::k_max_uniform_size);
 
@@ -513,6 +515,33 @@ constexpr std::array<std::uint32_t, 36> k_box_indices{4, 5, 6, 4, 6, 7, 1, 0, 3,
 // To how many lamps rays go: as many as the lit shaders' one image of the screen has room for
 // beside the sun and ambient occlusion.
 constexpr std::size_t k_ray_lamps = 2;
+// Which rays hit a part, as ray_hits.slang has them: those toward lights, and those that look for
+// what is seen (ADR 0202).
+constexpr std::uint8_t k_ray_shadow_mask = 1;
+constexpr std::uint8_t k_ray_sight_mask = 2;
+// For how many frames the moved vertices of a character that no frame has are kept.
+constexpr std::uint64_t k_moved_frames_kept = 120;
+// What hd_skin_rays_compute.slang writes of a vertex, in bytes.
+constexpr std::uint32_t k_moved_vertex_bytes = 48;
+
+// How many frames of the light between surfaces add up: many where nothing changes, so that it
+// stands still, and fewer while lights do, so that it follows them (ADR 0202).
+constexpr float k_most_light_frames = 72.0f;
+constexpr float k_fewest_light_frames = 20.0f;
+
+// How many times the light between surfaces is smoothed, each twice as far apart (ADR 0202).
+constexpr std::size_t k_smoothing_runs = 4;
+
+constexpr platform::SurfaceSize half_size(platform::SurfaceSize size) {
+    return {(size.width + 1) / 2, (size.height + 1) / 2};
+}
+
+// As hd_skin_rays_compute.slang reads it.
+struct MoveUniforms {
+    std::array<std::uint32_t, 4> counts{};
+    std::array<Vec4, k_max_joints * 3> joints{};
+};
+static_assert(sizeof(MoveUniforms) <= rhi::k_max_draw_uniform_size);
 
 // How many places in a pixel temporal anti-aliasing draws from before it starts again.
 constexpr std::uint32_t k_jitter_cycle = 16;
@@ -710,6 +739,10 @@ constexpr std::uint32_t k_texels_per_light = 5;
 constexpr std::uint32_t k_most_rooms = 16;
 constexpr std::uint32_t k_texels_per_room = 7;
 constexpr std::uint32_t k_last_scene_texels = 6;
+// Then the lamps that light what rays hit, the nearest this many, as ray_light.slang reads them
+// (ADR 0202): how many, and three texels for each.
+constexpr std::uint32_t k_most_bounce_lamps = 32;
+constexpr std::uint32_t k_bounce_lamp_texels = 1 + k_most_bounce_lamps * 3;
 // How many rows of rooms' light go to the graphics card in one frame: half a megabyte, as an
 // update must fit Direct3D 12's upload chunks and Vulkan's memory for a frame.
 constexpr std::uint32_t k_room_rows_a_frame = 128;
@@ -777,7 +810,8 @@ constexpr std::uint32_t k_first_room_texel =
     k_light_header_texels + k_max_lights * k_texels_per_light;
 static_assert(!k_hd || k_first_room_texel == 1283);
 constexpr std::uint32_t k_first_cluster_texel =
-    k_first_room_texel + (k_hd ? k_most_rooms * k_texels_per_room + k_last_scene_texels : 0);
+    k_first_room_texel +
+    (k_hd ? k_most_rooms * k_texels_per_room + k_last_scene_texels + k_bounce_lamp_texels : 0);
 static_assert(k_first_cluster_texel + (k_clusters[0] * k_clusters[1] * k_clusters[2] + 1) / 2 <
               k_light_texture_width * k_light_texture_height);
 
@@ -855,6 +889,17 @@ struct Settings {
     float ray_sun_size = 0.53f;
     float ray_lamp_radius = 0.04f;
     std::uint32_t ray_samples = 2;
+    // Whether rays find what smooth surfaces mirror, up to how rough ones, and the light that goes
+    // from surface to surface, and how many a pixel sends for that (ADR 0202).
+    bool ray_reflections = k_hd;
+    float ray_reflection_roughness = 0.5f;
+    bool ray_light = k_hd;
+    std::uint32_t ray_light_samples = 2;
+
+    // Whether rays bring back what they hit, rather than only whether they hit.
+    [[nodiscard]] bool ray_bounces() const {
+        return ray_reflections || ray_light;
+    }
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -1148,6 +1193,8 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
               std::pair{"renderer.water_reflections", &settings.water_reflections},
               std::pair{"renderer.mesh_shaders", &settings.mesh_shaders},
               std::pair{"renderer.ray_traced_shadows", &settings.ray_shadows},
+              std::pair{"renderer.ray_traced_reflections", &settings.ray_reflections},
+              std::pair{"renderer.ray_traced_light", &settings.ray_light},
               std::pair{"renderer.volumetric_fog", &settings.volumetric_fog}}) {
             if (const std::optional<bool> on = config.get_bool(name)) {
                 *setting = *on;
@@ -1182,6 +1229,19 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
             return setting_error("Setting 'renderer.ray_traced_shadow_rays' must be from 1 to 16");
         }
         settings.ray_samples = static_cast<std::uint32_t>(rays);
+        const double mirrors = config.get_float("renderer.ray_traced_reflection_roughness")
+                                   .value_or(settings.ray_reflection_roughness);
+        if (!(mirrors >= 0.05 && mirrors <= 1.0)) {
+            return setting_error(
+                "Setting 'renderer.ray_traced_reflection_roughness' must be from 0.05 to 1");
+        }
+        settings.ray_reflection_roughness = static_cast<float>(mirrors);
+        const std::int64_t light_rays =
+            config.get_int("renderer.ray_traced_light_rays").value_or(settings.ray_light_samples);
+        if (!(light_rays >= 1 && light_rays <= 8)) {
+            return setting_error("Setting 'renderer.ray_traced_light_rays' must be from 1 to 8");
+        }
+        settings.ray_light_samples = static_cast<std::uint32_t>(light_rays);
         const std::int64_t rows =
             config.get_int("renderer.baked_light_rows").value_or(settings.baked_light_rows);
         if (!(rows >= 256 && rows <= 16384)) {
@@ -1198,6 +1258,8 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
             settings.volumetric_fog = false;
             settings.screen_reflections = false;
             settings.ray_shadows = false;
+            settings.ray_reflections = false;
+            settings.ray_light = false;
         }
     }
     if (!settings.hdr_format.has_value()) {
@@ -1248,6 +1310,8 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     settings.screen_reflections = project.screen_reflections && quality.screen_reflections;
     settings.water_reflections = project.water_reflections && quality.screen_reflections;
     settings.ray_shadows = project.ray_shadows && quality.ray_traced_shadows;
+    settings.ray_reflections = project.ray_reflections && quality.ray_traced_reflections;
+    settings.ray_light = project.ray_light && quality.ray_traced_light;
     return settings;
 }
 
@@ -1762,6 +1826,17 @@ struct Pipelines {
     // Shadows by rays, and the same without their noise (ADR 0201). Only with a ray scene.
     OwnedPipeline shadow_rays;
     OwnedPipeline shadow_blur;
+    // Reflections and light by rays (ADR 0202): characters moved for rays to hit; surfaces'
+    // materials; the light found, added up over frames and smoothed; the same for what is mirrored;
+    // and both in one image.
+    OwnedPipeline move_vertices;
+    OwnedPipeline ray_surface;
+    OwnedPipeline bounce_light;
+    OwnedPipeline bounce_light_sum;
+    OwnedPipeline bounce_light_smooth;
+    OwnedPipeline mirror;
+    OwnedPipeline mirror_sum;
+    OwnedPipeline bounces;
     OwnedPipeline temporal;
     OwnedPipeline last_scene;
     // The fog's boxes lit, then added up (ADR 0164), decals' color and surface, and a picture
@@ -1924,6 +1999,8 @@ public:
         m_ray_noise.reset();
         m_ray_light.reset();
         m_leftover_map.reset();
+        m_moved.clear();
+        reset_bounces();
         m_history = {};
         m_picture.reset();
         m_fog_light = {};
@@ -1986,9 +2063,10 @@ public:
         } else {
             const ShadowAtlas before = shadow_atlas(m_settings);
             const auto wanted = [this] {
-                return std::tuple{m_settings.bloom, m_settings.ambient_occlusion,
-                                  m_settings.temporal, m_settings.screen_reflections,
-                                  m_settings.ray_shadows};
+                return std::tuple{m_settings.bloom,       m_settings.ambient_occlusion,
+                                  m_settings.temporal,    m_settings.screen_reflections,
+                                  m_settings.ray_shadows, m_settings.ray_reflections,
+                                  m_settings.ray_light};
             };
             const auto targets = wanted();
             m_settings = lowered(m_project, quality);
@@ -2019,7 +2097,8 @@ public:
     // Only forward_hd has the first pass over the scene that rays start from.
     bool set_ray_scene([[maybe_unused]] ray_scene::RayScene& scene) override {
         if constexpr (k_hd) {
-            if (m_project.ray_shadows && m_project.shadow_resolution > 0) {
+            if ((m_project.ray_shadows && m_project.shadow_resolution > 0) ||
+                m_project.ray_bounces()) {
                 m_ray_scene = &scene;
                 m_prepass = true;
                 m_prepass_always = true;
@@ -2035,7 +2114,11 @@ public:
                             .volumetric_fog = m_project.volumetric_fog,
                             .screen_reflections = m_project.screen_reflections,
                             .upscaling = m_upscaler != nullptr,
-                            .ray_traced_shadows = m_ray_scene != nullptr};
+                            .ray_traced_shadows = m_ray_scene != nullptr && m_project.ray_shadows &&
+                                                  m_project.shadow_resolution > 0,
+                            .ray_traced_reflections =
+                                m_ray_scene != nullptr && m_project.ray_reflections,
+                            .ray_traced_light = m_ray_scene != nullptr && m_project.ray_light};
         } else {
             return {};
         }
@@ -2353,9 +2436,32 @@ private:
     // The first pass over the scene, and ambient occlusion from it. `uniforms` is the scene's.
     void draw_prepass(rhi::CommandList& commands, const Frame& frame, FrameUniforms uniforms,
                       const core::Frustum* bounds);
-    // Gives the ray scene what casts shadows, and says whether rays find them this frame (ADR
-    // 0201).
-    bool prepare_rays(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
+    // Gives the ray scene what rays may hit, and says whether there is one this frame, by which
+    // m_rays_in_frame and m_bounces_in_frame go (ADR 0201, 0202).
+    void prepare_rays(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
+    // Moves a skinned or reshaped part's vertices on the graphics card, and returns the buffer they
+    // are in, or nothing (ADR 0202).
+    rhi::BufferHandle move_vertices(rhi::CommandList& commands, const MeshDraw& mesh);
+    // Writes the lamps that light what rays hit after the last scene's texels.
+    void prepare_bounce_lamps(const Frame& frame);
+    // How many frames of light may add up, after what the lights did since the last one.
+    float light_frames(const Frame& frame);
+    void reset_bounces() {
+        m_ray_surface.reset();
+        m_bounce_light = {};
+        m_bounce_light_history = {};
+        m_mirror.reset();
+        m_mirror_history = {};
+        m_bounces.reset();
+        m_bounce_history_usable = false;
+    }
+    // Reflections and light between surfaces by rays, into m_bounces.
+    void draw_bounces(rhi::CommandList& commands, const Frame& frame, const FrameUniforms& uniforms,
+                      bool decals);
+    // Draws over all of `target` with the scene's uniforms and the screen's.
+    void draw_ray_pass(rhi::CommandList& commands, const FrameUniforms& uniforms,
+                       rhi::PipelineHandle pipeline, rhi::TextureHandle target,
+                       platform::SurfaceSize size, const std::function<void()>& bind_textures);
     // What rays found, as `uniforms`, the scene's, has its sun. `leftovers` says whether the map of
     // what rays don't hit has anything.
     void draw_ray_shadows(rhi::CommandList& commands, const FrameUniforms& uniforms, bool sun,
@@ -2509,6 +2615,8 @@ private:
     // of its parts are in it; and the lamps that rays go to, with their views of the shadow map.
     ray_scene::RayScene* m_ray_scene = nullptr;
     bool m_rays_in_frame = false;
+    // Whether the frame has reflections or light by rays (ADR 0202).
+    bool m_bounces_in_frame = false;
     std::vector<ray_scene::Solid> m_solids;
     std::vector<std::uint32_t> m_solid_parts;
     std::vector<std::uint8_t> m_solids_included;
@@ -2527,6 +2635,37 @@ private:
     OwnedTexture m_ray_noise;
     OwnedTexture m_ray_light;
     OwnedTexture m_leftover_map;
+    // Characters' vertices where they are this frame, for rays to hit, by the id of the part that
+    // they were made for; and those of this frame, by what parts share.
+    struct Moved {
+        OwnedBuffer vertices;
+        std::uint32_t count = 0;
+        std::uint64_t last_frame = 0;
+    };
+    std::unordered_map<std::uint64_t, Moved> m_moved;
+    struct MovedNow {
+        rhi::BufferHandle from;
+        const Mat4* pose = nullptr;
+        rhi::BufferHandle to;
+    };
+    std::vector<MovedNow> m_moved_now;
+    // Reflections and light between surfaces (ADR 0202): what the surfaces are like; the light,
+    // half as large as the scene, and with the frames before; the same for what is mirrored; and
+    // both, one above the other, for the lit shaders.
+    OwnedTexture m_ray_surface;
+    std::array<OwnedTexture, 2> m_bounce_light;
+    std::array<OwnedTexture, 2> m_bounce_light_history;
+    OwnedTexture m_mirror;
+    std::array<OwnedTexture, 2> m_mirror_history;
+    OwnedTexture m_bounces;
+    std::size_t m_newest_bounce = 0;
+    bool m_bounce_history_usable = false;
+    std::vector<std::pair<float, std::uint32_t>> m_bounce_lamp_order;
+    MoveUniforms m_move_uniforms;
+    // The last frame's lights, each with where it is and its color; and the frames that may add up.
+    std::vector<std::pair<Vec3, Vec3>> m_lights_before;
+    std::vector<std::pair<Vec3, Vec3>> m_lights_now;
+    float m_light_frames = k_most_light_frames;
 
     // The scene's finished picture for it, as large as the HDR target.
     OwnedTexture m_picture;
@@ -3591,6 +3730,20 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
         }
     }
 
+    if (m_ray_scene != nullptr) {
+        const core::Result<rhi::ShaderHandle> code =
+            shader("hd_skin_rays_compute.comp", rhi::ShaderStage::Compute);
+        if (!code.has_value()) {
+            return code.error();
+        }
+        const core::Result<rhi::PipelineHandle> created =
+            m_device->create_compute_pipeline(code.value());
+        if (!created.has_value()) {
+            return created.error();
+        }
+        made.move_vertices = OwnedPipeline(*m_device, created.value());
+    }
+
     LitPipelines& first = made.prepass;
     for (const auto& [name, skinned, sided] :
          {std::tuple{"hd_prepass", false, &first.forward},
@@ -3659,18 +3812,28 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
         rhi::VertexAttribute{0, rhi::VertexFormat::Float2, offsetof(ScreenVertex, position)},
         rhi::VertexAttribute{1, rhi::VertexFormat::Float2, offsetof(ScreenVertex, uv)},
     };
+    const bool reflects = m_ray_scene != nullptr && m_project.ray_reflections;
+    const bool bounces_light = m_ray_scene != nullptr && m_project.ray_light;
     for (const auto& [name, wanted, format, kept] :
          {std::tuple{"hd_shadow_rays", m_ray_scene != nullptr, k_occlusion_format,
                      &made.shadow_rays},
           std::tuple{"hd_shadow_blur_rays", m_ray_scene != nullptr, k_occlusion_format,
                      &made.shadow_blur},
+          std::tuple{"hd_ray_surface_rays", reflects, k_history_format, &made.ray_surface},
+          std::tuple{"hd_mirror_rays", reflects, k_history_format, &made.mirror},
+          std::tuple{"hd_mirror_sum_rays", reflects, k_history_format, &made.mirror_sum},
+          std::tuple{"hd_light_rays", bounces_light, k_history_format, &made.bounce_light},
+          std::tuple{"hd_light_sum_rays", bounces_light, k_history_format, &made.bounce_light_sum},
+          std::tuple{"hd_light_smooth_rays", bounces_light, k_history_format,
+                     &made.bounce_light_smooth},
+          std::tuple{"hd_bounces_rays", reflects || bounces_light, k_history_format, &made.bounces},
           std::tuple{"hd_ambient_occlusion", m_project.ambient_occlusion, k_occlusion_format,
                      &made.occlusion},
           std::tuple{"hd_ambient_occlusion_blur", m_project.ambient_occlusion, k_occlusion_format,
                      &made.occlusion_blur},
           std::tuple{"hd_temporal", m_project.temporal, k_history_format, &made.temporal},
-          std::tuple{"hd_last_scene", m_project.screen_reflections, k_history_format,
-                     &made.last_scene},
+          std::tuple{"hd_last_scene", m_project.screen_reflections || reflects || bounces_light,
+                     k_history_format, &made.last_scene},
           std::tuple{"hd_last_scene", m_project.hdr_format.has_value(), k_history_format,
                      &made.scene_copy},
           std::tuple{"hd_fog_light", m_project.volumetric_fog, k_fog_format, &made.fog_light},
@@ -5917,6 +6080,7 @@ void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
     m_occlusion.reset();
     m_ray_noise.reset();
     m_ray_light.reset();
+    reset_bounces();
     m_history = {};
     m_history_usable = false;
     m_last_scene.reset();
@@ -5952,8 +6116,34 @@ void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
             m_history = {};
         }
     }
-    if (m_settings.screen_reflections) {
+    const bool bounces = m_ray_scene != nullptr && m_settings.ray_bounces();
+    if (m_settings.screen_reflections || bounces) {
         m_last_scene = make_target(size, k_history_format);
+    }
+    if (bounces) {
+        bool all = true;
+        const auto make = [&](OwnedTexture& target, platform::SurfaceSize its_size) {
+            target = make_target(its_size, k_history_format);
+            all = all && target.exists();
+        };
+        if (m_settings.ray_reflections) {
+            make(m_ray_surface, size);
+            make(m_mirror, size);
+            make(m_mirror_history[0], size);
+            make(m_mirror_history[1], size);
+        }
+        if (m_settings.ray_light) {
+            const platform::SurfaceSize half = half_size(size);
+            make(m_bounce_light[0], half);
+            make(m_bounce_light[1], half);
+            make(m_bounce_light_history[0], half);
+            make(m_bounce_light_history[1], half);
+        }
+        make(m_bounces, {size.width, size.height * 2});
+        if (!all) {
+            // Too little memory: the frame is drawn without them.
+            reset_bounces();
+        }
     }
 }
 
@@ -6078,17 +6268,22 @@ void ForwardRenderer::prepare_rooms(const Frame& frame, const core::Frustum& bou
                      static_cast<float>(m_settings.baked_light_rows)};
         texels[6] = extend(light.eye, 0.0f);
     }
+    Vec4* const texels =
+        &m_light_data[k_first_room_texel + std::size_t{k_most_rooms} * k_texels_per_room];
+    texels[4] = {};
+    texels[5] = {static_cast<float>(m_hdr_size.width), static_cast<float>(m_hdr_size.height), 0.0f,
+                 0.0f};
     if (m_last_scene.exists() && m_last_scene_view.has_value()) {
-        Vec4* const texels =
-            &m_light_data[k_first_room_texel + std::size_t{k_most_rooms} * k_texels_per_room];
         std::ranges::copy(m_last_scene_view->columns, texels);
         // Without anti-aliasing to smooth it, the noise stands still.
         const float turn = m_settings.temporal
                                ? static_cast<float>(m_frame_number % k_jitter_cycle) * 0.61803399f
                                : 0.0f;
-        texels[4] = {1.0f, turn - std::floor(turn), m_settings.reflection_distance, 0.0f};
-        texels[5] = {static_cast<float>(m_hdr_size.width), static_cast<float>(m_hdr_size.height),
-                     0.0f, 0.0f};
+        texels[4] = {m_settings.screen_reflections ? 1.0f : 0.0f, turn - std::floor(turn),
+                     m_settings.reflection_distance, 1.0f};
+    }
+    if (m_bounces_in_frame) {
+        prepare_bounce_lamps(frame);
     }
 }
 
@@ -6229,54 +6424,292 @@ void ForwardRenderer::place_screen(const View& plain, const Mat4& drawn, const M
                  0.0f},
         .temporal = Vec4{},
         .rays = Vec4{},
-        .ray_lamp_offsets = Vec4{}};
+        .ray_lamp_offsets = Vec4{},
+        .bounces = Vec4{}};
 }
 
-bool ForwardRenderer::prepare_rays(rhi::CommandList& commands, const Frame& frame,
+void ForwardRenderer::prepare_rays(rhi::CommandList& commands, const Frame& frame,
                                    FrameStats& stats) {
     const std::span<const MeshDraw> meshes = frame.meshes;
     m_hit_by_rays.assign(meshes.size(), 0);
     const bool any_light =
         (frame.sun.has_value() && frame.sun->casts_shadows) ||
         std::ranges::any_of(frame.lights, [](const Light& light) { return light.casts_shadows; });
-    if (m_ray_scene == nullptr || !m_settings.ray_shadows || !any_light || !m_shadow_map.exists() ||
-        !m_ray_noise.exists() || !m_ray_light.exists() || !m_pipelines->shadow_rays.exists() ||
-        !m_pipelines->shadow_blur.exists()) {
-        return false;
+    if (m_ray_scene == nullptr) {
+        return;
+    }
+    const bool shadows = m_settings.ray_shadows && any_light && m_shadow_map.exists() &&
+                         m_ray_noise.exists() && m_ray_light.exists() &&
+                         m_pipelines->shadow_rays.exists() && m_pipelines->shadow_blur.exists();
+    const bool bounces = m_bounces.exists() && m_light_texture.exists() &&
+                         m_pipelines->bounces.exists() && m_pipelines->last_scene.exists();
+    if (!shadows && !bounces) {
+        return;
     }
     DREAM_PROFILE_ZONE("Ray scene");
     m_solids.clear();
     m_solid_parts.clear();
+    m_moved_now.clear();
     for (std::size_t index = 0; index < meshes.size(); ++index) {
         const MeshDraw& mesh = meshes[index];
+        const MeshMaterial& material = mesh.material;
         const std::array<Vec4, 4>& columns = mesh.model.columns;
-        // Their triangles are as they were made, without holes, so rays find them where they are
-        // drawn. What is squeezed flat has no inside for rays to be turned into.
-        if (!in_pass(mesh, Pass::Shadow) || !mesh.joint_matrices.empty() || mesh.reshaped ||
+        // What a game's shader moves, only that shader can move; and what is squeezed flat has no
+        // inside for rays to be turned into.
+        if (material.alpha_mode == AlphaMode::Blend || (!mesh.casts_shadows && !bounces) ||
             casts_material_shadow(mesh) || m_chosen[index].index_count == 0 ||
             core::dot(core::cross(Vec3{columns[0].x, columns[0].y, columns[0].z},
                                   Vec3{columns[1].x, columns[1].y, columns[1].z}),
                       Vec3{columns[2].x, columns[2].y, columns[2].z}) == 0.0f) {
             continue;
         }
+        rhi::BufferHandle vertices = mesh.vertices;
+        const bool moved =
+            !mesh.joint_matrices.empty() || mesh.reshaped || m_moved.contains(mesh.id);
+        if (moved) {
+            vertices = move_vertices(commands, mesh);
+            if (!vertices.is_valid()) {
+                continue;
+            }
+        }
+        const bool has_holes = material.alpha_mode == AlphaMode::Mask;
         // The version that is drawn, so that a surface isn't in the shadow of a simpler one.
-        m_solids.push_back({.vertices = mesh.vertices,
-                            .vertex_stride = sizeof(MeshVertex),
-                            .indices = mesh.indices,
-                            .first_index = m_chosen[index].first_index,
-                            .index_count = m_chosen[index].index_count,
-                            .to_world = mesh.model});
+        m_solids.push_back(
+            {.mask = static_cast<std::uint8_t>(k_ray_sight_mask |
+                                               (mesh.casts_shadows ? k_ray_shadow_mask : 0)),
+             .has_holes = has_holes,
+             .changes = moved,
+             .vertices = vertices,
+             .vertex_stride =
+                 moved ? k_moved_vertex_bytes : static_cast<std::uint32_t>(sizeof(MeshVertex)),
+             .indices = mesh.indices,
+             .first_index = m_chosen[index].first_index,
+             .index_count = m_chosen[index].index_count,
+             .to_world = mesh.model,
+             .textures = {material.base_color_texture, material.normal_texture,
+                          material.metallic_roughness_texture, material.emissive_texture},
+             .values = {material.base_color.x, material.base_color.y, material.base_color.z,
+                        material.base_color.w, material.emissive.x, material.emissive.y,
+                        material.emissive.z, has_holes ? material.alpha_cutoff : 0.0f,
+                        material.metallic, material.roughness, material.normal_scale,
+                        material_features(material)}});
         m_solid_parts.push_back(static_cast<std::uint32_t>(index));
     }
+    std::erase_if(m_moved, [&](const auto& entry) {
+        return entry.second.last_frame + k_moved_frames_kept < m_frame_number;
+    });
     m_solids_included.assign(m_solids.size(), 0);
     if (!m_ray_scene->build(commands, m_solids, m_solids_included)) {
-        return false;
+        return;
     }
     for (std::size_t at = 0; at < m_solids.size(); ++at) {
         m_hit_by_rays[m_solid_parts[at]] = m_solids_included[at];
         stats.ray_solids += m_solids_included[at];
     }
-    return true;
+    m_rays_in_frame = shadows;
+    m_bounces_in_frame = bounces;
+}
+
+rhi::BufferHandle ForwardRenderer::move_vertices(rhi::CommandList& commands, const MeshDraw& mesh) {
+    // Parts of one character share their vertices and pose, so they are moved once.
+    const Mat4* const pose = mesh.joint_matrices.data();
+    for (const MovedNow& now : m_moved_now) {
+        if (now.from == mesh.vertices && now.pose == pose) {
+            return now.to;
+        }
+    }
+    if (mesh.id == 0 || mesh.vertex_count == 0 || !m_pipelines->move_vertices.exists()) {
+        return {};
+    }
+    Moved& moved = m_moved[mesh.id];
+    if (!moved.vertices.exists() || moved.count != mesh.vertex_count) {
+        const std::vector<std::byte> empty(std::size_t{mesh.vertex_count} * k_moved_vertex_bytes);
+        const core::Result<rhi::BufferHandle> made =
+            m_device->create_buffer(rhi::BufferUsage::Storage, empty);
+        if (!made.has_value()) {
+            m_moved.erase(mesh.id);
+            return {};
+        }
+        moved.vertices = OwnedBuffer(*m_device, made.value());
+        moved.count = mesh.vertex_count;
+    }
+    moved.last_frame = m_frame_number;
+    const std::size_t joints = std::min(mesh.joint_matrices.size(), k_max_joints);
+    m_move_uniforms.counts = {mesh.vertex_count, static_cast<std::uint32_t>(joints), 0, 0};
+    for (std::size_t joint = 0; joint < joints; ++joint) {
+        const std::array<Vec4, 4>& columns = pose[joint].columns;
+        m_move_uniforms.joints[joint * 3] = {columns[0].x, columns[1].x, columns[2].x,
+                                             columns[3].x};
+        m_move_uniforms.joints[joint * 3 + 1] = {columns[0].y, columns[1].y, columns[2].y,
+                                                 columns[3].y};
+        m_move_uniforms.joints[joint * 3 + 2] = {columns[0].z, columns[1].z, columns[2].z,
+                                                 columns[3].z};
+    }
+    commands.set_draw_uniforms(std::as_bytes(std::span(&m_move_uniforms, 1))
+                                   .first(offsetof(MoveUniforms, joints) +
+                                          std::max<std::size_t>(joints, 1) * 3 * sizeof(Vec4)));
+    commands.bind_storage_buffer(0, mesh.vertices);
+    commands.bind_storage_buffer(1, moved.vertices.get());
+    commands.dispatch(m_pipelines->move_vertices.get(), {(mesh.vertex_count + 63) / 64, 1, 1});
+    commands.bind_storage_buffer(0, {});
+    commands.bind_storage_buffer(1, {});
+    m_moved_now.push_back({.from = mesh.vertices, .pose = pose, .to = moved.vertices.get()});
+    return moved.vertices.get();
+}
+
+void ForwardRenderer::prepare_bounce_lamps(const Frame& frame) {
+    // Those whose reach is nearest to the camera, in view or not, as rays go anywhere.
+    m_bounce_lamp_order.clear();
+    for (std::uint32_t index = 0; index < frame.lights.size(); ++index) {
+        const Light& light = frame.lights[index];
+        if (light.intensity > 0.0f && light.range > 0.0f) {
+            m_bounce_lamp_order.emplace_back(
+                core::length(light.position - frame.view->eye) - light.range, index);
+        }
+    }
+    const std::size_t count =
+        std::min<std::size_t>(m_bounce_lamp_order.size(), k_most_bounce_lamps);
+    std::ranges::partial_sort(m_bounce_lamp_order,
+                              m_bounce_lamp_order.begin() + static_cast<std::ptrdiff_t>(count));
+    Vec4* const texels =
+        &m_light_data[k_first_room_texel + std::size_t{k_most_rooms} * k_texels_per_room +
+                      k_last_scene_texels];
+    texels[0] = {static_cast<float>(count), 0.0f, 0.0f, 0.0f};
+    for (std::size_t at = 0; at < count; ++at) {
+        const Light& light = frame.lights[m_bounce_lamp_order[at].second];
+        const bool spot = light.type == LightType::Spot;
+        texels[1 + at * 3] = extend(light.position, light.range);
+        texels[2 + at * 3] =
+            extend(light.color * light.intensity,
+                   spot ? std::cos(std::max(light.outer_angle, light.inner_angle)) : -2.0f);
+        texels[3 + at * 3] =
+            extend(spot ? core::normalized(light.direction) : Vec3{}, std::cos(light.inner_angle));
+    }
+}
+
+float ForwardRenderer::light_frames(const Frame& frame) {
+    m_lights_now.clear();
+    if (frame.sun.has_value()) {
+        m_lights_now.emplace_back(frame.sun->direction, frame.sun->color * frame.sun->intensity);
+    }
+    for (const Light& light : frame.lights) {
+        m_lights_now.emplace_back(light.position, light.color * light.intensity);
+    }
+    // A sun that crosses the sky in minutes changes less than this in a frame.
+    bool changed = m_lights_now.size() != m_lights_before.size();
+    for (std::size_t at = 0; !changed && at < m_lights_now.size(); ++at) {
+        const auto& [place, color] = m_lights_now[at];
+        const auto& [old_place, old_color] = m_lights_before[at];
+        changed = core::length(place - old_place) > 0.003f ||
+                  core::length(color - old_color) >
+                      0.02f * std::max(core::length(color), core::length(old_color));
+    }
+    std::swap(m_lights_before, m_lights_now);
+    // Back to many little by little, as what is left of the old light fades.
+    m_light_frames =
+        changed ? k_fewest_light_frames : std::min(m_light_frames + 1.0f, k_most_light_frames);
+    return m_light_frames;
+}
+
+void ForwardRenderer::draw_ray_pass(rhi::CommandList& commands, const FrameUniforms& uniforms,
+                                    rhi::PipelineHandle pipeline, rhi::TextureHandle target,
+                                    platform::SurfaceSize size,
+                                    const std::function<void()>& bind_textures) {
+    m_screen.size.z = static_cast<float>(size.width);
+    m_screen.size.w = static_cast<float>(size.height);
+    commands.begin_render_pass(rhi::RenderTargets{.color = target, .clear_depth = std::nullopt});
+    commands.bind_pipeline(pipeline);
+    commands.set_uniforms(std::as_bytes(std::span(&uniforms, 1)));
+    commands.set_draw_uniforms(std::as_bytes(std::span(&m_screen, 1)));
+    commands.bind_texture(rhi::k_depth_read_slot, m_hdr_depth.get());
+    commands.bind_texture(k_motion_slot, m_motion.get());
+    bind_textures();
+    commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
+                           static_cast<std::uint32_t>(k_screen_triangle.size()));
+    commands.end_render_pass();
+}
+
+void ForwardRenderer::draw_bounces(rhi::CommandList& commands, const Frame& frame,
+                                   const FrameUniforms& uniforms, bool decals) {
+    DREAM_PROFILE_ZONE("Reflections and light by rays");
+    const bool reflects = m_mirror.exists();
+    const bool lights = m_bounce_light[0].exists();
+    const float light_frames_now = light_frames(frame);
+    const std::size_t older = m_newest_bounce;
+    m_newest_bounce = 1 - older;
+    m_screen.temporal.y = m_bounce_history_usable ? 1.0f : 0.0f;
+    m_screen.rays.y = m_settings.ray_lamp_radius;
+    m_screen.bounces = {0.0f, lights ? static_cast<float>(m_settings.ray_light_samples) : 0.0f,
+                        m_settings.ray_reflection_roughness,
+                        static_cast<float>(m_frame_number % 1024)};
+    // What light_from reads, which the lights' texture has a slot of its own for here.
+    const auto bind_light = [&] {
+        if (uniforms.environment.x > 0.0f) {
+            commands.bind_texture(k_environment_slot, frame.environment->radiance);
+        }
+        if (m_room_light.exists()) {
+            commands.bind_texture(k_room_slot, m_room_light.get());
+        }
+        if (m_last_scene_view.has_value()) {
+            commands.bind_texture(k_last_scene_slot, m_last_scene.get());
+        }
+        commands.bind_texture(k_decal_color_slot, m_light_texture.get());
+        if (reflects) {
+            commands.bind_texture(k_decal_surface_slot, m_ray_surface.get());
+        }
+    };
+    if (reflects) {
+        m_screen.bounces.x = decals ? 1.0f : 0.0f;
+        draw_ray_pass(commands, uniforms, m_pipelines->ray_surface.get(), m_ray_surface.get(),
+                      m_hdr_size, [&] {
+                          if (decals) {
+                              commands.bind_texture(k_decal_color_slot, m_decal_color.get());
+                              commands.bind_texture(k_decal_surface_slot, m_decal_surface.get());
+                          }
+                      });
+        draw_ray_pass(commands, uniforms, m_pipelines->mirror.get(), m_mirror.get(), m_hdr_size,
+                      bind_light);
+        draw_ray_pass(commands, uniforms, m_pipelines->mirror_sum.get(),
+                      m_mirror_history[m_newest_bounce].get(), m_hdr_size, [&] {
+                          bind_light();
+                          commands.bind_texture(m_mirror.get());
+                          commands.bind_texture(k_screen_slot, m_mirror_history[older].get());
+                      });
+    }
+    if (lights) {
+        const platform::SurfaceSize half = half_size(m_hdr_size);
+        draw_ray_pass(commands, uniforms, m_pipelines->bounce_light.get(), m_bounce_light[0].get(),
+                      half, bind_light);
+        m_screen.bounces.x = light_frames_now;
+        draw_ray_pass(commands, uniforms, m_pipelines->bounce_light_sum.get(),
+                      m_bounce_light_history[m_newest_bounce].get(), half, [&] {
+                          bind_light();
+                          commands.bind_texture(m_bounce_light[0].get());
+                          commands.bind_texture(k_screen_slot, m_bounce_light_history[older].get());
+                      });
+        // From the sum, which stays as it is for the next frame, then back and forth.
+        rhi::TextureHandle from = m_bounce_light_history[m_newest_bounce].get();
+        for (std::size_t run = 0; run < k_smoothing_runs; ++run) {
+            const rhi::TextureHandle to = m_bounce_light[run % 2].get();
+            m_screen.bounces.x = static_cast<float>(1u << run);
+            draw_ray_pass(commands, uniforms, m_pipelines->bounce_light_smooth.get(), to, half,
+                          [&] { commands.bind_texture(from); });
+            from = to;
+        }
+    }
+    m_screen.bounces.x = reflects ? 1.0f : 0.0f;
+    draw_ray_pass(commands, uniforms, m_pipelines->bounces.get(), m_bounces.get(),
+                  {m_hdr_size.width, m_hdr_size.height * 2}, [&] {
+                      if (reflects) {
+                          commands.bind_texture(m_mirror_history[m_newest_bounce].get());
+                          commands.bind_texture(k_decal_surface_slot, m_ray_surface.get());
+                      }
+                      if (lights) {
+                          commands.bind_texture(k_screen_slot,
+                                                m_bounce_light[(k_smoothing_runs - 1) % 2].get());
+                      }
+                  });
+    m_bounce_history_usable = true;
 }
 
 void ForwardRenderer::draw_ray_shadows(rhi::CommandList& commands, const FrameUniforms& uniforms,
@@ -6292,32 +6725,18 @@ void ForwardRenderer::draw_ray_shadows(rhi::CommandList& commands, const FrameUn
         (lamp == 0 ? m_screen.ray_lamp_offsets.x : m_screen.ray_lamp_offsets.y) =
             m_ray_lamps[lamp].normal_offset;
     }
-    m_screen.size.z = m_screen.size.x;
-    m_screen.size.w = m_screen.size.y;
-    const auto draw = [&](rhi::PipelineHandle pipeline, rhi::TextureHandle target,
-                          const auto& bind_textures) {
-        commands.begin_render_pass(
-            rhi::RenderTargets{.color = target, .clear_depth = std::nullopt});
-        commands.bind_pipeline(pipeline);
-        commands.set_uniforms(std::as_bytes(std::span(&uniforms, 1)));
-        commands.set_draw_uniforms(std::as_bytes(std::span(&m_screen, 1)));
-        commands.bind_texture(rhi::k_depth_read_slot, m_hdr_depth.get());
-        commands.bind_texture(k_motion_slot, m_motion.get());
-        bind_textures();
-        commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
-                               static_cast<std::uint32_t>(k_screen_triangle.size()));
-        commands.end_render_pass();
-    };
-    draw(m_pipelines->shadow_rays.get(), m_ray_noise.get(), [] {});
-    draw(m_pipelines->shadow_blur.get(), m_ray_light.get(), [&] {
-        commands.bind_texture(m_ray_noise.get());
-        if (leftovers) {
-            commands.bind_texture(rhi::k_shadow_slot, m_leftover_map.get());
-        }
-        if (m_occlusion.exists()) {
-            commands.bind_texture(k_screen_slot, m_occlusion.get());
-        }
-    });
+    draw_ray_pass(commands, uniforms, m_pipelines->shadow_rays.get(), m_ray_noise.get(), m_hdr_size,
+                  [] {});
+    draw_ray_pass(commands, uniforms, m_pipelines->shadow_blur.get(), m_ray_light.get(), m_hdr_size,
+                  [&] {
+                      commands.bind_texture(m_ray_noise.get());
+                      if (leftovers) {
+                          commands.bind_texture(rhi::k_shadow_slot, m_leftover_map.get());
+                      }
+                      if (m_occlusion.exists()) {
+                          commands.bind_texture(k_screen_slot, m_occlusion.get());
+                      }
+                  });
 }
 
 core::Result<void> ForwardRenderer::make_water_grid() {
@@ -6443,6 +6862,7 @@ void ForwardRenderer::draw_prepass(rhi::CommandList& commands, const Frame& fram
          core::dot(m_last_camera->forward, forward) < 0.5f)) {
         m_last_camera.reset();
         m_history_usable = false;
+        m_bounce_history_usable = false;
     }
     const Mat4 last =
         m_last_camera.has_value() ? m_last_camera->view_projection : plain.view_projection;
@@ -6776,6 +7196,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     if (!prepass) {
         m_last_camera.reset();
         m_history_usable = false;
+        m_bounce_history_usable = false;
         m_last_scene_view.reset();
     }
     // The scene is drawn as its camera moved a little sees it, and what is measured against other
@@ -6869,7 +7290,14 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             camera_bounds = core::frustum_from(frame.view->view_projection);
         }
     }
-    m_rays_in_frame = prepass && prepare_rays(commands, frame, stats);
+    m_rays_in_frame = false;
+    m_bounces_in_frame = false;
+    if (prepass) {
+        prepare_rays(commands, frame, stats);
+    }
+    if (m_bounces_in_frame) {
+        uniforms->direction_to_light.w += 2048.0f;
+    }
     if (m_rays_in_frame) {
         // The lit shaders read what rays found beside the ambient occlusion.
         uniforms->direction_to_light.w += m_occlusion.exists() ? 1024.0f : 1024.0f + 256.0f;
@@ -7066,11 +7494,20 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             return;
         }
         bind_lit_scene();
+        if (m_bounces_in_frame) {
+            commands.bind_texture(k_last_scene_slot, m_bounces.get());
+        }
         // Opaque, then cut-out, then blended over both. Each pass binds its own pipelines.
         draw_meshes(commands, frame.meshes, Pass::Opaque, bounds, stats);
         draw_meshes(commands, frame.meshes, Pass::Masked, bounds, stats);
         draw_crowds(commands, frame, Pass::Opaque, 0, stats);
         draw_crowds(commands, frame, Pass::Masked, 0, stats);
+        if (m_bounces_in_frame) {
+            // What blends over the scene looks through the last one, if there is one.
+            commands.bind_texture(k_last_scene_slot, m_last_scene_view.has_value()
+                                                         ? m_last_scene.get()
+                                                         : rhi::TextureHandle{});
+        }
         // The environment where no opaque surface is, before what blends over it.
         if (draw_sky(commands, frame, uniform_bytes())) {
             commands.set_uniforms(uniform_bytes());
@@ -7100,6 +7537,11 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         }
         if (decals) {
             draw_decals(commands, uniforms->view_projection);
+        }
+        if (m_bounces_in_frame) {
+            draw_bounces(commands, frame, *uniforms, decals);
+            stats.ray_reflections = m_mirror.exists();
+            stats.ray_light = m_bounce_light[0].exists();
         }
         if (m_fog_boxes_in_frame) {
             draw_fog(commands, given, *uniforms, shadows || light_shadows);

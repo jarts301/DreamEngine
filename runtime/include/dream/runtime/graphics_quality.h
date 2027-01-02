@@ -68,7 +68,9 @@ struct QualityChanged {
 //     ambient_occlusion = false     # Only 'forward_hd' has it, temporal_anti_aliasing
 //     volumetric_fog = false        # and this, light in fog.
 //     screen_reflections = false    # And this one,
-//     ray_traced_shadows = false    # and this, where the graphics card traces rays.
+//     ray_traced_shadows = false    # and these, where the graphics card traces rays.
+//     ray_traced_reflections = false
+//     ray_traced_light = false
 //     lod_error_scale = 2.0
 //     crowd_reach_scale = 0.5       # How far plants are drawn (ADR 0191).
 //     cost = 0.6                    # What one of the window's pixels costs in this preset, in

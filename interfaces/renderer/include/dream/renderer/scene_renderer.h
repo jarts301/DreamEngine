@@ -177,6 +177,9 @@ struct MeshDraw {
     // Whether its vertices differ from the last frame's in the same buffer, such as a face's (ADR
     // 0198), so that a shadow kept from then doesn't fit.
     bool reshaped = false;
+    // How many vertices `vertices` holds, for a renderer that moves a skinned or reshaped part's
+    // itself so that rays hit them (ADR 0202). 0 when unknown, and rays then miss such a part.
+    std::uint32_t vertex_count = 0;
 };
 
 // One part drawn in thousands of places, such as grass, for which the graphics card itself works
@@ -629,6 +632,9 @@ struct FrameStats {
     // Parts that rays could hit, and the lights, the sun among them, whose shadows rays found.
     std::uint32_t ray_solids = 0;
     std::uint32_t ray_lights = 0;
+    // Whether rays found what surfaces mirror, and the light between them (ADR 0202).
+    bool ray_reflections = false;
+    bool ray_light = false;
 };
 
 // What the renderer can do on this device with this project's settings, whatever the quality in use
@@ -642,6 +648,9 @@ struct Features {
     bool upscaling = false;
     // Shadows by rays, where the graphics card traces them (ADR 0201).
     bool ray_traced_shadows = false;
+    // Reflections, and light between surfaces, by the same rays (ADR 0202).
+    bool ray_traced_reflections = false;
+    bool ray_traced_light = false;
 
     friend bool operator==(const Features&, const Features&) = default;
 };
@@ -674,6 +683,11 @@ struct Quality {
     bool screen_reflections = true;
     // Shadows by rays. Without them, shadows come from shadow maps (ADR 0201).
     bool ray_traced_shadows = true;
+    // Reflections by rays. Without them, those of the screen, if it has them; and light between
+    // surfaces by rays, without which it comes evenly from all around, or from what was worked out
+    // for the room (ADR 0202).
+    bool ray_traced_reflections = true;
+    bool ray_traced_light = true;
     // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
     float lod_error_scale = 1.0f;
     // Multiplies how far from the camera copies of crowds are drawn, and cast shadows (ADR 0191).

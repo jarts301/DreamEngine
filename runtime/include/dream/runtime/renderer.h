@@ -465,6 +465,13 @@ public:
     [[nodiscard]] std::uint32_t last_ray_solid_count() const noexcept {
         return m_last_stats.ray_solids;
     }
+    // Whether rays found the last frame's reflections, and its light between surfaces (ADR 0202).
+    [[nodiscard]] bool has_ray_traced_reflections() const noexcept {
+        return m_last_stats.ray_reflections;
+    }
+    [[nodiscard]] bool has_ray_traced_light() const noexcept {
+        return m_last_stats.ray_light;
+    }
 
     // How many rooms the last frame drew with light worked out beforehand (ADR 0187).
     [[nodiscard]] std::uint32_t last_baked_room_count() const noexcept {

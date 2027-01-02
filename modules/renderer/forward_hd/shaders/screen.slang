@@ -20,7 +20,8 @@ struct ScreenUniforms {
     // Ambient occlusion's. x: how far it reaches, in meters. y: how strong it is, as a power. z: the
     // frame's place in the noise's cycle.
     float4 occlusion;
-    // Temporal anti-aliasing's. x: 1 when there is a last frame to add to.
+    // Temporal anti-aliasing's. x: 1 when there is a last frame to add to. y: the same for what rays
+    // found.
     float4 temporal;
     // Shadows by rays' (ADR 0201). x: the sun's size, as the tangent of half the angle it is seen
     // at. y: the lamps' radius, in meters. z: how many rays a pixel sends to each light. w: 1 when
@@ -33,6 +34,10 @@ struct ScreenUniforms {
     // How far to move a surface along its normal before looking each lamp up there, for each meter
     // from it.
     float4 ray_lamp_offsets;
+    // Reflections and light between surfaces by rays' (ADR 0202). x: what the pass says it is. y: how
+    // many rays a pixel sends for the light, 0 without it. z: how rough a surface may be to mirror by
+    // rays. w: the frame's place in the noise's cycle.
+    float4 bounces;
 };
 
 #if defined(DREAM_SCREEN_PER_DRAW)

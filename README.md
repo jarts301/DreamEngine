@@ -538,7 +538,8 @@ then add what only this renderer draws:
 - **[Light for rooms](#light-for-rooms)**, worked out beforehand, and reflections of what is on screen.
 - **[Plants and water](#nature)**, thousands of plants and lakes with waves.
 - **[Mesh shaders](docs/guides/pc-graphics.md#very-detailed-models)** for models of hundreds of thousands of triangles, on cards that have them.
-- **[Shadows by rays](docs/guides/pc-graphics.md#ray-tracing)**, sharp where they start and softer farther on, on cards that trace rays.
+- **[Ray tracing](docs/guides/pc-graphics.md#ray-tracing)** on cards that have it: shadows that soften farther on, reflections of what
+  the camera doesn't see, and light that goes on from wall to wall, with characters in all three.
 - **[Texture streaming](docs/guides/texture-streaming.md)**, so large textures fit in a small graphics card.
 
 For slower graphics cards, `upscaler = ["fsr", "null"]` draws the scene smaller than the window and
@@ -551,8 +552,8 @@ settings menu.
 [0163](docs/adr/0163-forward-hd-renderer.md), [0164](docs/adr/0164-light-in-fog.md),
 [0165](docs/adr/0165-decals-and-light-patterns.md), [0166](docs/adr/0166-color-grading.md),
 [0167](docs/adr/0167-upscaling.md), [0168](docs/adr/0168-pipeline-cache.md),
-[0169](docs/adr/0169-what-the-graphics-card-can-do.md), [0200](docs/adr/0200-ray-scenes.md) and
-[0201](docs/adr/0201-shadows-by-rays.md) record the design.
+[0169](docs/adr/0169-what-the-graphics-card-can-do.md), [0200](docs/adr/0200-ray-scenes.md),
+[0201](docs/adr/0201-shadows-by-rays.md) and [0202](docs/adr/0202-reflections-and-light-by-rays.md) record the design.
 
 ## Environment lighting and bloom
 
@@ -1252,8 +1253,8 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | Interface | Backends | Windows | Android | Notes |
 |---|---|---|---|---|
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
-| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants, water, mesh shaders and shadows by rays (ADR 0163 to 0166, 0187, 0188, 0191, 0193, 0194 and 0201). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
-| `ray_scene` | `hardware`, `null` | all | all | Keeps the world ready for rays, with which `forward_hd` finds shadows, on graphics cards that trace them, with `vulkan` and `[rhi] ray_tracing = true`; with `null`, or elsewhere, there are shadow maps. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#ray-tracing). |
+| `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants, water, mesh shaders, and shadows, reflections and light by rays (ADR 0163 to 0166, 0187, 0188, 0191, 0193, 0194, 0201 and 0202). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
+| `ray_scene` | `hardware`, `null` | all | all | Keeps the world ready for rays, with which `forward_hd` finds shadows, reflections and light between surfaces, on graphics cards that trace them, with `vulkan` and `[rhi] ray_tracing = true`; with `null`, or elsewhere, there are shadow maps and even light. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#ray-tracing). |
 | `upscaler` | `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
 | `mesh_clusterer` | `meshoptimizer`, `null` | all | all | Splits detailed models into clusters, which `forward_hd` with `vulkan` draws with mesh shaders where the graphics card has them, leaving out what isn't seen; `null` makes none. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#very-detailed-models). |

@@ -4,6 +4,7 @@
 #include "dream/core/result.h"
 #include "dream/rhi/rhi.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -12,6 +13,13 @@ namespace dream::ray_scene {
 
 // Triangles somewhere in the world that light can't go through, as a renderer draws them.
 struct Solid {
+    // Which rays hit it: those whose mask has a bit in common with this one.
+    std::uint8_t mask = 0xFF;
+    // Whether a shader decides where it has holes, as of a leaf cut out of its picture.
+    bool has_holes = false;
+    // Whether its vertices are in a Storage buffer that compute shaders write in every frame, as a
+    // character's are (ADR 0202).
+    bool changes = false;
     // A Vertex buffer, whose vertices start with their position, a Float3, and are `vertex_stride`
     // bytes apart; and an Index buffer, and which of its 32-bit indices.
     rhi::BufferHandle vertices;
@@ -20,6 +28,9 @@ struct Solid {
     std::uint32_t first_index = 0;
     std::uint32_t index_count = 0;
     core::Mat4 to_world;
+    // What shaders find where a ray hits it, as rhi::RayInstance has them.
+    std::array<rhi::TextureHandle, 4> textures{};
+    std::array<float, 12> values{};
 };
 
 // Keeps the world in the form that a graphics card's ray tracing goes through, so a renderer's

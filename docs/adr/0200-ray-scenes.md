@@ -46,6 +46,7 @@ draw as they did.
 
 - Characters aren't in the scene, as their joints move them in the vertex shader. Neither are plants, parts with
   holes cut out of a texture, and those that a game's shader moves. Characters come with reflections, which need them.
+  (Characters and cut-out parts are since [ADR 0202](0202-reflections-and-light-by-rays.md).)
 - A scene takes memory on the graphics card beside the meshes. How much depends on the driver.
 - At most 65,536 parts are in a scene.
 - No card of AMD's or Intel's has been tried yet.

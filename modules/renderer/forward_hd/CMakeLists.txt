@@ -48,6 +48,14 @@ dream_add_module(renderer forward_hd
         shaders/hd_ambient_occlusion_blur.slang
         shaders/hd_shadow_rays.slang
         shaders/hd_shadow_blur_rays.slang
+        shaders/hd_skin_rays_compute.slang
+        shaders/hd_ray_surface_rays.slang
+        shaders/hd_mirror_rays.slang
+        shaders/hd_mirror_sum_rays.slang
+        shaders/hd_light_rays.slang
+        shaders/hd_light_sum_rays.slang
+        shaders/hd_light_smooth_rays.slang
+        shaders/hd_bounces_rays.slang
         shaders/hd_temporal.slang
         shaders/hd_last_scene.slang
         shaders/hd_fog_light.slang

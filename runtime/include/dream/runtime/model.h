@@ -443,6 +443,8 @@ struct ModelAsset {
     // keeps the shape it was made with.
     ModelShapes shapes{};
     std::optional<GpuBuffer> shape_indices{};
+    // How many vertices there are.
+    std::uint32_t vertex_count = 0;
 
     // A part's clusters, as the renderer takes them.
     [[nodiscard]] renderer::MeshClusters clusters_of(const ModelPart& part) const {

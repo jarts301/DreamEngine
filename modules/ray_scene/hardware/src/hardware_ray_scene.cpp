@@ -101,7 +101,8 @@ public:
                                                .vertex_stride = solid.vertex_stride,
                                                .indices = solid.indices,
                                                .first_index = solid.first_index,
-                                               .index_count = solid.index_count});
+                                               .index_count = solid.index_count,
+                                               .changes = solid.changes});
                 found = m_meshes
                             .emplace(key, Kept{.mesh = made.has_value() ? made.value()
                                                                         : rhi::RayMeshHandle{}})
@@ -114,9 +115,13 @@ public:
             const std::array<core::Vec4, 4>& columns = solid.to_world.columns;
             m_instances.push_back(
                 {.mesh = found->second.mesh,
+                 .mask = solid.mask,
+                 .has_holes = solid.has_holes,
                  .to_world = {columns[0].x, columns[1].x, columns[2].x, columns[3].x, columns[0].y,
                               columns[1].y, columns[2].y, columns[3].y, columns[0].z, columns[1].z,
-                              columns[2].z, columns[3].z}});
+                              columns[2].z, columns[3].z},
+                 .textures = solid.textures,
+                 .values = solid.values});
             included[index] = 1;
         }
         std::erase_if(m_meshes, [&](const auto& entry) {

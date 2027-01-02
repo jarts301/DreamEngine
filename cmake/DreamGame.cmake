@@ -1272,7 +1272,13 @@ function(_dream_compile_shaders target out_dir_var formats)
             cmake_path(GET source STEM stem)
 
             set(stage_format "${format}")
-            if(stem MATCHES "_compute$")
+            if(stem MATCHES "_rays_compute$")
+                # Makes things ready for rays, which only Vulkan's backend traces.
+                if(NOT format MATCHES "\\|spirv\\|")
+                    continue()
+                endif()
+                set(stages compute)
+            elseif(stem MATCHES "_compute$")
                 set(stages compute)
             elseif(stem MATCHES "_clusters$")
                 # Task and mesh shaders, which only Vulkan's backend draws with (ADR 0194), and which

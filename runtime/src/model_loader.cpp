@@ -325,6 +325,7 @@ core::Result<std::optional<ModelAsset>> ModelUpload::step(const ModelData& data,
         asset.shape_indices.emplace(std::move(*m_shape_indices));
     }
     asset.shapes = std::move(prepared.shapes);
+    asset.vertex_count = static_cast<std::uint32_t>(data.vertices.size());
     asset.cluster_vertices_at = data.clusters.vertices_at;
     asset.cluster_triangles_at = data.clusters.triangles_at;
     asset.skeleton = data.skeleton;
