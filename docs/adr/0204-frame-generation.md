@@ -76,8 +76,8 @@ shown alone.
 
 - On an NVIDIA RTX 5080 with a screen of 75 Hz, and the card busy for 24 of every 27 ms, 8 of 10 pictures
   were handed over 13.1 to 13.7 ms after the one before, and the next frame's drawing held none up. The
-  same with a queue that computes. This was measured with the window hidden, up to where the pictures leave
-  the graphics card, not on the screen itself.
+  same with a queue that computes. This was measured with the window hidden. In a visible one, by the
+  driver's word on when each picture is on screen, all came one refresh after the one before.
 - At 3840 by 2160 it adds 0.3 to 0.5 ms to each frame.
 - Only Vulkan showed two pictures at first. Since [ADR 0205](0205-new-graphics-cards-with-direct3d.md)
   Direct3D 11 and 12 do too. No AMD or Intel card has been tried.

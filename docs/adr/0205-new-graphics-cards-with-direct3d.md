@@ -66,9 +66,10 @@ three.
   the hills in clusters.
 - On an NVIDIA RTX 5080 at 3840 by 2160, the sample's closed room with all rays takes 8.7 ms with Direct3D 12 and
   8.6 with Vulkan.
-- With the card busy for 21 of every 27 ms, and a screen of 75 Hz, the pictures were shown 13.3 ms apart with both
-  Direct3D 11 and 12. The time varied by about 0.5 ms. With a light load it varied by 0.1 to 0.8 ms. This was measured with the window hidden, at the
-  moment when each picture is handed to Windows.
+- On a visible window and a screen of 75 Hz, each picture came on screen exactly one refresh after the one before,
+  by Windows' own count, with both Direct3D 11 and 12. The same with the card busy for 22 of every 27 ms, at 3840 by 2160. With
+  a frame of 29 ms, which is too much for that, about one picture in twelve waited for a second refresh, made ones as often as
+  real ones. With vsync off, the time between two varied by less than 1 ms.
 - The textures for frames of two pictures take memory: 127 MB at 3840 by 2160 with Direct3D 12 and 190 MB with
   Direct3D 11, and two more of the window's buffers. Only while frame generation is on.
 - A build of `forward_hd` for `directx12` now needs a Windows SDK of 10.0.20348 or newer. Every Visual Studio 2022
