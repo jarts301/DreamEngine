@@ -4,7 +4,8 @@
 #                                 [SHADERS <slang-files...>] [MATERIAL_SHADERS <slang-files...>]
 #                                 APPLICATION_ID <id> DISPLAY_NAME <text>
 #                                 NULL_PASS <regex> [FRAMES <n>] [WARP]
-#                                 [VULKAN_VIEWS <view>|<settings>...])
+#                                 [VULKAN_VIEWS <view>|<settings>...]
+#                                 [VIEWS <view>|<variable>=<value>...])
 #
 # Makes dream_<name>, the game itself from dream.toml, and its checks from tests/check.toml.in:
 #
@@ -16,6 +17,8 @@
 #   rasterizer, so build servers without a GPU compare it too (ADR 0021).
 # - For each of VULKAN_VIEWS, dream_<name>_<view>_vulkan_check: Vulkan's check with those settings
 #   in the place of @VIEW@, compared with <name>_<view>.png. For what only shows from some places.
+# - For each of VIEWS, dream_<name>_<view>_<backend>_check for every backend above: the same check
+#   with another value for a variable of the template's own, compared with <name>_<view>.png.
 #
 # tests/check.toml.in is a whole configuration in which @RHI@ is the graphics backend, @RHI_TABLE@
 # its settings, @SCREENSHOT@ the [screenshot] table (empty for the null check), @QUIT_AFTER@ the
@@ -24,7 +27,7 @@ set(DREAM_SAMPLES_COMMON_DIR "${CMAKE_CURRENT_LIST_DIR}/../common")
 
 function(dream_add_feature_sample name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "WARP" "APPLICATION_ID;DISPLAY_NAME;NULL_PASS;FRAMES"
-        "SOURCES;ASSETS;SHADERS;MATERIAL_SHADERS;VULKAN_VIEWS")
+        "SOURCES;ASSETS;SHADERS;MATERIAL_SHADERS;VULKAN_VIEWS;VIEWS")
     if(NOT ARG_FRAMES)
         set(ARG_FRAMES 60)
     endif()
@@ -64,6 +67,17 @@ function(dream_add_feature_sample name)
         list(GET parts 1 view_settings)
         list(APPEND checks "${view_name}_vulkan|vulkan|[rhi.vulkan]\nvalidation = true|${view_settings}")
     endforeach()
+    # The same for each graphics backend, after the rest, as they set variables of the template.
+    set(graphics_checks ${checks})
+    list(FILTER graphics_checks INCLUDE REGEX "^(vulkan|metal|directx|directx12|opengl|opengles)[|]")
+    foreach(view IN LISTS ARG_VIEWS)
+        string(REPLACE "|" ";" parts "${view}")
+        list(GET parts 0 view_name)
+        list(GET parts 1 view_variable)
+        foreach(check IN LISTS graphics_checks)
+            list(APPEND checks "${view_name}_${check}||${view_name}|${view_variable}")
+        endforeach()
+    endforeach()
 
     foreach(check IN LISTS checks)
         string(REPLACE "|" ";" parts "${check}")
@@ -80,6 +94,14 @@ function(dream_add_feature_sample name)
         if(count GREATER 3)
             list(GET parts 3 VIEW)
             string(REPLACE "_vulkan" "" picture "${name}_${backend}")
+        endif()
+        if(count GREATER 5)
+            list(GET parts 4 view_name)
+            set(picture "${name}_${view_name}")
+            list(GET parts 5 view_variable)
+            string(REPLACE "=" ";" view_variable "${view_variable}")
+            list(GET view_variable 0 variable)
+            list(GET view_variable 1 ${variable})
         endif()
         if(backend STREQUAL "null")
             set(SCREENSHOT "")

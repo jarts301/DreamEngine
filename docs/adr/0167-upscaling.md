@@ -43,7 +43,8 @@ again in Slang, under its MIT license, whose text is in each file. `[upscaler] s
   with its depth and motion, which `forward_hd` has; the interface grows by those when a module needs
   them.
 - **Enlarging as frames are added up**, in the pass for temporal anti-aliasing. It may be worth it
-  later, and would take nothing away from this.
+  later, and would take nothing away from this. It came as the module `temporal`
+  ([ADR 0203](0203-upscaling-over-frames.md)).
 - **Upscaling in `forward` too.** Phones pay for each pass more than for pixels, and
   [ADR 0105](0105-graphics-quality.md) measured their presets as they are.
 

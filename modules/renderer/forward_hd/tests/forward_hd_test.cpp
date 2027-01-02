@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -138,6 +139,39 @@ public:
     std::vector<upscaler::Picture> pictures;
     std::vector<platform::SurfaceSize> outputs;
     std::vector<std::optional<rhi::TextureFormat>> targets;
+};
+
+// One that adds up frames.
+class FakeAdder final : public upscaler::Upscaler {
+public:
+    core::Result<void> start(rhi::Device&) override {
+        return {};
+    }
+    core::Result<void> load_shaders(const upscaler::FileReader&) override {
+        return {};
+    }
+    bool upscale(rhi::CommandList&, const upscaler::Picture&, platform::SurfaceSize) override {
+        ++pictures;
+        return false;
+    }
+    void draw(rhi::CommandList&, std::optional<rhi::TextureFormat>) override {}
+    bool adds_up_frames() const override {
+        return true;
+    }
+    rhi::TextureHandle add_up(rhi::CommandList&, const upscaler::Scene& scene,
+                              platform::SurfaceSize output) override {
+        scenes.push_back(scene);
+        outputs.push_back(output);
+        return works ? rhi::TextureHandle{.index = 900, .generation = 1} : rhi::TextureHandle{};
+    }
+    std::string_view describe() const override {
+        return "fake";
+    }
+
+    bool works = true;
+    int pictures = 0;
+    std::vector<upscaler::Scene> scenes;
+    std::vector<platform::SurfaceSize> outputs;
 };
 
 const std::vector<rhi::TextureFormat> k_all_targets{rhi::TextureFormat::Rg11B10Float,
@@ -534,6 +568,61 @@ TEST_CASE("forward_hd refuses settings it doesn't know") {
     CHECK_FALSE(Hd("[renderer]\nambient_occlusion_radius = 0.0\n").started.has_value());
     CHECK_FALSE(Hd("[renderer]\nambient_occlusion_strength = 9.0\n").started.has_value());
     CHECK_FALSE(Hd("[renderer]\nanti_aliasing = \"fxaa\"\n").started.has_value());
+}
+
+TEST_CASE("forward_hd gives an upscaler that adds up frames the scene before tone mapping") {
+    FakeAdder upscaler;
+    Hd hd(k_no_bloom, k_all_targets, &upscaler);
+    const std::array meshes{part(1, {})};
+
+    // At full size, the renderer smooths edges itself.
+    CHECK_FALSE(hd.draw(meshes).upscaled);
+    CHECK(upscaler.scenes.empty());
+
+    Quality quality;
+    quality.render_scale = 0.5f;
+    REQUIRE(hd.renderer->set_quality(quality));
+    CHECK(hd.draw(meshes).upscaled);
+    const auto passes = hd.target_passes();
+    CHECK(hd.draw(meshes).upscaled);
+    REQUIRE(upscaler.scenes.size() == 2);
+    CHECK(upscaler.pictures == 0);
+    CHECK(upscaler.outputs[0] == k_size);
+    const upscaler::Scene& first = upscaler.scenes[0];
+    const upscaler::Scene& second = upscaler.scenes[1];
+    CHECK(first.color.is_valid());
+    CHECK(first.depth.is_valid());
+    CHECK(first.motion.is_valid());
+    CHECK(first.size == platform::SurfaceSize{400, 300});
+    CHECK(first.z_near == Approx(0.1f));
+    CHECK(first.z_far == Approx(100.0f));
+    CHECK(first.starts_over);
+    CHECK_FALSE(second.starts_over);
+    // Each frame is moved elsewhere, by half a pixel at most.
+    CHECK(first.jitter.x != second.jitter.x);
+    CHECK(std::abs(second.jitter.x) <= 0.5f);
+    CHECK(std::abs(second.jitter.y) <= 0.5f);
+    // A camera that stands still takes every place to itself.
+    CHECK(second.clip_to_last.columns[0].x == Approx(1.0f));
+    CHECK(second.clip_to_last.columns[3].x == Approx(0.0f));
+
+    // A camera that jumped elsewhere starts over.
+    CHECK(hd.draw(meshes, Vec3{0.0f, 0.0f, 50.0f}).upscaled);
+    CHECK(upscaler.scenes[2].starts_over);
+
+    // When it makes nothing, the renderer smooths edges itself from the next frame on.
+    upscaler.works = false;
+    CHECK_FALSE(hd.draw(meshes).upscaled);
+    CHECK_FALSE(hd.draw(meshes).upscaled);
+    CHECK(upscaler.scenes.size() == 4);
+    CHECK(hd.target_passes() > passes);
+
+    // Without anti-aliasing there is nothing to add up.
+    upscaler.works = true;
+    quality.temporal_anti_aliasing = false;
+    REQUIRE(hd.renderer->set_quality(quality));
+    CHECK_FALSE(hd.draw(meshes).upscaled);
+    CHECK(upscaler.scenes.size() == 4);
 }
 
 TEST_CASE("forward_hd gives an upscaler the scene drawn smaller than the window") {

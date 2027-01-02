@@ -4,23 +4,23 @@
 // Read where the material has them, as for the standard surface. A missing texture reads as white,
 // except the normal map, which reads as flat.
 float4 base_color_map(float2 uv) {
-    return base_color_texture.Sample(uv);
+    return DREAM_SAMPLE(base_color_texture, uv);
 }
 
 float3 normal_map(float2 uv) {
-    return normal_texture.Sample(uv).xyz * 2.0 - 1.0;
+    return DREAM_SAMPLE(normal_texture, uv).xyz * 2.0 - 1.0;
 }
 
 float2 metallic_roughness_map(float2 uv) {
-    return metallic_roughness_texture.Sample(uv).bg;
+    return DREAM_SAMPLE(metallic_roughness_texture, uv).bg;
 }
 
 float occlusion_map(float2 uv) {
-    return occlusion_texture.Sample(uv).r;
+    return DREAM_SAMPLE(occlusion_texture, uv).r;
 }
 
 float3 emissive_map(float2 uv) {
-    return emissive_texture.Sample(uv).rgb;
+    return DREAM_SAMPLE(emissive_texture, uv).rgb;
 }
 
 float3 sun_direction() {

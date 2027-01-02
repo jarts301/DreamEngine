@@ -37,6 +37,9 @@ ConstantBuffer<FrameUniforms> frame : register(b0);
 Sampler2D base_color_texture;
 
 #include "../../forward/shaders/exact.slang"
+// Cut-out parts are cut here just as the lit pass cuts them.
+#define DREAM_FINER_TEXTURES 1
+#include "../../forward/shaders/textures.slang"
 
 #if defined(DREAM_MATERIAL)
 [[vk::binding(4, 0)]]
@@ -225,7 +228,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     pixel.model_position = input.model_position;
     game::Surface surface;
     surface.base_color =
-        base_color_texture.Sample(input.uv) * float4(1.0, 1.0, 1.0, input.alpha_and_cutoff.x);
+        DREAM_SAMPLE(base_color_texture, input.uv) * float4(1.0, 1.0, 1.0, input.alpha_and_cutoff.x);
     surface.metallic = 0.0;
     surface.roughness = 1.0;
     surface.occlusion = 1.0;
@@ -235,7 +238,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     game::Material.surface(pixel, surface);
     const float alpha = surface.base_color.a;
 #else
-    const float alpha = base_color_texture.Sample(input.uv).a * input.alpha_and_cutoff.x;
+    const float alpha = DREAM_SAMPLE(base_color_texture, input.uv).a * input.alpha_and_cutoff.x;
 #endif
     if (alpha < input.alpha_and_cutoff.y) {
         discard;

@@ -545,6 +545,8 @@ static_assert(sizeof(MoveUniforms) <= rhi::k_max_draw_uniform_size);
 
 // How many places in a pixel temporal anti-aliasing draws from before it starts again.
 constexpr std::uint32_t k_jitter_cycle = 16;
+// And at most, when an upscaler adds up a smaller scene's frames (ADR 0203).
+constexpr std::uint32_t k_most_jitter_cycle = 128;
 // A camera that moves farther than this from one frame to the next is taken to have cut elsewhere.
 constexpr float k_jump_meters = 10.0f;
 
@@ -2054,6 +2056,7 @@ public:
         // Between frames, as hot reloading calls this, so nothing still draws with the old ones.
         m_pipelines = std::make_unique<Pipelines>(std::move(made).value());
         m_filter_failed = false;
+        m_add_up_failed = {};
         return {};
     }
 
@@ -2086,7 +2089,8 @@ public:
         }
     }
 
-    // Only forward_hd's tone mapping writes the picture that an upscaler reads.
+    // Only forward_hd's tone mapping writes the picture that an upscaler reads, and only it has
+    // what one that adds up frames needs.
     bool set_upscaler([[maybe_unused]] upscaler::Upscaler& upscaler) override {
         if constexpr (k_hd) {
             m_upscaler = m_settings.hdr_format.has_value() ? &upscaler : nullptr;
@@ -2431,6 +2435,8 @@ private:
     core::Result<void> make_hd_pipelines(const FileReader& read_file, Pipelines& made);
     // The frame's camera for the scene: moved by a fraction of a pixel for temporal anti-aliasing.
     [[nodiscard]] View scene_view(const Frame& frame) const;
+    // How far that camera is moved, in pixels of the scene, to the right and down.
+    [[nodiscard]] core::Vec2 jitter(platform::SurfaceSize window) const;
     // Finds where each part was a frame ago, and writes last frame's joints below this one's.
     void prepare_motion(rhi::CommandList& commands, const Frame& frame);
     // The first pass over the scene, and ambient occlusion from it. `uniforms` is the scene's.
@@ -2490,6 +2496,8 @@ private:
     // Adds the scene drawn to the frames before, and returns the sum's image, which the rest of the
     // frame reads in the scene's place. The scene's own without temporal anti-aliasing.
     rhi::TextureHandle draw_temporal(rhi::CommandList& commands);
+    // The same by an upscaler that adds up frames, at the window's size, or an invalid handle.
+    rhi::TextureHandle add_up(rhi::CommandList& commands, const Frame& given, bool prepass);
     // The game's shader for a part, or null for the standard surface.
     [[nodiscard]] MaterialShader* material_shader(MaterialShaderId id) const {
         return id > 0 && id <= m_material_shaders.size() ? m_material_shaders[id - 1].get()
@@ -2671,6 +2679,10 @@ private:
     OwnedTexture m_picture;
     platform::SurfaceSize m_picture_size;
     platform::SurfaceSize m_picture_failed;
+    // Whether the upscaler adds up this frame's scene, in the place of temporal anti-aliasing, and
+    // the window's size at which it couldn't (ADR 0203).
+    bool m_adds_up = false;
+    platform::SurfaceSize m_add_up_failed;
     // The settings drawn with, and the project's, which set_quality lowers them from. Pipelines are
     // made for the project's, so a change of quality makes none.
     Settings m_settings;
@@ -6108,7 +6120,8 @@ void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
         m_ray_noise = make_target(size, k_occlusion_format);
         m_ray_light = make_target(size, k_occlusion_format);
     }
-    if (m_settings.temporal) {
+    // An upscaler that adds up frames keeps its own.
+    if (m_settings.temporal && !m_adds_up) {
         for (OwnedTexture& history : m_history) {
             history = make_target(size, k_history_format);
         }
@@ -6300,15 +6313,29 @@ void ForwardRenderer::keep_scene(rhi::CommandList& commands, rhi::TextureHandle 
 
 View ForwardRenderer::scene_view(const Frame& frame) const {
     View view = *frame.view;
-    if (m_settings.temporal && m_history[0].exists()) {
-        // Half a pixel at most either way, which is one over the size in clip space.
-        const auto place = static_cast<std::uint32_t>(m_frame_number % k_jitter_cycle);
+    if (m_settings.temporal && (m_history[0].exists() || m_adds_up)) {
+        // A pixel is two over the size in clip space, which has up where the picture has down.
+        const core::Vec2 by = jitter(frame.size);
         view.view_projection = moved_on_screen(
-            view.view_projection,
-            core::Vec2{(halton(place, 2) * 2.0f - 1.0f) / static_cast<float>(m_hdr_size.width),
-                       (halton(place, 3) * 2.0f - 1.0f) / static_cast<float>(m_hdr_size.height)});
+            view.view_projection, core::Vec2{by.x * 2.0f / static_cast<float>(m_hdr_size.width),
+                                             by.y * -2.0f / static_cast<float>(m_hdr_size.height)});
     }
     return view;
+}
+
+core::Vec2 ForwardRenderer::jitter(platform::SurfaceSize window) const {
+    std::uint32_t cycle = k_jitter_cycle;
+    if (m_adds_up) {
+        // The fewer pixels are drawn, the more frames it takes until all of the window's had their
+        // share.
+        const float pixels = static_cast<float>(window.width) * static_cast<float>(window.height);
+        const float drawn =
+            static_cast<float>(m_hdr_size.width) * static_cast<float>(m_hdr_size.height);
+        cycle = std::clamp(static_cast<std::uint32_t>(std::ceil(8.0f * pixels / drawn)),
+                           k_jitter_cycle, k_most_jitter_cycle);
+    }
+    const auto place = static_cast<std::uint32_t>(m_frame_number % cycle);
+    return core::Vec2{halton(place, 2) - 0.5f, 0.5f - halton(place, 3)};
 }
 
 void ForwardRenderer::prepare_motion(rhi::CommandList& commands, const Frame& frame) {
@@ -7170,6 +7197,33 @@ rhi::TextureHandle ForwardRenderer::draw_temporal(rhi::CommandList& commands) {
     return m_history[m_newest_history].get();
 }
 
+rhi::TextureHandle ForwardRenderer::add_up(rhi::CommandList& commands, const Frame& given,
+                                           bool prepass) {
+    if (!m_adds_up || !prepass || !m_motion.exists()) {
+        return {};
+    }
+    DREAM_PROFILE_ZONE("Upscaling");
+    const rhi::TextureHandle made =
+        m_upscaler->add_up(commands,
+                           upscaler::Scene{.color = m_hdr_color.get(),
+                                           .depth = m_hdr_depth.get(),
+                                           .motion = m_motion.get(),
+                                           .size = m_hdr_size,
+                                           .jitter = jitter(given.size),
+                                           .clip_to_last = m_screen.clip_to_last,
+                                           .z_near = given.view->z_near,
+                                           .z_far = given.view->z_far,
+                                           .starts_over = !m_history_usable},
+                           given.size);
+    m_history_usable = made.is_valid();
+    if (!made.is_valid()) {
+        // The next frames have the renderer's own anti-aliasing, and are upscaled without adding
+        // up.
+        m_add_up_failed = given.size;
+    }
+    return made;
+}
+
 FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame& given) {
     FrameStats stats;
 
@@ -7183,7 +7237,16 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                                 std::lround(static_cast<float>(pixels) * m_settings.render_scale)),
                             std::min(pixels, 1u));
         };
-        fit_hdr_targets({scaled(given.size.width), scaled(given.size.height)});
+        const platform::SurfaceSize scene_size{scaled(given.size.width), scaled(given.size.height)};
+        const bool adds_up = m_upscaler != nullptr && m_settings.temporal && m_prepass_always &&
+                             scene_size != given.size && given.size != m_add_up_failed &&
+                             m_upscaler->adds_up_frames();
+        if (adds_up != m_adds_up) {
+            m_adds_up = adds_up;
+            // Made again, with the textures for temporal anti-aliasing or without.
+            m_hdr_size = {};
+        }
+        fit_hdr_targets(scene_size);
     }
     // forward_hd's first pass, whose depth the scene's pipelines are made to draw against.
     ++m_frame_number;
@@ -7219,7 +7282,12 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         const View& camera = *frame.view;
         FrameUniforms values{
             .view_projection = camera.view_projection,
-            .camera_position = extend(camera.eye, 1.0f),
+            // The last is how much coarser to read textures, as a level of detail: finer, where
+            // more pixels are made of the scene's than are drawn (ADR 0203).
+            .camera_position =
+                extend(camera.eye, m_adds_up ? std::log2(static_cast<float>(m_hdr_size.width) /
+                                                         static_cast<float>(given.size.width))
+                                             : 0.0f),
             .direction_to_light = Vec4{0.0f, 1.0f, 0.0f, 0.0f},
             .light_color_and_ambient = Vec4{0.0f, 0.0f, 0.0f, 0.2f},
             .view_or_fog = {},
@@ -7574,7 +7642,10 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             draw_particles(commands, frame, stats, true);
             commands.end_render_pass();
         }
-        const rhi::TextureHandle scene = k_hd ? draw_temporal(commands) : m_hdr_color.get();
+        const rhi::TextureHandle added = add_up(commands, given, prepass);
+        const rhi::TextureHandle scene = added.is_valid() ? added
+                                         : k_hd           ? draw_temporal(commands)
+                                                          : m_hdr_color.get();
         if (prepass) {
             keep_scene(commands, scene, given.view->view_projection);
         }
@@ -7620,7 +7691,10 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
                                    static_cast<std::uint32_t>(k_screen_triangle.size()));
         };
-        if (prepare_picture(given.size)) {
+        if (added.is_valid()) {
+            // As large as the window already.
+            stats.upscaled = true;
+        } else if (prepare_picture(given.size)) {
             commands.begin_render_pass(rhi::RenderTargets{.color = m_picture.get()});
             tone_map(true);
             commands.end_render_pass();
@@ -7629,7 +7703,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                 commands, {.color = m_picture.get(), .size = m_picture_size}, given.size);
         }
         begin_window_pass(commands, rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
-        if (stats.upscaled) {
+        if (stats.upscaled && !added.is_valid()) {
             m_upscaler->draw(commands, m_filtering ? std::optional(k_filter_format) : std::nullopt);
         } else {
             tone_map(false);
