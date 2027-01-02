@@ -2,6 +2,9 @@
 # for the build machine, which is in no game. vcpkg has no port of it.
 set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)
 set(VCPKG_BUILD_TYPE release)
+# vcpkg would add a library path to the Mac's program, which needs none. That breaks its signature,
+# and macOS ends a program whose signature is broken.
+set(VCPKG_FIXUP_MACHO_RPATH OFF)
 
 if(VCPKG_TARGET_IS_WINDOWS)
     set(system windows)

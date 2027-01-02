@@ -132,7 +132,10 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         light += lamps(world, float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0), depth, view, size) *
                  strength;
     }
-    float4 now = float4(min(light, 1000.0), density);
+    // Fog that thins with height is thicker than the texture can hold far under the ground. It would
+    // be infinite there, and blended with the frames before, no number at all, a box nearer each
+    // frame. At 1000 a meter nothing shows through a box either.
+    float4 now = float4(min(light, 1000.0), min(density, 1000.0));
 
     // The middle of the box, where it was a frame ago.
     const float middle = fog_slice_to_depth(box.z + 0.5, reach);
