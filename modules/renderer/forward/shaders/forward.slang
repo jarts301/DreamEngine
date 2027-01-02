@@ -430,8 +430,9 @@ void add_lights(float3 world_position, half3 normal, float3 geometric, half3 to_
 
 #if !defined(DREAM_WATER)
 #if defined(DREAM_HD)
-// Which images of the screen there are to read: 1 for ambient occlusion, 2 for decals, and 4 when
-// shadows by rays are beside the first.
+// Which images of the screen there are to read: 1 for ambient occlusion, 2 for decals, 4 when
+// shadows by rays are beside the first, and 8 for what rays brought back of reflections and light
+// between surfaces, in the last scene's place (ADR 0202).
 uint screen_images() {
     return uint(frame.direction_to_light.w + 0.5) / 256;
 }
@@ -666,9 +667,31 @@ float4 fragment_main(VertexOutput input) : SV_Target {
         room_light(input.world_position, geometric, normal, reflected, roughness);
     received = received * (1.0 - room.matte_share) + room.matte;
     mirrored = mirrored * (1.0 - room.mirrored_share) + room.mirrored;
-    const float4 on_screen = screen_reflection(input.world_position, geometric, to_camera,
-                                               reflected, roughness, input.position.xy);
-    mirrored = lerp(mirrored, on_screen.rgb, on_screen.a);
+    // How much of each rays brought back, which already has in it what keeps light out.
+    float2 by_rays = float2(0.0, 0.0);
+#if defined(DREAM_SPIRV)
+    // Only Vulkan's backend traces rays.
+    const bool traced = (screen_images() & 8) != 0 && !has_feature(input, k_feature_blend);
+    if (traced) {
+        const int2 texel = int2(input.position.xy);
+        const int below = int(light_texel(k_last_scene_texel + 5).y + 0.5);
+        const float4 mirrored_by_rays = last_scene.Load(int3(texel, 0));
+        const float4 received_by_rays = last_scene.Load(int3(texel.x, texel.y + below, 0));
+        received = lerp(received, received_by_rays.rgb, received_by_rays.a);
+        // A rough surface mirrors about what it receives.
+        by_rays = float2(received_by_rays.a * smoothstep(0.25, 0.6, roughness), received_by_rays.a);
+        mirrored = lerp(mirrored, received_by_rays.rgb, by_rays.x);
+        mirrored = lerp(mirrored, mirrored_by_rays.rgb, mirrored_by_rays.a);
+        by_rays.x = max(by_rays.x, mirrored_by_rays.a);
+    }
+#else
+    const bool traced = false;
+#endif
+    if (!traced) {
+        const float4 on_screen = screen_reflection(input.world_position, geometric, to_camera,
+                                                   reflected, roughness, input.position.xy);
+        mirrored = lerp(mirrored, on_screen.rgb, on_screen.a);
+    }
     diffuse_light += diffuse_color * relaxed(received * occlusion);
     specular_light +=
         ambient_specular(f0, roughness, n_dot_v) * relaxed(mirrored * occlusion);
@@ -693,11 +716,15 @@ float4 fragment_main(VertexOutput input) : SV_Target {
 
 #if defined(DREAM_HD)
     // Only the light from all around is kept out: the sun and lamps have shadows of their own.
+    // Of what rays brought back, it is kept out of only the small creases that they blur over.
     const float screened = screen_occlusion(input);
+    const float creases = lerp(screened, sqrt(screened), by_rays.y);
     diffuse_light = direct_diffuse + (diffuse_light - direct_diffuse) *
-                                         half3(bounced(screened, float3(diffuse_color)));
-    specular_light = direct_specular + (specular_light - direct_specular) *
-                                           half(reflected_occlusion(screened, n_dot_v, roughness));
+                                         half3(bounced(creases, float3(diffuse_color)));
+    specular_light =
+        direct_specular + (specular_light - direct_specular) *
+                              half(lerp(reflected_occlusion(screened, n_dot_v, roughness), 1.0,
+                                        by_rays.x));
 #endif
 
     // A blended surface lets light through where it is transparent, so its diffuse light fades

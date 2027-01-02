@@ -7,8 +7,9 @@
 Sampler2D last_scene : register(t18) : register(s14);
 
 // After the rooms', in the lights' texture: the last frame's view-projection as columns; then
-// whether there is one, the frame's place in the noise's cycle, and how far to look, in meters;
-// then the picture's size.
+// whether to follow reflections through it, the frame's place in the noise's cycle, how far to look,
+// in meters, and whether there is one; then the picture's size. With rays (ADR 0202), 97 texels more
+// follow, as ray_light.slang has them.
 static const int k_last_scene_texel = k_first_room + k_most_rooms * k_texels_per_room;
 static const int k_reflection_steps = 24;
 // Rougher than the second, nothing is followed, and between them it fades.

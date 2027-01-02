@@ -804,11 +804,15 @@ public:
     std::vector<ray_scene::Solid> seen;
 };
 
+// Shadows alone by rays, without reflections and light between surfaces.
+constexpr std::string_view k_only_ray_shadows =
+    "[renderer]\nbloom = false\nray_traced_reflections = false\nray_traced_light = false\n";
+
 // A renderer with a ray scene, and a frame with the sun.
 struct Traced : Hd {
     FakeRayScene scene;
 
-    explicit Traced(std::string_view settings = k_no_bloom) : Hd(settings) {
+    explicit Traced(std::string_view settings = k_only_ray_shadows) : Hd(settings) {
         takes = renderer->set_ray_scene(scene);
         REQUIRE(renderer
                     ->load_shaders([](std::string_view) -> core::Result<std::vector<std::byte>> {
@@ -863,11 +867,6 @@ TEST_CASE("forward_hd keeps the shadow map for what rays say nothing about") {
 TEST_CASE("forward_hd draws what rays don't hit into a shadow map of its own") {
     Traced hd;
     std::array meshes{caster(1, {}), caster(2, {})};
-    SUBCASE("cut-out parts") {
-        meshes[1].material.alpha_mode = AlphaMode::Mask;
-        hd.draw(meshes);
-        CHECK(hd.draw(meshes).ray_solids == 1);
-    }
     SUBCASE("parts whose shape changes") {
         meshes[1].reshaped = true;
         hd.draw(meshes);
@@ -928,7 +927,8 @@ TEST_CASE("forward_hd draws shadow maps when there are no rays") {
         CHECK(hd.renderer->features().ray_traced_shadows);
     }
     SUBCASE("as the project has turned them off") {
-        const Traced hd("[renderer]\nray_traced_shadows = false\n");
+        const Traced hd("[renderer]\nray_traced_shadows = false\n"
+                        "ray_traced_reflections = false\nray_traced_light = false\n");
         CHECK_FALSE(hd.takes);
         CHECK_FALSE(hd.renderer->features().ray_traced_shadows);
     }
@@ -937,9 +937,113 @@ TEST_CASE("forward_hd draws shadow maps when there are no rays") {
 TEST_CASE("forward_hd refuses settings for rays that make no sense") {
     for (const std::string_view setting :
          {"ray_traced_shadows = 1", "ray_traced_sun_size = 30.0", "ray_traced_lamp_radius = -1.0",
-          "ray_traced_shadow_rays = 0"}) {
+          "ray_traced_shadow_rays = 0", "ray_traced_light = 1", "ray_traced_light_rays = 9",
+          "ray_traced_reflection_roughness = 0.0"}) {
         CAPTURE(setting);
         CHECK_FALSE(
             Hd(std::string("[renderer]\n") + std::string(setting) + "\n").started.has_value());
     }
+}
+
+TEST_CASE("forward_hd finds reflections and light between surfaces by rays (ADR 0202)") {
+    Traced hd(k_no_bloom);
+    REQUIRE(hd.takes);
+    CHECK(hd.renderer->features().ray_traced_reflections);
+    CHECK(hd.renderer->features().ray_traced_light);
+    std::array meshes{caster(1, {}), part(2, {}), part(3, {})};
+    meshes[1].material.base_color = {0.5f, 0.25f, 0.125f, 1.0f};
+    meshes[1].material.emissive = {1.0f, 2.0f, 3.0f};
+    meshes[1].material.roughness = 0.75f;
+    meshes[2].material.alpha_mode = AlphaMode::Blend;
+    hd.draw(meshes);
+    FrameStats stats = hd.draw(meshes);
+    CHECK(stats.ray_reflections);
+    CHECK(stats.ray_light);
+    CHECK(stats.ray_lights == 1);
+    // What casts no shadow is seen all the same, by the rays that look for what is seen.
+    REQUIRE(hd.scene.seen.size() == 2);
+    CHECK(hd.scene.seen[0].mask == 3);
+    CHECK(hd.scene.seen[1].mask == 2);
+    CHECK(hd.scene.seen[1].values[1] == 0.25f);
+    CHECK(hd.scene.seen[1].values[6] == 3.0f);
+    CHECK(hd.scene.seen[1].values[9] == 0.75f);
+    // The usual five, the shadow map for what blends and its rays' two, the last scene's, and
+    // theirs: the surfaces, two for reflections, six for the light and one for both.
+    const auto all = hd.target_passes();
+    CHECK(all == 19);
+
+    SUBCASE("without reflections") {
+        CHECK(hd.renderer->set_quality(Quality{.ray_traced_reflections = false}));
+        hd.draw(meshes);
+        stats = hd.draw(meshes);
+        CHECK_FALSE(stats.ray_reflections);
+        CHECK(stats.ray_light);
+        CHECK(hd.target_passes() == all - 3);
+    }
+    SUBCASE("without the light") {
+        CHECK(hd.renderer->set_quality(Quality{.ray_traced_light = false}));
+        hd.draw(meshes);
+        stats = hd.draw(meshes);
+        CHECK(stats.ray_reflections);
+        CHECK_FALSE(stats.ray_light);
+        CHECK(hd.target_passes() == all - 6);
+    }
+    SUBCASE("without a light that casts shadows") {
+        hd.more.sun.reset();
+        stats = hd.draw(meshes);
+        CHECK(stats.ray_light);
+        CHECK(stats.ray_lights == 0);
+    }
+    SUBCASE("without a scene, as it couldn't be built") {
+        hd.scene.works = false;
+        stats = hd.draw(meshes);
+        CHECK_FALSE(stats.ray_reflections);
+        CHECK_FALSE(stats.ray_light);
+    }
+}
+
+TEST_CASE("forward_hd lets rays through the holes of parts that are cut out") {
+    Traced hd;
+    std::array meshes{caster(1, {}), caster(2, {})};
+    meshes[1].material.alpha_mode = AlphaMode::Mask;
+    meshes[1].material.alpha_cutoff = 0.4f;
+    hd.draw(meshes);
+    CHECK(hd.draw(meshes).ray_solids == 2);
+    CHECK_FALSE(hd.scene.seen[0].has_holes);
+    CHECK(hd.scene.seen[1].has_holes);
+    CHECK(hd.scene.seen[1].values[7] == 0.4f);
+    // No shadow map.
+    CHECK(hd.target_passes() == 7);
+}
+
+TEST_CASE("forward_hd moves characters for rays to hit (ADR 0202)") {
+    Traced hd;
+    const std::vector<Mat4> pose(3, core::translation({1.0f, 0.0f, 0.0f}));
+    // Two parts of one character, and a face whose shape changes.
+    std::array meshes{caster(1, {}), caster(2, {}), caster(3, {})};
+    for (MeshDraw& mesh : meshes) {
+        mesh.vertex_count = 130;
+    }
+    meshes[0].joint_matrices = pose;
+    meshes[1].joint_matrices = pose;
+    meshes[2].reshaped = true;
+    const auto dispatches = [&hd] {
+        return std::ranges::count_if(hd.state.calls, [](const std::string& call) {
+            return call.starts_with("dispatch ") && call.ends_with(" 3x1x1");
+        });
+    };
+    hd.state.calls.clear();
+    CHECK(hd.draw(meshes).ray_solids == 3);
+    CHECK(dispatches() == 2);
+    REQUIRE(hd.scene.seen.size() == 3);
+    CHECK(hd.scene.seen[0].changes);
+    CHECK(hd.scene.seen[0].vertex_stride == 48);
+    CHECK(hd.scene.seen[0].vertices == hd.scene.seen[1].vertices);
+    const rhi::BufferHandle kept = hd.scene.seen[0].vertices;
+    hd.draw(meshes);
+    CHECK(hd.scene.seen[0].vertices == kept);
+    // A face that has stopped changing still isn't where its model has it.
+    meshes[2].reshaped = false;
+    hd.draw(meshes);
+    CHECK(hd.scene.seen[2].changes);
 }

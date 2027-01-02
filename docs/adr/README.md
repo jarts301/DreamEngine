@@ -219,3 +219,4 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0199](0199-swinging-joints.md) | A `spring_bones` interface with `damped`: hair, coats and tails that swing after the body, in the wind and around it |
 | [0200](0200-ray-scenes.md) | A `ray_scene` interface with `hardware`, and ray scenes in `rhi`: the world ready for rays, on graphics cards that trace them |
 | [0201](0201-shadows-by-rays.md) | Shadows of the sun and two lamps by rays in `forward_hd`, with a shadow map for what rays don't hit |
+| [0202](0202-reflections-and-light-by-rays.md) | Reflections and light between surfaces by rays in `forward_hd`, with characters and cut-out parts in the ray scene |

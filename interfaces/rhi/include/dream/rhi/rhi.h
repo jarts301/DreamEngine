@@ -274,6 +274,21 @@ inline constexpr std::uint32_t k_depth_read_slot = 1;
 // Where shaders that trace rays find the scene of CommandList::build_ray_scene (ADR 0200).
 inline constexpr std::uint32_t k_ray_scene_binding = 21;
 
+// And what they find out about what a ray hits (ADR 0202): a descriptor set of its own, whose
+// binding 0 is a StructuredBuffer of one RaySurface for each instance, by CommittedInstanceIndex;
+// binding 1 a SamplerState, linear with mipmaps, repeating; and binding 2 an array of Texture2D,
+// whose first is plain white. In Slang:
+//
+//     struct RaySurface {
+//         float* vertices;    // The mesh's, `stride` floats apart.
+//         uint* indices;      // Three for each triangle, from CommittedPrimitiveIndex() * 3 on.
+//         uint4 textures;     // Where RayInstance::textures are in the array.
+//         uint stride;
+//         uint unused[3];
+//         float4 values[3];   // RayInstance::values.
+//     };
+inline constexpr std::uint32_t k_ray_surface_set = 1;
+
 // The Vulkan binding, and OpenGL texture unit, of a texture slot's texture.
 [[nodiscard]] constexpr std::uint32_t texture_binding(std::uint32_t slot) noexcept {
     return slot < 7 ? slot + 1 : (slot == 7 ? 9 : slot + 6);
@@ -354,20 +369,32 @@ enum class DepthCompare : std::uint8_t {
 // Triangles that rays can hit (ADR 0200), each with three 32-bit indices of vertices that start
 // with their position, a Float3. They are closed to rays from both sides.
 struct RayMeshDesc {
-    // A Vertex buffer, and how far apart its vertices are in bytes.
+    // A Vertex buffer, or with `changes` a Storage buffer, and how far apart its vertices are in
+    // bytes.
     BufferHandle vertices;
     std::uint32_t vertex_stride = 0;
     // An Index buffer, and which of its indices.
     BufferHandle indices;
     std::uint32_t first_index = 0;
     std::uint32_t index_count = 0;
+    // Compute shaders move the vertices, so it is built anew for each scene that has it (ADR 0202).
+    bool changes = false;
 };
 
 // A ray mesh somewhere in the world.
 struct RayInstance {
     RayMeshHandle mesh;
+    // A ray hits it if they have a bit in common: TraceRayInline's InstanceInclusionMask.
+    std::uint8_t mask = 0xFF;
+    // Whether it has holes, which the shader finds: its triangles are candidates, not hits, until
+    // the shader commits them.
+    bool has_holes = false;
     // From the mesh's space to the world's: the first three rows of the matrix, one after another.
     std::array<float, 12> to_world{};
+    // For shaders to read at what a ray hits (ADR 0202), as k_ray_surface_set says. An invalid
+    // texture reads as white. What the numbers mean is between the renderer and its shaders.
+    std::array<TextureHandle, 4> textures{};
+    std::array<float, 12> values{};
 };
 
 struct PipelineDesc {
@@ -505,9 +532,10 @@ public:
 
     // Makes these the scene that shaders' rays go through, for later draws and dispatches of this
     // frame, and builds the ray meshes made since the last one (ADR 0200). Only between render
-    // passes. Meshes that don't exist, or whose buffers were destroyed before they were built, are
-    // left out. Returns false, with no scene, where Device::supports_ray_scenes is false, which is
-    // the default, or without the memory for it: nothing may then be drawn that traces rays.
+    // passes. Meshes that don't exist, or whose buffers no longer do, are left out. What dispatches
+    // before it wrote is what meshes that change are built from. Returns false, with no scene,
+    // where Device::supports_ray_scenes is false, which is the default, or without the memory for
+    // it: nothing may then be drawn that traces rays.
     virtual bool build_ray_scene(std::span<const RayInstance> instances) {
         (void)instances;
         return false;
@@ -742,8 +770,9 @@ public:
         return false;
     }
 
-    // A mesh for ray scenes, which the next one builds on the graphics card. Once that is done, its
-    // buffers may go. An error where supports_ray_scenes is false, which is the default.
+    // A mesh for ray scenes, which the next one that has it builds on the graphics card. Shaders
+    // read its buffers at what rays hit, so they stay as long as scenes have it. An error where
+    // supports_ray_scenes is false, which is the default.
     [[nodiscard]] virtual core::Result<RayMeshHandle> create_ray_mesh(const RayMeshDesc& desc) {
         (void)desc;
         return core::Error{core::ErrorCode::InvalidArgument, "This device can't trace rays"};

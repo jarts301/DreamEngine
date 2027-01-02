@@ -12,7 +12,10 @@ orbit_right = ["key:d", "gamepad:left_stick_right"]
 zoom_in = ["key:w", "gamepad:left_stick_up"]
 zoom_out = ["key:s", "gamepad:left_stick_down"]
 drag = ["mouse:left", "touch"]
-traced = ["key:1", "gamepad:west"]
+shadows = ["key:1", "gamepad:west"]
+reflections = ["key:2", "gamepad:north"]
+light = ["key:3", "gamepad:east"]
+place = ["key:4", "gamepad:right_shoulder"]
 pause = ["key:space", "gamepad:south"]
 
 # Ray tracing is only turned on where a project asks for it (ADR 0200).

@@ -308,8 +308,8 @@ things, and bodies fall limp. Of its fifth, light and nature, skies that follow 
 drifts, light for rooms, plants that cover the ground and water with waves are done, and so are mesh
 shaders for detailed models and textures by level of detail. So is its sixth, telling a story:
 conversations, cinematics, faces with expressions, and hair and coats that swing. Its seventh, what new
-graphics cards can do, has begun: they find shadows by tracing rays. Reflections and light by rays,
-better upscaling and frame generation are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+graphics cards can do, is half done: they find shadows, reflections and the light between surfaces by
+tracing rays. Better upscaling and frame generation are next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -351,7 +351,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, bodies that fit the ground and fall limp, skies that follow the sun over drifting mist, light for rooms, plants and water, mesh shaders, textures only as sharp as the view needs, conversations, cinematics, faces and hair, and shadows by rays | Reflections and light by rays, next; upscaling that adds up frames, and frame generation |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, bodies that fit the ground and fall limp, skies that follow the sun over drifting mist, light for rooms, plants and water, mesh shaders, textures only as sharp as the view needs, conversations, cinematics, faces and hair, and shadows, reflections and light by rays | Upscaling that adds up frames, next; frame generation |
 
 ### Phases 0 to 11: foundations
 
@@ -688,8 +688,8 @@ a Mac each against an Android phone and a PC.
 
 ### Phase 18: third-person games in rich places
 
-**State:** In progress. Steps 1 to 6 are done. Step 7, new graphics cards, has its first part of four:
-shadows by rays.
+**State:** In progress. Steps 1 to 6 are done. Step 7, new graphics cards, has two parts of four:
+shadows by rays, and reflections and light by rays.
 
 **Goal:** single-player games seen from behind a character, in detailed places joined by doors and
 corridors, on PC first, then Macs and consoles. They run on graphics cards of 2016 with 4 GB of
@@ -724,6 +724,7 @@ memory, and use what new ones have.
 | Cinematics | `cinematics` with `timeline`, for scenes that play by themselves from a file, and `null`; `Cinematics` in the runtime, which borrows the camera and moves people, lights, sounds and conversations; `set_opacity` in `ui`, with `rmlui` | ADR [0197](adr/0197-cinematics.md), [Cinematics](guides/cinematics.md) | `cinematics` |
 | Faces, hair and cloth | `shape_keys` with `sparse`, for expressions from models' shape keys, and `spring_bones` with `damped`, for joints that swing; `null` for each; `update_buffer` in `rhi`, for vertices that change. `Faces` and `SwingingJoints` in the runtime, `face` and `swinging` in scenes, and `[faces]` in cinematics | ADR [0198](adr/0198-shape-keys.md), [0199](adr/0199-swinging-joints.md), [Faces](guides/faces.md) | `faces` |
 | Shadows by rays | `ray_scene` with `hardware` and `null`, for graphics cards that trace rays, with `vulkan`: `forward_hd` finds the shadows of the sun and two lamps with them, sharp where they start and softer farther on. Others draw shadow maps as before | ADR [0200](adr/0200-ray-scenes.md), [0201](adr/0201-shadows-by-rays.md), [Graphics for PCs](guides/pc-graphics.md#ray-tracing) | `ray_tracing` |
+| Reflections and light by rays | On the same cards, `forward_hd` has smooth surfaces mirror also what the camera doesn't see, and light go on from surface to surface as it changes, with characters, faces and cut-out parts in the ray scene | ADR [0202](adr/0202-reflections-and-light-by-rays.md), [Graphics for PCs](guides/pc-graphics.md#ray-tracing) | `ray_tracing` |
 
 **Missing, in the order planned**
 
@@ -731,7 +732,7 @@ memory, and use what new ones have.
 |---|---|---|---|
 | 5 | Light and nature | Done: skies, drifting fog, light for rooms, plants, water, mesh shaders and textures by level of detail | Step 2 |
 | 6 | Telling a story | Done: conversations, cinematics, faces, and hair and cloth | Step 1 |
-| 7 | New graphics cards | Done: shadows by rays, with Vulkan. Missing: reflections and indirect light by rays, with characters in them, upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
+| 7 | New graphics cards | Done: shadows, reflections and light between surfaces by rays, with characters in them, with Vulkan. Missing: upscaling that adds up frames, as FSR 2 and later do, and `frame_generation` with `fsr`, each only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
 | 8 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
 | 9 | Consoles | One at a time, as private modules | Each maker's approval and hardware (Phase 17) |
 
@@ -800,7 +801,7 @@ phase it was made in, with what else it shows and that feature's phase in bracke
 | 18 | [dialogue](../samples/dialogue) | A conversation with choices, in two languages, that lights a lamp | The UI (5) and localization (15) |
 | 18 | [cinematics](../samples/cinematics) | Two people who meet, with shots, moves, lines, a light and a sound on a timeline | Conversations (18) |
 | 18 | [faces](../samples/faces) | A ball that takes shapes as a face does and blinks, and a tentacle that swings as hair would | Animation (12) |
-| 18 | [ray_tracing](../samples/ray_tracing) | Shadows by rays, sharp where they start and softer farther on, and a key that puts shadow maps in their place | Ray scenes (18) |
+| 18 | [ray_tracing](../samples/ray_tracing) | Shadows by rays, sharp where they start and softer farther on, a room lit by what its walls throw back, balls that mirror it, and keys that turn each off | Ray scenes (18) |
 | 18 | [skies](../samples/skies) | A sky that follows the sun from day to night, and mist in drifting patches | Light in fog (18) |
 | 18 | [rooms](../samples/rooms) | Two rooms with baked light, a ball that mirrors its room, and a floor that mirrors the screen | Skies, decals and color grading (18) |
 | 18 | [nature](../samples/nature) | Thousands of plants on hills, and a lake with waves that a raft floats on | Skies (18), wind and material shaders (12) |
@@ -865,7 +866,7 @@ and decide what to do. Sound comes through doors and echoes as the room does, an
 game. Feet stand on stairs and slopes, heads look at things, and bodies fall limp. Skies
 follow the sun, and mist drifts under them. Light goes on
 from wall to wall in rooms, plants cover the ground, and lakes have waves that things float on. Very detailed models
-are drawn with mesh shaders on cards that have them, textures are only as sharp as the view needs, and cards that trace rays find shadows with them (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
+are drawn with mesh shaders on cards that have them, textures are only as sharp as the view needs, and cards that trace rays find shadows, reflections and the light between surfaces with them (Phase 18). The engine becomes 1.0 once such a game can be released on PC and Mac.
 
 What a game would want to swap in each of those is planned as a module, as is everything for online
 play, so a project only carries what it uses.

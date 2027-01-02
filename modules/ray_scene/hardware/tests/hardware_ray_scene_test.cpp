@@ -98,6 +98,27 @@ TEST_CASE("The ray scene builds each mesh once, and says where each is in every 
     CHECK(scene.state.ray_scenes.size() == 2);
 }
 
+TEST_CASE("The ray scene passes on what shaders read where rays hit (ADR 0202)") {
+    Scene scene;
+    Solid leaf = solid(1);
+    leaf.mask = 2;
+    leaf.has_holes = true;
+    leaf.textures[1] = {.index = 9, .generation = 1};
+    leaf.values[11] = 0.5f;
+    Solid walker = solid(2);
+    walker.changes = true;
+    CHECK(scene.build({leaf, walker}) == Included{1, 1});
+    REQUIRE(scene.state.ray_meshes.size() == 2);
+    CHECK_FALSE(scene.state.ray_meshes[0].changes);
+    CHECK(scene.state.ray_meshes[1].changes);
+    const rhi::RayInstance& passed = scene.state.ray_scenes.back()[0];
+    CHECK(passed.mask == 2);
+    CHECK(passed.has_holes);
+    CHECK(passed.textures[1].index == 9);
+    CHECK(passed.values[11] == 0.5f);
+    CHECK_FALSE(scene.state.ray_scenes.back()[1].has_holes);
+}
+
 TEST_CASE("The ray scene builds only so many triangles in a frame, and one mesh at least") {
     Scene scene("[ray_scene]\ntriangles_per_frame = 20\n");
     // 100 triangles, then 12 and 8.

@@ -21,7 +21,8 @@ already. So they need no more textures, and there are no more versions of them. 
 
 **What rays don't hit has a shadow map of its own.** Characters, plants, cut-out parts and meshes still waiting to be built are
 drawn into a second map, laid out as the first. The second pass looks it up after blending, so a fence's shadow keeps
-its holes. The darker of the two counts.
+its holes. The darker of the two counts. (Since [ADR 0202](0202-reflections-and-light-by-rays.md) rays hit characters and
+cut-out parts too, so only plants, what a game's shader moves and meshes still waiting go there.)
 
 **The usual shadow maps stay for what has no place in that image:** fog, water, glass and the other lamps. The sun's isn't
 drawn in frames that have none of the first three.

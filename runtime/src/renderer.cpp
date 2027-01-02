@@ -2197,6 +2197,7 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                     .id = id,
                     .takes_decals = mesh.takes_decals,
                     .clusters = model.clusters_of(part),
+                    .vertex_count = model.vertex_count,
                 });
                 renderer::MeshDraw& draw = m_meshes.back();
                 const bool has_shader = part.material < model.material_shaders.size();
@@ -2222,6 +2223,8 @@ void Renderer::render(const World& world, rhi::CommandList& commands, platform::
                             model.shapes
                                 .parts[static_cast<std::size_t>(&part - model.parts.data())];
                         draw.vertices = shaped->vertices;
+                        draw.vertex_count =
+                            static_cast<std::uint32_t>(model.shapes.vertices.size());
                         draw.indices = model.shape_indices->get();
                         draw.first_index = own.first_index;
                         draw.lods = own.lods;
