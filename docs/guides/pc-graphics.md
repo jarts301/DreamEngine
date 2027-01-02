@@ -119,7 +119,7 @@ ray_traced_sun_size = 0.53      # How large the sun looks, in degrees, from 0 to
 ray_traced_lamp_radius = 0.04   # In meters, from 0 to 10.
 ray_traced_shadow_rays = 2      # From each pixel to each light, from 1 to 16. More have less noise.
 ray_traced_reflection_roughness = 0.5   # Rougher surfaces than this, from 0.05 to 1, mirror by other ways.
-ray_traced_light_rays = 1       # From each pixel, from 1 to 8. More have less noise, and cost more.
+ray_traced_light_rays = 2       # From each pixel, from 1 to 8. More have less noise, and cost more.
 ```
 
 Nothing changes in scenes or models. It works with Vulkan. Older cards, and the other graphics APIs, draw as
@@ -367,7 +367,7 @@ says how long the card takes with each effect. A lower `render_scale` makes them
 pass draws every opaque part a second time, so it costs more in scenes with many parts.
 
 Shadows by rays cost by the pixel too: 1.2 ms at 3840 x 2160 in their own sample, for the sun and two lamps
-([ADR 0201](../adr/0201-shadows-by-rays.md)). Reflections add 0.7 to 2.1 ms to that, and light between surfaces 1.6 to 2.6 ms
+([ADR 0201](../adr/0201-shadows-by-rays.md)). Reflections add 0.7 to 2.1 ms to that, and light between surfaces 1.8 to 3.1 ms
 ([ADR 0202](../adr/0202-reflections-and-light-by-rays.md)). At 1920 x 1080 it is about a quarter.
 
 ## Problems and fixes

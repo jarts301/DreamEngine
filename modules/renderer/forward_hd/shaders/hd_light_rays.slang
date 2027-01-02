@@ -27,7 +27,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     float3 sum = float3(0.0, 0.0, 0.0);
     for (int index = 0; index < count; ++index) {
         const uint which = uint(index) * 3u;
-        const float3 way = scattered(normal, ray_noise(pixel, which));
+        const float3 way = scattered(normal, even_noise(pixel, uint(screen.bounces.w) * uint(count) + uint(index)));
         const RayHit hit = first_hit(from, way, 1000.0, 0.15, false);
         float3 light = hit.any ? light_from(hit, way, 1, ray_noise(pixel, which + 1u),
                                             ray_noise(pixel, which + 2u))

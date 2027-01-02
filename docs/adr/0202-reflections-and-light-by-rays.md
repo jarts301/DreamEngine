@@ -28,8 +28,13 @@ through its holes. What casts no shadow, such as the model around a lamp, is the
 rougher surfaces turn more at random. The frames add up, and neighbors on the same surface are blended. A short ray into
 each surface finds its roughness and normal map, so nothing is drawn a second time. Puddles and other decals count.
 
-**Light between surfaces:** at half the scene's size across and down, each pixel sends a ray to a random side, and takes the
-light of what it meets. Up to 28 frames add up, and four runs of a filter that stays on a surface take out the rest.
+**Light between surfaces:** at half the scene's size across and down, each pixel sends two rays to random sides, and takes the
+light of what they meet. Up to 72 frames add up, and four runs of a filter that stays on a surface take out the rest.
+
+**That light has to stand still.** Where most of it comes from one small bright place, few rays find it, and what noise is
+left drifts over the walls like shadows that dance. So neighbors' rays are spread evenly, along a Hilbert curve, rather than each
+at random. In the sample's room, blocks of 20 by 20 pixels drifted by 1.5% with one random ray and 28 frames, and do by 0.4% now.
+Only up to 20 frames add up while a lamp or the sun changes, so that the light follows it.
 
 **What a ray meets is lit in the cheapest way that is right:** if the last frame showed it, as it was there. That also lets light go on from
 surface to surface for ever. Otherwise by the sun, by one or two of the 32 nearest lamps chosen at random, brighter ones
@@ -61,12 +66,12 @@ preset has neither. `Features` says whether to show the switches.
   | Nothing | 1.60 ms | 2.04 ms |
   | Shadows | 2.74 ms | 3.70 ms |
   | Shadows and reflections | 3.44 ms | 5.79 ms |
-  | Shadows and light | 4.38 ms | 6.34 ms |
-  | All three | 5.03 ms | 8.39 ms |
+  | Shadows and light | 4.58 ms | 6.81 ms |
+  | All three | 5.25 ms | 8.76 ms |
 
-  At 1920 x 1080, the room with all three takes 2.38 ms.
+  At 1920 x 1080, the room with all three takes 2.50 ms.
 - They take memory: about 130 MB of images at 1920 x 1080, and 530 MB at 3840 x 2160.
-- Light that changes at once, as when a lamp goes out, takes about a second to fade from the walls.
+- Light takes up to a second to follow a lamp that goes out, and somewhat longer for things that move.
 - Plants and what a game's shader moves are still not in the scene: reflections don't show them, and no light comes back from them. They are
   lit by rays all the same. Nor are water and glass, which also mirror only what is on the screen.
 - Shaders read the buffers of what is in the scene, so these must stay while it is. Before, they could go once a

@@ -524,6 +524,11 @@ constexpr std::uint64_t k_moved_frames_kept = 120;
 // What hd_skin_rays_compute.slang writes of a vertex, in bytes.
 constexpr std::uint32_t k_moved_vertex_bytes = 48;
 
+// How many frames of the light between surfaces add up: many where nothing changes, so that it
+// stands still, and fewer while lights do, so that it follows them (ADR 0202).
+constexpr float k_most_light_frames = 72.0f;
+constexpr float k_fewest_light_frames = 20.0f;
+
 // How many times the light between surfaces is smoothed, each twice as far apart (ADR 0202).
 constexpr std::size_t k_smoothing_runs = 4;
 
@@ -889,7 +894,7 @@ struct Settings {
     bool ray_reflections = k_hd;
     float ray_reflection_roughness = 0.5f;
     bool ray_light = k_hd;
-    std::uint32_t ray_light_samples = 1;
+    std::uint32_t ray_light_samples = 2;
 
     // Whether rays bring back what they hit, rather than only whether they hit.
     [[nodiscard]] bool ray_bounces() const {
@@ -2439,6 +2444,8 @@ private:
     rhi::BufferHandle move_vertices(rhi::CommandList& commands, const MeshDraw& mesh);
     // Writes the lamps that light what rays hit after the last scene's texels.
     void prepare_bounce_lamps(const Frame& frame);
+    // How many frames of light may add up, after what the lights did since the last one.
+    float light_frames(const Frame& frame);
     void reset_bounces() {
         m_ray_surface.reset();
         m_bounce_light = {};
@@ -2655,6 +2662,10 @@ private:
     bool m_bounce_history_usable = false;
     std::vector<std::pair<float, std::uint32_t>> m_bounce_lamp_order;
     MoveUniforms m_move_uniforms;
+    // The last frame's lights, each with where it is and its color; and the frames that may add up.
+    std::vector<std::pair<Vec3, Vec3>> m_lights_before;
+    std::vector<std::pair<Vec3, Vec3>> m_lights_now;
+    float m_light_frames = k_most_light_frames;
 
     // The scene's finished picture for it, as large as the HDR target.
     OwnedTexture m_picture;
@@ -6576,6 +6587,30 @@ void ForwardRenderer::prepare_bounce_lamps(const Frame& frame) {
     }
 }
 
+float ForwardRenderer::light_frames(const Frame& frame) {
+    m_lights_now.clear();
+    if (frame.sun.has_value()) {
+        m_lights_now.emplace_back(frame.sun->direction, frame.sun->color * frame.sun->intensity);
+    }
+    for (const Light& light : frame.lights) {
+        m_lights_now.emplace_back(light.position, light.color * light.intensity);
+    }
+    // A sun that crosses the sky in minutes changes less than this in a frame.
+    bool changed = m_lights_now.size() != m_lights_before.size();
+    for (std::size_t at = 0; !changed && at < m_lights_now.size(); ++at) {
+        const auto& [place, color] = m_lights_now[at];
+        const auto& [old_place, old_color] = m_lights_before[at];
+        changed = core::length(place - old_place) > 0.003f ||
+                  core::length(color - old_color) >
+                      0.02f * std::max(core::length(color), core::length(old_color));
+    }
+    std::swap(m_lights_before, m_lights_now);
+    // Back to many little by little, as what is left of the old light fades.
+    m_light_frames =
+        changed ? k_fewest_light_frames : std::min(m_light_frames + 1.0f, k_most_light_frames);
+    return m_light_frames;
+}
+
 void ForwardRenderer::draw_ray_pass(rhi::CommandList& commands, const FrameUniforms& uniforms,
                                     rhi::PipelineHandle pipeline, rhi::TextureHandle target,
                                     platform::SurfaceSize size,
@@ -6599,6 +6634,7 @@ void ForwardRenderer::draw_bounces(rhi::CommandList& commands, const Frame& fram
     DREAM_PROFILE_ZONE("Reflections and light by rays");
     const bool reflects = m_mirror.exists();
     const bool lights = m_bounce_light[0].exists();
+    const float light_frames_now = light_frames(frame);
     const std::size_t older = m_newest_bounce;
     m_newest_bounce = 1 - older;
     m_screen.temporal.y = m_bounce_history_usable ? 1.0f : 0.0f;
@@ -6644,6 +6680,7 @@ void ForwardRenderer::draw_bounces(rhi::CommandList& commands, const Frame& fram
         const platform::SurfaceSize half = half_size(m_hdr_size);
         draw_ray_pass(commands, uniforms, m_pipelines->bounce_light.get(), m_bounce_light[0].get(),
                       half, bind_light);
+        m_screen.bounces.x = light_frames_now;
         draw_ray_pass(commands, uniforms, m_pipelines->bounce_light_sum.get(),
                       m_bounce_light_history[m_newest_bounce].get(), half, [&] {
                           bind_light();

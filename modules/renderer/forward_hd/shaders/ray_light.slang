@@ -38,6 +38,33 @@ float2 ray_noise(uint2 pixel, uint which) {
                 screen.bounces.w * float2(0.7548776662, 0.5698402910));
 }
 
+// Where a pixel comes along a Hilbert curve through a square of 256 by 256, on which those close
+// together have numbers close together.
+uint along_curve(uint2 pixel) {
+    pixel &= 255u;
+    uint index = 0u;
+    for (uint side = 128u; side > 0u; side >>= 1) {
+        const uint2 half = uint2((pixel.x & side) != 0u ? 1u : 0u, (pixel.y & side) != 0u ? 1u : 0u);
+        index += side * side * ((3u * half.x) ^ half.y);
+        if (half.y == 0u) {
+            if (half.x == 1u) {
+                pixel = 255u - pixel;
+            }
+            pixel = pixel.yx;
+        }
+    }
+    return index;
+}
+
+// As ray_noise, but even over any patch of pixels too, not only over time: what the smoothing blends
+// then has all kinds of directions in it, and keeps far less noise. `turn` counts a pixel's rays.
+float2 even_noise(uint2 pixel, uint turn) {
+    const uint at = along_curve(pixel);
+    // Roberts' sequence along the curve, and his one for four numbers over time, in 32-bit fractions.
+    const uint2 value = at * uint2(3242174889u, 2447445413u) + turn * uint2(3679390609u, 3152041523u);
+    return float2(value >> 8u) / 16777216.0;
+}
+
 // Around a normal, more of them near it, as a matte surface gathers light.
 float3 scattered(float3 normal, float2 noise) {
     float3 right;

@@ -27,7 +27,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     const float2 before = uv + scene_motion.Load(int3(texel, 0)).xy;
     const float4 kept = history_at(before, was_at(world).z, 2);
     const float3 now = noisy.Load(int3(pixel, 0)).rgb;
-    // The mean of as many frames as there were, up to these.
-    const float frames = min(kept.a + 1.0, 28.0);
+    // The mean of as many frames as there were, up to so many, which are fewer while lights change.
+    const float frames = min(kept.a + 1.0, screen.bounces.x);
     return float4(lerp(kept.rgb, now, 1.0 / frames), frames);
 }
