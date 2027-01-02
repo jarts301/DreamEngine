@@ -7,8 +7,10 @@
 //
 // Controls: A and D, a gamepad's left stick, or dragging turn the camera; W and S move it nearer
 // and farther. 1, or west, turns shadows by rays off and on; 2, or north, reflections by rays; and
-// 3, or east, light by rays. 4, or the right shoulder, goes to the other place; Space, or south,
-// stops what moves. Escape quits. The log says how long the graphics card takes.
+// 3, or east, light by rays. 4, or the right shoulder, goes to the other place. 5, or the left
+// shoulder, draws the scene at two thirds of the window's size, then at half, and whole again: an
+// upscaler makes it larger as it adds up frames (ADR 0203), and rays cost by the pixel. Space, or
+// south, stops what moves. Escape quits. The log says how long the graphics card takes.
 
 #include "dream/core/log.h"
 #include "dream/runtime/animation.h"
@@ -56,6 +58,8 @@ public:
         m_quality.ray_traced_shadows = config.get_bool("demo.shadows").value_or(traced);
         m_quality.ray_traced_reflections = config.get_bool("demo.reflections").value_or(traced);
         m_quality.ray_traced_light = config.get_bool("demo.light").value_or(traced);
+        m_quality.render_scale =
+            static_cast<float>(config.get_float("demo.render_scale").value_or(1.0));
         apply();
         m_measured = app.events().subscribe<runtime::GpuFrameMeasured>(
             [this](const runtime::GpuFrameMeasured& frame) {
@@ -86,6 +90,13 @@ public:
             if (const auto loaded = load(app, !m_in_room); !loaded.has_value()) {
                 DREAM_LOG_ERROR("{}", loaded.error().message);
             }
+        }
+        if (app.input().was_pressed("smaller")) {
+            const float scale = m_quality.render_scale;
+            m_quality.render_scale = scale >= 1.0f ? 2.0f / 3.0f : scale > 0.5f ? 0.5f : 1.0f;
+            DREAM_LOG_INFO("The scene is drawn at {:.2f} of the window's size",
+                           m_quality.render_scale);
+            apply();
         }
         if (app.input().was_pressed("pause")) {
             m_moving = !m_moving;

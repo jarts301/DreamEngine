@@ -3,13 +3,14 @@
 // temporal anti-aliasing, which smooths edges by adding up frames (ADR 0163); light that shows in
 // the fog (ADR 0164); decals, here soot and damp, and a lamp that shines through a picture (ADR
 // 0165); color grading (ADR 0166); and an upscaler, for a scene drawn smaller than the window (ADR
-// 0167). Each can be turned off to see what it does; the log says how
-// long the graphics card takes with each. A game lists the renderer in dream.toml, and the rest is
-// in the scene, assets/scenes/yard.toml.
+// 0167), which makes it larger as it adds up frames (ADR 0203). Each can be turned off to see what
+// it does; the log says how long the graphics card takes with each. A game lists the renderer in
+// dream.toml, and the rest is in the scene, assets/scenes/yard.toml.
 //
 // Controls: these turn an effect on and off: 1, or a gamepad's west button, ambient occlusion; 2,
 // or north, anti-aliasing; 3 light in the fog; 4 decals; 5 the lamp's picture; 6 color grading; and
-// 7 drawing the scene at two thirds of the window's size, which the upscaler makes larger.
+// 7 drawing the scene at two thirds of the window's size, then at half, and whole again, which the
+// upscaler makes larger.
 // Space, or south, stops what moves. Turn and zoom with A/D and W/S, the arrows, a gamepad's left
 // stick and triggers, or by dragging the mouse. Escape quits.
 
@@ -40,8 +41,9 @@ namespace {
 
 // How many of the graphics card's frames each time in the log is the mean of.
 constexpr int k_measured_frames = 300;
-// Two thirds, from 720 rows of pixels to 1080: less than half the pixels.
+// Two thirds, from 720 rows of pixels to 1080: less than half the pixels. And half: a quarter.
 constexpr float k_smaller = 2.0f / 3.0f;
+constexpr float k_smallest = 0.5f;
 
 std::string_view on_or_off(bool on) {
     return on ? "on" : "off";
@@ -125,7 +127,9 @@ public:
             apply();
         }
         if (app.input().was_pressed("smaller")) {
-            m_quality.render_scale = m_quality.render_scale < 1.0f ? 1.0f : k_smaller;
+            m_quality.render_scale = m_quality.render_scale >= 1.0f        ? k_smaller
+                                     : m_quality.render_scale > k_smallest ? k_smallest
+                                                                           : 1.0f;
             apply();
         }
         if (app.input().was_pressed("pause")) {

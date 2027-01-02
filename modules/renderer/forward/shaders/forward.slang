@@ -28,6 +28,8 @@
 
 struct FrameUniforms {
     float4x4 view_projection;
+    // w: forward_hd's, by how many levels of detail to read textures finer, as less than 0, where an
+    // upscaler makes the scene larger by adding up frames (ADR 0203).
     float4 camera_position;
     // w: how many samples a pixel takes of a spot or point light's shadow (ADR 0062, 0076).
     float4 direction_to_light;
@@ -53,6 +55,11 @@ struct FrameUniforms {
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<FrameUniforms> frame : register(b0);
+
+#if defined(DREAM_HD)
+#define DREAM_FINER_TEXTURES 1
+#endif
+#include "textures.slang"
 
 [[vk::binding(1, 0)]]
 Sampler2D base_color_texture;
@@ -270,7 +277,7 @@ float3 surface_normal(VertexOutput input, float3 geometric) {
     // Made square to the normal again, since both were blended across the triangle.
     const float3 t = normalize(tangent.xyz - geometric * dot(geometric, tangent.xyz));
     const float3 b = cross(geometric, t) * (tangent.w < 0.0 ? -1.0 : 1.0);
-    float3 mapped = normal_texture.Sample(input.uv).xyz * 2.0 - 1.0;
+    float3 mapped = DREAM_SAMPLE(normal_texture, input.uv).xyz * 2.0 - 1.0;
     mapped.xy *= input.material.z;
     return normalize(t * mapped.x + b * mapped.y + geometric * mapped.z);
 }
@@ -517,7 +524,7 @@ game::MaterialPixel material_pixel(VertexOutput input, float3 geometric, float3 
 [shader("fragment")]
 void fragment_main(VertexOutput input) {
     game::Surface surface;
-    surface.base_color = base_color_texture.Sample(input.uv) * input.base_color;
+    surface.base_color = DREAM_SAMPLE(base_color_texture, input.uv) * input.base_color;
     surface.metallic = saturate(input.material.x);
     surface.roughness = input.material.y;
     surface.occlusion = 1.0;
@@ -534,7 +541,7 @@ void fragment_main(VertexOutput input) {
 // usual 1/pi of the diffuse term and the pi of the light's irradiance cancel out.
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target {
-    float4 base_color = base_color_texture.Sample(input.uv) * input.base_color;
+    float4 base_color = DREAM_SAMPLE(base_color_texture, input.uv) * input.base_color;
     // A game's `surface` can change the alpha, so its materials are cut out after it.
 #if defined(DREAM_ALPHA_MASK) && !defined(DREAM_MATERIAL)
     if (base_color.a < input.alpha_cutoff) {
@@ -544,7 +551,7 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     // Real branches, not ?:, which may read both sides.
     float4 metallic_roughness = float4(1.0, 1.0, 1.0, 1.0);
     if (has_feature(input, k_feature_metallic_roughness_map)) {
-        metallic_roughness = metallic_roughness_texture.Sample(input.uv);
+        metallic_roughness = DREAM_SAMPLE(metallic_roughness_texture, input.uv);
     }
     float metallic = saturate(input.material.x * metallic_roughness.b);
     // Kept above zero, where the highlight would be a single point.
@@ -552,11 +559,11 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     float alpha = roughness * roughness;
     float occlusion = 1.0;
     if (has_feature(input, k_feature_occlusion_map)) {
-        occlusion += input.material.w * (occlusion_texture.Sample(input.uv).r - 1.0);
+        occlusion += input.material.w * (DREAM_SAMPLE(occlusion_texture, input.uv).r - 1.0);
     }
     half3 emissive = half3(half(0.0));
     if (has_feature(input, k_feature_emission)) {
-        emissive = relaxed(emissive_texture.Sample(input.uv).rgb * input.emissive.rgb);
+        emissive = relaxed(DREAM_SAMPLE(emissive_texture, input.uv).rgb * input.emissive.rgb);
     }
 
     const float3 to_camera = normalize(frame.camera_position.xyz - input.world_position);

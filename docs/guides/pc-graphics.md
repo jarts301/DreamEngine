@@ -15,7 +15,7 @@ List it first where the game runs on a PC. Nothing changes in the game's code, s
 ```toml
 [modules.windows]
 renderer = ["forward_hd", "forward_plus", "forward", "null"]
-upscaler = ["fsr", "null"]          # Optional: see Upscaling below.
+upscaler = ["temporal", "null"]     # Optional: see Upscaling below.
 
 [modules.android]
 renderer = ["forward_plus", "forward", "null"]
@@ -249,32 +249,42 @@ downward, and blue from square to square. To make one:
 ## Upscaling
 
 A slow graphics card draws a game much faster at fewer pixels. `render_scale` in a
-[quality preset](#a-players-choice) draws the scene smaller than the window, and with `upscaler`
-listed, AMD's FidelityFX Super Resolution 1 makes it larger again, with sharp edges where stretching
-blurs them. The interface is always drawn at the window's full size.
+[quality preset](#a-players-choice) draws the scene smaller than the window, and an `upscaler` makes
+it larger again. The interface is always drawn at the window's full size.
 
 ```toml
 [modules.windows]
-upscaler = ["fsr", "null"]
+upscaler = ["temporal", "null"]
 
 [upscaler]
-sharpness = 0.8        # From 0, soft, to 1.
+sharpness = 0.5        # From 0, soft, to 1. Without it, 0.5 with temporal and 0.8 with fsr.
 
 [quality.low]
 render_scale = 0.67    # Across and down: 1280 x 720 in a window of 1920 x 1080.
 ```
 
-| `render_scale` | Pixels drawn | Looks |
-|---|---|---|
-| 0.77 | 59% | Close to full size |
-| 0.67 | 45% | A little softer |
-| 0.5 | 25% | Thin things break up; for when nothing else is enough |
+There are two, and a project lists one:
 
-- **It works on every graphics card and API**, with `forward_hd` only. Other renderers stretch.
-- **Keep temporal anti-aliasing on.** The upscaler makes jagged edges larger too.
+- **`temporal` adds up frames as it enlarges them**, in place of temporal anti-aliasing, so it shows
+  detail that no single smaller frame has ([ADR 0203](../adr/0203-upscaling-over-frames.md)). Take this one unless it
+  costs too much.
+- **`fsr` is AMD's FidelityFX Super Resolution 1**, which enlarges each finished frame by itself, with sharp
+  edges where stretching blurs them ([ADR 0167](../adr/0167-upscaling.md)). It costs the least.
+
+| `render_scale` | Pixels drawn | With `temporal` | With `fsr` |
+|---|---|---|---|
+| 0.77 | 59% | Like full size | Close to full size |
+| 0.67 | 45% | Close to full size | A little softer |
+| 0.5 | 25% | Edges of moving things are a little rough | Thin things break up |
+
+- **They work on every graphics card and API**, with `forward_hd` only. Other renderers stretch.
+- **Keep temporal anti-aliasing on.** `temporal` only works with it, and `fsr` makes jagged edges
+  larger too.
+- **It goes well with rays**, which cost by the pixel: the `ray_tracing` sample's room takes a third
+  of the time at half the size. Its key 5 compares them, and key 7 in `graphics_hd`.
 - At a `render_scale` of 1 it does nothing and costs nothing.
 - `Renderer::was_upscaled()` says whether it made the last frame.
-- **Credits:** its shaders are AMD's, under the MIT license. Put the notice at the top of
+- **Credits:** the shaders of `fsr` are AMD's, under the MIT license. Put the notice at the top of
   [fsr_enlarge.slang](../../modules/upscaler/fsr/shaders/fsr_enlarge.slang) with the game's other
   third-party licenses.
 
@@ -358,6 +368,13 @@ Smaller scenes and the upscaler, with all effects on, measured on another day:
 | `render_scale` 0.67, with `fsr` | 0.97 ms |
 | `render_scale` 0.5, with `fsr` | 0.72 ms |
 
+And with both upscalers, on a third day, when full size took 2.15 ms:
+
+| `render_scale` | `temporal` | `fsr` |
+|---|---|---|
+| 0.67 | 1.47 ms | 1.32 ms |
+| 0.5 | 1.21 ms | 1.00 ms |
+
 With its effects off, it costs about what `forward_plus` does: 0.41 ms to 0.39 ms, in the sample as it
 was before it had fog and shadowed lamps. Ambient occlusion and anti-aliasing cost by the pixel, so
 about a quarter of that at 1920 x 1080, whatever the scene holds. Light in the fog costs about the
@@ -389,13 +406,16 @@ Shadows by rays cost by the pixel too: 1.2 ms at 3840 x 2160 in their own sample
 | An image "holds numbers, not colors" | A normal map or table lies in a `textures` folder | Move it to another folder |
 | The picture is soft at a `render_scale` below 1 | No `upscaler` is listed, or another renderer is in use | List it, and look for "Upscaler:" in the log |
 | Grain or bright rims at a low `render_scale` | Too much sharpening | Lower `sharpness` in `[upscaler]` |
+| The picture is soft only with `temporal` listed | Temporal anti-aliasing is off, so there is nothing to add up | Turn it on, or list `fsr` |
 | A trail behind something | It moves in a way that the renderer isn't told, as in a material shader | Move the entity instead, or lessen the movement |
 
 ## Limits
 
-- The upscaler works from one finished frame. FSR 2 and later, which add up frames as they enlarge,
-  and NVIDIA's DLSS come later in
+- NVIDIA's DLSS can only be a module in a game, as its SDK is proprietary. The `upscaler` interface
+  gives one what it needs. Frame generation comes later in
   [Phase 18](../roadmap.md#phase-18-third-person-games-in-rich-places).
+- Upscaled reflections by rays are as coarse as the smaller scene, and textures that only a game's
+  own shader reads are as soft.
 - Blended surfaces, such as glass, neither get ambient occlusion nor give it, and take no decals.
 - One color grading for the whole view.
 - At most 1024 decals in view, and 16 pictures for spot lights at once. Point lights have none.

@@ -542,8 +542,9 @@ then add what only this renderer draws:
   the camera doesn't see, and light that goes on from wall to wall, with characters in all three.
 - **[Texture streaming](docs/guides/texture-streaming.md)**, so large textures fit in a small graphics card.
 
-For slower graphics cards, `upscaler = ["fsr", "null"]` draws the scene smaller than the window and
-makes it larger with AMD's FSR 1. `[rhi] pipeline_cache = true` keeps compiled shaders between runs,
+For slower graphics cards, and for rays, the scene can be drawn smaller than the window:
+`upscaler = ["temporal", "null"]` makes it larger as it adds up frames, which brings back the detail
+([ADR 0203](docs/adr/0203-upscaling-over-frames.md)), and `"fsr"`, AMD's FSR 1, costs a little less. `[rhi] pipeline_cache = true` keeps compiled shaders between runs,
 and `rhi::Device::features` and `SceneRenderer::features` say what works on the player's card, for a
 settings menu.
 
@@ -1255,7 +1256,7 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
 | `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants, water, mesh shaders, and shadows, reflections and light by rays (ADR 0163 to 0166, 0187, 0188, 0191, 0193, 0194, 0201 and 0202). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
 | `ray_scene` | `hardware`, `null` | all | all | Keeps the world ready for rays, with which `forward_hd` finds shadows, reflections and light between surfaces, on graphics cards that trace them, with `vulkan` and `[rhi] ray_tracing = true`; with `null`, or elsewhere, there are shadow maps and even light. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#ray-tracing). |
-| `upscaler` | `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
+| `upscaler` | `temporal`, `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `temporal` adds up frames as it does, which keeps the most detail; `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
 | `mesh_clusterer` | `meshoptimizer`, `null` | all | all | Splits detailed models into clusters, which `forward_hd` with `vulkan` draws with mesh shaders where the graphics card has them, leaving out what isn't seen; `null` makes none. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#very-detailed-models). |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
