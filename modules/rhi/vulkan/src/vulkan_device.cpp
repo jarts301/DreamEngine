@@ -42,6 +42,8 @@ extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(Vk
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -50,10 +52,12 @@ extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(Vk
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -236,6 +240,10 @@ struct FrameResources {
     VkCommandBuffer commands = VK_NULL_HANDLE;
     VkFence in_flight = VK_NULL_HANDLE;
     VkSemaphore image_available = VK_NULL_HANDLE;
+    // The same for the frame's second picture (ADR 0204), where the device may show those.
+    VkSemaphore second_available = VK_NULL_HANDLE;
+    // The last of the frames handed to the presenter from this slot, as m_handed counts them.
+    std::uint64_t handed = 0;
     // Whether the last submission from this slot wrote its GPU timestamps, for reading once its
     // fence has signaled.
     bool timestamps_written = false;
@@ -276,6 +284,15 @@ struct FrameResources {
     std::vector<std::uint64_t> ray_textures;
     std::uint32_t ray_room = 0;
     std::uint64_t ray_scene_key = 0;
+};
+
+// A frame's pictures, for the presenter to show (ADR 0204).
+struct HandedFrame {
+    // Signaled when the frame is drawn.
+    VkFence drawn = VK_NULL_HANDLE;
+    std::uint32_t count = 1;
+    std::array<std::uint32_t, 2> images{};
+    std::array<VkSemaphore, 2> ready{};
 };
 
 struct StagingBuffer {
@@ -354,6 +371,7 @@ public:
         warn_about_leftovers();
         if (m_device != VK_NULL_HANDLE) {
             wait_idle();
+            stop_presenter();
             // Whatever the game left is freed here, so the allocator and device close cleanly.
             m_pipelines.for_each([this](core::Handle<PipelineResource> /*handle*/,
                                         const PipelineResource& pipeline) {
@@ -387,6 +405,7 @@ public:
                 vkDestroyCommandPool(m_device, frame.pool, nullptr);
                 vkDestroyFence(m_device, frame.in_flight, nullptr);
                 vkDestroySemaphore(m_device, frame.image_available, nullptr);
+                vkDestroySemaphore(m_device, frame.second_available, nullptr);
                 vkDestroyDescriptorPool(m_device, frame.descriptor_pool, nullptr);
                 if (frame.uniform_buffer != VK_NULL_HANDLE) {
                     vmaDestroyBuffer(m_allocator, frame.uniform_buffer, frame.uniform_allocation);
@@ -442,6 +461,7 @@ public:
             return result;
         }
         m_wants_rays = config.get_bool("rhi.ray_tracing").value_or(false);
+        m_wants_pairs = config.get_bool("rhi.frame_pairs").value_or(false);
         if (auto result = choose_physical_device(); !result.has_value()) {
             return result;
         }
@@ -499,6 +519,21 @@ public:
             detach_surface();
             return core::Error{core::ErrorCode::Unknown, "This GPU can't draw to this window"};
         }
+        if (m_present_queue != VK_NULL_HANDLE) {
+            VkBool32 can_show = VK_FALSE;
+            vkGetPhysicalDeviceSurfaceSupportKHR(m_physical_device, m_present_family, m_surface,
+                                                 &can_show);
+            VkSurfaceCapabilitiesKHR capabilities{};
+            const bool known = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                                   m_physical_device, m_surface, &capabilities) == VK_SUCCESS;
+            m_surface_takes_pairs =
+                can_show == VK_TRUE && (!known || capabilities.maxImageCount == 0 ||
+                                        capabilities.maxImageCount >= pair_images(capabilities));
+            if (!m_surface_takes_pairs) {
+                DREAM_LOG_INFO("This window can't show a picture while another is drawn, so none "
+                               "are shown between frames");
+            }
+        }
 
         m_requested_size = size;
         m_surface_lost = false;
@@ -528,6 +563,14 @@ public:
             m_needs_new_swapchain = true;
         }
         return enabled || unsynced_present_mode() != VK_PRESENT_MODE_FIFO_KHR;
+    }
+
+    bool supports_frame_pairs() const override {
+        return m_present_queue != VK_NULL_HANDLE && m_surface_takes_pairs;
+    }
+
+    void use_frame_pairs(bool enabled) override {
+        m_pairs_asked = enabled;
     }
 
     void resize_surface(platform::SurfaceSize size) override {
@@ -1132,6 +1175,23 @@ public:
         if (m_surface == VK_NULL_HANDLE || m_surface_lost) {
             return no_frame;
         }
+        if (const core::Result<void> shown = read_presented(); !shown.has_value()) {
+            return shown.error();
+        }
+        if (m_surface_lost) {
+            return no_frame;
+        }
+        if (const bool pairs = m_pairs_asked && supports_frame_pairs(); pairs != m_pairs) {
+            // The window then has more pictures, and the presenter shows them all.
+            wait_idle();
+            m_pairs = pairs;
+            m_needs_new_swapchain = true;
+            if (pairs) {
+                m_presenter = std::thread([this] { show_frames(); });
+            } else {
+                stop_presenter();
+            }
+        }
         if (swapchain_is_outgrown()) {
             m_needs_new_swapchain = true;
         }
@@ -1145,6 +1205,8 @@ public:
         }
 
         FrameResources& frame = m_frames[m_frame_index];
+        // The presenter waits for this slot's fence too, before it shows the frame.
+        wait_presented(frame.handed);
         VkResult result =
             vkWaitForFences(m_device, 1, &frame.in_flight, VK_TRUE,
                             std::numeric_limits<std::uint64_t>::max());
@@ -1157,9 +1219,8 @@ public:
         release_retired();
         read_frame_timestamps(frame);
 
-        result = vkAcquireNextImageKHR(m_device, m_swapchain,
-                                       std::numeric_limits<std::uint64_t>::max(),
-                                       frame.image_available, VK_NULL_HANDLE, &m_image_index);
+        m_first_image.reset();
+        result = acquire_image(frame.image_available, m_image_index);
         switch (result) {
         case VK_SUCCESS:
         case VK_SUBOPTIMAL_KHR:
@@ -1248,17 +1309,30 @@ public:
             return vulkan_error("Finishing a frame", result);
         }
 
-        const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        const VkSemaphore render_finished = m_render_finished[m_image_index];
+        // The frame's only picture, or its first and its second.
+        HandedFrame pictures{.drawn = frame.in_flight};
+        std::array<VkSemaphore, 2> available{frame.image_available, frame.second_available};
+        if (m_first_image.has_value()) {
+            pictures.count = 2;
+            pictures.images = {*m_first_image, m_image_index};
+        } else {
+            pictures.images[0] = m_image_index;
+        }
+        for (std::uint32_t index = 0; index < pictures.count; ++index) {
+            pictures.ready[index] = m_render_finished[pictures.images[index]];
+        }
+        const std::array<VkPipelineStageFlags, 2> wait_stages{
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
         const VkSubmitInfo submit{
             .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-            .waitSemaphoreCount = 1,
-            .pWaitSemaphores = &frame.image_available,
-            .pWaitDstStageMask = &wait_stage,
+            .waitSemaphoreCount = pictures.count,
+            .pWaitSemaphores = available.data(),
+            .pWaitDstStageMask = wait_stages.data(),
             .commandBufferCount = 1,
             .pCommandBuffers = &frame.commands,
-            .signalSemaphoreCount = 1,
-            .pSignalSemaphores = &render_finished,
+            .signalSemaphoreCount = pictures.count,
+            .pSignalSemaphores = pictures.ready.data(),
         };
         result = vkQueueSubmit(m_queue, 1, &submit, frame.in_flight);
         if (result != VK_SUCCESS) {
@@ -1271,17 +1345,22 @@ public:
             finish_capture(*readback);
         }
 
-        const VkPresentInfoKHR present{
-            .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-            .waitSemaphoreCount = 1,
-            .pWaitSemaphores = &render_finished,
-            .swapchainCount = 1,
-            .pSwapchains = &m_swapchain,
-            .pImageIndices = &m_image_index,
-        };
-        result = vkQueuePresentKHR(m_queue, &present);
         m_frame_index = (m_frame_index + 1) % k_frames_in_flight;
+        if (m_presenter.joinable()) {
+            {
+                const std::scoped_lock lock(m_handed_mutex);
+                m_to_show.push_back(pictures);
+                frame.handed = ++m_handed;
+            }
+            m_handed_changed.notify_all();
+            return {};
+        }
+        return presented(present_image(m_queue, pictures, 0));
+    }
 
+private:
+    // What showing a picture came to, for the next frame to act on.
+    core::Result<void> presented(VkResult result) {
         switch (result) {
         case VK_SUCCESS:
         case VK_SUBOPTIMAL_KHR:
@@ -1297,6 +1376,135 @@ public:
         }
     }
 
+    // Only the picture `index` of the frame. The caller sees to it that nothing else uses the
+    // swapchain or the queue.
+    VkResult present_image(VkQueue queue, const HandedFrame& frame, std::size_t index) {
+        const VkPresentInfoKHR present{
+            .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+            .waitSemaphoreCount = 1,
+            .pWaitSemaphores = &frame.ready[index],
+            .swapchainCount = 1,
+            .pSwapchains = &m_swapchain,
+            .pImageIndices = &frame.images[index],
+        };
+        return vkQueuePresentKHR(queue, &present);
+    }
+
+    // The next of the window's pictures to draw.
+    VkResult acquire_image(VkSemaphore available, std::uint32_t& image) {
+        if (!m_presenter.joinable()) {
+            return vkAcquireNextImageKHR(m_device, m_swapchain,
+                                         std::numeric_limits<std::uint64_t>::max(), available,
+                                         VK_NULL_HANDLE, &image);
+        }
+        // Asked again and again, as waiting in one call would keep the presenter from showing the
+        // very picture that is waited for.
+        for (;;) {
+            {
+                const std::scoped_lock lock(m_swapchain_mutex);
+                const VkResult result = vkAcquireNextImageKHR(m_device, m_swapchain, 0, available,
+                                                              VK_NULL_HANDLE, &image);
+                if (result != VK_NOT_READY && result != VK_TIMEOUT) {
+                    return result;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(250));
+        }
+    }
+
+    // How many pictures a window needs for frames of two: one on screen, two waiting to be shown
+    // and two being drawn, or more where the window keeps more to itself.
+    static std::uint32_t pair_images(const VkSurfaceCapabilitiesKHR& capabilities) {
+        return std::max(capabilities.minImageCount + 3, 5u);
+    }
+
+    // The presenter's thread, while frames may have two pictures (ADR 0204). It shows a frame's
+    // first picture as soon as both are drawn, and the second half a frame later, by a queue of its
+    // own: this frame's queue is busy with the next one by then.
+    void show_frames() {
+        using Clock = std::chrono::steady_clock;
+        using std::chrono::milliseconds;
+        // Longer than this between two frames is a pause, and no guide to the next one.
+        constexpr Clock::duration k_longest = milliseconds(100);
+        // What a sleep may take too long by, which is waited for awake.
+        constexpr Clock::duration k_late = milliseconds(2);
+        std::optional<Clock::time_point> last_drawn;
+        Clock::duration period{};
+        for (;;) {
+            HandedFrame frame;
+            {
+                std::unique_lock lock(m_handed_mutex);
+                m_handed_changed.wait(lock,
+                                      [this] { return m_presenter_stops || !m_to_show.empty(); });
+                if (m_to_show.empty()) {
+                    return;
+                }
+                frame = m_to_show.front();
+                m_to_show.pop_front();
+            }
+            VkResult result = vkWaitForFences(m_device, 1, &frame.drawn, VK_TRUE,
+                                              std::numeric_limits<std::uint64_t>::max());
+            const Clock::time_point drawn = Clock::now();
+            if (last_drawn.has_value()) {
+                // A mean of the last few frames, as single ones vary.
+                const Clock::duration took = drawn - *last_drawn;
+                period = took > k_longest                    ? Clock::duration::zero()
+                         : period == Clock::duration::zero() ? took
+                                                             : period + (took - period) / 8;
+            }
+            last_drawn = drawn;
+            for (std::uint32_t index = 0; index < frame.count && result >= VK_SUCCESS; ++index) {
+                if (index == 1) {
+                    const Clock::time_point due = drawn + period / 2;
+                    std::this_thread::sleep_until(due - k_late);
+                    while (Clock::now() < due) {
+                        std::this_thread::yield();
+                    }
+                }
+                const std::scoped_lock lock(m_swapchain_mutex);
+                result = present_image(m_present_queue, frame, index);
+            }
+            {
+                const std::scoped_lock lock(m_handed_mutex);
+                ++m_shown;
+                if (result < VK_SUCCESS && m_show_result == VK_SUCCESS) {
+                    m_show_result = result;
+                }
+            }
+            m_handed_changed.notify_all();
+        }
+    }
+
+    // Waits until the presenter has shown this many of the frames handed to it.
+    void wait_presented(std::uint64_t frames) {
+        std::unique_lock lock(m_handed_mutex);
+        m_handed_changed.wait(lock, [&] { return m_shown >= frames; });
+    }
+
+    core::Result<void> read_presented() {
+        VkResult result = VK_SUCCESS;
+        {
+            const std::scoped_lock lock(m_handed_mutex);
+            result = std::exchange(m_show_result, VK_SUCCESS);
+        }
+        return presented(result);
+    }
+
+    // Once it has shown everything, as after wait_idle.
+    void stop_presenter() {
+        if (!m_presenter.joinable()) {
+            return;
+        }
+        {
+            const std::scoped_lock lock(m_handed_mutex);
+            m_presenter_stops = true;
+        }
+        m_handed_changed.notify_all();
+        m_presenter.join();
+        m_presenter_stops = false;
+    }
+
+public:
     bool capture_next_frame() override {
         if (!m_can_capture) {
             return false;
@@ -1747,6 +1955,26 @@ private:
         return std::nullopt;
     }
 
+    // The family of a queue besides the one that draws: a second of the same, as NVIDIA's cards
+    // have, or else one that computes, as AMD's have. Whether it can show a window's pictures is
+    // known once there is a window.
+    [[nodiscard]] std::optional<std::uint32_t> find_present_queue() const {
+        std::uint32_t count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &count, nullptr);
+        std::vector<VkQueueFamilyProperties> families(count);
+        vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &count, families.data());
+        if (families[m_queue_family].queueCount > 1) {
+            return m_queue_family;
+        }
+        for (std::uint32_t index = 0; index < count; ++index) {
+            if (index != m_queue_family &&
+                (families[index].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0) {
+                return index;
+            }
+        }
+        return std::nullopt;
+    }
+
     [[nodiscard]] static bool supports_swapchain(VkPhysicalDevice device) {
         return has_extension(device, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }
@@ -1814,13 +2042,23 @@ private:
     }
 
     core::Result<void> create_device() {
-        const float priority = 1.0f;
-        const VkDeviceQueueCreateInfo queue{
+        constexpr std::array k_priorities{1.0f, 1.0f};
+        std::vector<VkDeviceQueueCreateInfo> queues{{
             .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
             .queueFamilyIndex = m_queue_family,
             .queueCount = 1,
-            .pQueuePriorities = &priority,
-        };
+            .pQueuePriorities = k_priorities.data(),
+        }};
+        // One more that only shows pictures, for frames of two (ADR 0204).
+        const std::optional<std::uint32_t> present_family =
+            m_wants_pairs ? find_present_queue() : std::nullopt;
+        if (present_family == m_queue_family) {
+            queues[0].queueCount = 2;
+        } else if (present_family.has_value()) {
+            VkDeviceQueueCreateInfo other = queues[0];
+            other.queueFamilyIndex = *present_family;
+            queues.push_back(other);
+        }
         // The memory budget extension is optional. It lets memory_usage report what the driver
         // says the program uses, for profiling.
         std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
@@ -1891,8 +2129,8 @@ private:
         const VkDeviceCreateInfo info{
             .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
             .pNext = more,
-            .queueCreateInfoCount = 1,
-            .pQueueCreateInfos = &queue,
+            .queueCreateInfoCount = static_cast<std::uint32_t>(queues.size()),
+            .pQueueCreateInfos = queues.data(),
             .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
             .ppEnabledExtensionNames = extensions.data(),
             .pEnabledFeatures = &enabled,
@@ -1903,6 +2141,11 @@ private:
         }
         volkLoadDevice(m_device);
         vkGetDeviceQueue(m_device, m_queue_family, 0, &m_queue);
+        if (present_family.has_value()) {
+            m_present_family = *present_family;
+            vkGetDeviceQueue(m_device, m_present_family, queues[0].queueCount - 1,
+                             &m_present_queue);
+        }
 
         const VmaVulkanFunctions functions{
             .vkGetInstanceProcAddr = vkGetInstanceProcAddr,
@@ -2533,8 +2776,10 @@ private:
         }
     }
 
-    // Waits for all that was submitted, and destroys what was only waiting for it.
+    // Waits for all that was submitted and shown, and destroys what was only waiting for it.
     void wait_idle() {
+        // The presenter uses a queue, which nothing else may while waiting for the device.
+        wait_presented(m_handed);
         vkDeviceWaitIdle(m_device);
         m_finished_submission = m_submissions;
         release_retired();
@@ -3057,6 +3302,10 @@ private:
                 .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
             };
             result = vkCreateSemaphore(m_device, &semaphore_info, nullptr, &frame.image_available);
+            if (result == VK_SUCCESS && m_present_queue != VK_NULL_HANDLE) {
+                result =
+                    vkCreateSemaphore(m_device, &semaphore_info, nullptr, &frame.second_available);
+            }
             if (result != VK_SUCCESS) {
                 return vulkan_error("Creating a semaphore", result);
             }
@@ -3334,7 +3583,8 @@ private:
             return {};
         }
 
-        std::uint32_t image_count = capabilities.minImageCount + 1;
+        std::uint32_t image_count =
+            m_pairs ? pair_images(capabilities) : capabilities.minImageCount + 1;
         if (capabilities.maxImageCount != 0) {
             image_count = std::min(image_count, capabilities.maxImageCount);
         }
@@ -3362,6 +3612,8 @@ private:
         m_can_capture = can_capture;
 
         const VkSwapchainKHR previous = m_swapchain;
+        const std::array families{m_queue_family, m_present_family};
+        const bool shared = m_pairs && m_present_family != m_queue_family;
         const VkSwapchainCreateInfoKHR info{
             .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface = m_surface,
@@ -3373,7 +3625,9 @@ private:
             // Copying from the images is what frame captures need, where it's supported.
             .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                           (can_capture ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : VkImageUsageFlags{0}),
-            .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .imageSharingMode = shared ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = shared ? 2u : 0u,
+            .pQueueFamilyIndices = shared ? families.data() : nullptr,
             .preTransform = transform,
             .compositeAlpha = composite_alpha,
             // FIFO is always available, and paces the game to the display (ADR 0099).
@@ -3527,6 +3781,23 @@ private:
     }
 
     // CommandList
+
+    bool begin_second_picture() override {
+        DREAM_VERIFY(!m_in_pass, "The second picture starts between render passes");
+        if (!m_presenter.joinable() || m_first_image.has_value() || !m_render_pass_ended) {
+            return false;
+        }
+        std::uint32_t image = 0;
+        const VkResult result = acquire_image(m_frames[m_frame_index].second_available, image);
+        if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+            // The frame goes on with one, and the next one starts with what went wrong.
+            m_needs_new_swapchain = true;
+            return false;
+        }
+        m_first_image = std::exchange(m_image_index, image);
+        m_render_pass_ended = false;
+        return true;
+    }
 
     void begin_render_pass(const ClearColor& color) override {
         const std::array clear_values{
@@ -4255,6 +4526,28 @@ private:
     VkDevice m_device = VK_NULL_HANDLE;
     VkQueue m_queue = VK_NULL_HANDLE;
     std::uint32_t m_queue_family = 0;
+
+    // Frames of two pictures (ADR 0204): the queue that shows them, where there is one, and whether
+    // the window takes them, frames may have them and the game asked for them.
+    bool m_wants_pairs = false;
+    VkQueue m_present_queue = VK_NULL_HANDLE;
+    std::uint32_t m_present_family = 0;
+    bool m_surface_takes_pairs = true;
+    bool m_pairs_asked = false;
+    bool m_pairs = false;
+    // The image of this frame's first picture, once its second has begun in m_image_index.
+    std::optional<std::uint32_t> m_first_image;
+    // Shows every frame while m_pairs. It and the frames' thread share the swapchain under the one
+    // mutex, and the rest here under the other.
+    std::thread m_presenter;
+    std::mutex m_swapchain_mutex;
+    std::mutex m_handed_mutex;
+    std::condition_variable m_handed_changed;
+    std::deque<HandedFrame> m_to_show;
+    std::uint64_t m_handed = 0;
+    std::uint64_t m_shown = 0;
+    VkResult m_show_result = VK_SUCCESS;
+    bool m_presenter_stops = false;
     VmaAllocator m_allocator = VK_NULL_HANDLE;
     std::uint32_t m_memory_query_index = 0;
     VkDescriptorSetLayout m_descriptor_layout = VK_NULL_HANDLE;

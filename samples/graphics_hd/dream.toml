@@ -15,6 +15,7 @@ decals = ["key:4"]
 pattern = ["key:5"]
 grading = ["key:6"]
 smaller = ["key:7"]
+frame_generation = ["key:8"]
 orbit_left = ["key:a", "key:left", "gamepad:left_stick_left", "gamepad:dpad_left"]
 orbit_right = ["key:d", "key:right", "gamepad:left_stick_right", "gamepad:dpad_right"]
 zoom_in = ["key:w", "key:up", "gamepad:left_stick_up", "gamepad:right_trigger"]
@@ -24,6 +25,8 @@ drag = ["mouse:left", "touch"]
 # Keeps what the driver makes of the shaders, so later runs start sooner (ADR 0168).
 [rhi]
 pipeline_cache = true
+# Shows pictures made between frames, with Vulkan, where the graphics card can (ADR 0204).
+frame_pairs = true
 
 [modules.windows]
 platform = ["sdl3"]
@@ -31,6 +34,7 @@ input_device = ["sdl3_gamepad", "null"]
 rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
 renderer = ["forward_hd", "forward", "null"]
 upscaler = ["temporal", "null"]  # Or "fsr", which enlarges each frame by itself.
+frame_generation = ["midway", "null"]
 animation = ["ozz", "null"]
 texture_decoder = ["ktx", "null"]
 
@@ -48,6 +52,7 @@ input_device = ["sdl3_gamepad", "null"]
 rhi = ["vulkan", "null"]
 renderer = ["forward_hd", "forward", "null"]
 upscaler = ["temporal", "null"]  # Or "fsr", which enlarges each frame by itself.
+frame_generation = ["midway", "null"]
 animation = ["ozz", "null"]
 texture_decoder = ["ktx", "null"]
 
@@ -57,6 +62,7 @@ input_device = ["sdl3_gamepad", "null"]
 rhi = ["metal", "vulkan", "null"]
 renderer = ["forward_hd", "forward", "null"]
 upscaler = ["temporal", "null"]  # Or "fsr", which enlarges each frame by itself.
+frame_generation = ["midway", "null"]
 animation = ["ozz", "null"]
 texture_decoder = ["ktx", "null"]
 

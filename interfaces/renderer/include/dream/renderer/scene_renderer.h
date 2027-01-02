@@ -4,6 +4,7 @@
 #include "dream/core/math/matrix.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
+#include "dream/frame_generation/frame_generation.h"
 #include "dream/ray_scene/ray_scene.h"
 #include "dream/renderer/baked_light.h"
 #include "dream/renderer/crowd.h"
@@ -635,6 +636,8 @@ struct FrameStats {
     // Whether rays found what surfaces mirror, and the light between them (ADR 0202).
     bool ray_reflections = false;
     bool ray_light = false;
+    // Whether a picture made between the last frame and this one is shown before it (ADR 0204).
+    bool generated = false;
 };
 
 // What the renderer can do on this device with this project's settings, whatever the quality in use
@@ -651,6 +654,8 @@ struct Features {
     // Reflections, and light between surfaces, by the same rays (ADR 0202).
     bool ray_traced_reflections = false;
     bool ray_traced_light = false;
+    // Pictures made between frames, where the device can show them (ADR 0204).
+    bool frame_generation = false;
 
     friend bool operator==(const Features&, const Features&) = default;
 };
@@ -688,6 +693,9 @@ struct Quality {
     // for the room (ADR 0202).
     bool ray_traced_reflections = true;
     bool ray_traced_light = true;
+    // Pictures made between frames. Movement looks smoother, and the game answers a little later
+    // (ADR 0204).
+    bool frame_generation = true;
     // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
     float lod_error_scale = 1.0f;
     // Multiplies how far from the camera copies of crowds are drawn, and cast shadows (ADR 0191).
@@ -746,7 +754,18 @@ public:
         return false;
     }
 
-    // Valid after start, set_upscaler and set_ray_scene. By default, none of them.
+    // An optional capability (ADR 0204): has `generator` make a picture between each two frames,
+    // and shows it before the second of them, where the device shows two pictures a frame. Called
+    // after start and before load_shaders, with one that has started and outlives the renderer,
+    // whose shaders its owner loads. Returns whether the renderer uses it, which by default it
+    // doesn't.
+    virtual bool set_frame_generator(frame_generation::FrameGenerator& generator) {
+        (void)generator;
+        return false;
+    }
+
+    // Valid after start, set_upscaler, set_ray_scene and set_frame_generator. By default, none of
+    // them.
     [[nodiscard]] virtual Features features() const {
         return {};
     }

@@ -3,14 +3,15 @@
 // temporal anti-aliasing, which smooths edges by adding up frames (ADR 0163); light that shows in
 // the fog (ADR 0164); decals, here soot and damp, and a lamp that shines through a picture (ADR
 // 0165); color grading (ADR 0166); and an upscaler, for a scene drawn smaller than the window (ADR
-// 0167), which makes it larger as it adds up frames (ADR 0203). Each can be turned off to see what
-// it does; the log says how long the graphics card takes with each. A game lists the renderer in
-// dream.toml, and the rest is in the scene, assets/scenes/yard.toml.
+// 0167), which makes it larger as it adds up frames (ADR 0203); and pictures made between frames
+// (ADR 0204), where the graphics device shows them. Each can be turned off to see what it does; the
+// log says how long the graphics card takes with each. A game lists the renderer in dream.toml, and
+// the rest is in the scene, assets/scenes/yard.toml.
 //
 // Controls: these turn an effect on and off: 1, or a gamepad's west button, ambient occlusion; 2,
-// or north, anti-aliasing; 3 light in the fog; 4 decals; 5 the lamp's picture; 6 color grading; and
-// 7 drawing the scene at two thirds of the window's size, then at half, and whole again, which the
-// upscaler makes larger.
+// or north, anti-aliasing; 3 light in the fog; 4 decals; 5 the lamp's picture; 6 color grading; 7
+// drawing the scene at two thirds of the window's size, then at half, and whole again, which the
+// upscaler makes larger; and 8 the pictures between frames.
 // Space, or south, stops what moves. Turn and zoom with A/D and W/S, the arrows, a gamepad's left
 // stick and triggers, or by dragging the mouse. Escape quits.
 
@@ -76,6 +77,7 @@ public:
         m_quality.volumetric_fog = config.get_bool("demo.fog_light").value_or(true);
         m_quality.render_scale =
             static_cast<float>(config.get_float("demo.render_scale").value_or(1.0));
+        m_quality.frame_generation = config.get_bool("demo.frame_generation").value_or(true);
         if (!config.get_bool("demo.decals").value_or(true)) {
             toggle_decals();
         }
@@ -132,6 +134,10 @@ public:
                                                                            : 1.0f;
             apply();
         }
+        if (app.input().was_pressed("frame_generation")) {
+            m_quality.frame_generation = !m_quality.frame_generation;
+            apply();
+        }
         if (app.input().was_pressed("pause")) {
             m_moving = !m_moving;
         }
@@ -157,9 +163,10 @@ public:
     }
 
     void on_stop(runtime::App& /*app*/) override {
-        const std::string report =
-            std::format("frames={} draws={} {} upscaled={}", m_frames, m_renderer.last_draw_count(),
-                        effects(), on_or_off(m_renderer.was_upscaled()));
+        const std::string report = std::format("frames={} draws={} {} upscaled={} generated={}",
+                                               m_frames, m_renderer.last_draw_count(), effects(),
+                                               on_or_off(m_renderer.was_upscaled()),
+                                               on_or_off(m_renderer.was_generated()));
         DREAM_LOG_INFO("{}", report);
         std::puts(report.c_str());
     }
@@ -176,13 +183,13 @@ private:
     }
 
     std::string effects() const {
-        return std::format("occlusion={} anti_aliasing={} fog_light={} decals={} pattern={} "
-                           "grading={} scale={:.2f}",
-                           on_or_off(m_quality.ambient_occlusion),
-                           on_or_off(m_quality.temporal_anti_aliasing),
-                           on_or_off(m_quality.volumetric_fog), on_or_off(m_hidden_decals.empty()),
-                           on_or_off(m_hidden_pattern == nullptr),
-                           on_or_off(!m_hidden_grading.has_value()), m_quality.render_scale);
+        return std::format(
+            "occlusion={} anti_aliasing={} fog_light={} decals={} pattern={} "
+            "grading={} scale={:.2f} frame_generation={}",
+            on_or_off(m_quality.ambient_occlusion), on_or_off(m_quality.temporal_anti_aliasing),
+            on_or_off(m_quality.volumetric_fog), on_or_off(m_hidden_decals.empty()),
+            on_or_off(m_hidden_pattern == nullptr), on_or_off(!m_hidden_grading.has_value()),
+            m_quality.render_scale, on_or_off(m_quality.frame_generation));
     }
 
     // Decals, a light's picture and color grading are parts of the scene, which a game adds,

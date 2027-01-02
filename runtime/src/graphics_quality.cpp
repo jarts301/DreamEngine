@@ -195,6 +195,7 @@ core::Result<void> GraphicsQuality::read_presets(const core::Config& config) {
                     .ray_traced_shadows = false,
                     .ray_traced_reflections = false,
                     .ray_traced_light = false,
+                    .frame_generation = false,
                     .lod_error_scale = 2.0f,
                     .crowd_reach_scale = 0.5f},
         .cost = 0.6f};
@@ -231,6 +232,7 @@ core::Result<void> GraphicsQuality::read_presets(const core::Config& config) {
               read_flag(config, key("ray_traced_shadows"), quality.ray_traced_shadows),
               read_flag(config, key("ray_traced_reflections"), quality.ray_traced_reflections),
               read_flag(config, key("ray_traced_light"), quality.ray_traced_light),
+              read_flag(config, key("frame_generation"), quality.frame_generation),
               read_number(config, key("lod_error_scale"), 0.0f, 100.0f, quality.lod_error_scale),
               read_number(config, key("crowd_reach_scale"), 0.0f, 100.0f,
                           quality.crowd_reach_scale),

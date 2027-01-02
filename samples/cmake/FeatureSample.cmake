@@ -101,6 +101,7 @@ function(dream_add_feature_sample name)
             list(GET parts 5 view_variable)
             string(REPLACE "=" ";" view_variable "${view_variable}")
             list(GET view_variable 0 variable)
+            set(usual_value "${${variable}}")
             list(GET view_variable 1 ${variable})
         endif()
         if(backend STREQUAL "null")
@@ -126,6 +127,10 @@ quit = ${quit}")
             set(target dream_${name}_${backend}_check)
         endif()
         configure_file("${template}" "${config_dir}/${backend}.toml" @ONLY)
+        if(count GREATER 5)
+            # For the views after this one.
+            set(${variable} "${usual_value}")
+        endif()
         dream_add_game(${target} SOURCES ${ARG_SOURCES} CONFIG "${config_dir}/${backend}.toml"
             ASSETS ${ARG_ASSETS} tests/reference SHADERS ${ARG_SHADERS}
             MATERIAL_SHADERS ${ARG_MATERIAL_SHADERS})

@@ -32,6 +32,14 @@ decals = ["key:4"]
 pattern = ["key:5"]
 grading = ["key:6"]
 smaller = ["key:7"]
+frame_generation = ["key:8"]
+
+[renderer]
+# The pictures made between frames in the place of the frames, in the view for them.
+only_generated_frames = @ONLY_GENERATED@
+
+[rhi]
+frame_pairs = true
 
 @RHI_TABLE@
 
@@ -43,6 +51,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
 upscaler = ["@UPSCALER@"]
+frame_generation = ["midway"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
@@ -52,6 +61,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
 upscaler = ["@UPSCALER@"]
+frame_generation = ["midway"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
@@ -61,6 +71,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
 upscaler = ["@UPSCALER@"]
+frame_generation = ["midway"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
@@ -70,6 +81,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
 upscaler = ["@UPSCALER@"]
+frame_generation = ["midway"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
@@ -79,6 +91,7 @@ input_device = ["null"]
 rhi = ["@RHI@"]
 renderer = ["forward_hd"]
 upscaler = ["@UPSCALER@"]
+frame_generation = ["midway"]
 animation = ["ozz"]
 texture_decoder = ["ktx", "null"]
 
