@@ -139,6 +139,7 @@ target_link_libraries(dream_runtime PUBLIC
     dream::interface_dialogue
     dream::interface_animation_graph
     dream::interface_hit_detection
+    dream::interface_frame_generation
     dream::interface_ray_scene
     dream::interface_upscaler
     EnTT::EnTT)

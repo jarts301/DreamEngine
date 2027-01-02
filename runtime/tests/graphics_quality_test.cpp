@@ -304,6 +304,8 @@ TEST_CASE_FIXTURE(QualityFixture, "The project sets the first run's quality and 
         CHECK_FALSE(quality.settings(QualityPreset::Low).ray_traced_reflections);
         CHECK_FALSE(quality.settings(QualityPreset::Low).ray_traced_light);
         CHECK(quality.settings(QualityPreset::Medium).ray_traced_light);
+        CHECK_FALSE(quality.settings(QualityPreset::Low).frame_generation);
+        CHECK(quality.settings(QualityPreset::Medium).frame_generation);
         CHECK(quality.settings(QualityPreset::Medium).ray_traced_shadows);
         CHECK_FALSE(quality.settings(QualityPreset::Medium).screen_reflections);
         CHECK(quality.settings(QualityPreset::High).screen_reflections);

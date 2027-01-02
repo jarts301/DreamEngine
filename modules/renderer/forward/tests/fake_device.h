@@ -58,6 +58,9 @@ struct FakeDeviceState {
     // Whether it traces rays (ADR 0200), and the meshes made for them, how many were destroyed, and
     // the instances of each scene built. A mesh's handle index is its place among those made.
     bool traces_rays = false;
+    // Whether frames can have a second picture (ADR 0204), and may now.
+    bool shows_pairs = false;
+    bool uses_pairs = false;
     std::vector<rhi::RayMeshDesc> ray_meshes;
     int ray_meshes_destroyed = 0;
     std::vector<std::vector<rhi::RayInstance>> ray_scenes;
@@ -116,6 +119,12 @@ public:
     }
     bool supports_mesh_draws() const override {
         return m_state.draws_meshes;
+    }
+    bool supports_frame_pairs() const override {
+        return m_state.shows_pairs;
+    }
+    void use_frame_pairs(bool enabled) override {
+        m_state.uses_pairs = m_state.shows_pairs && enabled;
     }
     bool supports_ray_scenes() const override {
         return m_state.traces_rays;
@@ -227,6 +236,10 @@ private:
         }
     }
     void end_render_pass() override {}
+    bool begin_second_picture() override {
+        m_state.calls.emplace_back("second_picture");
+        return m_state.uses_pairs;
+    }
     void bind_pipeline(rhi::PipelineHandle pipeline) override {
         m_state.calls.push_back(std::format("pipeline {}", pipeline.index));
     }

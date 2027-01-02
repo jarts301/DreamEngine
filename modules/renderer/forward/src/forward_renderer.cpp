@@ -896,6 +896,11 @@ struct Settings {
     bool ray_reflections = k_hd;
     float ray_reflection_roughness = 0.5f;
     bool ray_light = k_hd;
+    // Shows the pictures made between frames in the place of the frames, to look at what they are
+    // like, and for tests (ADR 0204).
+    bool only_generated = false;
+    // Whether the player's quality has pictures made between frames.
+    bool generates = true;
     std::uint32_t ray_light_samples = 2;
 
     // Whether rays bring back what they hit, rather than only whether they hit.
@@ -1197,6 +1202,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
               std::pair{"renderer.ray_traced_shadows", &settings.ray_shadows},
               std::pair{"renderer.ray_traced_reflections", &settings.ray_reflections},
               std::pair{"renderer.ray_traced_light", &settings.ray_light},
+              std::pair{"renderer.only_generated_frames", &settings.only_generated},
               std::pair{"renderer.volumetric_fog", &settings.volumetric_fog}}) {
             if (const std::optional<bool> on = config.get_bool(name)) {
                 *setting = *on;
@@ -1314,6 +1320,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     settings.ray_shadows = project.ray_shadows && quality.ray_traced_shadows;
     settings.ray_reflections = project.ray_reflections && quality.ray_traced_reflections;
     settings.ray_light = project.ray_light && quality.ray_traced_light;
+    settings.generates = quality.frame_generation;
     return settings;
 }
 
@@ -1815,6 +1822,8 @@ struct Pipelines {
     OwnedPipeline tone_map;      // Only with HDR.
     // The same into the picture for an upscaler, when there is one.
     OwnedPipeline tone_map_picture;
+    // And into the frame that pictures between frames are made from, when they are (ADR 0204).
+    OwnedPipeline tone_map_frame;
     // The environment behind the scene (ADR 0040).
     OwnedPipeline sky;
     // Bloom's halving and adding back, only with HDR (ADR 0040).
@@ -2073,6 +2082,7 @@ public:
             };
             const auto targets = wanted();
             m_settings = lowered(m_project, quality);
+            m_device->use_frame_pairs(shows_pairs());
             const ShadowAtlas after = shadow_atlas(m_settings);
             if (before != after || (m_settings.shadow_resolution > 0 && !m_shadow_map.exists())) {
                 make_shadow_map();
@@ -2096,6 +2106,22 @@ public:
             m_upscaler = m_settings.hdr_format.has_value() ? &upscaler : nullptr;
         }
         return m_upscaler != nullptr;
+    }
+
+    // Only forward_hd has the first pass, which says how everything moved.
+    bool
+    set_frame_generator([[maybe_unused]] frame_generation::FrameGenerator& generator) override {
+        if constexpr (k_hd) {
+            if (m_project.hdr_format.has_value() &&
+                m_device->supports_render_target(k_motion_format) &&
+                (m_project.only_generated || m_device->supports_frame_pairs())) {
+                m_generator = &generator;
+                m_prepass = true;
+                m_prepass_always = true;
+                m_device->use_frame_pairs(shows_pairs());
+            }
+        }
+        return m_generator != nullptr;
     }
 
     // Only forward_hd has the first pass over the scene that rays start from.
@@ -2122,7 +2148,8 @@ public:
                                                   m_project.shadow_resolution > 0,
                             .ray_traced_reflections =
                                 m_ray_scene != nullptr && m_project.ray_reflections,
-                            .ray_traced_light = m_ray_scene != nullptr && m_project.ray_light};
+                            .ray_traced_light = m_ray_scene != nullptr && m_project.ray_light,
+                            .frame_generation = m_generator != nullptr};
         } else {
             return {};
         }
@@ -2498,6 +2525,13 @@ private:
     rhi::TextureHandle draw_temporal(rhi::CommandList& commands);
     // The same by an upscaler that adds up frames, at the window's size, or an invalid handle.
     rhi::TextureHandle add_up(rhi::CommandList& commands, const Frame& given, bool prepass);
+    // Whether frames have a second picture, for the frame after the one made before it (ADR 0204).
+    [[nodiscard]] bool shows_pairs() const {
+        return m_generator != nullptr && m_settings.generates && !m_settings.only_generated;
+    }
+    // Makes the two pictures that the generator reads, as large as the window. False when this
+    // frame has none made.
+    bool prepare_generated(platform::SurfaceSize window, bool prepass);
     // The game's shader for a part, or null for the standard surface.
     [[nodiscard]] MaterialShader* material_shader(MaterialShaderId id) const {
         return id > 0 && id <= m_material_shaders.size() ? m_material_shaders[id - 1].get()
@@ -2683,6 +2717,15 @@ private:
     // the window's size at which it couldn't (ADR 0203).
     bool m_adds_up = false;
     platform::SurfaceSize m_add_up_failed;
+    // Makes the pictures between frames from the last two frames' own, which it is given in turn;
+    // whether the last one's is there, and the window's size at which there was no memory for them
+    // (ADR 0204).
+    frame_generation::FrameGenerator* m_generator = nullptr;
+    std::array<OwnedTexture, 2> m_frames;
+    platform::SurfaceSize m_frames_size;
+    platform::SurfaceSize m_frames_failed;
+    std::size_t m_newest_frame = 0;
+    bool m_last_frame_usable = false;
     // The settings drawn with, and the project's, which set_quality lowers them from. Pipelines are
     // made for the project's, so a change of quality makes none.
     Settings m_settings;
@@ -3599,6 +3642,21 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             return tone_map.error();
         }
         made.tone_map = std::move(tone_map).value();
+        if (m_generator != nullptr) {
+            core::Result<OwnedPipeline> frame = pipeline(rhi::PipelineDesc{
+                .vertex_shader = tone_vertex.value(),
+                .fragment_shader = tone_fragment.value(),
+                .vertex_stride = sizeof(ScreenVertex),
+                .attributes = k_screen_attributes,
+                .depth_test = false,
+                .cull = rhi::CullMode::None,
+                .color_target = k_filter_format,
+            });
+            if (!frame.has_value()) {
+                return frame.error();
+            }
+            made.tone_map_frame = std::move(frame).value();
+        }
         if (m_upscaler != nullptr) {
             core::Result<OwnedPipeline> picture = pipeline(rhi::PipelineDesc{
                 .vertex_shader = tone_vertex.value(),
@@ -4020,6 +4078,34 @@ bool ForwardRenderer::prepare_picture(platform::SurfaceSize window) {
     }
     m_picture = OwnedTexture(*m_device, made.value());
     m_picture_size = m_hdr_size;
+    return true;
+}
+
+bool ForwardRenderer::prepare_generated(platform::SurfaceSize window, bool prepass) {
+    if (m_generator == nullptr || !m_settings.generates || !prepass ||
+        !m_pipelines->tone_map_frame.exists() || window == m_frames_failed ||
+        !(m_settings.only_generated || m_device->supports_frame_pairs())) {
+        m_frames = {};
+        m_frames_size = {};
+        m_last_frame_usable = false;
+        return false;
+    }
+    if (m_frames_size == window) {
+        return true;
+    }
+    m_frames = {};
+    m_frames_size = window;
+    m_last_frame_usable = false;
+    for (OwnedTexture& frame : m_frames) {
+        frame = make_target(window, k_filter_format);
+        if (!frame.exists()) {
+            // Asked once for each size, not in every frame.
+            m_frames_failed = window;
+            m_frames = {};
+            m_frames_size = {};
+            return false;
+        }
+    }
     return true;
 }
 
@@ -6890,6 +6976,7 @@ void ForwardRenderer::draw_prepass(rhi::CommandList& commands, const Frame& fram
         m_last_camera.reset();
         m_history_usable = false;
         m_bounce_history_usable = false;
+        m_last_frame_usable = false;
     }
     const Mat4 last =
         m_last_camera.has_value() ? m_last_camera->view_projection : plain.view_projection;
@@ -7258,6 +7345,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     stats.decals = decals ? static_cast<std::uint32_t>(m_decal_instances.size()) : 0;
     if (!prepass) {
         m_last_camera.reset();
+        m_last_frame_usable = false;
         m_history_usable = false;
         m_bounce_history_usable = false;
         m_last_scene_view.reset();
@@ -7594,6 +7682,32 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             draw_trails(commands, frame, stats);
         }
     };
+    // What goes over the finished scene, into the window's pass: the sprites, lines and interface.
+    const auto draw_overlays = [&](FrameStats& counted) {
+        if (hdr && m_hdr_color.exists() && uniforms.has_value()) {
+            // A pass starts without the scene's uniforms on some backends, and the lines read
+            // them. They are drawn over the finished picture, which stands still.
+            uniforms->view_projection = given.view->view_projection;
+            commands.set_uniforms(uniform_bytes());
+        }
+        if (frame.sprite_view.has_value()) {
+            draw_sprites(commands, frame, counted);
+        }
+        if (uniforms.has_value()) {
+            // The sprites' camera replaced the scene's.
+            if (frame.sprite_view.has_value() && !frame.sprites.empty()) {
+                commands.set_uniforms(uniform_bytes());
+            }
+            draw_lines(commands, frame.lines, counted);
+        } else if (frame.sprite_view.has_value()) {
+            // A 2D game's lines, such as Physics2D's, in its 2D camera's view.
+            FrameUniforms flat{};
+            flat.view_projection = *frame.sprite_view;
+            commands.set_uniforms(std::as_bytes(std::span(&flat, 1)));
+            draw_lines(commands, frame.lines, counted);
+        }
+        draw_ui(commands, frame, counted);
+    };
     if (hdr && m_hdr_color.exists()) {
         // The scene in HDR, then tone-mapped onto the window, with the lines and interface over it.
         if (prepass) {
@@ -7655,8 +7769,11 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             draw_bloom(commands, scene);
         }
 
-        // Draws the scene's colors as the window shows them, into the pass begun.
-        const auto tone_map = [&](bool encoded) {
+        // Draws the scene's colors as the window shows them, into the pass begun: the window's, the
+        // upscaler's picture, or the frame that the generator reads.
+        enum class Into : std::uint8_t { Window, Picture, Frame };
+        const auto tone_map = [&](Into into) {
+            const bool encoded = into == Into::Picture;
             DREAM_PROFILE_ZONE("Tone mapping");
             // The bloom's levels are added up, so its intensity is shared among them.
             const float glow = bloom ? m_settings.bloom_intensity /
@@ -7672,6 +7789,8 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                           : Vec4{}};
             if (encoded) {
                 commands.bind_pipeline(m_pipelines->tone_map_picture.get());
+            } else if (into == Into::Frame) {
+                commands.bind_pipeline(m_pipelines->tone_map_frame.get());
             } else {
                 bind(commands, m_pipelines->tone_map.get());
             }
@@ -7696,23 +7815,61 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             stats.upscaled = true;
         } else if (prepare_picture(given.size)) {
             commands.begin_render_pass(rhi::RenderTargets{.color = m_picture.get()});
-            tone_map(true);
+            tone_map(Into::Picture);
             commands.end_render_pass();
             DREAM_PROFILE_ZONE("Upscaling");
             stats.upscaled = m_upscaler->upscale(
                 commands, {.color = m_picture.get(), .size = m_picture_size}, given.size);
         }
-        begin_window_pass(commands, rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
-        if (stats.upscaled && !added.is_valid()) {
-            m_upscaler->draw(commands, m_filtering ? std::optional(k_filter_format) : std::nullopt);
-        } else {
-            tone_map(false);
+        const auto draw_finished = [&](Into into) {
+            if (stats.upscaled && !added.is_valid()) {
+                m_upscaler->draw(commands, into == Into::Frame || m_filtering
+                                               ? std::optional(k_filter_format)
+                                               : std::nullopt);
+            } else {
+                tone_map(into);
+            }
+        };
+        if (prepare_generated(given.size, prepass)) {
+            DREAM_PROFILE_ZONE("Frame generation");
+            m_newest_frame = 1 - m_newest_frame;
+            commands.begin_render_pass(rhi::RenderTargets{.color = m_frames[m_newest_frame].get()});
+            draw_finished(Into::Frame);
+            commands.end_render_pass();
+            stats.generated = m_generator->generate(
+                commands, {.color = m_frames[m_newest_frame].get(),
+                           .last_color = m_last_frame_usable ? m_frames[1 - m_newest_frame].get()
+                                                             : rhi::TextureHandle{},
+                           .size = given.size,
+                           .depth = m_hdr_depth.get(),
+                           .motion = m_motion.get(),
+                           .scene_size = m_hdr_size,
+                           .clip_to_last = m_screen.clip_to_last,
+                           .z_near = given.view->z_near,
+                           .z_far = given.view->z_far,
+                           .starts_over = !m_last_frame_usable});
+            m_last_frame_usable = true;
         }
-        // A pass starts without the scene's uniforms on some backends, and the lines read them.
-        if (uniforms.has_value()) {
-            // The lines are drawn over the finished picture, which stands still.
-            uniforms->view_projection = given.view->view_projection;
-            commands.set_uniforms(uniform_bytes());
+        const auto draw_generated = [&] {
+            m_generator->draw(commands,
+                              m_filtering ? std::optional(k_filter_format) : std::nullopt);
+        };
+        if (stats.generated && !m_settings.only_generated) {
+            // The picture made between the last frame and this one goes first, with the same lines
+            // and interface over it, and isn't counted.
+            FrameStats uncounted;
+            begin_window_pass(commands, rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
+            draw_generated();
+            draw_overlays(uncounted);
+            end_window_pass(commands, frame);
+            // Without a second picture, the frame itself is drawn over the first.
+            stats.generated = commands.begin_second_picture();
+        }
+        begin_window_pass(commands, rhi::ClearColor{0.0f, 0.0f, 0.0f, 1.0f});
+        if (stats.generated && m_settings.only_generated) {
+            draw_generated();
+        } else {
+            draw_finished(Into::Window);
         }
     } else {
         begin_window_pass(commands, clear_color);
@@ -7720,23 +7877,7 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         draw_blended_scene();
     }
 
-    if (frame.sprite_view.has_value()) {
-        draw_sprites(commands, frame, stats);
-    }
-    if (uniforms.has_value()) {
-        // The sprites' camera replaced the scene's.
-        if (frame.sprite_view.has_value() && !frame.sprites.empty()) {
-            commands.set_uniforms(uniform_bytes());
-        }
-        draw_lines(commands, frame.lines, stats);
-    } else if (frame.sprite_view.has_value()) {
-        // A 2D game's lines, such as Physics2D's, in its 2D camera's view.
-        FrameUniforms flat{};
-        flat.view_projection = *frame.sprite_view;
-        commands.set_uniforms(std::as_bytes(std::span(&flat, 1)));
-        draw_lines(commands, frame.lines, stats);
-    }
-    draw_ui(commands, frame, stats);
+    draw_overlays(stats);
     end_window_pass(commands, frame);
     DREAM_PROFILE_VALUE("Draw calls", stats.draws);
     DREAM_PROFILE_VALUE("Shadow casters", stats.shadow_casters);

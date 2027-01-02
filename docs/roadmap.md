@@ -308,8 +308,10 @@ things, and bodies fall limp. Of its fifth, light and nature, skies that follow 
 drifts, light for rooms, plants that cover the ground and water with waves are done, and so are mesh
 shaders for detailed models and textures by level of detail. So is its sixth, telling a story:
 conversations, cinematics, faces with expressions, and hair and coats that swing. Its seventh, what new
-graphics cards can do, is nearly done: they find shadows, reflections and the light between surfaces by
-tracing rays, and a smaller scene gets its detail back from several frames. Frame generation is next. The engine's 1.0 comes after the phase's eighth step, the PC and Mac releases.
+graphics cards can do, is nearly done: with Vulkan they find shadows, reflections and the light between
+surfaces by tracing rays and show pictures made between frames, and on any card a smaller scene gets its
+detail back from several frames. The same with Direct3D 12 is next, then camera and image effects. The
+engine's 1.0 comes after the phase's ninth step, the PC and Mac releases.
 
 **Online play (Phase 16)** waits on accounts. Steps 1 to 4, players on one local network, their
 worlds kept in sync, dedicated servers, and online services that put players on a server through
@@ -351,7 +353,7 @@ it.
 | [15. Store readiness](#phase-15-store-readiness) | In progress | Game modules, also on Apple platforms, the store interfaces, saves, localization, text right to left, display modes, a settings menu, text size, subtitles, color-blind filters, on-screen keyboards, graphics quality, consent, analytics, privacy manifests, signed Android releases, installed from Google Play, and icons on every platform from one image | Store modules, signed Windows builds and Steam depots, Linux |
 | [16. Online play](#phase-16-online-play) | In progress | Moving packets, with matches on one local network; keeping worlds in sync, with interpolation and prediction; dedicated servers in a Linux container; encrypted traffic; sign-in and matchmaking onto servers through Nakama; rollback, from inputs alone, with fixed-point numbers; security: limits on what players send, inputs checked by the host, and cheaters warned, disconnected and banned; names, friends with what they do, lobbies that start a match together, and servers that verify players; a relay, with rooms joined by a code, for players behind NAT; reconnecting, so a player who drops comes back to the same match; players matched only with their own game version; limits on new connections, health checks, relays in several regions, and files for hosting the services; ranked play: results from servers, skill ratings that matchmaking pairs by, history and leaderboards, and a ranked mode in `arcade_duo` with rematches; lobbies and friends that change as they happen, over Nakama's realtime socket; players connected directly through NAT hole punching, falling back to the relay; each player sent only what they may see; matches checked between Apple devices and others | Store accounts; the services with a cloud provider; Steam networking and physics in rollback |
 | [17. More platforms](#phase-17-more-platforms) | Not started | Nothing | Everything |
-| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, bodies that fit the ground and fall limp, skies that follow the sun over drifting mist, light for rooms, plants and water, mesh shaders, textures only as sharp as the view needs, conversations, cinematics, faces and hair, shadows, reflections and light by rays, and upscaling that adds up frames | Frame generation, next |
+| [18. Third-person games](#phase-18-third-person-games-in-rich-places) | In progress | Characters, level collision, mouse look, cameras, animation graphs, weapon hits, a renderer for PC graphics cards with upscaling, and levels that load around the player, remember what happened in them and leave out what is out of sight, with handles and prefabs in the editor to fill them, enemies that find ways, see, hear and decide, sound that goes from room to room, with music in layers, bodies that fit the ground and fall limp, skies that follow the sun over drifting mist, light for rooms, plants and water, mesh shaders, textures only as sharp as the view needs, conversations, cinematics, faces and hair, shadows, reflections and light by rays, upscaling that adds up frames, and pictures made between frames | What Vulkan has of these with Direct3D 12, next; camera and image effects; releases for PC and Mac; consoles |
 
 ### Phases 0 to 11: foundations
 
@@ -688,8 +690,9 @@ a Mac each against an Android phone and a PC.
 
 ### Phase 18: third-person games in rich places
 
-**State:** In progress. Steps 1 to 6 are done. Step 7, new graphics cards, has two parts of four:
-shadows by rays, and reflections and light by rays.
+**State:** In progress. Steps 1 to 6 are done. Step 7, new graphics cards, has four parts of five:
+shadows by rays, reflections and light by rays, upscaling that adds up frames, and frame generation.
+The fifth brings what only Vulkan has to Direct3D.
 
 **Goal:** single-player games seen from behind a character, in detailed places joined by doors and
 corridors, on PC first, then Macs and consoles. They run on graphics cards of 2016 with 4 GB of
@@ -725,7 +728,8 @@ memory, and use what new ones have.
 | Faces, hair and cloth | `shape_keys` with `sparse`, for expressions from models' shape keys, and `spring_bones` with `damped`, for joints that swing; `null` for each; `update_buffer` in `rhi`, for vertices that change. `Faces` and `SwingingJoints` in the runtime, `face` and `swinging` in scenes, and `[faces]` in cinematics | ADR [0198](adr/0198-shape-keys.md), [0199](adr/0199-swinging-joints.md), [Faces](guides/faces.md) | `faces` |
 | Shadows by rays | `ray_scene` with `hardware` and `null`, for graphics cards that trace rays, with `vulkan`: `forward_hd` finds the shadows of the sun and two lamps with them, sharp where they start and softer farther on. Others draw shadow maps as before | ADR [0200](adr/0200-ray-scenes.md), [0201](adr/0201-shadows-by-rays.md), [Graphics for PCs](guides/pc-graphics.md#ray-tracing) | `ray_tracing` |
 | Reflections and light by rays | On the same cards, `forward_hd` has smooth surfaces mirror also what the camera doesn't see, and light go on from surface to surface as it changes, with characters, faces and cut-out parts in the ray scene | ADR [0202](adr/0202-reflections-and-light-by-rays.md), [Graphics for PCs](guides/pc-graphics.md#ray-tracing) | `ray_tracing` |
-| Upscaling that adds up frames | With the upscaler `temporal`, `forward_hd` draws the scene at two thirds or half of the window's size, and gets most of the detail back from the frames before, on any graphics card | ADR [0203](adr/0203-upscaling-over-frames.md) |
+| Upscaling that adds up frames | With the upscaler `temporal`, `forward_hd` draws the scene at two thirds or half of the window's size, and gets most of the detail back from the frames before, on any graphics card | ADR [0203](adr/0203-upscaling-over-frames.md), [Graphics for PCs](guides/pc-graphics.md#upscaling) | `graphics_hd`, `ray_tracing` |
+| Pictures between frames | `frame_generation` with `midway` and `null`: `forward_hd` shows a picture halfway between each two frames, made from how everything moved, half a frame before the second of them. With `vulkan`, whose frames may have two pictures, on cards that can show one while they draw the next | ADR [0204](adr/0204-frame-generation.md), [Graphics for PCs](guides/pc-graphics.md#frame-generation) | `graphics_hd` |
 
 **Missing, in the order planned**
 
@@ -733,15 +737,38 @@ memory, and use what new ones have.
 |---|---|---|---|
 | 5 | Light and nature | Done: skies, drifting fog, light for rooms, plants, water, mesh shaders and textures by level of detail | Step 2 |
 | 6 | Telling a story | Done: conversations, cinematics, faces, and hair and cloth | Step 1 |
-| 7 | New graphics cards | Done: shadows, reflections and light between surfaces by rays, with characters in them, with Vulkan; and upscaling that adds up frames, as FSR 2 and later do, on any card. Missing: `frame_generation` with `fsr`, only where the card has it, with textures that compute shaders write in `rhi`. NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
-| 8 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
-| 9 | Consoles | One at a time, as private modules | Each maker's approval and hardware (Phase 17) |
+| 7 | New graphics cards | Done, with Vulkan: shadows, reflections and light between surfaces by rays, with characters in them, mesh shaders, and frame generation; and on any card upscaling that adds up frames. Missing: [the same with Direct3D](#what-direct3d-lacks). NVIDIA's DLSS as `upscaler` and `frame_generation` modules in games, as its SDK is proprietary | Step 2; ADR [0083](adr/0083-proprietary-sdks-in-game-modules.md) |
+| 8 | Camera and image effects | In two parts, and each effect can be turned off. First, the camera's: exposure that follows the light, as eyes do, depth of field, blur of what moves, film grain, dark corners, color fringes and lens distortion, which a game can raise with fear or low health. Then contact shadows without rays, in the small gaps that shadow maps miss, and light that shines through skin | Step 2's first pass over the scene |
+| 9 | PC and Mac releases | Tried on old and new PCs, and a Mac | Phase 15's stores and signing |
+| 10 | Consoles | One at a time, as private modules | Each maker's approval and hardware (Phase 17) |
+
+#### What Direct3D lacks
+
+Most of `forward_hd` already works the same with every graphics API: ambient occlusion, light in fog,
+decals, grading, both upscalers, crowds of plants, water and texture streaming. Three things work only
+with Vulkan:
+
+| What | `directx12` | `directx`, Direct3D 11 |
+|---|---|---|
+| Shadows, reflections and light by rays (ADR [0200](adr/0200-ray-scenes.md)) | To add: `rhi`'s ray scenes, on cards with ray tracing tier 1.1 | Can't: Direct3D 11 has no ray tracing. Shadow maps, as now |
+| Mesh shaders for detailed models (ADR [0194](adr/0194-mesh-shaders.md)) | To add: `rhi`'s mesh draws, on cards with mesh shaders | Can't: it has no mesh shaders. Models are drawn whole, as now |
+| Pictures between frames (ADR [0204](adr/0204-frame-generation.md)) | To add: frames of two pictures, with a queue that shows them | To try: it has one queue, so a picture may have to wait for the next frame's drawing. Kept only if the pictures come out evenly |
+
+The first two need shaders of model 6.5, and so Microsoft's newer shader compiler in the build, beside
+the one for model 5 that all Direct3D shaders use now. Games that don't ask for them keep the old one.
+The checks compare the pictures with those of Vulkan.
 
 **Notes**
 
 - Each feature is a module, with `null`, so games that list none of them stay as they are. Phones
   keep `forward` and `forward_plus`.
-- The engine becomes 1.0 after step 8 ([Versions](release-plan.md#2-versions)).
+- **Deferred rendering is left out on purpose.** It draws many lights faster, not better: the picture is
+  the same. `forward_hd` takes 256 lights, and already has a first pass with depth, normals and motion,
+  from which its effects work. Deferred rendering would need a second way to light games' material
+  shaders and what is blended, and more memory traffic for each pixel, which cards of 2016 have little
+  room for (ADR [0163](adr/0163-forward-hd-renderer.md)). It is worth another look if a real level turns
+  out slow because of its lights or of surfaces drawn behind others.
+- The engine becomes 1.0 after step 9 ([Versions](release-plan.md#2-versions)).
 - A feature that a card lacks is left out of the settings and skipped, and the game plays without it.
 - Models, animations, textures, music and sounds come from people
   (ADR [0137](adr/0137-human-made-art.md)). The samples use plain shapes until they have some.

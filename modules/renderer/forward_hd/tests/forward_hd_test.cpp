@@ -1,6 +1,7 @@
 #include "dream/core/config.h"
 #include "dream/core/math/matrix.h"
 #include "dream/core/module_registry.h"
+#include "dream/frame_generation/frame_generation.h"
 #include "dream/ray_scene/ray_scene.h"
 #include "dream/renderer/scene_renderer.h"
 #include "fake_device.h"
@@ -46,7 +47,9 @@ struct Hd {
                                                            rhi::TextureFormat::Rgba16Float,
                                                            rhi::TextureFormat::Depth32Float},
                 upscaler::Upscaler* upscaler = nullptr, bool computes = false,
-                bool clusters = false) {
+                bool clusters = false, frame_generation::FrameGenerator* generator = nullptr,
+                bool pairs = false) {
+        state.shows_pairs = pairs;
         state.computes = computes;
         state.draws_meshes = clusters;
         state.render_target_formats = std::move(targets);
@@ -63,6 +66,9 @@ struct Hd {
         }
         if (upscaler != nullptr) {
             takes_upscaler = renderer->set_upscaler(*upscaler);
+        }
+        if (generator != nullptr) {
+            takes_generator = renderer->set_frame_generator(*generator);
         }
         if (clusters) {
             takes_clusters = renderer->use_clusters();
@@ -111,6 +117,31 @@ struct Hd {
     core::Result<void> started;
     bool takes_upscaler = false;
     bool takes_clusters = false;
+    bool takes_generator = false;
+};
+
+// Makes a picture of every frame but those that start over, and writes down what it is given.
+class FakeGenerator final : public frame_generation::FrameGenerator {
+public:
+    core::Result<void> start(rhi::Device&) override {
+        return {};
+    }
+    core::Result<void> load_shaders(const frame_generation::FileReader&) override {
+        return {};
+    }
+    bool generate(rhi::CommandList&, const frame_generation::Frame& frame) override {
+        frames.push_back(frame);
+        return !frame.starts_over;
+    }
+    void draw(rhi::CommandList&, std::optional<rhi::TextureFormat> target) override {
+        targets.push_back(target);
+    }
+    std::string_view describe() const override {
+        return "fake";
+    }
+
+    std::vector<frame_generation::Frame> frames;
+    std::vector<std::optional<rhi::TextureFormat>> targets;
 };
 
 // Writes down what the renderer asks of it.
@@ -1135,4 +1166,94 @@ TEST_CASE("forward_hd moves characters for rays to hit (ADR 0202)") {
     meshes[2].reshaped = false;
     hd.draw(meshes);
     CHECK(hd.scene.seen[2].changes);
+}
+
+TEST_CASE("forward_hd shows a picture made between two frames before the second") {
+    FakeGenerator generator;
+    Hd hd(k_no_bloom, k_all_targets, nullptr, false, false, &generator, true);
+    REQUIRE(hd.takes_generator);
+    CHECK(hd.renderer->features().frame_generation);
+    CHECK(hd.state.uses_pairs);
+    const std::array meshes{part(1, {})};
+    const auto seconds = [&] { return std::ranges::count(hd.state.calls, "second_picture"); };
+
+    // Nothing before the first frame.
+    CHECK_FALSE(hd.draw(meshes).generated);
+    CHECK(seconds() == 0);
+    CHECK(hd.state.color_clears.size() >= 1);
+    REQUIRE(generator.frames.size() == 1);
+    CHECK(generator.frames[0].starts_over);
+    CHECK_FALSE(generator.frames[0].last_color.is_valid());
+
+    CHECK(hd.draw(meshes).generated);
+    CHECK(seconds() == 1);
+    REQUIRE(generator.frames.size() == 2);
+    CHECK(generator.frames[1].size == k_size);
+    CHECK(generator.frames[1].scene_size == k_size);
+    CHECK(generator.frames[1].depth.is_valid());
+    CHECK(generator.frames[1].motion.is_valid());
+    CHECK(generator.frames[1].last_color.is_valid());
+    REQUIRE(generator.targets.size() == 1);
+    CHECK_FALSE(generator.targets[0].has_value());
+
+    SUBCASE("a color filter goes over both") {
+        hd.more.color_filter = Mat4{};
+        CHECK(hd.draw(meshes).generated);
+        CHECK(generator.targets.back() == rhi::TextureFormat::Rgba8Srgb);
+    }
+    SUBCASE("a camera that jumps starts over") {
+        CHECK_FALSE(hd.draw(meshes, Vec3{50.0f, 0.0f, 5.0f}).generated);
+        CHECK(generator.frames.back().starts_over);
+        CHECK(hd.draw(meshes, Vec3{50.0f, 0.0f, 5.0f}).generated);
+    }
+    SUBCASE("a lower quality leaves it out, and one that has it again starts over") {
+        Quality quality;
+        quality.frame_generation = false;
+        CHECK(hd.renderer->set_quality(quality));
+        CHECK_FALSE(hd.state.uses_pairs);
+        CHECK_FALSE(hd.draw(meshes).generated);
+        CHECK(generator.frames.size() == 2);
+        CHECK(hd.renderer->set_quality(Quality{}));
+        CHECK(hd.state.uses_pairs);
+        CHECK_FALSE(hd.draw(meshes).generated);
+        CHECK(hd.draw(meshes).generated);
+    }
+    SUBCASE("the frame is shown alone when the window gets no second picture") {
+        hd.state.uses_pairs = false;
+        CHECK_FALSE(hd.draw(meshes).generated);
+        CHECK(seconds() == 1);
+    }
+    SUBCASE("nothing is made for a window that can't show it") {
+        hd.state.shows_pairs = false;
+        CHECK_FALSE(hd.draw(meshes).generated);
+        CHECK(generator.frames.size() == 2);
+    }
+}
+
+TEST_CASE("forward_hd counts the interface and lines once, though both pictures have them") {
+    FakeGenerator generator;
+    Hd hd(k_no_bloom, k_all_targets, nullptr, false, false, &generator, true);
+    const std::array lines{LineVertex{}, LineVertex{}};
+    hd.more.lines = lines;
+    const std::array meshes{part(1, {})};
+    CHECK(hd.draw(meshes).lines == 1);
+    const FrameStats stats = hd.draw(meshes);
+    CHECK(stats.generated);
+    CHECK(stats.lines == 1);
+}
+
+TEST_CASE("forward_hd takes a generator only where its pictures can be shown") {
+    FakeGenerator generator;
+    const Hd hd(k_no_bloom, k_all_targets, nullptr, false, false, &generator, false);
+    CHECK_FALSE(hd.takes_generator);
+    CHECK_FALSE(hd.renderer->features().frame_generation);
+
+    // Or to show nothing but them, on any device.
+    Hd only("[renderer]\nbloom = false\nonly_generated_frames = true\n", k_all_targets, nullptr,
+            false, false, &generator, false);
+    REQUIRE(only.takes_generator);
+    const std::array meshes{part(1, {})};
+    CHECK_FALSE(only.draw(meshes).generated);
+    CHECK(only.draw(meshes).generated);
+    CHECK(std::ranges::count(only.state.calls, "second_picture") == 0);
 }

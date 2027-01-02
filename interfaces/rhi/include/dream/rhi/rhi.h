@@ -530,6 +530,14 @@ public:
         return false;
     }
 
+    // Starts the frame's second picture (ADR 0204), after a pass into the window has ended: the
+    // passes into the window after this draw that one. The first is shown as soon as it is ready,
+    // and the second half a frame later. Once a frame at most. False, with the window's picture
+    // still to be drawn over, where frames have only one, which is the default.
+    virtual bool begin_second_picture() {
+        return false;
+    }
+
     // Makes these the scene that shaders' rays go through, for later draws and dispatches of this
     // frame, and builds the ray meshes made since the last one (ADR 0200). Only between render
     // passes. Meshes that don't exist, or whose buffers no longer do, are left out. What dispatches
@@ -813,6 +821,20 @@ public:
     // false for off. It takes effect from the next frame.
     virtual bool set_vsync(bool enabled) {
         return enabled;
+    }
+
+    // Whether frames can have a second picture, which CommandList::begin_second_picture starts (ADR
+    // 0204): with Vulkan, on graphics cards that can show one picture while they draw the next,
+    // where the project's configuration has `rhi.frame_pairs = true`. A window that can't be shown
+    // that way turns it false when it is attached.
+    [[nodiscard]] virtual bool supports_frame_pairs() const {
+        return false;
+    }
+
+    // Whether the frames from the next one on may have one. Off at first: it takes memory for more
+    // of the window's pictures. Does nothing where supports_frame_pairs is false.
+    virtual void use_frame_pairs(bool enabled) {
+        (void)enabled;
     }
 
     // An optional capability, for profiling: nothing when the backend can't tell, which is the

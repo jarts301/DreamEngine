@@ -457,6 +457,12 @@ public:
         return m_last_stats.upscaled;
     }
 
+    // Whether the last frame was shown after a picture made between it and the one before (ADR
+    // 0204).
+    [[nodiscard]] bool was_generated() const noexcept {
+        return m_last_stats.generated;
+    }
+
     // How many lights, the sun among them, had their shadows found by rays in the last frame (ADR
     // 0201), and how many parts of models those could hit.
     [[nodiscard]] std::uint32_t last_ray_traced_light_count() const noexcept {
@@ -611,6 +617,7 @@ private:
     // Before the backend, which draws with it, so it goes last.
     std::unique_ptr<upscaler::Upscaler> m_upscaler;
     std::unique_ptr<ray_scene::RayScene> m_ray_scene;
+    std::unique_ptr<frame_generation::FrameGenerator> m_frame_generator;
     std::unique_ptr<renderer::SceneRenderer> m_backend;
     // Makes simpler versions of models as they load, when the project lists one.
     std::unique_ptr<mesh_simplifier::MeshSimplifier> m_simplifier;

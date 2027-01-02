@@ -1323,6 +1323,28 @@ core::Result<void> Renderer::initialize(App& app,
         }
     }
 
+    // Makes pictures between frames, when the project lists a generator, the renderer uses one and
+    // the device shows them (ADR 0204). Without it, only drawn frames are shown.
+    std::unique_ptr<frame_generation::FrameGenerator> generator;
+    if (app.has_module<frame_generation::FrameGenerator>()) {
+        core::Result<std::unique_ptr<frame_generation::FrameGenerator>> created =
+            app.create_module<frame_generation::FrameGenerator>();
+        if (!created.has_value()) {
+            return created.error();
+        }
+        generator = std::move(created).value();
+        if (const core::Result<void> started = generator->start(*device); !started.has_value()) {
+            DREAM_LOG_INFO("No frame generation: {}", started.error().message);
+            generator.reset();
+        } else if (!backend->set_frame_generator(*generator)) {
+            DREAM_LOG_INFO("No frame generation: this renderer or graphics device doesn't show "
+                           "pictures between frames");
+            generator.reset();
+        } else {
+            DREAM_LOG_INFO("Frame generation: {}", generator->describe());
+        }
+    }
+
     // Clusters of detailed models, when the project lists a clusterer and the renderer draws them
     // (ADR 0194).
     const std::int64_t cluster_triangles =
@@ -1350,23 +1372,33 @@ core::Result<void> Renderer::initialize(App& app,
     m_backend = std::move(backend);
     m_upscaler = std::move(upscaler);
     m_ray_scene = std::move(rays);
+    m_frame_generator = std::move(generator);
     m_clusterer = std::move(clusterer);
     renderer::SceneRenderer* const drawing = m_backend.get();
-    app.assets().register_loader<RendererShaders>([drawing, upscaling = m_upscaler.get()](
-                                                      AssetLoadContext& context)
-                                                      -> core::Result<RendererShaders> {
-        const auto read = [&context](std::string_view path) { return context.files.read(path); };
-        if (const core::Result<void> loaded = drawing->load_shaders(read); !loaded.has_value()) {
-            return loaded.error();
-        }
-        if (upscaling != nullptr) {
-            if (const core::Result<void> loaded = upscaling->load_shaders(read);
+    app.assets().register_loader<RendererShaders>(
+        [drawing, upscaling = m_upscaler.get(), generating = m_frame_generator.get()](
+            AssetLoadContext& context) -> core::Result<RendererShaders> {
+            const auto read = [&context](std::string_view path) {
+                return context.files.read(path);
+            };
+            if (const core::Result<void> loaded = drawing->load_shaders(read);
                 !loaded.has_value()) {
                 return loaded.error();
             }
-        }
-        return RendererShaders{};
-    });
+            if (upscaling != nullptr) {
+                if (const core::Result<void> loaded = upscaling->load_shaders(read);
+                    !loaded.has_value()) {
+                    return loaded.error();
+                }
+            }
+            if (generating != nullptr) {
+                if (const core::Result<void> loaded = generating->load_shaders(read);
+                    !loaded.has_value()) {
+                    return loaded.error();
+                }
+            }
+            return RendererShaders{};
+        });
     core::Result<AssetRef<RendererShaders>> shaders =
         app.assets().load<RendererShaders>("assets:/shaders/renderer");
     if (!shaders.has_value()) {

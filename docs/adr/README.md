@@ -221,3 +221,4 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0201](0201-shadows-by-rays.md) | Shadows of the sun and two lamps by rays in `forward_hd`, with a shadow map for what rays don't hit |
 | [0202](0202-reflections-and-light-by-rays.md) | Reflections and light between surfaces by rays in `forward_hd`, with characters and cut-out parts in the ray scene |
 | [0203](0203-upscaling-over-frames.md) | An upscaler `temporal` that adds up frames as it enlarges them, and what the interface gives it |
+| [0204](0204-frame-generation.md) | A `frame_generation` interface with `midway`, and frames of two pictures in `rhi`: a picture between each two frames, shown at an even pace |

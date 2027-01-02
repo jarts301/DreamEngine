@@ -2,11 +2,11 @@
 
 `forward_hd` draws what `forward_plus` does, with up to 256 lights, and adds smooth edges, soft
 darkness in creases, light that shows in the fog, decals, pictures that lights shine through, color
-grading and upscaling, for slower graphics cards. It is for PCs, Macs and consoles; phones keep `forward_plus` or `forward`, which draw
+grading, upscaling, for slower graphics cards, and pictures between frames, for fast screens. It is for PCs, Macs and consoles; phones keep `forward_plus` or `forward`, which draw
 the same scenes without them. The [graphics_hd](../../samples/graphics_hd) sample shows it all, and
 the design is in ADR [0163](../adr/0163-forward-hd-renderer.md), [0164](../adr/0164-light-in-fog.md),
-[0165](../adr/0165-decals-and-light-patterns.md), [0166](../adr/0166-color-grading.md) and
-[0167](../adr/0167-upscaling.md).
+[0165](../adr/0165-decals-and-light-patterns.md), [0166](../adr/0166-color-grading.md),
+[0167](../adr/0167-upscaling.md) and [0204](../adr/0204-frame-generation.md).
 
 ## Setting up
 
@@ -16,6 +16,7 @@ List it first where the game runs on a PC. Nothing changes in the game's code, s
 [modules.windows]
 renderer = ["forward_hd", "forward_plus", "forward", "null"]
 upscaler = ["temporal", "null"]     # Optional: see Upscaling below.
+frame_generation = ["midway", "null"]   # Optional: see Frame generation below.
 
 [modules.android]
 renderer = ["forward_plus", "forward", "null"]
@@ -288,6 +289,33 @@ There are two, and a project lists one:
   [fsr_enlarge.slang](../../modules/upscaler/fsr/shaders/fsr_enlarge.slang) with the game's other
   third-party licenses.
 
+## Frame generation
+
+A fast screen shows more pictures than the graphics card draws. Frame generation makes one between each
+two frames, from how everything moved, so movement looks smoother. Ask for it in both places:
+
+```toml
+[rhi]
+frame_pairs = true
+
+[modules.windows]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+renderer = ["forward_hd", "forward", "null"]
+frame_generation = ["midway", "null"]
+```
+
+- **It works with Vulkan**, on graphics cards that can show a picture while they draw the next. The log
+  says "Frame generation:" or why there is none, and nothing else changes then.
+- **The game answers no sooner**, but about half a frame later. It suits a game that draws 50 frames a
+  second or more by itself. Lower `render_scale` first, which makes it answer sooner.
+- **Let the player turn it off.** Some feel the wait, in fights above all. The low preset has it off.
+- **With vsync, the card draws one frame for two refreshes** at most: 60 a second on a screen of 120 Hz.
+  `app.max_fps` counts drawn frames, not those shown.
+- The interface is drawn over both pictures, so it stays sharp and never shows twice.
+- `Renderer::was_generated()` says whether the last frame came after such a picture.
+- Key 8 compares in the `graphics_hd` sample. `only_generated_frames = true` in `[renderer]` shows only
+  the pictures between, with any graphics API, to see what they get wrong.
+
 ## Where pictures go
 
 | Picture | Folder | Why |
@@ -298,7 +326,7 @@ There are two, and a project lists one:
 ## A player's choice
 
 [GraphicsQuality](../adr/0105-graphics-quality.md) handles ambient occlusion, anti-aliasing, light
-in the fog, reflections from the screen, and shadows, reflections and light by rays: the low preset leaves out all but anti-aliasing, and `dream.toml` can say otherwise:
+in the fog, reflections from the screen, shadows, reflections and light by rays, and frame generation: the low preset leaves out all but anti-aliasing, and `dream.toml` can say otherwise:
 
 ```toml
 [quality.medium]
@@ -309,6 +337,7 @@ screen_reflections = false     # Of water too.
 ray_traced_shadows = false     # Shadow maps in their place.
 ray_traced_reflections = false
 ray_traced_light = false       # The one that costs most.
+frame_generation = false       # Smoother, but the game answers a little later.
 crowd_reach_scale = 0.75       # How far plants are drawn, times their own reach.
 ```
 
@@ -387,6 +416,8 @@ Shadows by rays cost by the pixel too: 1.2 ms at 3840 x 2160 in their own sample
 ([ADR 0201](../adr/0201-shadows-by-rays.md)). Reflections add 0.7 to 2.1 ms to that, and light between surfaces 1.8 to 3.1 ms
 ([ADR 0202](../adr/0202-reflections-and-light-by-rays.md)). At 1920 x 1080 it is about a quarter.
 
+A picture between two frames adds 0.3 to 0.5 ms to a frame at 3840 x 2160, whatever the scene holds.
+
 ## Problems and fixes
 
 | Problem | Cause | Fix |
@@ -407,13 +438,17 @@ Shadows by rays cost by the pixel too: 1.2 ms at 3840 x 2160 in their own sample
 | The picture is soft at a `render_scale` below 1 | No `upscaler` is listed, or another renderer is in use | List it, and look for "Upscaler:" in the log |
 | Grain or bright rims at a low `render_scale` | Too much sharpening | Lower `sharpness` in `[upscaler]` |
 | The picture is soft only with `temporal` listed | Temporal anti-aliasing is off, so there is nothing to add up | Turn it on, or list `fsr` |
+| The log says "No frame generation" | `[rhi] frame_pairs` isn't set, the graphics API isn't Vulkan, or the card has one queue only | Set it, and list `vulkan` first |
+| It isn't smoother with frame generation | The card already draws as many frames as the screen shows, or few enough that each picture stays for several refreshes | Turn it off in the first case; draw less in the second |
+| A ghost beside something fast, with frame generation | It is a shadow or reflection, or moves in a way that the renderer isn't told | Lessen the movement, or move the entity |
 | A trail behind something | It moves in a way that the renderer isn't told, as in a material shader | Move the entity instead, or lessen the movement |
 
 ## Limits
 
 - NVIDIA's DLSS can only be a module in a game, as its SDK is proprietary. The `upscaler` interface
-  gives one what it needs. Frame generation comes later in
-  [Phase 18](../roadmap.md#phase-18-third-person-games-in-rich-places).
+  gives one what it needs.
+- Rays, mesh shaders and frame generation work only with Vulkan.
+  [Direct3D 12 comes next](../roadmap.md#what-direct3d-lacks). Direct3D 11 has neither rays nor mesh shaders.
 - Upscaled reflections by rays are as coarse as the smaller scene, and textures that only a game's
   own shader reads are as soft.
 - Blended surfaces, such as glass, neither get ambient occlusion nor give it, and take no decals.
