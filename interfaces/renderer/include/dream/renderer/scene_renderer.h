@@ -4,6 +4,7 @@
 #include "dream/core/math/matrix.h"
 #include "dream/core/math/vector.h"
 #include "dream/core/result.h"
+#include "dream/ray_scene/ray_scene.h"
 #include "dream/renderer/baked_light.h"
 #include "dream/renderer/crowd.h"
 #include "dream/renderer/material_shader.h"
@@ -625,6 +626,9 @@ struct FrameStats {
     std::uint32_t water = 0;
     // Whether an upscaler made the scene's picture as large as the window.
     bool upscaled = false;
+    // Parts that rays could hit, and the lights, the sun among them, whose shadows rays found.
+    std::uint32_t ray_solids = 0;
+    std::uint32_t ray_lights = 0;
 };
 
 // What the renderer can do on this device with this project's settings, whatever the quality in use
@@ -636,6 +640,8 @@ struct Features {
     bool screen_reflections = false;
     // An upscaler, for a render_scale below 1.
     bool upscaling = false;
+    // Shadows by rays, where the graphics card traces them (ADR 0201).
+    bool ray_traced_shadows = false;
 
     friend bool operator==(const Features&, const Features&) = default;
 };
@@ -666,6 +672,8 @@ struct Quality {
     bool volumetric_fog = true;
     // Reflections of what is on screen (ADR 0188).
     bool screen_reflections = true;
+    // Shadows by rays. Without them, shadows come from shadow maps (ADR 0201).
+    bool ray_traced_shadows = true;
     // Multiplies how far simpler versions of parts may stray on screen, so they are used nearer.
     float lod_error_scale = 1.0f;
     // Multiplies how far from the camera copies of crowds are drawn, and cast shadows (ADR 0191).
@@ -715,7 +723,16 @@ public:
         return false;
     }
 
-    // Valid after start and set_upscaler. By default, none of them.
+    // An optional capability (ADR 0200): keeps what it draws in `scene` too, and traces rays
+    // through it for what the project's settings ask, such as shadows. Called after start and
+    // before load_shaders, with one that has started and outlives the renderer. Returns whether the
+    // renderer uses it, which by default it doesn't.
+    virtual bool set_ray_scene(ray_scene::RayScene& scene) {
+        (void)scene;
+        return false;
+    }
+
+    // Valid after start, set_upscaler and set_ray_scene. By default, none of them.
     [[nodiscard]] virtual Features features() const {
         return {};
     }

@@ -217,3 +217,5 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0197](0197-cinematics.md) | A `cinematics` interface with `timeline`: scenes that play by themselves, with shots, moves, lines, lights and sounds from a file |
 | [0198](0198-shape-keys.md) | A `shape_keys` interface with `sparse`, and `rhi`'s `update_buffer`: faces that smile, talk and blink, by clips, the game and cinematics |
 | [0199](0199-swinging-joints.md) | A `spring_bones` interface with `damped`: hair, coats and tails that swing after the body, in the wind and around it |
+| [0200](0200-ray-scenes.md) | A `ray_scene` interface with `hardware`, and ray scenes in `rhi`: the world ready for rays, on graphics cards that trace them |
+| [0201](0201-shadows-by-rays.md) | Shadows of the sun and two lamps by rays in `forward_hd`, with a shadow map for what rays don't hit |

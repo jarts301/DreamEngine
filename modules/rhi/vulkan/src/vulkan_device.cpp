@@ -72,6 +72,10 @@ constexpr std::size_t k_kept_gpu_frame_times = 16;
 // Each frame's uniforms and per-draw uniforms (ADR 0036) share this buffer.
 constexpr VkDeviceSize k_uniform_buffer_size = 4 * 1024 * 1024;
 constexpr std::uint32_t k_max_descriptor_sets_per_frame = 512;
+// What a buffer that ray meshes are built from is also made for (ADR 0200).
+constexpr VkBufferUsageFlags k_ray_input_usage =
+    VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+    VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 constexpr const char* k_validation_layer = "VK_LAYER_KHRONOS_validation";
 // VK_KHR_portability_subset, a provisional extension whose name the headers give only to programs
 // that turn on beta extensions.
@@ -132,6 +136,32 @@ struct BufferResource {
     VmaAllocation allocation = VK_NULL_HANDLE;
     // How much update_buffer replaces, or 0 for one that stays as it was made (ADR 0198).
     std::size_t dynamic_size = 0;
+    BufferUsage usage = BufferUsage::Vertex;
+    std::size_t size = 0;
+};
+
+// What rays hit: an acceleration structure, in a buffer of its own (ADR 0200).
+struct RayStructure {
+    VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    VkDeviceAddress address = 0;
+};
+
+struct RayMeshResource {
+    // How to build it, until it is.
+    RayMeshDesc desc;
+    RayStructure built;
+    bool ready = false;
+};
+
+// Memory on the graphics card that it also finds by an address, and `mapped` where the program
+// writes it.
+struct AddressedBuffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    VkDeviceAddress address = 0;
+    std::byte* mapped = nullptr;
 };
 
 struct ShaderResource {
@@ -182,7 +212,8 @@ struct TargetFramebuffer {
 // The textures of every slot, by handle, which picks the descriptor set a draw uses.
 // What a descriptor set holds: the texture in each slot, then the storage buffer in each storage
 // slot (ADR 0064).
-using TextureSlotsKey = std::array<std::uint64_t, k_texture_slots + k_storage_slots>;
+// The last is the scene that rays go through, by a number of its own, or 0 (ADR 0200).
+using TextureSlotsKey = std::array<std::uint64_t, k_texture_slots + k_storage_slots + 1>;
 
 struct FrameResources {
     VkCommandPool pool = VK_NULL_HANDLE;
@@ -217,6 +248,14 @@ struct FrameResources {
     VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
     std::map<TextureSlotsKey, CachedSet> descriptor_sets;
     std::uint64_t pool_resets = 0;
+
+    // The frame's ray scene (ADR 0200), with room for `ray_room` instances, which are written to
+    // `ray_instances`, and `ray_scene_key` telling it from those before it.
+    RayStructure ray_scene;
+    AddressedBuffer ray_instances;
+    AddressedBuffer ray_scratch;
+    std::uint32_t ray_room = 0;
+    std::uint64_t ray_scene_key = 0;
 };
 
 struct StagingBuffer {
@@ -234,6 +273,8 @@ struct Retired {
     VkImageView view = VK_NULL_HANDLE;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
+    // Destroyed before the buffer it is in.
+    VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
     // An upload's, and how much staging memory it holds.
     VkCommandBuffer upload = VK_NULL_HANDLE;
     VkDeviceSize staging_bytes = 0;
@@ -310,8 +351,18 @@ public:
                 [this](core::Handle<BufferResource> /*handle*/, const BufferResource& buffer) {
                     vmaDestroyBuffer(m_allocator, buffer.buffer, buffer.allocation);
                 });
+            m_ray_meshes.for_each(
+                [this](core::Handle<RayMeshResource> /*handle*/, const RayMeshResource& mesh) {
+                    destroy_ray_structure(mesh.built);
+                });
             detach_surface();
             for (FrameResources& frame : m_frames) {
+                destroy_ray_structure(frame.ray_scene);
+                for (const AddressedBuffer& memory : {frame.ray_instances, frame.ray_scratch}) {
+                    if (memory.buffer != VK_NULL_HANDLE) {
+                        vmaDestroyBuffer(m_allocator, memory.buffer, memory.allocation);
+                    }
+                }
                 vkDestroyCommandPool(m_device, frame.pool, nullptr);
                 vkDestroyFence(m_device, frame.in_flight, nullptr);
                 vkDestroySemaphore(m_device, frame.image_available, nullptr);
@@ -365,6 +416,7 @@ public:
         if (auto result = create_instance(config); !result.has_value()) {
             return result;
         }
+        m_wants_rays = config.get_bool("rhi.ray_tracing").value_or(false);
         if (auto result = choose_physical_device(); !result.has_value()) {
             return result;
         }
@@ -565,12 +617,16 @@ public:
         const VkBufferCreateInfo buffer_info{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = contents.size(),
-            .usage = kind | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            .usage = kind | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                     // Ray meshes are built from them (ADR 0200).
+                     (m_traces_rays && (usage == BufferUsage::Vertex || usage == BufferUsage::Index)
+                          ? k_ray_input_usage
+                          : VkBufferUsageFlags{0}),
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         };
         const VmaAllocationCreateInfo allocation_info{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
 
-        BufferResource resource;
+        BufferResource resource{.usage = usage, .size = contents.size()};
         const VkResult result = vmaCreateBuffer(m_allocator, &buffer_info, &allocation_info,
                                                 &resource.buffer, &resource.allocation, nullptr);
         if (result != VK_SUCCESS) {
@@ -970,6 +1026,58 @@ public:
         }
     }
 
+    bool supports_ray_scenes() const override {
+        return m_traces_rays;
+    }
+
+    core::Result<RayMeshHandle> create_ray_mesh(const RayMeshDesc& desc) override {
+        if (!m_traces_rays) {
+            return Device::create_ray_mesh(desc);
+        }
+        const BufferResource* const vertices =
+            m_buffers.get(handle_cast<BufferResource>(desc.vertices));
+        const BufferResource* const indices =
+            m_buffers.get(handle_cast<BufferResource>(desc.indices));
+        if (vertices == nullptr || indices == nullptr || vertices->usage != BufferUsage::Vertex ||
+            indices->usage != BufferUsage::Index) {
+            return invalid("A ray mesh is made from a vertex buffer and an index buffer");
+        }
+        if (desc.vertex_stride < sizeof(float) * 3 || desc.vertex_stride % sizeof(float) != 0 ||
+            vertices->size < desc.vertex_stride) {
+            return invalid("A ray mesh's vertices start with a position of three floats");
+        }
+        if (desc.index_count == 0 || desc.index_count % 3 != 0 ||
+            (std::uint64_t{desc.first_index} + desc.index_count) * sizeof(std::uint32_t) >
+                indices->size) {
+            return invalid("A ray mesh takes whole triangles of its index buffer");
+        }
+        RayMeshResource mesh{.desc = desc};
+        const VkAccelerationStructureGeometryKHR geometry = ray_geometry(desc, *vertices, *indices);
+        VkAccelerationStructureBuildGeometryInfoKHR build = ray_mesh_build(geometry);
+        const std::uint32_t triangles = desc.index_count / 3;
+        VkAccelerationStructureBuildSizesInfoKHR sizes{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        vkGetAccelerationStructureBuildSizesKHR(
+            m_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &triangles, &sizes);
+        core::Result<RayStructure> made = make_ray_structure(
+            VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, sizes.accelerationStructureSize);
+        if (!made.has_value()) {
+            return made.error();
+        }
+        mesh.built = made.value();
+        const core::Handle<RayMeshResource> handle = m_ray_meshes.create(mesh);
+        m_unbuilt_ray_meshes.push_back(handle);
+        return handle_cast<RayMeshTag>(handle);
+    }
+
+    void destroy_ray_mesh(RayMeshHandle handle) override {
+        const auto key = handle_cast<RayMeshResource>(handle);
+        if (const RayMeshResource* const mesh = m_ray_meshes.get(key)) {
+            retire_ray_structure(mesh->built);
+            m_ray_meshes.destroy(key);
+        }
+    }
+
     void destroy_shader(ShaderHandle handle) override {
         const auto key = handle_cast<ShaderResource>(handle);
         if (const ShaderResource* const resource = m_shaders.get(key)) {
@@ -1053,6 +1161,7 @@ public:
         m_bound_texture_keys = {};
         m_bound_storage = {};
         m_bound_storage_keys = {};
+        m_ray_scene_bound = false;
         m_descriptors_dirty = false;
 
         const VkCommandBufferBeginInfo begin_info{
@@ -1271,6 +1380,11 @@ private:
     // Objects still alive when the device closes were never destroyed, which over a long session
     // or repeated loads is a leak.
     void warn_about_leftovers() const {
+        if (m_ray_meshes.size() > 0) {
+            DREAM_LOG_WARNING("The graphics device closed with {} ray meshes the game never "
+                              "destroyed",
+                              m_ray_meshes.size());
+        }
         if (m_textures.size() + m_buffers.size() + m_shaders.size() + m_pipelines.size() > 0) {
             DREAM_LOG_WARNING("The graphics device closed with objects the game never destroyed: "
                               "{} textures, {} buffers, {} shaders and {} pipelines",
@@ -1486,26 +1600,54 @@ private:
         const bool may_trace =
             has_extension(m_physical_device, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
             has_extension(m_physical_device, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+        const bool may_address =
+            has_extension(m_physical_device, VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
         const bool may_mesh = has_extension(m_physical_device, VK_EXT_MESH_SHADER_EXTENSION_NAME);
         VkPhysicalDeviceMeshShaderFeaturesEXT mesh{
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
         VkPhysicalDeviceRayQueryFeaturesKHR rays{
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+        VkPhysicalDeviceAccelerationStructureFeaturesKHR structures{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+        VkPhysicalDeviceBufferDeviceAddressFeaturesKHR addresses{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR};
         VkPhysicalDeviceFeatures2 asked{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         if (may_mesh) {
             mesh.pNext = std::exchange(asked.pNext, &mesh);
         }
         if (may_trace) {
             rays.pNext = std::exchange(asked.pNext, &rays);
+            structures.pNext = std::exchange(asked.pNext, &structures);
+        }
+        if (may_address) {
+            addresses.pNext = std::exchange(asked.pNext, &addresses);
         }
         vkGetPhysicalDeviceFeatures2(m_physical_device, &asked);
         m_features.ray_tracing = rays.rayQuery == VK_TRUE;
         m_features.mesh_shaders = mesh.meshShader == VK_TRUE;
         // Their shaders are SPIR-V 1.4, which Vulkan 1.1 has as an extension that needs another.
-        m_draws_meshes =
-            m_features.mesh_shaders && mesh.taskShader == VK_TRUE &&
+        const bool newer_shaders =
             has_extension(m_physical_device, VK_KHR_SPIRV_1_4_EXTENSION_NAME) &&
             has_extension(m_physical_device, VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME);
+        m_draws_meshes = m_features.mesh_shaders && mesh.taskShader == VK_TRUE && newer_shaders;
+        // Only for projects that ask, as it turns on much of the driver (ADR 0200).
+        m_traces_rays =
+            m_wants_rays && m_features.ray_tracing && newer_shaders &&
+            structures.accelerationStructure == VK_TRUE &&
+            addresses.bufferDeviceAddress == VK_TRUE &&
+            has_extension(m_physical_device, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) &&
+            has_extension(m_physical_device, VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME);
+        if (m_traces_rays) {
+            VkPhysicalDeviceAccelerationStructurePropertiesKHR limits{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+            VkPhysicalDeviceProperties2 read{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &limits};
+            vkGetPhysicalDeviceProperties2(m_physical_device, &read);
+            m_ray_scratch_alignment =
+                std::max<VkDeviceSize>(limits.minAccelerationStructureScratchOffsetAlignment, 1);
+        } else if (m_wants_rays) {
+            DREAM_LOG_INFO("This graphics card can't trace rays");
+        }
     }
 
     // Depth textures, such as shadow maps, are read with filtered comparisons, which blend the
@@ -1651,8 +1793,34 @@ private:
             .taskShader = VK_TRUE,
             .meshShader = VK_TRUE,
         };
+        VkPhysicalDeviceRayQueryFeaturesKHR rays{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
+            .rayQuery = VK_TRUE,
+        };
+        VkPhysicalDeviceAccelerationStructureFeaturesKHR structures{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR,
+            .pNext = &rays,
+            .accelerationStructure = VK_TRUE,
+        };
+        VkPhysicalDeviceBufferDeviceAddressFeaturesKHR addresses{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR,
+            .pNext = &structures,
+            .bufferDeviceAddress = VK_TRUE,
+        };
+        const void* more = nullptr;
         if (m_draws_meshes) {
             extensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
+            more = &mesh;
+        }
+        if (m_traces_rays) {
+            extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+            extensions.push_back(VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME);
+            rays.pNext = std::exchange(more, &addresses) != nullptr ? &mesh : nullptr;
+        }
+        if (m_draws_meshes || m_traces_rays) {
             extensions.push_back(VK_KHR_SPIRV_1_4_EXTENSION_NAME);
             extensions.push_back(VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME);
         }
@@ -1668,7 +1836,7 @@ private:
         m_has_astc = available.textureCompressionASTC_LDR == VK_TRUE;
         const VkDeviceCreateInfo info{
             .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            .pNext = m_draws_meshes ? &mesh : nullptr,
+            .pNext = more,
             .queueCreateInfoCount = 1,
             .pQueueCreateInfos = &queue,
             .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
@@ -1687,9 +1855,12 @@ private:
             .vkGetDeviceProcAddr = vkGetDeviceProcAddr,
         };
         const VmaAllocatorCreateInfo allocator{
-            .flags = has_memory_budget ? static_cast<VmaAllocatorCreateFlags>(
-                                             VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT)
-                                       : VmaAllocatorCreateFlags{0},
+            .flags = (has_memory_budget ? static_cast<VmaAllocatorCreateFlags>(
+                                              VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT)
+                                        : VmaAllocatorCreateFlags{0}) |
+                     (m_traces_rays ? static_cast<VmaAllocatorCreateFlags>(
+                                          VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT)
+                                    : VmaAllocatorCreateFlags{0}),
             .physicalDevice = m_physical_device,
             .device = m_device,
             .pVulkanFunctions = &functions,
@@ -1743,7 +1914,7 @@ private:
             VK_SHADER_STAGE_COMPUTE_BIT |
             (m_draws_meshes ? VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT
                             : VkShaderStageFlags{0});
-        std::array<VkDescriptorSetLayoutBinding, 2 + k_texture_slots + k_storage_slots> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 3 + k_texture_slots + k_storage_slots> bindings{};
         bindings[0] = VkDescriptorSetLayoutBinding{
             .binding = 0,
             .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
@@ -1780,9 +1951,17 @@ private:
             .descriptorCount = 1,
             .stageFlags = all_stages,
         };
+        // Last, as only devices that trace rays have it (ADR 0200).
+        static_assert(k_ray_scene_binding > texture_binding(k_texture_slots - 1));
+        bindings.back() = VkDescriptorSetLayoutBinding{
+            .binding = k_ray_scene_binding,
+            .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+            .descriptorCount = 1,
+            .stageFlags = all_stages,
+        };
         const VkDescriptorSetLayoutCreateInfo descriptor_layout{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = static_cast<std::uint32_t>(bindings.size()),
+            .bindingCount = static_cast<std::uint32_t>(bindings.size()) - (m_traces_rays ? 0 : 1),
             .pBindings = bindings.data(),
         };
         if (const VkResult result = vkCreateDescriptorSetLayout(m_device, &descriptor_layout,
@@ -1840,6 +2019,245 @@ private:
         return {};
     }
 
+    void retire_ray_structure(const RayStructure& made) {
+        if (made.structure != VK_NULL_HANDLE) {
+            retire(Retired{
+                .buffer = made.buffer, .allocation = made.allocation, .structure = made.structure});
+        }
+    }
+
+    void retire_memory(const AddressedBuffer& memory) {
+        if (memory.buffer != VK_NULL_HANDLE) {
+            retire(Retired{.buffer = memory.buffer, .allocation = memory.allocation});
+        }
+    }
+
+    // At once, when nothing uses it.
+    void destroy_ray_structure(const RayStructure& made) {
+        if (made.structure != VK_NULL_HANDLE) {
+            vkDestroyAccelerationStructureKHR(m_device, made.structure, nullptr);
+            vmaDestroyBuffer(m_allocator, made.buffer, made.allocation);
+        }
+    }
+
+    [[nodiscard]] VkDeviceAddress address_of(VkBuffer buffer) const {
+        const VkBufferDeviceAddressInfoKHR info{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO_KHR, .buffer = buffer};
+        return vkGetBufferDeviceAddressKHR(m_device, &info);
+    }
+
+    core::Result<AddressedBuffer> make_memory(VkDeviceSize size, VkBufferUsageFlags usage,
+                                              VkDeviceSize alignment, bool written) {
+        const VkBufferCreateInfo info{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = size,
+            .usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        const VmaAllocationCreateInfo how{
+            .flags = written ? static_cast<VmaAllocationCreateFlags>(
+                                   VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                   VMA_ALLOCATION_CREATE_MAPPED_BIT)
+                             : VmaAllocationCreateFlags{0},
+            .usage = written ? VMA_MEMORY_USAGE_AUTO : VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+        };
+        AddressedBuffer memory;
+        VmaAllocationInfo allocated{};
+        if (const VkResult result =
+                vmaCreateBufferWithAlignment(m_allocator, &info, &how, alignment, &memory.buffer,
+                                             &memory.allocation, &allocated);
+            result != VK_SUCCESS) {
+            return vulkan_error("Making memory for ray tracing", result);
+        }
+        memory.mapped = static_cast<std::byte*>(allocated.pMappedData);
+        memory.address = address_of(memory.buffer);
+        return memory;
+    }
+
+    core::Result<RayStructure> make_ray_structure(VkAccelerationStructureTypeKHR type,
+                                                  VkDeviceSize size) {
+        // At a multiple of 256 bytes, as Vulkan asks.
+        const core::Result<AddressedBuffer> memory =
+            make_memory(size, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, 256, false);
+        if (!memory.has_value()) {
+            return memory.error();
+        }
+        RayStructure made{.buffer = memory.value().buffer, .allocation = memory.value().allocation};
+        const VkAccelerationStructureCreateInfoKHR info{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
+            .buffer = made.buffer,
+            .size = size,
+            .type = type,
+        };
+        if (const VkResult result =
+                vkCreateAccelerationStructureKHR(m_device, &info, nullptr, &made.structure);
+            result != VK_SUCCESS) {
+            vmaDestroyBuffer(m_allocator, made.buffer, made.allocation);
+            return vulkan_error("Making what rays hit", result);
+        }
+        const VkAccelerationStructureDeviceAddressInfoKHR where{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
+            .accelerationStructure = made.structure,
+        };
+        made.address = vkGetAccelerationStructureDeviceAddressKHR(m_device, &where);
+        return made;
+    }
+
+    [[nodiscard]] VkAccelerationStructureGeometryKHR
+    ray_geometry(const RayMeshDesc& desc, const BufferResource& vertices,
+                 const BufferResource& indices) const {
+        VkAccelerationStructureGeometryKHR geometry{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+            .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+            .flags = VK_GEOMETRY_OPAQUE_BIT_KHR,
+        };
+        geometry.geometry.triangles = VkAccelerationStructureGeometryTrianglesDataKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+            .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
+            .vertexData = {.deviceAddress = address_of(vertices.buffer)},
+            .vertexStride = desc.vertex_stride,
+            .maxVertex = static_cast<std::uint32_t>(vertices.size / desc.vertex_stride) - 1,
+            .indexType = VK_INDEX_TYPE_UINT32,
+            .indexData = {.deviceAddress = address_of(indices.buffer)},
+        };
+        return geometry;
+    }
+
+    [[nodiscard]] static VkAccelerationStructureBuildGeometryInfoKHR
+    ray_mesh_build(const VkAccelerationStructureGeometryKHR& geometry) {
+        return VkAccelerationStructureBuildGeometryInfoKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+            .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+            .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR,
+            .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+            .geometryCount = 1,
+            .pGeometries = &geometry,
+        };
+    }
+
+    // Builds the ray meshes made since the last scene, side by side.
+    core::Result<void> build_ray_meshes() {
+        std::vector<VkAccelerationStructureGeometryKHR> geometries;
+        std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+        std::vector<core::Handle<RayMeshResource>> meshes;
+        for (const core::Handle<RayMeshResource> handle : m_unbuilt_ray_meshes) {
+            const RayMeshResource* const mesh = m_ray_meshes.get(handle);
+            if (mesh == nullptr) {
+                continue;
+            }
+            const BufferResource* const vertices =
+                m_buffers.get(handle_cast<BufferResource>(mesh->desc.vertices));
+            const BufferResource* const indices =
+                m_buffers.get(handle_cast<BufferResource>(mesh->desc.indices));
+            if (vertices == nullptr || indices == nullptr) {
+                continue;
+            }
+            geometries.push_back(ray_geometry(mesh->desc, *vertices, *indices));
+            ranges.push_back({.primitiveCount = mesh->desc.index_count / 3,
+                              .primitiveOffset = static_cast<std::uint32_t>(
+                                  mesh->desc.first_index * sizeof(std::uint32_t))});
+            meshes.push_back(handle);
+        }
+        if (meshes.empty()) {
+            m_unbuilt_ray_meshes.clear();
+            return {};
+        }
+        std::vector<VkAccelerationStructureBuildGeometryInfoKHR> builds;
+        std::vector<VkDeviceSize> places;
+        VkDeviceSize total = 0;
+        for (std::size_t index = 0; index < meshes.size(); ++index) {
+            builds.push_back(ray_mesh_build(geometries[index]));
+            builds.back().dstAccelerationStructure =
+                m_ray_meshes.get(meshes[index])->built.structure;
+            VkAccelerationStructureBuildSizesInfoKHR sizes{
+                .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+            vkGetAccelerationStructureBuildSizesKHR(
+                m_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &builds.back(),
+                &ranges[index].primitiveCount, &sizes);
+            places.push_back(total);
+            total += (sizes.buildScratchSize + m_ray_scratch_alignment - 1) /
+                     m_ray_scratch_alignment * m_ray_scratch_alignment;
+        }
+        const core::Result<AddressedBuffer> scratch =
+            make_memory(total, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_ray_scratch_alignment, false);
+        if (!scratch.has_value()) {
+            // The next scene tries again.
+            return scratch.error();
+        }
+        m_unbuilt_ray_meshes.clear();
+        std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> range_pointers;
+        for (std::size_t index = 0; index < meshes.size(); ++index) {
+            builds[index].scratchData.deviceAddress = scratch.value().address + places[index];
+            range_pointers.push_back(&ranges[index]);
+            m_ray_meshes.get(meshes[index])->ready = true;
+        }
+        vkCmdBuildAccelerationStructuresKHR(m_recording, static_cast<std::uint32_t>(builds.size()),
+                                            builds.data(), range_pointers.data());
+        retire_memory(scratch.value());
+        return {};
+    }
+
+    // Makes room for a frame's scene of `count` instances, with some to spare.
+    core::Result<void> make_ray_room(FrameResources& frame, std::uint32_t count) {
+        if (frame.ray_scene.structure != VK_NULL_HANDLE && count <= frame.ray_room) {
+            return {};
+        }
+        retire_ray_structure(std::exchange(frame.ray_scene, {}));
+        retire_memory(std::exchange(frame.ray_instances, {}));
+        retire_memory(std::exchange(frame.ray_scratch, {}));
+        const std::uint32_t room = std::max(count + count / 2, 256u);
+        const VkAccelerationStructureGeometryKHR geometry = ray_scene_geometry(0);
+        const VkAccelerationStructureBuildGeometryInfoKHR build = ray_scene_build(geometry);
+        VkAccelerationStructureBuildSizesInfoKHR sizes{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        vkGetAccelerationStructureBuildSizesKHR(
+            m_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &room, &sizes);
+        core::Result<AddressedBuffer> instances = make_memory(
+            room * sizeof(VkAccelerationStructureInstanceKHR),
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, 16, true);
+        if (!instances.has_value()) {
+            return instances.error();
+        }
+        frame.ray_instances = instances.value();
+        core::Result<AddressedBuffer> scratch =
+            make_memory(sizes.buildScratchSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                        m_ray_scratch_alignment, false);
+        if (!scratch.has_value()) {
+            return scratch.error();
+        }
+        frame.ray_scratch = scratch.value();
+        core::Result<RayStructure> scene = make_ray_structure(
+            VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, sizes.accelerationStructureSize);
+        if (!scene.has_value()) {
+            return scene.error();
+        }
+        frame.ray_scene = scene.value();
+        frame.ray_scene_key = ++m_ray_scenes_made;
+        frame.ray_room = room;
+        return {};
+    }
+
+    [[nodiscard]] static VkAccelerationStructureGeometryKHR
+    ray_scene_geometry(VkDeviceAddress instances) {
+        VkAccelerationStructureGeometryKHR geometry{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+            .geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR,
+            .flags = VK_GEOMETRY_OPAQUE_BIT_KHR,
+        };
+        geometry.geometry.instances = VkAccelerationStructureGeometryInstancesDataKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR,
+            .data = {.deviceAddress = instances},
+        };
+        return geometry;
+    }
+
+    [[nodiscard]] static VkAccelerationStructureBuildGeometryInfoKHR
+    ray_scene_build(const VkAccelerationStructureGeometryKHR& geometry) {
+        VkAccelerationStructureBuildGeometryInfoKHR build = ray_mesh_build(geometry);
+        build.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+        return build;
+    }
+
     void retire(Retired retired) {
         // The frame being recorded may use it, and isn't submitted yet.
         if (m_recording != VK_NULL_HANDLE) {
@@ -1861,6 +2279,9 @@ private:
             vkDestroyFramebuffer(m_device, retired.framebuffer, nullptr);
             vkDestroyImageView(m_device, retired.view, nullptr);
             vkDestroyPipeline(m_device, retired.pipeline, nullptr);
+            if (retired.structure != VK_NULL_HANDLE) {
+                vkDestroyAccelerationStructureKHR(m_device, retired.structure, nullptr);
+            }
             if (retired.image != VK_NULL_HANDLE) {
                 vmaDestroyImage(m_allocator, retired.image, retired.allocation);
             } else if (retired.buffer != VK_NULL_HANDLE) {
@@ -2436,6 +2857,7 @@ private:
             }
             frame.vertex_memory = static_cast<std::byte*>(allocated.pMappedData);
 
+            // The last only for devices that trace rays.
             const std::array pool_sizes{
                 VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
                                      k_max_descriptor_sets_per_frame * 2},
@@ -2443,11 +2865,14 @@ private:
                                      k_max_descriptor_sets_per_frame * k_texture_slots},
                 VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                      k_max_descriptor_sets_per_frame * k_storage_slots},
+                VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+                                     k_max_descriptor_sets_per_frame},
             };
             const VkDescriptorPoolCreateInfo descriptor_pool{
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                 .maxSets = k_max_descriptor_sets_per_frame,
-                .poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size()),
+                .poolSizeCount =
+                    static_cast<std::uint32_t>(pool_sizes.size()) - (m_traces_rays ? 0 : 1),
                 .pPoolSizes = pool_sizes.data(),
             };
             result = vkCreateDescriptorPool(m_device, &descriptor_pool, nullptr,
@@ -3026,6 +3451,71 @@ private:
                 VK_PIPELINE_STAGE_TRANSFER_BIT, k_shaders);
     }
 
+    bool build_ray_scene(std::span<const RayInstance> instances) override {
+        DREAM_VERIFY(!m_in_pass, "Ray scenes are built between render passes");
+        if (!m_traces_rays) {
+            return false;
+        }
+        DREAM_PROFILE_ZONE("Build the ray scene");
+        m_ray_scene_bound = false;
+        m_descriptors_dirty = true;
+        FrameResources& frame = m_frames[m_frame_index];
+        core::Result<void> made = build_ray_meshes();
+        if (made.has_value()) {
+            made = make_ray_room(frame, static_cast<std::uint32_t>(instances.size()));
+        }
+        if (!made.has_value()) {
+            if (!m_warned_rays) {
+                DREAM_LOG_WARNING("No rays this frame: {}", made.error().message);
+                m_warned_rays = true;
+            }
+            return false;
+        }
+        std::uint32_t count = 0;
+        for (const RayInstance& instance : instances) {
+            const RayMeshResource* const mesh =
+                m_ray_meshes.get(handle_cast<RayMeshResource>(instance.mesh));
+            if (mesh == nullptr || !mesh->ready) {
+                continue;
+            }
+            VkAccelerationStructureInstanceKHR written{
+                .mask = 0xFF,
+                .flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR,
+                .accelerationStructureReference = mesh->built.address,
+            };
+            static_assert(sizeof(written.transform) == sizeof(instance.to_world));
+            std::memcpy(&written.transform, instance.to_world.data(), sizeof(written.transform));
+            std::memcpy(frame.ray_instances.mapped + count * sizeof(written), &written,
+                        sizeof(written));
+            ++count;
+        }
+        vmaFlushAllocation(m_allocator, frame.ray_instances.allocation, 0, VK_WHOLE_SIZE);
+
+        // The meshes are whole before the scene is built from them, and it before rays go through.
+        const auto wait = [&](VkPipelineStageFlags until) {
+            const VkMemoryBarrier barrier{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                .dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR,
+            };
+            vkCmdPipelineBarrier(m_recording,
+                                 VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, until, 0,
+                                 1, &barrier, 0, nullptr, 0, nullptr);
+        };
+        wait(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR);
+        const VkAccelerationStructureGeometryKHR geometry =
+            ray_scene_geometry(frame.ray_instances.address);
+        VkAccelerationStructureBuildGeometryInfoKHR build = ray_scene_build(geometry);
+        build.dstAccelerationStructure = frame.ray_scene.structure;
+        build.scratchData.deviceAddress = frame.ray_scratch.address;
+        const VkAccelerationStructureBuildRangeInfoKHR range{.primitiveCount = count};
+        const VkAccelerationStructureBuildRangeInfoKHR* const ranges = &range;
+        vkCmdBuildAccelerationStructuresKHR(m_recording, 1, &build, &ranges);
+        wait(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        m_ray_scene_bound = true;
+        return true;
+    }
+
     bool update_buffer(BufferHandle handle, std::span<const std::byte> contents) override {
         DREAM_VERIFY(!m_in_pass, "Buffers are updated between render passes");
         const BufferResource* const buffer = m_buffers.get(handle_cast<BufferResource>(handle));
@@ -3182,6 +3672,7 @@ private:
         TextureSlotsKey key = m_bound_texture_keys;
         std::copy(m_bound_storage_keys.begin(), m_bound_storage_keys.end(),
                   key.begin() + k_texture_slots);
+        key.back() = m_ray_scene_bound ? frame.ray_scene_key : 0;
         FrameResources::CachedSet& cached = frame.descriptor_sets[key];
         VkDescriptorSet& set = cached.set;
         if (cached.made_after_reset != frame.pool_resets || set == VK_NULL_HANDLE) {
@@ -3215,7 +3706,7 @@ private:
                                                             : m_placeholder_storage.buffer,
                     0, VK_WHOLE_SIZE};
             }
-            std::array<VkWriteDescriptorSet, 2 + k_texture_slots + k_storage_slots> writes{};
+            std::array<VkWriteDescriptorSet, 3 + k_texture_slots + k_storage_slots> writes{};
             writes[0] = VkWriteDescriptorSet{
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = set,
@@ -3252,8 +3743,23 @@ private:
                     .pBufferInfo = &storage[slot],
                 };
             }
-            vkUpdateDescriptorSets(m_device, static_cast<std::uint32_t>(writes.size()), writes.data(),
-                                   0, nullptr);
+            // Left unwritten without a scene, which is fine for shaders that trace no rays.
+            const VkWriteDescriptorSetAccelerationStructureKHR rays{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
+                .accelerationStructureCount = 1,
+                .pAccelerationStructures = &frame.ray_scene.structure,
+            };
+            writes.back() = VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = &rays,
+                .dstSet = set,
+                .dstBinding = k_ray_scene_binding,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+            };
+            vkUpdateDescriptorSets(
+                m_device, static_cast<std::uint32_t>(writes.size()) - (m_ray_scene_bound ? 0 : 1),
+                writes.data(), 0, nullptr);
         }
 
         // Dynamic offsets go in binding order: the frame's block, then the per-draw one.
@@ -3456,6 +3962,15 @@ private:
     std::string m_gpu_name;
     DeviceFeatures m_features;
     bool m_draws_meshes = false;
+    // Whether the project asks for ray tracing, and the device does it (ADR 0200).
+    bool m_wants_rays = false;
+    bool m_traces_rays = false;
+    bool m_warned_rays = false;
+    VkDeviceSize m_ray_scratch_alignment = 1;
+    std::vector<core::Handle<RayMeshResource>> m_unbuilt_ray_meshes;
+    std::uint64_t m_ray_scenes_made = 0;
+    // Whether the frame being recorded has a ray scene.
+    bool m_ray_scene_bound = false;
     // Null until use_pipeline_cache, and then no pipelines are kept (ADR 0168).
     VkPipelineCache m_pipeline_cache = VK_NULL_HANDLE;
     // Whether the device turned on BC or ASTC textures.
@@ -3548,6 +4063,7 @@ private:
     core::HandlePool<BufferResource> m_buffers;
     core::HandlePool<ShaderResource> m_shaders;
     core::HandlePool<PipelineResource> m_pipelines;
+    core::HandlePool<RayMeshResource> m_ray_meshes;
 };
 
 core::Result<std::unique_ptr<Device>> create(const core::Config& config) {

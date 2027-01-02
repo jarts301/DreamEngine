@@ -137,9 +137,11 @@ float sunlight(float3 world_position, float3 normal, float2 pixel) {
     return cascade_light(chosen, world_position, normal);
 }
 
+#if !defined(DREAM_NO_LIGHT_DATA)
 float4 light_texel(uint index) {
     return light_data.Load(int3(index % k_light_texture_width, index / k_light_texture_width, 0));
 }
+#endif
 
 // How much of a spot or point light reaches a point by its shadow (ADR 0059, 0060). The view of
 // it is worked out here from the light, as the renderer made it to draw the map: a square

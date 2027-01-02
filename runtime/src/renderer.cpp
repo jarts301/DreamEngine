@@ -1302,6 +1302,27 @@ core::Result<void> Renderer::initialize(App& app,
         }
     }
 
+    // What rays go through, when the project lists a ray scene, the graphics card can trace rays
+    // and the renderer does (ADR 0200). Without it, shadows are drawn as ever.
+    std::unique_ptr<ray_scene::RayScene> rays;
+    if (app.has_module<ray_scene::RayScene>()) {
+        core::Result<std::unique_ptr<ray_scene::RayScene>> created =
+            app.create_module<ray_scene::RayScene>();
+        if (!created.has_value()) {
+            return created.error();
+        }
+        rays = std::move(created).value();
+        if (const core::Result<void> started = rays->start(*device); !started.has_value()) {
+            DREAM_LOG_INFO("No ray tracing: {}", started.error().message);
+            rays.reset();
+        } else if (!backend->set_ray_scene(*rays)) {
+            DREAM_LOG_INFO("This renderer traces no rays");
+            rays.reset();
+        } else {
+            DREAM_LOG_INFO("Ray tracing: {}", rays->describe());
+        }
+    }
+
     // Clusters of detailed models, when the project lists a clusterer and the renderer draws them
     // (ADR 0194).
     const std::int64_t cluster_triangles =
@@ -1328,6 +1349,7 @@ core::Result<void> Renderer::initialize(App& app,
     m_shaders = {};
     m_backend = std::move(backend);
     m_upscaler = std::move(upscaler);
+    m_ray_scene = std::move(rays);
     m_clusterer = std::move(clusterer);
     renderer::SceneRenderer* const drawing = m_backend.get();
     app.assets().register_loader<RendererShaders>([drawing, upscaling = m_upscaler.get()](

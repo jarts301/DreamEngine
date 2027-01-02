@@ -1,6 +1,7 @@
 #include "dream/core/config.h"
 #include "dream/core/math/matrix.h"
 #include "dream/core/module_registry.h"
+#include "dream/ray_scene/ray_scene.h"
 #include "dream/renderer/scene_renderer.h"
 #include "fake_device.h"
 
@@ -776,4 +777,169 @@ TEST_CASE("forward_hd makes the fog's pipelines for parts in clusters too") {
     hd.more.fog = Fog{.density = 0.1f};
     hd.draw(meshes);
     CHECK(lit_with() != clear);
+}
+
+namespace {
+
+// Takes every solid but those it is told to leave out.
+class FakeRayScene final : public ray_scene::RayScene {
+public:
+    core::Result<void> start(rhi::Device&) override {
+        return {};
+    }
+    bool build(rhi::CommandList&, std::span<const ray_scene::Solid> solids,
+               std::span<std::uint8_t> included) override {
+        seen.assign(solids.begin(), solids.end());
+        std::ranges::fill(included, static_cast<std::uint8_t>(waiting ? 0 : 1));
+        ++builds;
+        return works;
+    }
+    std::string_view describe() const override {
+        return "fake";
+    }
+
+    bool works = true;
+    bool waiting = false;
+    int builds = 0;
+    std::vector<ray_scene::Solid> seen;
+};
+
+// A renderer with a ray scene, and a frame with the sun.
+struct Traced : Hd {
+    FakeRayScene scene;
+
+    explicit Traced(std::string_view settings = k_no_bloom) : Hd(settings) {
+        takes = renderer->set_ray_scene(scene);
+        REQUIRE(renderer
+                    ->load_shaders([](std::string_view) -> core::Result<std::vector<std::byte>> {
+                        return std::vector<std::byte>(4);
+                    })
+                    .has_value());
+        more.sun = Sunlight{};
+        more.sun->casts_shadows = true;
+    }
+
+    bool takes = false;
+};
+
+MeshDraw caster(std::uint64_t id, Vec3 position) {
+    MeshDraw mesh = part(id, position);
+    mesh.casts_shadows = true;
+    return mesh;
+}
+
+} // namespace
+
+TEST_CASE("forward_hd finds shadows by rays where there is a ray scene (ADR 0201)") {
+    Traced hd;
+    REQUIRE(hd.takes);
+    CHECK(hd.renderer->features().ray_traced_shadows);
+    const std::array meshes{caster(1, {}), caster(2, {1.0f, 0.0f, 0.0f}), part(3, {})};
+    hd.draw(meshes);
+    const FrameStats stats = hd.draw(meshes);
+    // What casts no shadow isn't in the scene.
+    REQUIRE(hd.scene.seen.size() == 2);
+    CHECK(hd.scene.seen[0].vertex_stride == sizeof(MeshVertex));
+    CHECK(hd.scene.seen[0].index_count == 36);
+    CHECK(hd.scene.seen[1].to_world.columns[3].x == 1.0f);
+    CHECK(stats.ray_solids == 2);
+    CHECK(stats.ray_lights == 1);
+    // Nothing reads the sun's shadow map, so the passes are the usual five and the rays' two.
+    CHECK(stats.shadow_casters == 0);
+    CHECK(hd.target_passes() == 7);
+}
+
+TEST_CASE("forward_hd keeps the shadow map for what rays say nothing about") {
+    Traced hd;
+    std::array meshes{caster(1, {}), part(2, {})};
+    meshes[1].material.alpha_mode = AlphaMode::Blend;
+    hd.draw(meshes);
+    const FrameStats stats = hd.draw(meshes);
+    CHECK(stats.shadow_casters > 0);
+    CHECK(stats.ray_lights == 1);
+    CHECK(hd.target_passes() == 8);
+}
+
+TEST_CASE("forward_hd draws what rays don't hit into a shadow map of its own") {
+    Traced hd;
+    std::array meshes{caster(1, {}), caster(2, {})};
+    SUBCASE("cut-out parts") {
+        meshes[1].material.alpha_mode = AlphaMode::Mask;
+        hd.draw(meshes);
+        CHECK(hd.draw(meshes).ray_solids == 1);
+    }
+    SUBCASE("parts whose shape changes") {
+        meshes[1].reshaped = true;
+        hd.draw(meshes);
+        CHECK(hd.draw(meshes).ray_solids == 1);
+    }
+    SUBCASE("parts squeezed flat") {
+        meshes[1].model = core::scaling({1.0f, 0.0f, 1.0f});
+        hd.draw(meshes);
+        CHECK(hd.draw(meshes).ray_solids == 1);
+    }
+    SUBCASE("parts that the scene hasn't built yet") {
+        hd.scene.waiting = true;
+        hd.draw(meshes);
+        CHECK(hd.draw(meshes).ray_solids == 0);
+    }
+    // The shadow map's pass, which this frame clears nothing in, and that of the others.
+    CHECK(hd.target_passes() == 9);
+}
+
+TEST_CASE("forward_hd sends rays to the two nearest lamps that cast shadows") {
+    Traced hd;
+    hd.more.sun.reset();
+    std::array<Light, 3> lights{};
+    for (std::size_t index = 0; index < lights.size(); ++index) {
+        lights[index].type = LightType::Point;
+        lights[index].position = {static_cast<float>(index), 1.0f, 0.0f};
+        lights[index].range = 5.0f;
+        lights[index].intensity = 1.0f;
+        lights[index].casts_shadows = true;
+    }
+    hd.more.lights = lights;
+    const std::array meshes{caster(1, {})};
+    CHECK(hd.draw(meshes).ray_lights == 2);
+    hd.more.lights = std::span(lights).first(1);
+    CHECK(hd.draw(meshes).ray_lights == 1);
+    // Without a light that casts shadows, there is nothing to trace.
+    lights[0].casts_shadows = false;
+    const int before = hd.scene.builds;
+    CHECK(hd.draw(meshes).ray_lights == 0);
+    CHECK(hd.scene.builds == before);
+}
+
+TEST_CASE("forward_hd draws shadow maps when there are no rays") {
+    const std::array meshes{caster(1, {})};
+    SUBCASE("as the frame's scene couldn't be built") {
+        Traced hd;
+        hd.scene.works = false;
+        const FrameStats stats = hd.draw(meshes);
+        CHECK(stats.ray_lights == 0);
+        CHECK(stats.shadow_casters > 0);
+    }
+    SUBCASE("as the player's quality has none") {
+        Traced hd;
+        CHECK(hd.renderer->set_quality(Quality{.ray_traced_shadows = false}));
+        const FrameStats stats = hd.draw(meshes);
+        CHECK(hd.scene.builds == 0);
+        CHECK(stats.shadow_casters > 0);
+        CHECK(hd.renderer->features().ray_traced_shadows);
+    }
+    SUBCASE("as the project has turned them off") {
+        const Traced hd("[renderer]\nray_traced_shadows = false\n");
+        CHECK_FALSE(hd.takes);
+        CHECK_FALSE(hd.renderer->features().ray_traced_shadows);
+    }
+}
+
+TEST_CASE("forward_hd refuses settings for rays that make no sense") {
+    for (const std::string_view setting :
+         {"ray_traced_shadows = 1", "ray_traced_sun_size = 30.0", "ray_traced_lamp_radius = -1.0",
+          "ray_traced_shadow_rays = 0"}) {
+        CAPTURE(setting);
+        CHECK_FALSE(
+            Hd(std::string("[renderer]\n") + std::string(setting) + "\n").started.has_value());
+    }
 }

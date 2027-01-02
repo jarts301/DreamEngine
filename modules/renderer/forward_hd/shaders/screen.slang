@@ -22,10 +22,27 @@ struct ScreenUniforms {
     float4 occlusion;
     // Temporal anti-aliasing's. x: 1 when there is a last frame to add to.
     float4 temporal;
+    // Shadows by rays' (ADR 0201). x: the sun's size, as the tangent of half the angle it is seen
+    // at. y: the lamps' radius, in meters. z: how many rays a pixel sends to each light. w: 1 when
+    // the sun casts shadows, and 2 more when the shadow map has what rays don't hit.
+    float4 rays;
+    // Three for each of the two lamps. The first is its position, and its range, 0 without a lamp.
+    // The second is a spot's direction, and its outer angle's cosine, -2 for a point light. The
+    // third is its square of the shadow map, as light_shadow takes it.
+    float4 ray_lamps[6];
+    // How far to move a surface along its normal before looking each lamp up there, for each meter
+    // from it.
+    float4 ray_lamp_offsets;
 };
 
+#if defined(DREAM_SCREEN_PER_DRAW)
+// Where the scene's block is in its place.
+[[vk::binding(8, 0)]]
+ConstantBuffer<ScreenUniforms> screen;
+#else
 [[vk::binding(0, 0)]]
 ConstantBuffer<ScreenUniforms> screen : register(b0);
+#endif
 
 // The scene's depth, read texel by texel. Texture slot 1.
 [[vk::binding(2, 0)]]

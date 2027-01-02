@@ -457,6 +457,15 @@ public:
         return m_last_stats.upscaled;
     }
 
+    // How many lights, the sun among them, had their shadows found by rays in the last frame (ADR
+    // 0201), and how many parts of models those could hit.
+    [[nodiscard]] std::uint32_t last_ray_traced_light_count() const noexcept {
+        return m_last_stats.ray_lights;
+    }
+    [[nodiscard]] std::uint32_t last_ray_solid_count() const noexcept {
+        return m_last_stats.ray_solids;
+    }
+
     // How many rooms the last frame drew with light worked out beforehand (ADR 0187).
     [[nodiscard]] std::uint32_t last_baked_room_count() const noexcept {
         return m_last_stats.baked_rooms;
@@ -594,6 +603,7 @@ private:
     std::uint32_t m_hidden = 0;
     // Before the backend, which draws with it, so it goes last.
     std::unique_ptr<upscaler::Upscaler> m_upscaler;
+    std::unique_ptr<ray_scene::RayScene> m_ray_scene;
     std::unique_ptr<renderer::SceneRenderer> m_backend;
     // Makes simpler versions of models as they load, when the project lists one.
     std::unique_ptr<mesh_simplifier::MeshSimplifier> m_simplifier;

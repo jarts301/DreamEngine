@@ -372,6 +372,10 @@ struct ScreenUniforms {
     Vec4 occlusion;
     // 1 when there is a last frame to add to.
     Vec4 temporal;
+    // Shadows by rays (ADR 0201), as screen.slang has them.
+    Vec4 rays;
+    std::array<Vec4, 6> ray_lamps{};
+    Vec4 ray_lamp_offsets;
 };
 static_assert(sizeof(ScreenUniforms) <= rhi::k_max_uniform_size);
 
@@ -505,6 +509,10 @@ constexpr std::array<Vec3, 8> k_box_corners{Vec3{-0.5f, -0.5f, -0.5f}, Vec3{0.5f
 constexpr std::array<std::uint32_t, 36> k_box_indices{4, 5, 6, 4, 6, 7, 1, 0, 3, 1, 3, 2,
                                                       5, 1, 2, 5, 2, 6, 0, 4, 7, 0, 7, 3,
                                                       7, 6, 2, 7, 2, 3, 0, 1, 5, 0, 5, 4};
+
+// To how many lamps rays go: as many as the lit shaders' one image of the screen has room for
+// beside the sun and ambient occlusion.
+constexpr std::size_t k_ray_lamps = 2;
 
 // How many places in a pixel temporal anti-aliasing draws from before it starts again.
 constexpr std::uint32_t k_jitter_cycle = 16;
@@ -840,6 +848,13 @@ struct Settings {
     bool water_reflections = true;
     // Whether detailed parts are drawn in clusters where the device can (ADR 0194).
     bool mesh_shaders = true;
+    // Whether rays find the shadows of the sun and the nearest lamps, when the project lists a ray
+    // scene that the device can make; the sun's size in degrees; the lamps' radius in meters; and
+    // how many rays a pixel sends to each (ADR 0201).
+    bool ray_shadows = k_hd;
+    float ray_sun_size = 0.53f;
+    float ray_lamp_radius = 0.04f;
+    std::uint32_t ray_samples = 2;
 };
 
 core::Result<Settings> read_settings(const core::Config& config, const rhi::Device& device) {
@@ -1132,6 +1147,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
               std::pair{"renderer.screen_reflections", &settings.screen_reflections},
               std::pair{"renderer.water_reflections", &settings.water_reflections},
               std::pair{"renderer.mesh_shaders", &settings.mesh_shaders},
+              std::pair{"renderer.ray_traced_shadows", &settings.ray_shadows},
               std::pair{"renderer.volumetric_fog", &settings.volumetric_fog}}) {
             if (const std::optional<bool> on = config.get_bool(name)) {
                 *setting = *on;
@@ -1146,6 +1162,26 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
                 "Setting 'renderer.screen_reflection_distance' must be from 1 to 1000 meters");
         }
         settings.reflection_distance = static_cast<float>(looks_to);
+        const double sun_size =
+            config.get_float("renderer.ray_traced_sun_size").value_or(settings.ray_sun_size);
+        if (!(sun_size >= 0.0 && sun_size <= 20.0)) {
+            return setting_error(
+                "Setting 'renderer.ray_traced_sun_size' must be from 0 to 20 degrees");
+        }
+        settings.ray_sun_size = static_cast<float>(sun_size);
+        const double lamp_radius =
+            config.get_float("renderer.ray_traced_lamp_radius").value_or(settings.ray_lamp_radius);
+        if (!(lamp_radius >= 0.0 && lamp_radius <= 10.0)) {
+            return setting_error(
+                "Setting 'renderer.ray_traced_lamp_radius' must be from 0 to 10 meters");
+        }
+        settings.ray_lamp_radius = static_cast<float>(lamp_radius);
+        const std::int64_t rays =
+            config.get_int("renderer.ray_traced_shadow_rays").value_or(settings.ray_samples);
+        if (!(rays >= 1 && rays <= 16)) {
+            return setting_error("Setting 'renderer.ray_traced_shadow_rays' must be from 1 to 16");
+        }
+        settings.ray_samples = static_cast<std::uint32_t>(rays);
         const std::int64_t rows =
             config.get_int("renderer.baked_light_rows").value_or(settings.baked_light_rows);
         if (!(rows >= 256 && rows <= 16384)) {
@@ -1161,6 +1197,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
             settings.decals = false;
             settings.volumetric_fog = false;
             settings.screen_reflections = false;
+            settings.ray_shadows = false;
         }
     }
     if (!settings.hdr_format.has_value()) {
@@ -1210,6 +1247,7 @@ core::Result<Settings> read_settings(const core::Config& config, const rhi::Devi
     settings.volumetric_fog = project.volumetric_fog && quality.volumetric_fog;
     settings.screen_reflections = project.screen_reflections && quality.screen_reflections;
     settings.water_reflections = project.water_reflections && quality.screen_reflections;
+    settings.ray_shadows = project.ray_shadows && quality.ray_traced_shadows;
     return settings;
 }
 
@@ -1721,6 +1759,9 @@ struct Pipelines {
     LitPipelines prepass;
     OwnedPipeline occlusion;
     OwnedPipeline occlusion_blur;
+    // Shadows by rays, and the same without their noise (ADR 0201). Only with a ray scene.
+    OwnedPipeline shadow_rays;
+    OwnedPipeline shadow_blur;
     OwnedPipeline temporal;
     OwnedPipeline last_scene;
     // The fog's boxes lit, then added up (ADR 0164), decals' color and surface, and a picture
@@ -1880,6 +1921,9 @@ public:
         m_motion.reset();
         m_half_occlusion.reset();
         m_occlusion.reset();
+        m_ray_noise.reset();
+        m_ray_light.reset();
+        m_leftover_map.reset();
         m_history = {};
         m_picture.reset();
         m_fog_light = {};
@@ -1943,7 +1987,8 @@ public:
             const ShadowAtlas before = shadow_atlas(m_settings);
             const auto wanted = [this] {
                 return std::tuple{m_settings.bloom, m_settings.ambient_occlusion,
-                                  m_settings.temporal, m_settings.screen_reflections};
+                                  m_settings.temporal, m_settings.screen_reflections,
+                                  m_settings.ray_shadows};
             };
             const auto targets = wanted();
             m_settings = lowered(m_project, quality);
@@ -1971,13 +2016,26 @@ public:
         return m_upscaler != nullptr;
     }
 
+    // Only forward_hd has the first pass over the scene that rays start from.
+    bool set_ray_scene([[maybe_unused]] ray_scene::RayScene& scene) override {
+        if constexpr (k_hd) {
+            if (m_project.ray_shadows && m_project.shadow_resolution > 0) {
+                m_ray_scene = &scene;
+                m_prepass = true;
+                m_prepass_always = true;
+            }
+        }
+        return m_ray_scene != nullptr;
+    }
+
     Features features() const override {
         if constexpr (k_hd) {
             return Features{.ambient_occlusion = m_project.ambient_occlusion,
                             .temporal_anti_aliasing = m_project.temporal,
                             .volumetric_fog = m_project.volumetric_fog,
                             .screen_reflections = m_project.screen_reflections,
-                            .upscaling = m_upscaler != nullptr};
+                            .upscaling = m_upscaler != nullptr,
+                            .ray_traced_shadows = m_ray_scene != nullptr};
         } else {
             return {};
         }
@@ -2201,8 +2259,33 @@ private:
     }
 
     // Makes the shadow map the settings ask for, or turns shadows off if the device can't.
+    // Whether anything that rays don't hit casts a shadow.
+    [[nodiscard]] bool has_leftovers(const Frame& frame) const {
+        const auto casts = [](const MeshDraw& mesh) {
+            return in_pass(mesh, Pass::Shadow) || in_pass(mesh, Pass::ShadowMasked);
+        };
+        for (std::size_t index = 0; index < frame.meshes.size(); ++index) {
+            if (m_hit_by_rays[index] == 0 && casts(frame.meshes[index])) {
+                return true;
+            }
+        }
+        return !m_crowd_draws.empty() && std::ranges::any_of(frame.crowds, [&](const Crowd& crowd) {
+            return casts(crowd.mesh);
+        });
+    }
+
+    bool make_leftover_map() {
+        if (!m_leftover_map.exists()) {
+            const ShadowAtlas atlas = shadow_atlas(m_settings);
+            m_leftover_map = make_target({atlas.width(), atlas.height()}, k_depth_format);
+        }
+        return m_leftover_map.exists();
+    }
+
     void make_shadow_map() {
         m_shadow_map.reset();
+        // Made again by the next frame that needs it.
+        m_leftover_map.reset();
         if (m_settings.shadow_resolution == 0) {
             return;
         }
@@ -2270,6 +2353,13 @@ private:
     // The first pass over the scene, and ambient occlusion from it. `uniforms` is the scene's.
     void draw_prepass(rhi::CommandList& commands, const Frame& frame, FrameUniforms uniforms,
                       const core::Frustum* bounds);
+    // Gives the ray scene what casts shadows, and says whether rays find them this frame (ADR
+    // 0201).
+    bool prepare_rays(rhi::CommandList& commands, const Frame& frame, FrameStats& stats);
+    // What rays found, as `uniforms`, the scene's, has its sun. `leftovers` says whether the map of
+    // what rays don't hit has anything.
+    void draw_ray_shadows(rhi::CommandList& commands, const FrameUniforms& uniforms, bool sun,
+                          bool leftovers);
     // Draws over the whole of `target` with one of forward_hd's pipelines, which reads the scene's
     // depth and what `bind` binds.
     void draw_screen(rhi::CommandList& commands, rhi::PipelineHandle pipeline,
@@ -2388,9 +2478,10 @@ private:
                                : material_shader(mesh.shader) != nullptr;
     }
     // Draws the parts, or the shadow casters among them, that `view` sees, when one is given,
-    // with one instanced draw for the parts that share a range of indices and a texture.
+    // with one instanced draw for the parts that share a range of indices and a texture. With
+    // `leftovers`, only those that rays don't hit.
     void draw_meshes(rhi::CommandList& commands, std::span<const MeshDraw> meshes, Pass pass,
-                     const core::Frustum* view, FrameStats& stats);
+                     const core::Frustum* view, FrameStats& stats, bool leftovers = false);
     void draw_lines(rhi::CommandList& commands, std::span<const LineVertex> lines,
                     FrameStats& stats);
     // Draws the frame's sprites with the 2D camera, batch after batch, into the window.
@@ -2413,6 +2504,30 @@ private:
     core::Config m_config;
     rhi::Device* m_device = nullptr;
     upscaler::Upscaler* m_upscaler = nullptr;
+
+    // Shadows by rays (ADR 0201): the scene, when there is one, and whether the frame has it; which
+    // of its parts are in it; and the lamps that rays go to, with their views of the shadow map.
+    ray_scene::RayScene* m_ray_scene = nullptr;
+    bool m_rays_in_frame = false;
+    std::vector<ray_scene::Solid> m_solids;
+    std::vector<std::uint32_t> m_solid_parts;
+    std::vector<std::uint8_t> m_solids_included;
+    std::vector<std::uint8_t> m_hit_by_rays;
+    struct RayLamp {
+        Vec4 position_range;
+        Vec4 direction_outer;
+        Vec4 square;
+        float normal_offset = 0.0f;
+        std::uint32_t first_view = 0;
+        std::uint32_t views = 0;
+    };
+    std::vector<RayLamp> m_ray_lamps;
+    // What rays found, and the same without its noise, with ambient occlusion; and the shadow map,
+    // laid out as the other, of what rays don't hit.
+    OwnedTexture m_ray_noise;
+    OwnedTexture m_ray_light;
+    OwnedTexture m_leftover_map;
+
     // The scene's finished picture for it, as large as the HDR target.
     OwnedTexture m_picture;
     platform::SurfaceSize m_picture_size;
@@ -3545,7 +3660,11 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
         rhi::VertexAttribute{1, rhi::VertexFormat::Float2, offsetof(ScreenVertex, uv)},
     };
     for (const auto& [name, wanted, format, kept] :
-         {std::tuple{"hd_ambient_occlusion", m_project.ambient_occlusion, k_occlusion_format,
+         {std::tuple{"hd_shadow_rays", m_ray_scene != nullptr, k_occlusion_format,
+                     &made.shadow_rays},
+          std::tuple{"hd_shadow_blur_rays", m_ray_scene != nullptr, k_occlusion_format,
+                     &made.shadow_blur},
+          std::tuple{"hd_ambient_occlusion", m_project.ambient_occlusion, k_occlusion_format,
                      &made.occlusion},
           std::tuple{"hd_ambient_occlusion_blur", m_project.ambient_occlusion, k_occlusion_format,
                      &made.occlusion_blur},
@@ -4190,8 +4309,10 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
         slots[*chosen] = LightSlot{.light = shadowed.key, .squares = {}};
     }
 
+    m_ray_lamps.clear();
     for (const ShadowLight& shadowed : m_shadow_lights) {
         const Light& light = frame.lights[m_light_order[shadowed.order].second];
+        const auto first_view = static_cast<std::uint32_t>(m_shadow_views.size());
         const std::size_t at =
             k_light_header_texels + std::size_t{shadowed.order} * k_texels_per_light;
         const std::uint32_t slot = *shadowed.slot;
@@ -4218,6 +4339,18 @@ bool ForwardRenderer::prepare_lights(const Frame& frame, FrameStats& stats) {
                              static_cast<float>(atlas.point_size), seen.focal};
                 }
             }
+        }
+        if (m_rays_in_frame && m_ray_lamps.size() < k_ray_lamps) {
+            m_ray_lamps.push_back(
+                RayLamp{.position_range = m_light_data[at],
+                        .direction_outer = light.type == LightType::Spot ? m_light_data[at + 2]
+                                                                         : Vec4{0, 0, 0, -2.0f},
+                        .square = m_light_data[at + 4],
+                        .normal_offset = m_light_data[at + 3].z,
+                        .first_view = first_view,
+                        .views = static_cast<std::uint32_t>(m_shadow_views.size()) - first_view});
+            // By which the lit shaders tell them, and which is which.
+            m_light_data[at + 3].y = 1.0f + static_cast<float>(m_ray_lamps.size());
         }
     }
     for (std::uint32_t cluster = 0; cluster < cluster_count; ++cluster) {
@@ -4935,11 +5068,12 @@ void ForwardRenderer::draw_crowds(rhi::CommandList& commands, const Frame& frame
 }
 
 void ForwardRenderer::draw_meshes(rhi::CommandList& commands, std::span<const MeshDraw> meshes,
-                                  Pass pass, const core::Frustum* view, FrameStats& stats) {
+                                  Pass pass, const core::Frustum* view, FrameStats& stats,
+                                  bool leftovers) {
     const bool casters = is_shadow(pass);
     m_order.clear();
     for (std::size_t index = 0; index < meshes.size(); ++index) {
-        if (!in_pass(meshes[index], pass)) {
+        if (!in_pass(meshes[index], pass) || (leftovers && m_hit_by_rays[index] != 0)) {
             continue;
         }
         if (!casters && !meshes[index].in_sight) {
@@ -5781,6 +5915,8 @@ void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
     m_motion.reset();
     m_half_occlusion.reset();
     m_occlusion.reset();
+    m_ray_noise.reset();
+    m_ray_light.reset();
     m_history = {};
     m_history_usable = false;
     m_last_scene.reset();
@@ -5803,6 +5939,10 @@ void ForwardRenderer::make_hd_targets(platform::SurfaceSize size) {
         if (!m_half_occlusion.exists() || !m_occlusion.exists()) {
             m_occlusion.reset();
         }
+    }
+    if (m_ray_scene != nullptr && m_settings.ray_shadows) {
+        m_ray_noise = make_target(size, k_occlusion_format);
+        m_ray_light = make_target(size, k_occlusion_format);
     }
     if (m_settings.temporal) {
         for (OwnedTexture& history : m_history) {
@@ -6087,7 +6227,97 @@ void ForwardRenderer::place_screen(const View& plain, const Mat4& drawn, const M
             Vec4{m_settings.occlusion_radius, m_settings.occlusion_strength,
                  m_settings.temporal ? static_cast<float>(m_frame_number % k_jitter_cycle) : 0.0f,
                  0.0f},
-        .temporal = Vec4{}};
+        .temporal = Vec4{},
+        .rays = Vec4{},
+        .ray_lamp_offsets = Vec4{}};
+}
+
+bool ForwardRenderer::prepare_rays(rhi::CommandList& commands, const Frame& frame,
+                                   FrameStats& stats) {
+    const std::span<const MeshDraw> meshes = frame.meshes;
+    m_hit_by_rays.assign(meshes.size(), 0);
+    const bool any_light =
+        (frame.sun.has_value() && frame.sun->casts_shadows) ||
+        std::ranges::any_of(frame.lights, [](const Light& light) { return light.casts_shadows; });
+    if (m_ray_scene == nullptr || !m_settings.ray_shadows || !any_light || !m_shadow_map.exists() ||
+        !m_ray_noise.exists() || !m_ray_light.exists() || !m_pipelines->shadow_rays.exists() ||
+        !m_pipelines->shadow_blur.exists()) {
+        return false;
+    }
+    DREAM_PROFILE_ZONE("Ray scene");
+    m_solids.clear();
+    m_solid_parts.clear();
+    for (std::size_t index = 0; index < meshes.size(); ++index) {
+        const MeshDraw& mesh = meshes[index];
+        const std::array<Vec4, 4>& columns = mesh.model.columns;
+        // Their triangles are as they were made, without holes, so rays find them where they are
+        // drawn. What is squeezed flat has no inside for rays to be turned into.
+        if (!in_pass(mesh, Pass::Shadow) || !mesh.joint_matrices.empty() || mesh.reshaped ||
+            casts_material_shadow(mesh) || m_chosen[index].index_count == 0 ||
+            core::dot(core::cross(Vec3{columns[0].x, columns[0].y, columns[0].z},
+                                  Vec3{columns[1].x, columns[1].y, columns[1].z}),
+                      Vec3{columns[2].x, columns[2].y, columns[2].z}) == 0.0f) {
+            continue;
+        }
+        // The version that is drawn, so that a surface isn't in the shadow of a simpler one.
+        m_solids.push_back({.vertices = mesh.vertices,
+                            .vertex_stride = sizeof(MeshVertex),
+                            .indices = mesh.indices,
+                            .first_index = m_chosen[index].first_index,
+                            .index_count = m_chosen[index].index_count,
+                            .to_world = mesh.model});
+        m_solid_parts.push_back(static_cast<std::uint32_t>(index));
+    }
+    m_solids_included.assign(m_solids.size(), 0);
+    if (!m_ray_scene->build(commands, m_solids, m_solids_included)) {
+        return false;
+    }
+    for (std::size_t at = 0; at < m_solids.size(); ++at) {
+        m_hit_by_rays[m_solid_parts[at]] = m_solids_included[at];
+        stats.ray_solids += m_solids_included[at];
+    }
+    return true;
+}
+
+void ForwardRenderer::draw_ray_shadows(rhi::CommandList& commands, const FrameUniforms& uniforms,
+                                       bool sun, bool leftovers) {
+    DREAM_PROFILE_ZONE("Shadows by rays");
+    m_screen.rays = Vec4{std::tan(core::radians(m_settings.ray_sun_size * 0.5f)),
+                         m_settings.ray_lamp_radius, static_cast<float>(m_settings.ray_samples),
+                         (sun ? 1.0f : 0.0f) + (leftovers ? 2.0f : 0.0f)};
+    for (std::size_t lamp = 0; lamp < m_ray_lamps.size(); ++lamp) {
+        m_screen.ray_lamps[lamp * 3] = m_ray_lamps[lamp].position_range;
+        m_screen.ray_lamps[lamp * 3 + 1] = m_ray_lamps[lamp].direction_outer;
+        m_screen.ray_lamps[lamp * 3 + 2] = m_ray_lamps[lamp].square;
+        (lamp == 0 ? m_screen.ray_lamp_offsets.x : m_screen.ray_lamp_offsets.y) =
+            m_ray_lamps[lamp].normal_offset;
+    }
+    m_screen.size.z = m_screen.size.x;
+    m_screen.size.w = m_screen.size.y;
+    const auto draw = [&](rhi::PipelineHandle pipeline, rhi::TextureHandle target,
+                          const auto& bind_textures) {
+        commands.begin_render_pass(
+            rhi::RenderTargets{.color = target, .clear_depth = std::nullopt});
+        commands.bind_pipeline(pipeline);
+        commands.set_uniforms(std::as_bytes(std::span(&uniforms, 1)));
+        commands.set_draw_uniforms(std::as_bytes(std::span(&m_screen, 1)));
+        commands.bind_texture(rhi::k_depth_read_slot, m_hdr_depth.get());
+        commands.bind_texture(k_motion_slot, m_motion.get());
+        bind_textures();
+        commands.draw_vertices(std::as_bytes(std::span(k_screen_triangle)),
+                               static_cast<std::uint32_t>(k_screen_triangle.size()));
+        commands.end_render_pass();
+    };
+    draw(m_pipelines->shadow_rays.get(), m_ray_noise.get(), [] {});
+    draw(m_pipelines->shadow_blur.get(), m_ray_light.get(), [&] {
+        commands.bind_texture(m_ray_noise.get());
+        if (leftovers) {
+            commands.bind_texture(rhi::k_shadow_slot, m_leftover_map.get());
+        }
+        if (m_occlusion.exists()) {
+            commands.bind_texture(k_screen_slot, m_occlusion.get());
+        }
+    });
 }
 
 core::Result<void> ForwardRenderer::make_water_grid() {
@@ -6639,6 +6869,11 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             camera_bounds = core::frustum_from(frame.view->view_projection);
         }
     }
+    m_rays_in_frame = prepass && prepare_rays(commands, frame, stats);
+    if (m_rays_in_frame) {
+        // The lit shaders read what rays found beside the ambient occlusion.
+        uniforms->direction_to_light.w += m_occlusion.exists() ? 1024.0f : 1024.0f + 256.0f;
+    }
     // Before any pass, as textures are only updated between them.
     m_shadow_views.clear();
     if (frame.view.has_value() && m_light_texture.exists()) {
@@ -6675,12 +6910,19 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
     const bool light_shadows = !m_shadow_views.empty() && m_shadow_map.exists() &&
                                m_pipelines->shadow.exists() && uniforms.has_value();
     m_light_shadows_in_frame = light_shadows;
+    // Where rays find the sun's shadows, only what they don't say anything about reads its map:
+    // fog, water and what blends over the scene.
+    const bool sun_map =
+        shadows && (!m_rays_in_frame || m_fog_boxes_in_frame || !frame.water.empty() ||
+                    std::ranges::any_of(frame.meshes, [](const MeshDraw& mesh) {
+                        return mesh.material.alpha_mode == AlphaMode::Blend;
+                    }));
     // Without keeping shadows, or the first time, the whole map is cleared and drawn. Otherwise it
     // keeps what it holds, and only the squares drawn again are cleared first (ADR 0061). On
     // phones, a frame that draws the sun's cascades anyway clears and draws the whole map too.
     const bool whole_map = !m_settings.shadow_cache || m_shadow_map_fresh ||
                            !m_pipelines->shadow_clear.exists() ||
-                           (shadows && !m_settings.keep_beside_cascades);
+                           (sun_map && !m_settings.keep_beside_cascades);
     const bool redraws_lights =
         light_shadows && std::ranges::any_of(m_shadow_views, &ShadowView::redraw);
     if (light_shadows && !whole_map) {
@@ -6692,20 +6934,24 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
             prepare_crowds(commands, frame,
                            std::span<const core::Frustum>(cascade_bounds)
                                .first(shadows ? m_settings.shadow_cascades : 0),
-                           whole_map, prepass, stats);
+                           whole_map || m_rays_in_frame, prepass, stats);
         }
     }
-    if (shadows || redraws_lights) {
+    // What rays don't hit, for the same lights, into a map of its own (ADR 0201).
+    const bool leftovers = m_rays_in_frame && has_leftovers(frame) && make_leftover_map();
+    if (sun_map || redraws_lights || leftovers || (m_rays_in_frame && m_shadow_map_fresh)) {
         // Each cascade, then each view of a spot or point light drawn again, into its own part of
         // the map, kept there by a scissor. Parts nothing is drawn into hold the far plane: lit.
         DREAM_PROFILE_ZONE("Shadow map");
-        commands.begin_render_pass(
-            rhi::RenderTargets{.depth = m_shadow_map.get(),
-                               .clear_depth = whole_map ? std::optional(1.0f) : std::nullopt});
-        // Skinned casters read their joints there.
-        if (m_joint_rows_used > 0) {
-            commands.bind_texture(k_light_slot, m_light_texture.get());
-        }
+        const auto begin_map = [&](rhi::TextureHandle map, bool whole) {
+            commands.begin_render_pass(rhi::RenderTargets{
+                .depth = map, .clear_depth = whole ? std::optional(1.0f) : std::nullopt});
+            // Skinned casters read their joints there.
+            if (m_joint_rows_used > 0) {
+                commands.bind_texture(k_light_slot, m_light_texture.get());
+            }
+        };
+        begin_map(m_shadow_map.get(), whole_map);
         const auto clear_square = [&](const rhi::ScissorRect& square) {
             commands.set_scissor(square);
             if (!whole_map) {
@@ -6717,23 +6963,23 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         const ShadowAtlas atlas = shadow_atlas(m_settings);
         FrameUniforms caster_uniforms = *uniforms;
         const auto draw_casters = [&](const Mat4& into_map, const core::Frustum* bounds,
-                                      std::uint32_t view) {
+                                      std::uint32_t view, FrameStats& counted, bool unhit) {
             caster_uniforms.view_or_fog = into_map.columns;
             commands.bind_pipeline(m_pipelines->shadow.get());
             commands.set_uniforms(std::as_bytes(std::span(&caster_uniforms, 1)));
-            draw_meshes(commands, frame.meshes, Pass::Shadow, bounds, stats);
-            draw_crowds(commands, frame, Pass::Shadow, view, stats);
+            draw_meshes(commands, frame.meshes, Pass::Shadow, bounds, counted, unhit);
+            draw_crowds(commands, frame, Pass::Shadow, view, counted);
             // Cut-out casters, which need their base color's alpha.
             commands.bind_pipeline(m_pipelines->shadow_masked.get());
             commands.set_uniforms(std::as_bytes(std::span(&caster_uniforms, 1)));
-            draw_meshes(commands, frame.meshes, Pass::ShadowMasked, bounds, stats);
-            draw_crowds(commands, frame, Pass::ShadowMasked, view, stats);
+            draw_meshes(commands, frame.meshes, Pass::ShadowMasked, bounds, counted, unhit);
+            draw_crowds(commands, frame, Pass::ShadowMasked, view, counted);
         };
-        for (std::uint32_t cascade = 0; shadows && cascade < m_settings.shadow_cascades;
+        for (std::uint32_t cascade = 0; sun_map && cascade < m_settings.shadow_cascades;
              ++cascade) {
             clear_square(atlas.cascade(cascade));
             draw_casters(uniforms->cascades[cascade], culling ? &cascade_bounds[cascade] : nullptr,
-                         1 + cascade);
+                         1 + cascade, stats, false);
         }
         if (light_shadows) {
             for (std::uint32_t index = 0; index < m_shadow_views.size(); ++index) {
@@ -6743,11 +6989,34 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
                 }
                 clear_square(view.square);
                 const core::Frustum seen = core::frustum_from(view.view_projection);
-                draw_casters(view.in_atlas, culling ? &seen : nullptr, 1 + k_max_cascades + index);
+                draw_casters(view.in_atlas, culling ? &seen : nullptr, 1 + k_max_cascades + index,
+                             stats, false);
             }
         }
         commands.end_render_pass();
         m_shadow_map_fresh = false;
+        if (leftovers) {
+            begin_map(m_leftover_map.get(), true);
+            FrameStats counted_before;
+            for (std::uint32_t cascade = 0; shadows && cascade < m_settings.shadow_cascades;
+                 ++cascade) {
+                commands.set_scissor(atlas.cascade(cascade));
+                draw_casters(uniforms->cascades[cascade],
+                             culling ? &cascade_bounds[cascade] : nullptr, 1 + cascade,
+                             counted_before, true);
+            }
+            for (const RayLamp& lamp : m_ray_lamps) {
+                for (std::uint32_t at = 0; at < lamp.views; ++at) {
+                    const std::uint32_t index = lamp.first_view + at;
+                    const ShadowView& view = m_shadow_views[index];
+                    commands.set_scissor(view.square);
+                    const core::Frustum seen = core::frustum_from(view.view_projection);
+                    draw_casters(view.in_atlas, culling ? &seen : nullptr,
+                                 1 + k_max_cascades + index, counted_before, true);
+                }
+            }
+            commands.end_render_pass();
+        }
     }
 
     // Soft particles read the scene's depth, so they are drawn after its pass, in one of their own.
@@ -6763,7 +7032,9 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         if (shadows || light_shadows) {
             commands.bind_texture(rhi::k_shadow_slot, m_shadow_map.get());
         }
-        if (prepass && m_occlusion.exists()) {
+        if (m_rays_in_frame) {
+            commands.bind_texture(k_screen_slot, m_ray_light.get());
+        } else if (prepass && m_occlusion.exists()) {
             commands.bind_texture(k_screen_slot, m_occlusion.get());
         }
         if (decals) {
@@ -6822,6 +7093,10 @@ FrameStats ForwardRenderer::render_scene(rhi::CommandList& commands, const Frame
         // The scene in HDR, then tone-mapped onto the window, with the lines and interface over it.
         if (prepass) {
             draw_prepass(commands, given, *uniforms, camera_bounds ? &*camera_bounds : nullptr);
+        }
+        if (m_rays_in_frame) {
+            draw_ray_shadows(commands, *uniforms, shadows, leftovers);
+            stats.ray_lights = static_cast<std::uint32_t>(m_ray_lamps.size()) + (shadows ? 1u : 0u);
         }
         if (decals) {
             draw_decals(commands, uniforms->view_projection);

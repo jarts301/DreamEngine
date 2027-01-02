@@ -30,6 +30,7 @@ decals = true
 screen_reflections = false          # Smooth floors that mirror what is on the screen.
 water_reflections = true            # Whether water does.
 mesh_shaders = true                 # For very detailed models: see below.
+ray_traced_shadows = true           # Where rays can be traced: see Ray tracing below.
 ```
 
 `volumetric_fog` and `decals` cost nothing until a scene has such fog or decals.
@@ -91,6 +92,38 @@ models whole. The log says at the start whether clusters are used.
   every card.
 
 ADR [0194](../adr/0194-mesh-shaders.md) has the design and the measurements.
+
+## Ray tracing
+
+Real shadows are sharp where they start and softer farther on. Graphics cards that trace rays, since about 2018, can
+find them so. Ask for it in `dream.toml`, in both places:
+
+```toml
+[rhi]
+ray_tracing = true
+
+[modules.windows]
+rhi = ["vulkan", "directx12", "directx", "opengl", "opengles", "null"]
+ray_scene = ["hardware", "null"]
+
+[renderer]
+ray_traced_sun_size = 0.53      # How large the sun looks, in degrees, from 0 to 20. Larger is softer.
+ray_traced_lamp_radius = 0.04   # In meters, from 0 to 10.
+ray_traced_shadow_rays = 2      # From each pixel to each light, from 1 to 16. More have less noise.
+```
+
+Nothing changes in scenes or models. It works with Vulkan. Older cards, and the other graphics APIs, draw shadow maps as
+before, and the log says "Ray tracing:" or why there is none. The [ray_tracing](../../samples/ray_tracing) sample has a key
+that turns it off and on.
+
+- **The sun and the two nearest lamps** that cast shadows get rays. Other lamps keep their shadow maps.
+- **Keep the shadow settings.** Characters, plants, fences and other cut-out parts, and what a material shader moves, still
+  cast their shadows through maps, and so does everything onto water, glass and fog. With `shadow_resolution = 0`
+  there are no shadows at all.
+- **Keep temporal anti-aliasing on.** It takes out most of the noise.
+- **The model around a lamp** should have `casts_shadows = false`, as for shadow maps, or its light stays inside.
+
+ADR [0200](../adr/0200-ray-scenes.md) and [0201](../adr/0201-shadows-by-rays.md) have the design and the measurements.
 
 ## Large textures
 
@@ -240,7 +273,7 @@ render_scale = 0.67    # Across and down: 1280 x 720 in a window of 1920 x 1080.
 ## A player's choice
 
 [GraphicsQuality](../adr/0105-graphics-quality.md) handles ambient occlusion, anti-aliasing, light
-in the fog and reflections from the screen: the low preset leaves out all but anti-aliasing, and `dream.toml` can say otherwise:
+in the fog, reflections from the screen and shadows by rays: the low preset leaves out all but anti-aliasing, and `dream.toml` can say otherwise:
 
 ```toml
 [quality.medium]
@@ -248,6 +281,7 @@ ambient_occlusion = true
 temporal_anti_aliasing = true
 volumetric_fog = false
 screen_reflections = false     # Of water too.
+ray_traced_shadows = false     # Shadow maps in their place.
 crowd_reach_scale = 0.75       # How far plants are drawn, times their own reach.
 ```
 
@@ -264,7 +298,8 @@ if (can.ambient_occlusion) {
 ```
 
 `app.device()->features()` says what the graphics card has: its own memory, ray tracing and mesh
-shaders ([ADR 0169](../adr/0169-what-the-graphics-card-can-do.md)). No renderer uses the last two yet.
+shaders ([ADR 0169](../adr/0169-what-the-graphics-card-can-do.md)). `forward_hd` uses
+the last two with Vulkan, where the project asks.
 The log says it at each start.
 
 ## Shorter starts
@@ -314,10 +349,15 @@ Older cards take many times longer, and none has been measured yet: run the samp
 says how long the card takes with each effect. A lower `render_scale` makes them cheaper. The first
 pass draws every opaque part a second time, so it costs more in scenes with many parts.
 
+Shadows by rays cost by the pixel too: 1.2 ms at 3840 x 2160 in their own sample, for the sun and two lamps
+([ADR 0201](../adr/0201-shadows-by-rays.md)).
+
 ## Problems and fixes
 
 | Problem | Cause | Fix |
 |---|---|---|
+| The log says "No ray tracing" | The card can't, the graphics API isn't Vulkan, or `[rhi] ray_tracing` isn't set | It says which. Shadow maps are drawn in the meantime |
+| Grain in soft shadows | Few rays for a large light | Raise `ray_traced_shadow_rays`, or make the light smaller |
 | No effect shows, and the log warns that the device can't draw what they need | The graphics card or driver lacks targets of half floats | Nothing to do: the scene is drawn as `forward_plus` draws it |
 | No darkness in creases | The scene has no light from all around, or only sunlit places are in view | Give it an `environment`, or `ambient` in its `directional_light` |
 | Dark halos around things | The radius is too large for the scene | Lower `ambient_occlusion_radius` |
