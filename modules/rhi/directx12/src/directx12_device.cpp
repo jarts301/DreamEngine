@@ -1150,7 +1150,9 @@ public:
             // Its pictures are on their way to the window, and their copies there done, before they
             // are drawn anew.
             m_presenter.wait_shown(frame.handed);
-            m_queue->Wait(m_present_fence.Get(), m_last_copy.load());
+            if (const UINT64 copied = m_last_copy.load(); copied > 0) {
+                m_queue->Wait(m_present_fence.Get(), copied);
+            }
         }
         collect_frame_timings();
         HRESULT result = frame.allocator->Reset();
@@ -1405,6 +1407,29 @@ private:
         UINT64 fence_value = 0;
     };
 
+    core::Result<void> make_device(bool software, ComPtr<IDXGIAdapter1>& adapter) {
+        adapter.Reset();
+        if (software) {
+            const HRESULT result = m_factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter));
+            if (FAILED(result)) {
+                return directx_error("Finding WARP", result);
+            }
+        } else {
+            adapter = find_hardware_adapter();
+            if (!adapter) {
+                return core::Error{core::ErrorCode::Unknown,
+                                   "No graphics card supports Direct3D 12 at feature level 11.0"};
+            }
+        }
+        // Nothing here needs more than feature level 11.0, the baseline of Direct3D 12 hardware.
+        const HRESULT result =
+            D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device));
+        if (FAILED(result)) {
+            return directx_error("Creating a Direct3D 12 device", result);
+        }
+        return {};
+    }
+
     core::Result<void> create_device(const core::Config& config) {
         const bool wants_debug =
             config.get_bool("rhi.directx12.debug").value_or(k_debug_layer_by_default);
@@ -1414,8 +1439,8 @@ private:
         // The debug layer is an optional Windows feature, "Graphics Tools", so its absence is not
         // an error.
         bool debugging = false;
+        ComPtr<ID3D12Debug> debug;
         if (wants_debug) {
-            ComPtr<ID3D12Debug> debug;
             if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
                 debug->EnableDebugLayer();
                 debugging = true;
@@ -1432,23 +1457,21 @@ private:
         }
 
         ComPtr<IDXGIAdapter1> adapter;
-        if (software) {
-            result = m_factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter));
-            if (FAILED(result)) {
-                return directx_error("Finding WARP", result);
-            }
-        } else {
-            adapter = find_hardware_adapter();
-            if (!adapter) {
-                return core::Error{core::ErrorCode::Unknown,
-                                   "No graphics card supports Direct3D 12 at feature level 11.0"};
+        core::Result<void> made = make_device(software, adapter);
+        // Windows may have a debug layer of another version than its Direct3D, as after adding
+        // Graphics Tools until the next update, and then makes no device with it.
+        ComPtr<ID3D12Debug4> switchable;
+        if (!made.has_value() && debugging && SUCCEEDED(debug.As(&switchable))) {
+            switchable->DisableDebugLayer();
+            debugging = false;
+            made = make_device(software, adapter);
+            if (made.has_value()) {
+                DREAM_LOG_WARNING("Direct3D 12's debug layer doesn't work here, so nothing is "
+                                  "checked. Windows Update may bring one that does");
             }
         }
-
-        // Nothing here needs more than feature level 11.0, the baseline of Direct3D 12 hardware.
-        result = D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device));
-        if (FAILED(result)) {
-            return directx_error("Creating a Direct3D 12 device", result);
+        if (!made.has_value()) {
+            return made;
         }
         if (debugging && SUCCEEDED(m_device.As(&m_info_queue))) {
             // The window is cleared to whatever color the game asks for, never one fixed at
@@ -1924,7 +1947,7 @@ private:
 
     void wait_for_gpu() {
         wait_for_fence(signal());
-        if (m_presenter.running()) {
+        if (m_present_queue) {
             // And the presenter, whose queue then has nothing left to do but show pictures.
             m_presenter.wait_all_shown();
             const UINT64 value = m_last_copy.load() + 1;

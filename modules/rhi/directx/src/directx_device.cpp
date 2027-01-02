@@ -707,7 +707,9 @@ public:
             // are drawn anew.
             m_pair = (m_pair + 1) % m_picture_pairs.size();
             m_presenter.wait_shown(m_picture_pairs[m_pair].handed);
-            m_context4->Wait(m_copied.Get(), m_last_copy.load());
+            if (const UINT64 copied = m_last_copy.load(); copied > 0) {
+                m_context4->Wait(m_copied.Get(), copied);
+            }
             m_render_target = m_picture_pairs[m_pair].pictures[0].target;
             m_picture_count = 1;
             m_window_drawn = false;

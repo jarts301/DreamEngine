@@ -74,6 +74,9 @@ three.
   Direct3D 11, and two more of the window's buffers. Only while frame generation is on.
 - A build of `forward_hd` for `directx12` now needs a Windows SDK of 10.0.20348 or newer. Every Visual Studio 2022
   installs one.
-- Direct3D 12's debug layer, which checks how a program uses it, wasn't installed where this was made. No AMD or Intel card has been
-  tried.
+- Direct3D 12's debug layer, which checks how a program uses it, has nothing to say about the samples' checks. Nor has its
+  slower check of what shaders read, for rays, clusters and frames of two pictures. Windows can have a layer of another version than its
+  Direct3D, as after adding Graphics Tools and until the next update, and then makes no device with it. A debug build now goes
+  on without the layer there, and the log says so.
+- No AMD or Intel card has been tried.
 - Metal has neither rays, mesh shaders nor frames of two pictures here yet.
