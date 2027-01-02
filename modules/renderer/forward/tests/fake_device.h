@@ -54,6 +54,8 @@ struct FakeDeviceState {
     bool computes = false;
     // Whether it has mesh shaders (ADR 0194).
     bool draws_meshes = false;
+    // The ending of the files of shaders that need a newer form (ADR 0205).
+    std::string newer_suffix = ".fake";
     std::vector<std::vector<std::byte>> mesh_draws;
     // Whether it traces rays (ADR 0200), and the meshes made for them, how many were destroyed, and
     // the instances of each scene built. A mesh's handle index is its place among those made.
@@ -96,6 +98,10 @@ public:
 
     std::string_view shader_file_suffix() const override {
         return ".fake";
+    }
+
+    std::string_view newer_shader_file_suffix() const override {
+        return m_state.newer_suffix;
     }
 
     std::optional<rhi::MemoryUsage> memory_usage() override {

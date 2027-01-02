@@ -40,7 +40,8 @@ draw as they did.
 - **Keeping the scene in the renderer.** A module can be swapped, left out or tested alone, as every feature here
   ([ADR 0006](0006-module-system.md)).
 - **Direct3D 12 too.** Its shaders here are compiled for shader model 5, and rays need 6.5 and another compiler. It can come
-  later behind the same functions, as can Metal. (It is [planned](../roadmap.md#what-direct3d-lacks).)
+  later behind the same functions, as can Metal. (Since [ADR 0205](0205-new-graphics-cards-with-direct3d.md),
+  Direct3D 12 has it.)
 
 ## Consequences
 

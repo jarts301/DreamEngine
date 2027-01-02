@@ -1,5 +1,5 @@
 // Adds hd_light_rays.slang's light to that of the frames before, where the same surface was in them
-// (ADR 0202). Only for Vulkan.
+// (ADR 0202).
 
 #define DREAM_SCREEN_PER_DRAW 1
 
@@ -10,9 +10,9 @@
 #include "ray_history.slang"
 
 [[vk::binding(1, 0)]]
-Texture2D<float4> noisy;
+Texture2D<float4> noisy : register(t0);
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target {

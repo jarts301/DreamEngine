@@ -1,6 +1,6 @@
 // The light that reaches each pixel from the surfaces and the sky around it, by rays (ADR 0202), at
 // half the scene's size: a few go out from it every which way, and bring back the light of what they
-// meet. hd_light_sum_rays.slang adds it up over the frames. Only for Vulkan.
+// meet. hd_light_sum_rays.slang adds it up over the frames.
 
 #define DREAM_SCREEN_PER_DRAW 1
 
@@ -10,7 +10,7 @@
 #include "ray_light.slang"
 
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target {

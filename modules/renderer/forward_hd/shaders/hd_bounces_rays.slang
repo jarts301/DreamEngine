@@ -1,7 +1,7 @@
 // What the lit shaders read of reflections and of light between surfaces (ADR 0202), one above the
 // other in one image: above, what each pixel mirrors, and how much that replaces, in w; below, the
 // light it gets from all around, and whether there is any, in w. Takes the last noise out of the
-// first, and makes the second as large as the scene. Only for Vulkan.
+// first, and makes the second as large as the scene.
 
 #define DREAM_SCREEN_PER_DRAW 1
 
@@ -9,13 +9,13 @@
 
 // hd_mirror_sum_rays.slang's, and hd_light_smooth_rays.slang's. Texture slots 0 and 8.
 [[vk::binding(1, 0)]]
-Texture2D<float4> mirrored;
+Texture2D<float4> mirrored : register(t0);
 [[vk::binding(14, 0)]]
-Texture2D<float4> light;
+Texture2D<float4> light : register(t12);
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 [[vk::binding(16, 0)]]
-Texture2D<float4> ray_surface;
+Texture2D<float4> ray_surface : register(t14);
 
 float4 reflections_at(int2 texel) {
     const float4 middle = mirrored.Load(int3(texel, 0));

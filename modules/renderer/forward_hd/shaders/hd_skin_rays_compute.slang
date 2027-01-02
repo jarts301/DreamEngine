@@ -1,6 +1,6 @@
 // Moves a character's vertices by its joints, as skinning.slang does while it is drawn, into a buffer
 // that the ray scene is built from (ADR 0202). Without joints it copies them, for a face whose shape
-// changes. Only for Vulkan, as the name's ending says.
+// changes. Only for what traces rays, as the name's ending says.
 
 struct Uniforms {
     // x: how many vertices. y: how many joints, 0 to copy.
@@ -10,14 +10,14 @@ struct Uniforms {
 };
 
 [[vk::binding(8, 0)]]
-ConstantBuffer<Uniforms> uniforms;
+ConstantBuffer<Uniforms> uniforms : register(b2);
 
 // renderer::MeshVertex, 14 numbers each, of which the last two are bytes.
 [[vk::binding(10, 0)]]
-StructuredBuffer<float> vertices;
+StructuredBuffer<float> vertices : register(t8);
 // The same without those two, in three elements.
 [[vk::binding(11, 0)]]
-RWStructuredBuffer<float4> moved;
+RWStructuredBuffer<float4> moved : register(u1);
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

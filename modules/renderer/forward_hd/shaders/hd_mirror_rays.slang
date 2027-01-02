@@ -1,6 +1,6 @@
 // What smooth surfaces mirror, by rays (ADR 0202): one from each pixel, which a rougher surface
 // turns more at random. Writes the light, and how far it came in w, or 0 there for a surface that is
-// too rough, or that the ray scene doesn't have. Only for Vulkan.
+// too rough, or that the ray scene doesn't have.
 
 #define DREAM_SCREEN_PER_DRAW 1
 
@@ -10,10 +10,10 @@
 #include "ray_light.slang"
 
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 // hd_ray_surface_rays.slang's. Texture slot 10.
 [[vk::binding(16, 0)]]
-Texture2D<float4> ray_surface;
+Texture2D<float4> ray_surface : register(t14);
 
 // The facet that mirrors, of those that are seen from `eye`, in the surface's own axes: Dupuy and
 // Benyoub's way to choose among GGX's.

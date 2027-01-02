@@ -1257,3 +1257,30 @@ TEST_CASE("forward_hd takes a generator only where its pictures can be shown") {
     CHECK(only.draw(meshes).generated);
     CHECK(std::ranges::count(only.state.calls, "second_picture") == 0);
 }
+
+TEST_CASE(
+    "forward_hd loads the newer form of shaders that trace rays or draw clusters (ADR 0205)") {
+    Hd hd(k_only_ray_shadows, k_all_targets, nullptr, false, true);
+    FakeRayScene scene;
+    REQUIRE(hd.renderer->set_ray_scene(scene));
+    hd.state.newer_suffix = ".newer";
+    std::vector<std::string> files;
+    REQUIRE(hd.renderer
+                ->load_shaders([&](std::string_view file) -> core::Result<std::vector<std::byte>> {
+                    files.emplace_back(file);
+                    return std::vector<std::byte>(4);
+                })
+                .has_value());
+    const auto read = [&](std::string_view file) {
+        return std::ranges::any_of(files,
+                                   [&](const std::string& each) { return each.ends_with(file); });
+    };
+    CHECK(read("hd_shadow_rays.frag.newer"));
+    CHECK_FALSE(read("hd_shadow_rays.frag.fake"));
+    // Those that clusters' mesh shaders are paired with are read in both forms.
+    CHECK(read("hd_forward.frag.newer"));
+    CHECK(read("hd_forward.frag.fake"));
+    CHECK(read("hd_prepass.vert.fake"));
+    CHECK_FALSE(read("hd_prepass.vert.newer"));
+    CHECK_FALSE(read("hd_tonemap.frag.newer"));
+}

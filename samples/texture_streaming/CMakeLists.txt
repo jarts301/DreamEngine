@@ -10,5 +10,5 @@ dream_add_feature_sample(texture_streaming
     DISPLAY_NAME "Dream Texture Streaming"
     NULL_PASS "frames=5 draws=[1-9][0-9]* streamed=[1-9]"
     WARP
-    VULKAN_VIEWS "little|budget_mb = 0.03"
+    NEWER_VIEWS "little|budget_mb = 0.03"
 )

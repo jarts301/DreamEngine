@@ -676,14 +676,23 @@ float4 fragment_main(VertexOutput input) : SV_Target {
     mirrored = mirrored * (1.0 - room.mirrored_share) + room.mirrored;
     // How much of each rays brought back, which already has in it what keeps light out.
     float2 by_rays = float2(0.0, 0.0);
-#if defined(DREAM_SPIRV)
-    // Only Vulkan's backend traces rays.
+#if defined(DREAM_SPIRV) || defined(DREAM_DIRECTX)
+    // Metal's backend traces none.
     const bool traced = (screen_images() & 8) != 0 && !has_feature(input, k_feature_blend);
     if (traced) {
         const int2 texel = int2(input.position.xy);
         const int below = int(light_texel(k_last_scene_texel + 5).y + 0.5);
+#if defined(DREAM_SPIRV)
         const float4 mirrored_by_rays = last_scene.Load(int3(texel, 0));
         const float4 received_by_rays = last_scene.Load(int3(texel.x, texel.y + below, 0));
+#else
+        // The same texels: Slang writes HLSL that isn't valid for Load with a sampler beside it.
+        const float2 place = float2(texel) + 0.5;
+        const float2 whole = float2(light_texel(k_last_scene_texel + 5).x, float(below) * 2.0);
+        const float4 mirrored_by_rays = last_scene.SampleLevel(place / whole, 0.0);
+        const float4 received_by_rays =
+            last_scene.SampleLevel(float2(place.x, place.y + float(below)) / whole, 0.0);
+#endif
         received = lerp(received, received_by_rays.rgb, received_by_rays.a);
         // A rough surface mirrors about what it receives.
         by_rays = float2(received_by_rays.a * smoothstep(0.25, 0.6, roughness), received_by_rays.a);

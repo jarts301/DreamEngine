@@ -287,6 +287,11 @@ inline constexpr std::uint32_t k_ray_scene_binding = 21;
 //         uint unused[3];
 //         float4 values[3];   // RayInstance::values.
 //     };
+//
+// With Direct3D 12 (ADR 0205) the scene is at register t21, and these are at t0 and s0 of space 1
+// and t0 of space 2. In the place of the two pointers are four uints: where the vertices and the
+// indices are in an array of ByteAddressBuffer at t0 of space 3, the first of the indices, and one
+// unused.
 inline constexpr std::uint32_t k_ray_surface_set = 1;
 
 // The Vulkan binding, and OpenGL texture unit, of a texture slot's texture.
@@ -621,7 +626,8 @@ public:
     virtual void bind_storage_buffer(std::uint32_t slot, BufferHandle buffer) = 0;
 
     // Runs a compute pipeline over groups.x * groups.y * groups.z groups of its threads, outside
-    // render passes, with the uniforms set_uniforms set last and the storage buffers bound. What it
+    // render passes, with the uniforms set_uniforms set last and the storage buffers bound, and
+    // where the device traces rays, the per-draw ones that set_draw_uniforms set last. What it
     // writes is seen by every later dispatch and draw; the backend makes them wait for it. Needs
     // Device::supports_compute.
     virtual void dispatch(PipelineHandle pipeline, std::array<std::uint32_t, 3> groups) = 0;
@@ -711,6 +717,13 @@ public:
     // Appended to a shader's asset name, because each graphics API has its own compiled format.
     [[nodiscard]] virtual std::string_view shader_file_suffix() const = 0;
 
+    // The same for shaders that trace rays, and for all of a pipeline's that has a mesh shader (ADR
+    // 0205): a pipeline's shaders are all of the one or all of the other. By default there is only
+    // the one.
+    [[nodiscard]] virtual std::string_view newer_shader_file_suffix() const {
+        return shader_file_suffix();
+    }
+
     // The contents are fixed at creation.
     [[nodiscard]] virtual core::Result<BufferHandle>
     create_buffer(BufferUsage usage, std::span<const std::byte> contents) = 0;
@@ -765,15 +778,15 @@ public:
         return false;
     }
 
-    // Whether CommandList::draw_mesh_tasks draws (ADR 0194): with Vulkan, on graphics cards that
-    // have mesh shaders.
+    // Whether CommandList::draw_mesh_tasks draws (ADR 0194): with Vulkan and Direct3D 12, on
+    // graphics cards that have mesh shaders.
     [[nodiscard]] virtual bool supports_mesh_draws() const {
         return false;
     }
 
     // Whether CommandList::build_ray_scene builds scenes that shaders trace rays through (ADR
-    // 0200): with Vulkan, on graphics cards that can, where the project's configuration has
-    // `rhi.ray_tracing = true`.
+    // 0200): with Vulkan and Direct3D 12, on graphics cards that can, where the project's
+    // configuration has `rhi.ray_tracing = true`.
     [[nodiscard]] virtual bool supports_ray_scenes() const {
         return false;
     }
@@ -824,7 +837,7 @@ public:
     }
 
     // Whether frames can have a second picture, which CommandList::begin_second_picture starts (ADR
-    // 0204): with Vulkan, on graphics cards that can show one picture while they draw the next,
+    // 0204): with Vulkan and Direct3D, on cards that can show one picture while they draw the next,
     // where the project's configuration has `rhi.frame_pairs = true`. A window that can't be shown
     // that way turns it false when it is attached.
     [[nodiscard]] virtual bool supports_frame_pairs() const {

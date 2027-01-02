@@ -5,7 +5,7 @@
 # others are left out on Apple platforms, where MoltenVK traces none, so they could never match.
 set(traced_views)
 if(NOT APPLE)
-    set(traced_views VULKAN_VIEWS "rays|traced = true" "room|traced = true\nroom = true")
+    set(traced_views NEWER_VIEWS "rays|traced = true" "room|traced = true\nroom = true")
 endif()
 
 dream_add_feature_sample(ray_tracing

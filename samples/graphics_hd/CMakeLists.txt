@@ -4,7 +4,7 @@
 # See docs/guides/pc-graphics.md.
 # The checks' upscaler, but for the view that has the other.
 set(UPSCALER "fsr")
-# The checks show the frames themselves, which with Vulkan each come after a picture made between two,
+# The checks show the frames themselves, which with Vulkan and Direct3D each come after a picture made between two,
 # and the view shows those pictures.
 set(ONLY_GENERATED false)
 dream_add_feature_sample(graphics_hd

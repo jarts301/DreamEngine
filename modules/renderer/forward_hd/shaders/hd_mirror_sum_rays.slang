@@ -1,6 +1,6 @@
 // Adds hd_mirror_rays.slang's reflections to those of the frames before (ADR 0202). What a smooth
 // surface mirrors moves on the screen as if it were behind it, and what a rough one does, with the
-// surface. What no longer fits this frame is pulled back to it. Only for Vulkan.
+// surface. What no longer fits this frame is pulled back to it.
 
 #define DREAM_SCREEN_PER_DRAW 1
 
@@ -11,11 +11,11 @@
 #include "ray_history.slang"
 
 [[vk::binding(1, 0)]]
-Texture2D<float4> noisy;
+Texture2D<float4> noisy : register(t0);
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 [[vk::binding(16, 0)]]
-Texture2D<float4> ray_surface;
+Texture2D<float4> ray_surface : register(t14);
 
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target {

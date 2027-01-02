@@ -229,6 +229,7 @@ function(dream_add_game name)
     endforeach()
     if(material_sources)
         dream_module_shader_formats(${name} shader_formats)
+        list(FILTER shader_formats EXCLUDE REGEX "\\|newer$")
         if(shader_formats AND material_vertex AND material_fragment)
             _dream_compile_material_shaders(${name} material_dir "${shader_formats}"
                 "${material_vertex}" "${material_fragment}" ${material_sources})
@@ -1122,6 +1123,33 @@ function(_dream_find_metal_compiler)
     set(metal_options "${options}" PARENT_SCOPE)
 endfunction()
 
+# Sets dxc_dir in the caller to the folder of Microsoft's shader compiler, through which Slang makes
+# DXIL for Direct3D 12's newer shaders (ADR 0205). The Windows SDK has it, and signs them with the
+# library beside it, without which Windows refuses them.
+function(_dream_find_dxc)
+    if(NOT DREAM_DXC)
+        cmake_path(CONVERT "$ENV{WindowsSdkVerBinPath}" TO_CMAKE_PATH_LIST sdk_dirs NORMALIZE)
+        set(program_files "ProgramFiles(x86)")
+        file(GLOB kits LIST_DIRECTORIES TRUE "$ENV{${program_files}}/Windows Kits/10/bin/10.*")
+        list(SORT kits COMPARE NATURAL ORDER DESCENDING)
+        set(hints "")
+        foreach(dir IN LISTS sdk_dirs kits)
+            if(NOT dir STREQUAL "" AND EXISTS "${dir}/x64/dxil.dll")
+                list(APPEND hints "${dir}/x64")
+            endif()
+        endforeach()
+        find_file(DREAM_DXC dxcompiler.dll HINTS ${hints} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH
+            DOC "Microsoft's shader compiler, from the Windows SDK")
+        if(NOT DREAM_DXC)
+            message(FATAL_ERROR "There is no dxcompiler.dll to compile Direct3D 12's shaders for "
+                "rays and mesh shaders with: install a Windows SDK of 10.0.20348 or newer, or set "
+                "DREAM_DXC to the file, with dxil.dll beside it")
+        endif()
+    endif()
+    cmake_path(GET DREAM_DXC PARENT_PATH dir)
+    set(dxc_dir "${dir}" PARENT_SCOPE)
+endfunction()
+
 # Adds the command that compiles one stage of one Slang shader to `output`. `format` is one of
 # dream_module_shader_formats', `what` names the shader in the build's output, `options` are more for
 # slangc, such as include folders, and the shader is compiled again when one of `depends` changes.
@@ -1155,7 +1183,7 @@ function(_dream_shader_command output source stage format what options depends)
     # whole stage. OpenGL ES would need an extension for it, and has no forward_hd to draw.
     cmake_path(GET source STEM source_stem)
     if(source_stem MATCHES "^hd_(forward|prepass)" AND stage MATCHES "^(vertex|mesh)$" AND
-       slang_target MATCHES "^(spirv|glsl)$")
+       slang_target MATCHES "^(spirv|glsl|dxil)$")
         list(APPEND options -fp-mode precise)
         list(JOIN options "|" joined_options)
     endif()
@@ -1204,6 +1232,13 @@ function(_dream_shader_command output source stage format what options depends)
             set(target_options -DDREAM_SPIRV=1 -capability spvImageGatherExtended)
             _dream_find_shader_relax()
             set(relax_commands COMMAND "${relax}" "${output}" "${output}")
+        elseif(slang_target MATCHES "^(dxbc|dxil)$")
+            # And Direct3D's, which trace rays as SPIR-V does (ADR 0205).
+            set(target_options -DDREAM_DIRECTX=1)
+            if(slang_target STREQUAL "dxil")
+                _dream_find_dxc()
+                list(APPEND target_options -dxc-path "${dxc_dir}")
+            endif()
         endif()
         add_custom_command(
             OUTPUT "${output}"
@@ -1223,9 +1258,10 @@ endfunction()
 # Compiles Slang shaders on the build machine, so a game ships only the compiled result. `formats`
 # is the list from dream_module_shader_formats, and every shader is compiled once per format: its
 # vertex and fragment stages, or for a file whose name ends in _compute, its compute stage alone
-# (ADR 0064), or in _clusters, its task and mesh stages (ADR 0194). One whose name ends in _rays traces
-# them, so it is only compiled for Vulkan (ADR 0200). <out_dir_var> is set to the
-# folder holding them as shaders/<stem>.<stage><suffix>, which the game stages with its assets.
+# (ADR 0064), or in _clusters, its task and mesh stages (ADR 0194). That last one, and those whose name
+# ends in _rays or _rays_compute, which trace rays (ADR 0200), are compiled for the formats marked
+# "newer" alone (ADR 0205). <out_dir_var> is set to the folder holding them as
+# shaders/<stem>.<stage><suffix>, which the game stages with its assets.
 #
 # Most games list the same shaders in the same formats, so each such set is compiled once, into a
 # folder of its own under the build folder, and every game using it shares it. Compiling it for
@@ -1267,41 +1303,41 @@ function(_dream_compile_shaders target out_dir_var formats)
     set(outputs "")
     foreach(format IN LISTS formats)
         string(REGEX REPLACE "\\|.*" "" suffix "${format}")
+        string(REGEX MATCH "\\|newer$" newer "${format}")
         foreach(source IN LISTS ARGN)
             cmake_path(ABSOLUTE_PATH source NORMALIZE)
             cmake_path(GET source STEM stem)
 
-            set(stage_format "${format}")
+            set(needs_newer FALSE)
             if(stem MATCHES "_rays_compute$")
-                # Makes things ready for rays, which only Vulkan's backend traces.
-                if(NOT format MATCHES "\\|spirv\\|")
-                    continue()
-                endif()
+                set(needs_newer TRUE)
                 set(stages compute)
             elseif(stem MATCHES "_compute$")
                 set(stages compute)
             elseif(stem MATCHES "_clusters$")
-                # Task and mesh shaders, which only Vulkan's backend draws with (ADR 0194), and which
-                # need SPIR-V 1.4.
-                if(NOT format MATCHES "\\|spirv\\|")
-                    continue()
-                endif()
+                set(needs_newer TRUE)
                 set(stages task mesh)
-                string(REPLACE "spirv_1_3" "spirv_1_4" stage_format "${format}")
             elseif(stem MATCHES "_rays$")
-                # Only Vulkan's backend makes scenes for rays, which need SPIR-V 1.4 too.
-                if(NOT format MATCHES "\\|spirv\\|")
-                    continue()
-                endif()
+                set(needs_newer TRUE)
                 set(stages vertex fragment)
-                string(REPLACE "spirv_1_3" "spirv_1_4" stage_format "${format}")
             else()
                 set(stages vertex fragment)
+            endif()
+            if(newer AND NOT needs_newer)
+                # Direct3D 12 takes no mesh shader with a fragment shader of the older kind, so the
+                # ones that go with them are compiled both ways. Vulkan takes either.
+                if(NOT format MATCHES "\\|dxil\\|" OR
+                   NOT stem MATCHES "^hd_(forward|prepass)(_masked)?(_fog)?(_light_shadows)?$")
+                    continue()
+                endif()
+                set(stages fragment)
+            elseif(needs_newer AND NOT newer)
+                continue()
             endif()
             foreach(stage IN LISTS stages)
                 string(SUBSTRING ${stage} 0 4 short_stage)
                 set(output "${output_dir}/${stem}.${short_stage}${suffix}")
-                _dream_shader_command("${output}" "${source}" ${stage} "${stage_format}"
+                _dream_shader_command("${output}" "${source}" ${stage} "${format}"
                     "${stem} ${stage} shader" "" "${all_sources}")
                 list(APPEND outputs "${output}")
             endforeach()

@@ -29,7 +29,9 @@ function(dream_add_interface name)
 endfunction()
 
 # Usage: dream_add_module(<interface> <backend> SOURCES <files...> [LIBRARIES <third-party...>]
-#                         [SHADER_SUFFIX <suffix> SHADER_TARGET <target> SHADER_PROFILE <profile>])
+#                         [SHADER_SUFFIX <suffix> SHADER_TARGET <target> SHADER_PROFILE <profile>]
+#                         [NEWER_SHADER_SUFFIX <suffix> NEWER_SHADER_TARGET <target>
+#                          NEWER_SHADER_PROFILE <profile>])
 #
 # The sources must define dream::modules::register_<interface>_<backend>, which the generated
 # registration code calls.
@@ -58,6 +60,10 @@ endfunction()
 # android/res, its Android resources; android/manifest.xml, elements for the APK's <manifest>; and
 # android/application.xml, elements for its <application> (ADR 0093).
 #
+# A graphics backend that can trace rays or draw with mesh shaders names what those shaders are
+# compiled to in the NEWER_ options, with the suffix of its Device::newer_shader_file_suffix (ADR
+# 0205). Without them they aren't compiled for it.
+#
 # On Macs and iPhones (ADR 0106), a backend lists the system frameworks it calls in
 # APPLE_FRAMEWORKS, such as GameKit, linked only there, so its other platforms need no condition.
 # Its .mm sources are Objective-C++, with automatic reference counting. Its .swift sources need
@@ -68,8 +74,9 @@ endfunction()
 function(dream_add_module interface backend)
     set(lists SOURCES LIBRARIES SHADERS MATERIAL_VERTEX_SHADERS MATERIAL_FRAGMENT_SHADERS
         ANDROID_PERMISSIONS ANDROID_DEPENDENCIES APPLE_FRAMEWORKS)
-    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "SHADER_SUFFIX;SHADER_TARGET;SHADER_PROFILE"
-        "${lists}")
+    set(shader_options SHADER_SUFFIX SHADER_TARGET SHADER_PROFILE
+        NEWER_SHADER_SUFFIX NEWER_SHADER_TARGET NEWER_SHADER_PROFILE)
+    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "${shader_options}" "${lists}")
 
     set(target dream_module_${interface}_${backend})
     add_library(${target} STATIC ${ARG_SOURCES})
@@ -103,16 +110,16 @@ function(dream_add_module interface backend)
         endforeach()
     endif()
 
-    if(ARG_SHADER_SUFFIX OR ARG_SHADER_TARGET OR ARG_SHADER_PROFILE)
-        if(NOT (ARG_SHADER_SUFFIX AND ARG_SHADER_TARGET AND ARG_SHADER_PROFILE))
-            message(FATAL_ERROR "dream_add_module(${interface} ${backend}) needs SHADER_SUFFIX, "
-                                "SHADER_TARGET and SHADER_PROFILE together.")
+    foreach(kind IN ITEMS SHADER NEWER_SHADER)
+        if(ARG_${kind}_SUFFIX OR ARG_${kind}_TARGET OR ARG_${kind}_PROFILE)
+            if(NOT (ARG_${kind}_SUFFIX AND ARG_${kind}_TARGET AND ARG_${kind}_PROFILE))
+                message(FATAL_ERROR "dream_add_module(${interface} ${backend}) needs "
+                                    "${kind}_SUFFIX, ${kind}_TARGET and ${kind}_PROFILE together.")
+            endif()
+            set_target_properties(${target} PROPERTIES DREAM_${kind}_FORMAT
+                "${ARG_${kind}_SUFFIX}|${ARG_${kind}_TARGET}|${ARG_${kind}_PROFILE}")
         endif()
-        set_target_properties(${target} PROPERTIES
-            DREAM_SHADER_SUFFIX "${ARG_SHADER_SUFFIX}"
-            DREAM_SHADER_TARGET "${ARG_SHADER_TARGET}"
-            DREAM_SHADER_PROFILE "${ARG_SHADER_PROFILE}")
-    endif()
+    endforeach()
 
     set(shaders "")
     foreach(shader IN LISTS ARG_SHADERS)
@@ -186,17 +193,20 @@ endfunction()
 #
 # Lists the shader formats that the modules linked into <target> by dream_link_modules load. Each
 # entry is "<suffix>|<slangc target>|<slangc profile>", and each format appears once even when
-# several backends share it.
+# several backends share it. An entry that ends in "|newer" is for the shaders that trace rays and
+# those of parts drawn in clusters alone, which the other entries leave out (ADR 0205).
 function(dream_module_shader_formats target out_var)
     get_target_property(module_targets ${target} DREAM_MODULE_TARGETS)
     set(formats "")
     if(module_targets)
         foreach(module_target IN LISTS module_targets)
-            get_target_property(suffix ${module_target} DREAM_SHADER_SUFFIX)
-            if(suffix)
-                get_target_property(slang_target ${module_target} DREAM_SHADER_TARGET)
-                get_target_property(profile ${module_target} DREAM_SHADER_PROFILE)
-                list(APPEND formats "${suffix}|${slang_target}|${profile}")
+            get_target_property(format ${module_target} DREAM_SHADER_FORMAT)
+            if(format)
+                list(APPEND formats "${format}")
+            endif()
+            get_target_property(newer ${module_target} DREAM_NEWER_SHADER_FORMAT)
+            if(newer)
+                list(APPEND formats "${newer}|newer")
             endif()
         endforeach()
         list(REMOVE_DUPLICATES formats)

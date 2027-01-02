@@ -2,7 +2,7 @@
 // them, after screen.slang; not a shader of its own.
 
 [[vk::binding(21, 0)]]
-RaytracingAccelerationStructure ray_scene;
+RaytracingAccelerationStructure ray_scene : register(t21);
 
 // As rhi::k_ray_surface_set lays it out. forward_renderer.cpp's prepare_rays fills what is the
 // renderer's own: `textures` are the base color, the normal map, metallic and roughness, and the
@@ -10,8 +10,16 @@ RaytracingAccelerationStructure ray_scene;
 // roughness, the normal map's scale, and which of those textures there are, as its MaterialFeature.
 struct RaySurface {
     // renderer::MeshVertex up to its tangent, `stride` numbers apart.
+#if defined(DREAM_SPIRV)
     float* vertices;
     uint* indices;
+#else
+    // Which of `ray_buffers` they are in, as HLSL has no pointers, and the first of the indices.
+    uint vertices;
+    uint indices;
+    uint first_index;
+    uint padding;
+#endif
     uint4 textures;
     uint stride;
     uint unused[3];
@@ -19,11 +27,32 @@ struct RaySurface {
 };
 
 [[vk::binding(0, 1)]]
-StructuredBuffer<RaySurface> ray_surfaces;
+StructuredBuffer<RaySurface> ray_surfaces : register(t0, space1);
 [[vk::binding(1, 1)]]
-SamplerState ray_sampler;
+SamplerState ray_sampler : register(s0, space1);
 [[vk::binding(2, 1)]]
-Texture2D<float4> ray_textures[];
+Texture2D<float4> ray_textures[] : register(t0, space2);
+
+#if defined(DREAM_SPIRV)
+float ray_number(RaySurface surface, uint at) {
+    return surface.vertices[at];
+}
+
+uint ray_index(RaySurface surface, uint at) {
+    return surface.indices[at];
+}
+#else
+ByteAddressBuffer ray_buffers[] : register(t0, space3);
+
+float ray_number(RaySurface surface, uint at) {
+    return asfloat(ray_buffers[NonUniformResourceIndex(surface.vertices)].Load(at * 4));
+}
+
+uint ray_index(RaySurface surface, uint at) {
+    return ray_buffers[NonUniformResourceIndex(surface.indices)].Load(
+        (surface.first_index + at) * 4);
+}
+#endif
 
 // Which rays hit a part: those that look for shadows, and those that look for what is seen.
 static const uint k_ray_shadow = 1;
@@ -45,15 +74,15 @@ float4 ray_texture_wide(uint which, float2 uv, float level) {
 
 float2 ray_uv(RaySurface surface, uint vertex) {
     const uint at = vertex * surface.stride + 6;
-    return float2(surface.vertices[at], surface.vertices[at + 1]);
+    return float2(ray_number(surface, at), ray_number(surface, at + 1));
 }
 
 // Whether a part with holes is solid where a ray meets it.
 bool solid_there(uint instance, uint triangle, float2 across) {
     const RaySurface surface = ray_surfaces[instance];
-    const float2 uv = ray_uv(surface, surface.indices[triangle * 3]) * (1.0 - across.x - across.y) +
-                      ray_uv(surface, surface.indices[triangle * 3 + 1]) * across.x +
-                      ray_uv(surface, surface.indices[triangle * 3 + 2]) * across.y;
+    const float2 uv = ray_uv(surface, ray_index(surface, triangle * 3)) * (1.0 - across.x - across.y) +
+                      ray_uv(surface, ray_index(surface, triangle * 3 + 1)) * across.x +
+                      ray_uv(surface, ray_index(surface, triangle * 3 + 2)) * across.y;
     return ray_texture(surface.textures.x, uv, 0.0).a * surface.values[0].a >= surface.values[1].a;
 }
 
@@ -147,12 +176,16 @@ RayHit first_hit(float3 from, float3 way, float far, float spread, bool sides_on
     float3 normal = float3(0.0, 0.0, 0.0);
     float4 tangent = float4(0.0, 0.0, 0.0, 0.0);
     for (int corner = 0; corner < 3; ++corner) {
-        const uint at = surface.indices[first + corner] * surface.stride;
-        float* vertex = surface.vertices + at;
-        corners[corner] = mul(to_world, float4(vertex[0], vertex[1], vertex[2], 1.0));
-        uvs[corner] = float2(vertex[6], vertex[7]);
-        normal += float3(vertex[3], vertex[4], vertex[5]) * shares[corner];
-        tangent += float4(vertex[8], vertex[9], vertex[10], vertex[11]) * shares[corner];
+        const uint at = ray_index(surface, first + corner) * surface.stride;
+        corners[corner] = mul(to_world, float4(ray_number(surface, at), ray_number(surface, at + 1),
+                                               ray_number(surface, at + 2), 1.0));
+        uvs[corner] = float2(ray_number(surface, at + 6), ray_number(surface, at + 7));
+        normal += float3(ray_number(surface, at + 3), ray_number(surface, at + 4),
+                         ray_number(surface, at + 5)) *
+                  shares[corner];
+        tangent += float4(ray_number(surface, at + 8), ray_number(surface, at + 9),
+                          ray_number(surface, at + 10), ray_number(surface, at + 11)) *
+                   shares[corner];
     }
     const float2 uv = uvs[0] * shares.x + uvs[1] * shares.y + uvs[2] * shares.z;
     const float3 square = cross(corners[1] - corners[0], corners[2] - corners[0]);
