@@ -3,6 +3,7 @@
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
 #include "dream/core/profile.h"
+#include "dream/rhi/pair_pacer.h"
 #include "dream/rhi/rhi.h"
 
 #if defined(__APPLE__)
@@ -41,9 +42,9 @@ extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(Vk
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -371,7 +372,7 @@ public:
         warn_about_leftovers();
         if (m_device != VK_NULL_HANDLE) {
             wait_idle();
-            stop_presenter();
+            m_presenter.stop();
             // Whatever the game left is freed here, so the allocator and device close cleanly.
             m_pipelines.for_each([this](core::Handle<PipelineResource> /*handle*/,
                                         const PipelineResource& pipeline) {
@@ -1175,7 +1176,8 @@ public:
         if (m_surface == VK_NULL_HANDLE || m_surface_lost) {
             return no_frame;
         }
-        if (const core::Result<void> shown = read_presented(); !shown.has_value()) {
+        if (const core::Result<void> shown = presented(m_show_result.exchange(VK_SUCCESS));
+            !shown.has_value()) {
             return shown.error();
         }
         if (m_surface_lost) {
@@ -1187,9 +1189,11 @@ public:
             m_pairs = pairs;
             m_needs_new_swapchain = true;
             if (pairs) {
-                m_presenter = std::thread([this] { show_frames(); });
+                m_presenter.start([this](const HandedFrame& shown, PairPacer& pacer) {
+                    show_frame(shown, pacer);
+                });
             } else {
-                stop_presenter();
+                m_presenter.stop();
             }
         }
         if (swapchain_is_outgrown()) {
@@ -1206,7 +1210,7 @@ public:
 
         FrameResources& frame = m_frames[m_frame_index];
         // The presenter waits for this slot's fence too, before it shows the frame.
-        wait_presented(frame.handed);
+        m_presenter.wait_shown(frame.handed);
         VkResult result =
             vkWaitForFences(m_device, 1, &frame.in_flight, VK_TRUE,
                             std::numeric_limits<std::uint64_t>::max());
@@ -1346,13 +1350,8 @@ public:
         }
 
         m_frame_index = (m_frame_index + 1) % k_frames_in_flight;
-        if (m_presenter.joinable()) {
-            {
-                const std::scoped_lock lock(m_handed_mutex);
-                m_to_show.push_back(pictures);
-                frame.handed = ++m_handed;
-            }
-            m_handed_changed.notify_all();
+        if (m_presenter.running()) {
+            frame.handed = m_presenter.hand(pictures);
             return {};
         }
         return presented(present_image(m_queue, pictures, 0));
@@ -1392,7 +1391,7 @@ private:
 
     // The next of the window's pictures to draw.
     VkResult acquire_image(VkSemaphore available, std::uint32_t& image) {
-        if (!m_presenter.joinable()) {
+        if (!m_presenter.running()) {
             return vkAcquireNextImageKHR(m_device, m_swapchain,
                                          std::numeric_limits<std::uint64_t>::max(), available,
                                          VK_NULL_HANDLE, &image);
@@ -1418,90 +1417,23 @@ private:
         return std::max(capabilities.minImageCount + 3, 5u);
     }
 
-    // The presenter's thread, while frames may have two pictures (ADR 0204). It shows a frame's
+    // On the presenter's thread, where frames may have two pictures (ADR 0204). It shows a frame's
     // first picture as soon as both are drawn, and the second half a frame later, by a queue of its
     // own: this frame's queue is busy with the next one by then.
-    void show_frames() {
-        using Clock = std::chrono::steady_clock;
-        using std::chrono::milliseconds;
-        // Longer than this between two frames is a pause, and no guide to the next one.
-        constexpr Clock::duration k_longest = milliseconds(100);
-        // What a sleep may take too long by, which is waited for awake.
-        constexpr Clock::duration k_late = milliseconds(2);
-        std::optional<Clock::time_point> last_drawn;
-        Clock::duration period{};
-        for (;;) {
-            HandedFrame frame;
-            {
-                std::unique_lock lock(m_handed_mutex);
-                m_handed_changed.wait(lock,
-                                      [this] { return m_presenter_stops || !m_to_show.empty(); });
-                if (m_to_show.empty()) {
-                    return;
-                }
-                frame = m_to_show.front();
-                m_to_show.pop_front();
+    void show_frame(const HandedFrame& frame, PairPacer& pacer) {
+        VkResult result = vkWaitForFences(m_device, 1, &frame.drawn, VK_TRUE,
+                                          std::numeric_limits<std::uint64_t>::max());
+        pacer.drawn();
+        for (std::uint32_t index = 0; index < frame.count && result >= VK_SUCCESS; ++index) {
+            if (index == 1) {
+                pacer.wait_for_second();
             }
-            VkResult result = vkWaitForFences(m_device, 1, &frame.drawn, VK_TRUE,
-                                              std::numeric_limits<std::uint64_t>::max());
-            const Clock::time_point drawn = Clock::now();
-            if (last_drawn.has_value()) {
-                // A mean of the last few frames, as single ones vary.
-                const Clock::duration took = drawn - *last_drawn;
-                period = took > k_longest                    ? Clock::duration::zero()
-                         : period == Clock::duration::zero() ? took
-                                                             : period + (took - period) / 8;
-            }
-            last_drawn = drawn;
-            for (std::uint32_t index = 0; index < frame.count && result >= VK_SUCCESS; ++index) {
-                if (index == 1) {
-                    const Clock::time_point due = drawn + period / 2;
-                    std::this_thread::sleep_until(due - k_late);
-                    while (Clock::now() < due) {
-                        std::this_thread::yield();
-                    }
-                }
-                const std::scoped_lock lock(m_swapchain_mutex);
-                result = present_image(m_present_queue, frame, index);
-            }
-            {
-                const std::scoped_lock lock(m_handed_mutex);
-                ++m_shown;
-                if (result < VK_SUCCESS && m_show_result == VK_SUCCESS) {
-                    m_show_result = result;
-                }
-            }
-            m_handed_changed.notify_all();
+            const std::scoped_lock lock(m_swapchain_mutex);
+            result = present_image(m_present_queue, frame, index);
         }
-    }
-
-    // Waits until the presenter has shown this many of the frames handed to it.
-    void wait_presented(std::uint64_t frames) {
-        std::unique_lock lock(m_handed_mutex);
-        m_handed_changed.wait(lock, [&] { return m_shown >= frames; });
-    }
-
-    core::Result<void> read_presented() {
-        VkResult result = VK_SUCCESS;
-        {
-            const std::scoped_lock lock(m_handed_mutex);
-            result = std::exchange(m_show_result, VK_SUCCESS);
+        if (result < VK_SUCCESS) {
+            m_show_result = result;
         }
-        return presented(result);
-    }
-
-    // Once it has shown everything, as after wait_idle.
-    void stop_presenter() {
-        if (!m_presenter.joinable()) {
-            return;
-        }
-        {
-            const std::scoped_lock lock(m_handed_mutex);
-            m_presenter_stops = true;
-        }
-        m_handed_changed.notify_all();
-        m_presenter.join();
-        m_presenter_stops = false;
     }
 
 public:
@@ -2779,7 +2711,7 @@ private:
     // Waits for all that was submitted and shown, and destroys what was only waiting for it.
     void wait_idle() {
         // The presenter uses a queue, which nothing else may while waiting for the device.
-        wait_presented(m_handed);
+        m_presenter.wait_all_shown();
         vkDeviceWaitIdle(m_device);
         m_finished_submission = m_submissions;
         release_retired();
@@ -3784,7 +3716,7 @@ private:
 
     bool begin_second_picture() override {
         DREAM_VERIFY(!m_in_pass, "The second picture starts between render passes");
-        if (!m_presenter.joinable() || m_first_image.has_value() || !m_render_pass_ended) {
+        if (!m_presenter.running() || m_first_image.has_value() || !m_render_pass_ended) {
             return false;
         }
         std::uint32_t image = 0;
@@ -4538,16 +4470,10 @@ private:
     // The image of this frame's first picture, once its second has begun in m_image_index.
     std::optional<std::uint32_t> m_first_image;
     // Shows every frame while m_pairs. It and the frames' thread share the swapchain under the one
-    // mutex, and the rest here under the other.
-    std::thread m_presenter;
+    // mutex.
     std::mutex m_swapchain_mutex;
-    std::mutex m_handed_mutex;
-    std::condition_variable m_handed_changed;
-    std::deque<HandedFrame> m_to_show;
-    std::uint64_t m_handed = 0;
-    std::uint64_t m_shown = 0;
-    VkResult m_show_result = VK_SUCCESS;
-    bool m_presenter_stops = false;
+    std::atomic<VkResult> m_show_result = VK_SUCCESS;
+    PairPresenter<HandedFrame> m_presenter;
     VmaAllocator m_allocator = VK_NULL_HANDLE;
     std::uint32_t m_memory_query_index = 0;
     VkDescriptorSetLayout m_descriptor_layout = VK_NULL_HANDLE;

@@ -75,7 +75,7 @@ bottom and mirrors its shores. They have a guide of their own: [Nature](nature.m
 ## Very detailed models
 
 Graphics cards since about 2019 have mesh shaders, which leave out the parts of a model that are out of view or
-face away before working them out. List a `mesh_clusterer` to use them, with `rhi = ["vulkan", ...]`:
+face away before working them out. List a `mesh_clusterer` to use them, with Vulkan or Direct3D 12:
 
 ```toml
 [modules.windows]
@@ -123,7 +123,7 @@ ray_traced_reflection_roughness = 0.5   # Rougher surfaces than this, from 0.05 
 ray_traced_light_rays = 2       # From each pixel, from 1 to 8. More have less noise, and cost more.
 ```
 
-Nothing changes in scenes or models. It works with Vulkan. Older cards, and the other graphics APIs, draw as
+Nothing changes in scenes or models. It works with Vulkan and Direct3D 12. Older cards, and the other graphics APIs, draw as
 before, and the log says "Ray tracing:" or why there is none. The [ray_tracing](../../samples/ray_tracing) sample has keys
 that turn each of the three off and on.
 
@@ -304,8 +304,8 @@ renderer = ["forward_hd", "forward", "null"]
 frame_generation = ["midway", "null"]
 ```
 
-- **It works with Vulkan**, on graphics cards that can show a picture while they draw the next. The log
-  says "Frame generation:" or why there is none, and nothing else changes then.
+- **It works with Vulkan, Direct3D 12 and Direct3D 11**, on graphics cards that can show a picture while
+  they draw the next. The log says "Frame generation:" or why there is none, and nothing else changes then.
 - **The game answers no sooner**, but about half a frame later. It suits a game that draws 50 frames a
   second or more by itself. Lower `render_scale` first, which makes it answer sooner.
 - **Let the player turn it off.** Some feel the wait, in fights above all. The low preset has it off.
@@ -355,7 +355,7 @@ if (can.ambient_occlusion) {
 
 `app.device()->features()` says what the graphics card has: its own memory, ray tracing and mesh
 shaders ([ADR 0169](../adr/0169-what-the-graphics-card-can-do.md)). `forward_hd` uses
-the last two with Vulkan, where the project asks.
+the last two with Vulkan and Direct3D 12, where the project asks.
 The log says it at each start.
 
 ## Shorter starts
@@ -422,7 +422,7 @@ A picture between two frames adds 0.3 to 0.5 ms to a frame at 3840 x 2160, whate
 
 | Problem | Cause | Fix |
 |---|---|---|
-| The log says "No ray tracing" | The card can't, the graphics API isn't Vulkan, or `[rhi] ray_tracing` isn't set | It says which. Shadow maps are drawn in the meantime |
+| The log says "No ray tracing" | The card can't, the graphics API is neither Vulkan nor Direct3D 12, or `[rhi] ray_tracing` isn't set | It says which. Shadow maps are drawn in the meantime |
 | Grain in soft shadows | Few rays for a large light | Raise `ray_traced_shadow_rays`, or make the light smaller |
 | Blotches that move on walls | Little light comes in, through a small gap | Raise `ray_traced_light_rays`, or put a lamp there |
 | A character is missing in reflections | The game draws it with a material shader that moves it, or without a `vertex_count` | Use the standard material, or fill `MeshDraw::vertex_count` if the game makes its own draws |
@@ -438,7 +438,8 @@ A picture between two frames adds 0.3 to 0.5 ms to a frame at 3840 x 2160, whate
 | The picture is soft at a `render_scale` below 1 | No `upscaler` is listed, or another renderer is in use | List it, and look for "Upscaler:" in the log |
 | Grain or bright rims at a low `render_scale` | Too much sharpening | Lower `sharpness` in `[upscaler]` |
 | The picture is soft only with `temporal` listed | Temporal anti-aliasing is off, so there is nothing to add up | Turn it on, or list `fsr` |
-| The log says "No frame generation" | `[rhi] frame_pairs` isn't set, the graphics API isn't Vulkan, or the card has one queue only | Set it, and list `vulkan` first |
+| The log says "No frame generation" | `[rhi] frame_pairs` isn't set, the graphics API is OpenGL, or the card has one queue only | Set it, and list `vulkan` or `directx12` first |
+| The build says "There is no dxcompiler.dll" | The Windows SDK is older than what Direct3D 12's rays and mesh shaders need | Install a newer one with the Visual Studio Installer |
 | It isn't smoother with frame generation | The card already draws as many frames as the screen shows, or few enough that each picture stays for several refreshes | Turn it off in the first case; draw less in the second |
 | A ghost beside something fast, with frame generation | It is a shadow or reflection, or moves in a way that the renderer isn't told | Lessen the movement, or move the entity |
 | A trail behind something | It moves in a way that the renderer isn't told, as in a material shader | Move the entity instead, or lessen the movement |
@@ -447,8 +448,8 @@ A picture between two frames adds 0.3 to 0.5 ms to a frame at 3840 x 2160, whate
 
 - NVIDIA's DLSS can only be a module in a game, as its SDK is proprietary. The `upscaler` interface
   gives one what it needs.
-- Rays, mesh shaders and frame generation work only with Vulkan.
-  [Direct3D 12 comes next](../roadmap.md#what-direct3d-lacks). Direct3D 11 has neither rays nor mesh shaders.
+- Rays and mesh shaders work with Vulkan and Direct3D 12, and frame generation also with Direct3D 11,
+  which has neither rays nor mesh shaders ([ADR 0205](../adr/0205-new-graphics-cards-with-direct3d.md)). Metal and OpenGL have none of the three.
 - Upscaled reflections by rays are as coarse as the smaller scene, and textures that only a game's
   own shader reads are as soft.
 - Blended surfaces, such as glass, neither get ambient occlusion nor give it, and take no decals.

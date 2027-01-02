@@ -4,7 +4,7 @@
 // The lights' texture, as forward_renderer.cpp lays it out. Texture slot 9 here, as slot 1 has the
 // scene's depth.
 [[vk::binding(15, 0)]]
-Texture2D<float4> light_data;
+Texture2D<float4> light_data : register(t13);
 static const uint k_light_texture_width = 256;
 
 float4 light_texel(uint index) {

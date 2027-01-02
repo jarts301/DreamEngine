@@ -8,7 +8,7 @@ dream_add_feature_sample(ray_tracing
     NULL_PASS "frames=5 draws=[1-9][0-9]* traced=off reflections=off light=off"
     WARP
     # The others look up shadow maps, as all do where the graphics card doesn't trace rays.
-    VULKAN_VIEWS
+    NEWER_VIEWS
         "rays|traced = true"
         "room|traced = true\nroom = true"
 )

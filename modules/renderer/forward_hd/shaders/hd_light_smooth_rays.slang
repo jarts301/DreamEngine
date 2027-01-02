@@ -1,14 +1,14 @@
 // Takes the rest of the noise out of the light between surfaces (ADR 0202): blends each pixel with
-// those around it on the same surface, in a few runs, each twice as far apart. Only for Vulkan.
+// those around it on the same surface, in a few runs, each twice as far apart.
 
 #define DREAM_SCREEN_PER_DRAW 1
 
 #include "screen.slang"
 
 [[vk::binding(1, 0)]]
-Texture2D<float4> noisy;
+Texture2D<float4> noisy : register(t0);
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target {

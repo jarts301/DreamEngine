@@ -10,7 +10,7 @@ dream_add_feature_sample(nature
     NULL_PASS "frames=5 draws=[1-9][0-9]* plants=[1-9][0-9]* water=1"
     WARP
     # Where trees, and a part of one that is close, once vanished on Vulkan alone.
-    VULKAN_VIEWS
+    NEWER_VIEWS
         "trees|camera = [-28.25, 4.6, 2.864]"
         "leaves|camera = [-19.2, 4.4, 20.0]"
 )

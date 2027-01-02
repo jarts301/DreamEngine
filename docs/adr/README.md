@@ -222,3 +222,4 @@ Changing a decision means adding a new record that supersedes the old one, not r
 | [0202](0202-reflections-and-light-by-rays.md) | Reflections and light between surfaces by rays in `forward_hd`, with characters and cut-out parts in the ray scene |
 | [0203](0203-upscaling-over-frames.md) | An upscaler `temporal` that adds up frames as it enlarges them, and what the interface gives it |
 | [0204](0204-frame-generation.md) | A `frame_generation` interface with `midway`, and frames of two pictures in `rhi`: a picture between each two frames, shown at an even pace |
+| [0205](0205-new-graphics-cards-with-direct3d.md) | Rays and mesh shaders with Direct3D 12, whose shaders get a newer form beside the old one, and frames of two pictures with Direct3D 11 and 12 |

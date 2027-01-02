@@ -9,6 +9,9 @@ dream_add_module(rhi vulkan
     SHADER_SUFFIX .spv
     SHADER_TARGET spirv
     SHADER_PROFILE spirv_1_3
+    NEWER_SHADER_SUFFIX .spv
+    NEWER_SHADER_TARGET spirv
+    NEWER_SHADER_PROFILE spirv_1_4
 )
 
 # Vulkan's structs have many optional fields, and leaving them zeroed is the normal way to use them.

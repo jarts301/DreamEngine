@@ -62,4 +62,5 @@ made or compiled at its start.
 - Clusters take memory on the graphics card: about 7 bytes a triangle.
 - Shadows still draw every triangle of a model, or of its simpler version.
 - At most 2,048 parts a frame are drawn in clusters, over both passes. The rest are drawn whole.
-- `directx12` and `metal` can have the same stages later, behind the same functions.
+- `metal` can have the same stages later, behind the same functions. `directx12` has them since
+  [ADR 0205](0205-new-graphics-cards-with-direct3d.md).

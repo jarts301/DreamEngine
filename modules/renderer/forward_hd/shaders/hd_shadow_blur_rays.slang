@@ -1,7 +1,7 @@
 // Takes the noise out of hd_shadow_rays.slang's shadows, for the 'forward_hd' renderer (ADR 0201):
 // blends each pixel with those around it that are of the same surface. Then adds the shadows of what
 // rays don't hit, such as characters, from their shadow map, and puts ambient occlusion beside them,
-// in x, so that the lit shaders read all at once. Only for Vulkan, as the name's ending says.
+// in x, so that the lit shaders read all at once. Only for what traces rays, as the name's ending says.
 
 #define DREAM_HD 1
 #define DREAM_SCREEN_PER_DRAW 1
@@ -12,14 +12,14 @@
 
 // Texture slots 0, 3 and 8, read texel by texel.
 [[vk::binding(1, 0)]]
-Texture2D<float4> noisy;
+Texture2D<float4> noisy : register(t0);
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 [[vk::binding(14, 0)]]
-Texture2D<float4> occlusion;
+Texture2D<float4> occlusion : register(t12);
 // The map of what rays don't hit.
 [[vk::binding(3, 0)]]
-Sampler2DShadow shadow_map;
+Sampler2DShadow shadow_map : register(t2) : register(s2);
 
 #include "../../forward/shaders/shadows.slang"
 

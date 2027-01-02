@@ -98,11 +98,13 @@ std::vector<std::byte> compile(std::string_view source, const char* entry, const
     return std::vector<std::byte>(bytes, bytes + code->GetBufferSize());
 }
 
-std::unique_ptr<Device> make_device() {
+std::unique_ptr<Device> make_device(std::string_view settings = "") {
     core::ModuleRegistry registry;
     REQUIRE(modules::register_rhi_directx(registry).has_value());
 
-    const core::Config config = core::Config::parse("[rhi.directx]\nsoftware = true\n").value();
+    const core::Config config =
+        core::Config::parse(std::string("[rhi.directx]\nsoftware = true\n").append(settings))
+            .value();
     const std::vector<std::string> preference{"directx"};
     auto created = registry.create<Device>(preference, config);
     REQUIRE_MESSAGE(created.has_value(), created.error().message);
@@ -701,4 +703,65 @@ TEST_CASE("DirectX device draws into textures, top row first, and reads them in 
     device->destroy_shader(target_vertex);
     device->destroy_shader(green);
     device->destroy_shader(show);
+}
+
+TEST_CASE("DirectX device shows a second picture for a frame (ADR 0205)") {
+    CHECK_FALSE(make_device()->supports_frame_pairs());
+    const auto device = make_device("[rhi]\nframe_pairs = true\n");
+    const HiddenWindow window;
+    if (!window.exists()) {
+        return;
+    }
+    if (!device->supports_frame_pairs()) {
+        MESSAGE("The system can't show two pictures a frame, so this test is skipped");
+        return;
+    }
+    REQUIRE(device->attach_surface(window.native(), k_size).has_value());
+    const auto frame = [&](bool pair) {
+        CommandList* const commands = device->begin_frame().value();
+        REQUIRE(commands != nullptr);
+        // Nothing is in the first picture yet.
+        CHECK_FALSE(commands->begin_second_picture());
+        commands->begin_render_pass(ClearColor{0.0f, 1.0f, 0.0f, 1.0f});
+        commands->end_render_pass();
+        CHECK(commands->begin_second_picture() == pair);
+        if (pair) {
+            commands->begin_render_pass(ClearColor{1.0f, 0.0f, 0.0f, 1.0f});
+            commands->end_render_pass();
+            CHECK_FALSE(commands->begin_second_picture());
+        }
+        REQUIRE(device->end_frame().has_value());
+    };
+    // What the frame showed last is what is captured.
+    const auto red = [&] {
+        const std::optional<CapturedFrame> taken = device->take_captured_frame();
+        REQUIRE(taken.has_value());
+        return taken->pixels[0] == std::byte{255};
+    };
+    frame(false);
+    device->use_frame_pairs(true);
+    for (int count = 0; count < 8; ++count) {
+        frame(true);
+    }
+    REQUIRE(device->capture_next_frame());
+    frame(true);
+    CHECK(red());
+
+    device->resize_surface({320, 200});
+    frame(true);
+    device->resize_surface({0, 0});
+    CHECK(device->begin_frame().value() == nullptr);
+    device->resize_surface(k_size);
+    frame(true);
+
+    device->use_frame_pairs(false);
+    REQUIRE(device->capture_next_frame());
+    frame(false);
+    CHECK_FALSE(red());
+    device->use_frame_pairs(true);
+    frame(true);
+    device->detach_surface();
+    CHECK(device->begin_frame().value() == nullptr);
+    REQUIRE(device->attach_surface(window.native(), k_size).has_value());
+    frame(true);
 }

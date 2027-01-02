@@ -549,7 +549,7 @@ and `rhi::Device::features` and `SceneRenderer::features` say what works on the 
 settings menu.
 
 For fast screens, `frame_generation = ["midway", "null"]` and `[rhi] frame_pairs = true` show a picture
-made between each two frames, with Vulkan
+made between each two frames, with Vulkan, Direct3D 11 and 12
 ([Frame generation](docs/guides/pc-graphics.md#frame-generation)).
 
 `samples/graphics_hd` turns each effect on and off with a key.
@@ -558,8 +558,8 @@ made between each two frames, with Vulkan
 [0165](docs/adr/0165-decals-and-light-patterns.md), [0166](docs/adr/0166-color-grading.md),
 [0167](docs/adr/0167-upscaling.md), [0168](docs/adr/0168-pipeline-cache.md),
 [0169](docs/adr/0169-what-the-graphics-card-can-do.md), [0200](docs/adr/0200-ray-scenes.md),
-[0201](docs/adr/0201-shadows-by-rays.md), [0202](docs/adr/0202-reflections-and-light-by-rays.md) and
-[0204](docs/adr/0204-frame-generation.md) record the design.
+[0201](docs/adr/0201-shadows-by-rays.md), [0202](docs/adr/0202-reflections-and-light-by-rays.md),
+[0204](docs/adr/0204-frame-generation.md) and [0205](docs/adr/0205-new-graphics-cards-with-direct3d.md) record the design.
 
 ## Environment lighting and bloom
 
@@ -1260,11 +1260,11 @@ checked on a PC and a phone as described in [Backends](docs/reports/backends.md)
 |---|---|---|---|---|
 | `rhi` | `vulkan`, `directx12`, `directx`, `opengl`, `opengles`, `metal`, `null` | all but `metal` | `vulkan`, `opengles`, `null` | `directx` is Direct3D 11. `metal` is for Macs and iPhones (ADR 0090). A game's shaders are compiled for whichever its list names. |
 | `renderer` | `forward_hd`, `forward_plus`, `forward`, `sprites`, `null` | all | all | `forward_hd` is for PCs, with ambient occlusion, temporal anti-aliasing, light in fog, decals, color grading, baked light, reflections from the screen, crowds of plants, water, mesh shaders, and shadows, reflections and light by rays (ADR 0163 to 0166, 0187, 0188, 0191, 0193, 0194, 0201 and 0202). `forward_plus` takes up to 256 point and spot lights in clusters, `forward` the 16 nearest; both bring the same shaders. `sprites` draws only 2D, with three of them (ADR 0053). `null` only clears the window. |
-| `ray_scene` | `hardware`, `null` | all | all | Keeps the world ready for rays, with which `forward_hd` finds shadows, reflections and light between surfaces, on graphics cards that trace them, with `vulkan` and `[rhi] ray_tracing = true`; with `null`, or elsewhere, there are shadow maps and even light. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#ray-tracing). |
+| `ray_scene` | `hardware`, `null` | all | all | Keeps the world ready for rays, with which `forward_hd` finds shadows, reflections and light between surfaces, on graphics cards that trace them, with `vulkan` or `directx12` and `[rhi] ray_tracing = true`; with `null`, or elsewhere, there are shadow maps and even light. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#ray-tracing). |
 | `upscaler` | `temporal`, `fsr`, `null` | all | all | Makes a scene drawn smaller than the window larger, with `forward_hd`: `temporal` adds up frames as it does, which keeps the most detail; `fsr` is AMD's FSR 1, for any graphics card; with `null`, or none listed, the scene is stretched. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#upscaling). |
-| `frame_generation` | `midway`, `null` | all | all | Makes a picture between each two frames, from how everything moved, with `forward_hd`. Shown with `vulkan` and `[rhi] frame_pairs = true`, on graphics cards that can show one picture while they draw the next; with `null`, or elsewhere, only drawn frames are shown. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#frame-generation). |
+| `frame_generation` | `midway`, `null` | all | all | Makes a picture between each two frames, from how everything moved, with `forward_hd`. Shown with `vulkan`, `directx12` and `directx` and `[rhi] frame_pairs = true`, on graphics cards that can show one picture while they draw the next; with `null`, or elsewhere, only drawn frames are shown. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#frame-generation). |
 | `mesh_simplifier` | `meshoptimizer`, `null` | all | all | Makes the simpler versions of models that the renderer draws far away. Optional. |
-| `mesh_clusterer` | `meshoptimizer`, `null` | all | all | Splits detailed models into clusters, which `forward_hd` with `vulkan` draws with mesh shaders where the graphics card has them, leaving out what isn't seen; `null` makes none. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#very-detailed-models). |
+| `mesh_clusterer` | `meshoptimizer`, `null` | all | all | Splits detailed models into clusters, which `forward_hd` with `vulkan` or `directx12` draws with mesh shaders where the graphics card has them, leaving out what isn't seen; `null` makes none. Optional; see [Graphics for PCs](docs/guides/pc-graphics.md#very-detailed-models). |
 | `tangent_generator` | `mikktspace`, `null` | all | all | Makes tangents for normal maps on models exported without them. Optional. |
 | `texture_decoder` | `ktx`, `null` | all | all | Reads the textures the build cooked. Needed, first in the list, by every game whose textures are cooked; the build says so. |
 | `texture_streaming` | `mips`, `null` | all | all | Decides how sharp each of the models' cooked textures is in memory: `mips` as the view needs, within a budget; `null` loads them whole. Optional; see [Texture streaming](docs/guides/texture-streaming.md). |

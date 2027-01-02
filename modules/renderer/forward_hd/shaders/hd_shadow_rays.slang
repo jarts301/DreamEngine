@@ -4,7 +4,7 @@
 // farther on. Writes how much of the sun reaches the pixel in y, and of the lamps in z and w, with
 // the noise of few rays, which hd_shadow_blur_rays.slang takes out.
 //
-// Only for Vulkan, as the name's ending says.
+// Only for what traces rays, as the name's ending says.
 
 #define DREAM_SCREEN_PER_DRAW 1
 
@@ -14,7 +14,7 @@
 
 // hd_prepass.slang's: the normal is in z and w.
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 
 // How much of a light is seen from a point: a disk `radius` across from its middle, `toward` away.
 // `skipped` is how much of the way, next to the light, is left out.

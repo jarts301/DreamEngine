@@ -79,7 +79,7 @@ shown alone.
   same with a queue that computes. This was measured with the window hidden, up to where the pictures leave
   the graphics card, not on the screen itself.
 - At 3840 by 2160 it adds 0.3 to 0.5 ms to each frame.
-- Only Vulkan shows two pictures yet. Direct3D is [planned](../roadmap.md#what-direct3d-lacks). No AMD
-  or Intel card has been tried.
+- Only Vulkan showed two pictures at first. Since [ADR 0205](0205-new-graphics-cards-with-direct3d.md)
+  Direct3D 11 and 12 do too. No AMD or Intel card has been tried.
 - `renderer.only_generated_frames` shows only the pictures between, on any API. The sample's `between_`
   checks compare one with a reference.

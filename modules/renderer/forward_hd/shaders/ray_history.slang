@@ -3,7 +3,7 @@
 
 // What the frames before added up to, with how many in w. Texture slot 8.
 [[vk::binding(14, 0)]]
-Texture2D<float4> history;
+Texture2D<float4> history : register(t12);
 
 // The history at a place on the last screen, of only the texels around it that showed the same
 // surface, `distance` from the last camera; w is 0 where there are none. `scale` is how many of the
@@ -31,7 +31,13 @@ float4 history_at(float2 uv, float distance, int scale) {
         }
         const float2 near = lerp(1.0 - share, share, float2(more));
         const int2 whole = min(texel * scale, int2(screen.size.xy) - 1);
+#if defined(DREAM_SPIRV)
         const float was = last_scene.Load(int3(whole, 0)).a;
+#else
+        // The same texel: Slang writes HLSL that isn't valid for Load with a sampler beside it.
+        const float was =
+            last_scene.SampleLevel((float2(whole) + 0.5) / screen.size.xy, 0.0).a;
+#endif
         const float4 kept = history.Load(int3(texel, 0));
         if (abs(was - distance) > 0.03 + distance * 0.04 || kept.a <= 0.0) {
             continue;

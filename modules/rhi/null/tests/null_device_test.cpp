@@ -1,10 +1,12 @@
 #include "dream/core/config.h"
 #include "dream/core/module_registry.h"
+#include "dream/rhi/pair_pacer.h"
 #include "dream/rhi/rhi.h"
 
 #include <doctest/doctest.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -329,4 +331,43 @@ TEST_CASE("Null device takes compressed textures with their levels") {
         blocks);
     REQUIRE(texture.has_value());
     device->destroy_texture(texture.value());
+}
+
+// What the backends that show two pictures for each frame share (ADR 0204, 0205).
+TEST_CASE("A frame's second picture is due half a frame after the first") {
+    using std::chrono::milliseconds;
+    PairPacer pacer;
+    const PairPacer::Clock::time_point start{milliseconds(1000)};
+    pacer.drawn(start);
+    // Nothing says how long a frame takes yet.
+    CHECK(pacer.second_due() == start);
+    pacer.drawn(start + milliseconds(20));
+    CHECK(pacer.second_due() == start + milliseconds(30));
+    // A longer frame moves the mean a little.
+    pacer.drawn(start + milliseconds(56));
+    CHECK(pacer.second_due() == start + milliseconds(56 + 11));
+    // After a pause it starts anew.
+    pacer.drawn(start + milliseconds(1000));
+    CHECK(pacer.second_due() == start + milliseconds(1000));
+}
+
+TEST_CASE("The thread that shows pairs shows every frame in turn, and can start again") {
+    std::vector<int> shown;
+    PairPresenter<int> presenter;
+    const auto show = [&](const int& frame, PairPacer&) { shown.push_back(frame); };
+    for (int run = 0; run < 2; ++run) {
+        CHECK_FALSE(presenter.running());
+        presenter.start(show);
+        CHECK(presenter.running());
+        presenter.wait_shown(presenter.hand(1 + run * 3));
+        CHECK(shown.back() == 1 + run * 3);
+        presenter.hand(2 + run * 3);
+        presenter.hand(3 + run * 3);
+        if (run == 0) {
+            presenter.wait_all_shown();
+            CHECK(shown.size() == 3);
+        }
+        presenter.stop();
+    }
+    CHECK(shown == std::vector<int>{1, 2, 3, 4, 5, 6});
 }

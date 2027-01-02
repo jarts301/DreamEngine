@@ -1,7 +1,7 @@
 // What each pixel's surface is like, for reflections by rays (ADR 0202): its normal with its normal
 // map, folded as hd_prepass.slang's, and its roughness, in z. In w is 1, or 0 where the ray scene
 // doesn't have it, such as a plant. A short ray into the surface finds its material in the scene, so
-// nothing is drawn again. Decals, such as puddles, are laid over it. Only for Vulkan.
+// nothing is drawn again. Decals, such as puddles, are laid over it.
 
 #define DREAM_SCREEN_PER_DRAW 1
 
@@ -12,12 +12,12 @@
 
 // hd_prepass.slang's: the normal is in z and w.
 [[vk::binding(4, 0)]]
-Texture2D<float4> scene_motion;
+Texture2D<float4> scene_motion : register(t3);
 // As forward.slang reads them.
 [[vk::binding(15, 0)]]
-Texture2D<float4> decal_color;
+Texture2D<float4> decal_color : register(t13);
 [[vk::binding(16, 0)]]
-Texture2D<float4> decal_surface;
+Texture2D<float4> decal_surface : register(t14);
 
 float2 folded(float3 n) {
     const float2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));

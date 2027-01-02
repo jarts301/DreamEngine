@@ -62,8 +62,8 @@ public:
             return core::Error{
                 core::ErrorCode::InvalidArgument,
                 device.features().ray_tracing
-                    ? "the graphics card can trace rays, but this needs the 'vulkan' graphics "
-                      "module and 'ray_tracing = true' under [rhi]"
+                    ? "the graphics card can trace rays, but this needs the 'vulkan' or "
+                      "'directx12' graphics module and 'ray_tracing = true' under [rhi]"
                     : "this graphics card can't trace rays"};
         }
         m_device = &device;

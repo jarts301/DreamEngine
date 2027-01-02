@@ -1777,6 +1777,9 @@ constexpr std::array<std::string_view, k_fog_shaders> k_fog_shader_files{
     "trails_gpu_fog.frag",
 };
 
+// The first of them, which lit parts are drawn with.
+constexpr std::size_t k_lit_fog_shaders = 4;
+
 // A pipeline of the scene and how to make its twin for frames with fog, which is made the first
 // time such a frame draws with it: each takes a slow phone over a tenth of a second.
 struct FogTwin {
@@ -1869,7 +1872,9 @@ struct Pipelines {
     std::vector<WindowPipeline> window;
     // The fog's shaders, each made when a twin first needs it, and the twins.
     std::array<std::vector<std::byte>, k_fog_shaders> fog_code;
+    std::array<std::vector<std::byte>, k_lit_fog_shaders> newer_fog_code;
     std::array<OwnedShader, k_fog_shaders> fog_shaders;
+    std::array<OwnedShader, k_lit_fog_shaders> newer_fog_shaders;
     std::vector<FogTwin> fog;
 };
 
@@ -2431,10 +2436,16 @@ private:
 
     bool m_warned_3d = false;
 
+    // `newer` is for the fragment shader of a pipeline with a mesh shader. Those that trace rays
+    // or draw clusters only have that form, as their names say (ADR 0205).
     core::Result<OwnedShader> load_shader(const FileReader& read_file, std::string_view name,
-                                          rhi::ShaderStage stage) {
-        const auto code =
-            read_file(std::format("assets:/shaders/{}{}", name, m_device->shader_file_suffix()));
+                                          rhi::ShaderStage stage, bool newer = false) {
+        for (const std::string_view kind : {"_rays.", "_rays_compute.", "_clusters."}) {
+            newer = newer || name.find(kind) != std::string_view::npos;
+        }
+        const auto code = read_file(std::format("assets:/shaders/{}{}", name,
+                                                newer ? m_device->newer_shader_file_suffix()
+                                                      : m_device->shader_file_suffix()));
         if (!code.has_value()) {
             return core::Error{code.error().code,
                                std::format("{} (does the game list a renderer module, which "
@@ -2454,7 +2465,7 @@ private:
     // Whether the frame has fog, with the twins of the pipelines it draws with made (ADR 0146).
     bool prepare_fog(const Frame& frame);
     void make_fog_twin(rhi::PipelineHandle plain);
-    core::Result<rhi::ShaderHandle> fog_shader(FogShader which);
+    core::Result<rhi::ShaderHandle> fog_shader(FogShader which, bool clusters = false);
     // The 3D scene's pipelines, added to those make_pipelines made, which every renderer of this
     // file draws with.
     core::Result<Pipelines> make_scene_pipelines(const FileReader& read_file, Pipelines made);
@@ -3162,9 +3173,9 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
                                                               Pipelines made) {
     rhi::Device& device = *m_device;
     const std::optional<rhi::TextureFormat> hdr = m_project.hdr_format;
-    const auto shader = [&](std::string_view name,
-                            rhi::ShaderStage stage) -> core::Result<rhi::ShaderHandle> {
-        core::Result<OwnedShader> loaded = load_shader(read_file, name, stage);
+    const auto shader = [&](std::string_view name, rhi::ShaderStage stage,
+                            bool newer = false) -> core::Result<rhi::ShaderHandle> {
+        core::Result<OwnedShader> loaded = load_shader(read_file, name, stage, newer);
         if (!loaded.has_value()) {
             return loaded.error();
         }
@@ -3199,6 +3210,17 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             return code.error();
         }
         made.fog_code[index] = std::move(code).value();
+        // And for parts in clusters, where the device takes other files for those (ADR 0205).
+        if (!m_clusters || index >= k_lit_fog_shaders ||
+            device.newer_shader_file_suffix() == device.shader_file_suffix()) {
+            continue;
+        }
+        auto newer = read_file(std::format("assets:/shaders/{}{}{}", k_lit_shaders, file,
+                                           device.newer_shader_file_suffix()));
+        if (!newer.has_value()) {
+            return newer.error();
+        }
+        made.newer_fog_code[index] = std::move(newer).value();
     }
     constexpr std::array k_corner_attributes{
         rhi::VertexAttribute{0, rhi::VertexFormat::Float2, 0},
@@ -3285,11 +3307,20 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
             SidedPipelines* out;
         };
         if (clusters.has_value()) {
-            for (const auto& [fragment, twin, kept] :
-                 {std::tuple{fragments[0], fog, &out.forward_clusters},
-                  std::tuple{fragments[1], masked_fog, &out.masked_clusters}}) {
+            for (const auto& [index, twin, kept] :
+                 {std::tuple{std::size_t{0}, fog, &out.forward_clusters},
+                  std::tuple{std::size_t{1}, masked_fog, &out.masked_clusters}}) {
+                core::Result<rhi::ShaderHandle> fragment = fragments[index];
+                if (device.newer_shader_file_suffix() != device.shader_file_suffix()) {
+                    fragment =
+                        shader(std::format("{}{}{}.frag", k_lit_shaders, names[index], suffix),
+                               rhi::ShaderStage::Fragment, true);
+                    if (!fragment.has_value()) {
+                        return fragment.error();
+                    }
+                }
                 rhi::PipelineDesc desc{
-                    .fragment_shader = fragment,
+                    .fragment_shader = fragment.value(),
                     .task_shader = clusters->first,
                     .mesh_shader = clusters->second,
                     .depth_bias = k_lit_depth_bias,
@@ -3748,9 +3779,9 @@ core::Result<Pipelines> ForwardRenderer::make_scene_pipelines(const FileReader& 
 
 core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_file,
                                                       Pipelines& made) {
-    const auto shader = [&](std::string_view name,
-                            rhi::ShaderStage stage) -> core::Result<rhi::ShaderHandle> {
-        core::Result<OwnedShader> loaded = load_shader(read_file, name, stage);
+    const auto shader = [&](std::string_view name, rhi::ShaderStage stage,
+                            bool newer = false) -> core::Result<rhi::ShaderHandle> {
+        core::Result<OwnedShader> loaded = load_shader(read_file, name, stage, newer);
         if (!loaded.has_value()) {
             return loaded.error();
         }
@@ -3857,7 +3888,7 @@ core::Result<void> ForwardRenderer::make_hd_pipelines(const FileReader& read_fil
             return mesh.error();
         }
         const core::Result<rhi::ShaderHandle> fragment =
-            shader(std::format("{}.frag", name), rhi::ShaderStage::Fragment);
+            shader(std::format("{}.frag", name), rhi::ShaderStage::Fragment, true);
         if (!fragment.has_value()) {
             return fragment.error();
         }
@@ -5942,14 +5973,17 @@ bool ForwardRenderer::prepare_filter(const Frame& frame) {
     return true;
 }
 
-core::Result<rhi::ShaderHandle> ForwardRenderer::fog_shader(FogShader which) {
+core::Result<rhi::ShaderHandle> ForwardRenderer::fog_shader(FogShader which, bool clusters) {
     const auto index = static_cast<std::size_t>(which);
-    OwnedShader& shader = m_pipelines->fog_shaders[index];
+    const bool newer =
+        clusters && index < k_lit_fog_shaders && !m_pipelines->newer_fog_code[index].empty();
+    OwnedShader& shader =
+        newer ? m_pipelines->newer_fog_shaders[index] : m_pipelines->fog_shaders[index];
     if (!shader.exists()) {
         const core::Result<rhi::ShaderHandle> created = m_device->create_shader(
             k_fog_shader_files[index].ends_with(".vert") ? rhi::ShaderStage::Vertex
                                                          : rhi::ShaderStage::Fragment,
-            m_pipelines->fog_code[index]);
+            newer ? m_pipelines->newer_fog_code[index] : m_pipelines->fog_code[index]);
         if (!created.has_value()) {
             return created.error();
         }
@@ -5975,7 +6009,8 @@ void ForwardRenderer::make_fog_twin(rhi::PipelineHandle plain) {
             }
             desc.vertex_shader = vertex.value();
         }
-        const core::Result<rhi::ShaderHandle> fragment = fog_shader(found->fragment);
+        const core::Result<rhi::ShaderHandle> fragment =
+            fog_shader(found->fragment, desc.mesh_shader.is_valid());
         if (!fragment.has_value()) {
             return fragment.error();
         }

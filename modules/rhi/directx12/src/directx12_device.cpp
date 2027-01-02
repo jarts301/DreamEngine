@@ -3,6 +3,7 @@
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
 #include "dream/core/sha256.h"
+#include "dream/rhi/pair_pacer.h"
 #include "dream/rhi/rhi.h"
 
 #include <d3d12.h>
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -62,6 +64,16 @@ constexpr UINT k_root_texture = k_root_storage_read + k_storage_slots;
 constexpr UINT k_root_storage_write = k_root_texture;
 constexpr UINT k_graphics_parameters = k_root_texture + k_texture_slots;
 constexpr UINT k_compute_parameters = k_root_storage_write + k_storage_slots;
+// After those, for a device that traces rays (ADR 0205): the scene, what shaders find out at what a
+// ray hits, and the whole descriptor heap, as an array of textures and as one of buffers. With them
+// the one for drawing has all of the 64.
+constexpr UINT k_root_ray_scene = 0;
+constexpr UINT k_root_ray_surfaces = 1;
+constexpr UINT k_root_ray_heap = 2;
+constexpr UINT k_ray_parameters = 3;
+constexpr UINT k_ray_surface_space = 1;
+constexpr UINT k_ray_texture_space = 2;
+constexpr UINT k_ray_buffer_space = 3;
 // No texture is at a storage buffer's register.
 static_assert([] {
     for (UINT slot = 0; slot < k_storage_slots; ++slot) {
@@ -82,6 +94,11 @@ constexpr D3D12_RESOURCE_STATES k_storage_read = k_shader_read |
                                                  D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
                                                  D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
 
+// Vertex and index buffers too, as task and mesh shaders, and rays, read what draws do.
+constexpr D3D12_RESOURCE_STATES k_vertex_read =
+    k_shader_read | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+constexpr D3D12_RESOURCE_STATES k_index_read = k_shader_read | D3D12_RESOURCE_STATE_INDEX_BUFFER;
+
 static_assert(k_max_push_constant_size % 4 == 0);
 constexpr UINT k_push_constant_values = static_cast<UINT>(k_max_push_constant_size / 4);
 
@@ -91,12 +108,16 @@ constexpr DXGI_FORMAT k_back_buffer_format = DXGI_FORMAT_B8G8R8A8_UNORM;
 constexpr DXGI_FORMAT k_render_target_format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 constexpr DXGI_FORMAT k_depth_format = DXGI_FORMAT_D32_FLOAT;
 constexpr UINT k_back_buffer_count = 2;
+// Enough that the thread that shows frames of two pictures never waits long for one (ADR 0205).
+constexpr UINT k_pair_buffer_count = 4;
 
 // Frames the CPU may record while the GPU still draws earlier ones.
 constexpr std::size_t k_frames_in_flight = 2;
 
 // Textures the shader-visible descriptor heap holds at once, the white texture included.
 constexpr UINT k_max_textures = 4096;
+// And the buffers that rays find what they hit in, on a device that traces them.
+constexpr UINT k_max_ray_buffers = 32768;
 
 // Uniform blocks are written to upload memory in chunks of this size, and a frame takes more chunks
 // when it sets more uniforms than one holds.
@@ -296,6 +317,134 @@ struct BufferResource {
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
     // Whether update_buffer replaces what it holds (ADR 0198).
     bool dynamic = false;
+    // Whether compute shaders can write it, as a storage buffer.
+    bool writable = false;
+    // Its place in the descriptor heap, once a ray mesh is made from it.
+    std::optional<UINT> descriptor;
+};
+
+// A mesh that scenes for rays are built from (ADR 0205).
+struct RayMeshResource {
+    RayMeshDesc desc;
+    ComPtr<ID3D12Resource> built;
+    UINT64 scratch_size = 0;
+    // The frame that last built it, and whether rays can go through it.
+    UINT64 built_in = 0;
+    bool ready = false;
+};
+
+// What shaders read at what a ray hits, as k_ray_surface_set says.
+struct RaySurface {
+    UINT vertices = 0;
+    UINT indices = 0;
+    UINT first_index = 0;
+    UINT padding = 0;
+    std::array<UINT, 4> textures{};
+    UINT stride = 0;
+    std::array<UINT, 3> unused{};
+    std::array<float, 12> values{};
+};
+static_assert(sizeof(RaySurface) == 96);
+
+// The parts of a compiled shader's file, which DXBC and DXIL have alike: "DXBC", a digest of 16
+// bytes, a version, the size, how many parts there are, and where each starts.
+std::optional<std::span<const std::byte>> shader_part(std::span<const std::byte> code,
+                                                      std::string_view name) {
+    const auto number = [&](std::size_t at) {
+        std::uint32_t value = 0;
+        if (at <= code.size() && code.size() - at >= sizeof(value)) {
+            std::memcpy(&value, code.data() + at, sizeof(value));
+        }
+        return std::size_t{value};
+    };
+    constexpr std::size_t k_header = 32;
+    if (code.size() < k_header || std::memcmp(code.data(), "DXBC", 4) != 0) {
+        return std::nullopt;
+    }
+    for (std::size_t part = 0; part < std::min<std::size_t>(number(28), 64); ++part) {
+        const std::size_t start = number(k_header + part * 4);
+        if (start > code.size() || code.size() - start < 8) {
+            return std::nullopt;
+        }
+        const std::size_t size = number(start + 4);
+        if (std::memcmp(code.data() + start, name.data(), 4) == 0) {
+            return size <= code.size() - start - 8 ? std::optional(code.subspan(start + 8, size))
+                                                   : std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+// The newer kind (ADR 0205), which the system's d3dcompiler can't read.
+bool is_dxil(std::span<const std::byte> code) {
+    return shader_part(code, "DXIL").has_value();
+}
+
+// An input that a vertex shader reads from the vertices, in the order of their locations.
+struct VertexInput {
+    const char* name = nullptr;
+    UINT index = 0;
+};
+
+// Those of a DXIL vertex shader: its list has a count, and where the first is; then for each 32
+// bytes, of which the second number is where its name is, the third the name's index, and the
+// fourth which value of the system's it is, if any.
+std::vector<VertexInput> dxil_inputs(std::span<const std::byte> code) {
+    std::vector<VertexInput> inputs;
+    const std::span<const std::byte> list =
+        shader_part(code, "ISG1").value_or(std::span<const std::byte>());
+    std::array<std::uint32_t, 2> header{};
+    if (list.size() < sizeof(header)) {
+        return inputs;
+    }
+    std::memcpy(header.data(), list.data(), sizeof(header));
+    constexpr std::size_t k_element = 32;
+    for (std::size_t index = 0; index < header[0]; ++index) {
+        const std::size_t at = header[1] + index * k_element;
+        if (at + k_element > list.size()) {
+            break;
+        }
+        std::array<std::uint32_t, 4> element{};
+        std::memcpy(element.data(), list.data() + at, sizeof(element));
+        const std::size_t name = element[1];
+        if (element[3] != 0 || name >= list.size() ||
+            std::memchr(list.data() + name, 0, list.size() - name) == nullptr) {
+            continue;
+        }
+        inputs.push_back({reinterpret_cast<const char*>(list.data() + name), element[2]});
+    }
+    return inputs;
+}
+
+// One part of a pipeline that is described as a stream, which one with a mesh shader has to be.
+template <D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type, typename Value> struct StreamPart {
+    StreamPart() = default;
+    explicit StreamPart(const Value& from) : value(from) {}
+    alignas(void*) D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = Type;
+    Value value{};
+};
+
+struct MeshPipelineStream {
+    explicit MeshPipelineStream(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& from)
+        : root_signature(from.pRootSignature), pixel(from.PS), blend(from.BlendState),
+          sample_mask(from.SampleMask), rasterizer(from.RasterizerState),
+          depth(from.DepthStencilState), depth_format(from.DSVFormat), samples(from.SampleDesc) {
+        targets.value.NumRenderTargets = from.NumRenderTargets;
+        std::ranges::copy(from.RTVFormats, targets.value.RTFormats);
+    }
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, ID3D12RootSignature*>
+        root_signature;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_AS, D3D12_SHADER_BYTECODE> task;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, D3D12_SHADER_BYTECODE> mesh;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, D3D12_SHADER_BYTECODE> pixel;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, D3D12_BLEND_DESC> blend;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT> sample_mask;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, D3D12_RASTERIZER_DESC> rasterizer;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL, D3D12_DEPTH_STENCIL_DESC> depth;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, D3D12_RT_FORMAT_ARRAY>
+        targets;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, DXGI_FORMAT> depth_format;
+    StreamPart<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC, DXGI_SAMPLE_DESC> samples;
 };
 
 struct ShaderResource {
@@ -348,6 +497,26 @@ struct FrameSlot {
     UINT64 constant_offset = 0;
     // draw_vertices and bind_frame_geometry.
     UploadBuffer vertices;
+    // The frame's scene for rays (ADR 0205), with room for `ray_room` instances. The CPU writes the
+    // surfaces, and the GPU copies them to where its shaders read them fast.
+    ComPtr<ID3D12Resource> ray_scene;
+    ComPtr<ID3D12Resource> ray_scratch;
+    ComPtr<ID3D12Resource> ray_surfaces;
+    UploadBuffer ray_instances;
+    UploadBuffer ray_surface_upload;
+    std::size_t ray_room = 0;
+    // What its passes into the window draw, where frames may have two pictures (ADR 0205), and the
+    // last of the frames handed to the presenter from this slot, as m_handed counts them.
+    std::array<ComPtr<ID3D12Resource>, 2> pictures;
+    std::uint64_t handed = 0;
+};
+
+// A drawn frame, for the presenter to show.
+struct HandedFrame {
+    UINT64 fence_value = 0;
+    std::array<ID3D12Resource*, 2> pictures{};
+    std::size_t count = 1;
+    bool vsync = true;
 };
 
 // Objects the GPU may still use, released once the fence passes `fence_value`.
@@ -376,6 +545,7 @@ public:
 
     ~DirectX12Device() override {
         warn_about_leftovers();
+        m_presenter.stop();
         if (m_queue && m_fence) {
             wait_for_gpu();
         }
@@ -435,37 +605,10 @@ public:
         if (win32 == nullptr || win32->window == nullptr) {
             return invalid("DirectX needs a Windows window here");
         }
-        const auto hwnd = static_cast<HWND>(win32->window);
-
-        // A minimized window has no size yet. The swapchain is made as small as possible and
-        // resized once the window has one.
-        DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Width = std::max(size.width, 1u);
-        desc.Height = std::max(size.height, 1u);
-        desc.Format = k_back_buffer_format;
-        desc.SampleDesc.Count = 1;
-        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        desc.BufferCount = k_back_buffer_count;
-        desc.Scaling = DXGI_SCALING_NONE;
-        // Paced to the display by Present, like Vulkan's FIFO mode, while vsync is on.
-        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-        // Lets frames with vsync off show at once, tearing, where Windows allows it (ADR 0099).
-        m_tearing = supports_tearing();
-        desc.Flags = m_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-
-        ComPtr<IDXGISwapChain1> swapchain;
-        HRESULT result = m_factory->CreateSwapChainForHwnd(m_queue.Get(), hwnd, &desc, nullptr,
-                                                           nullptr, &swapchain);
-        if (SUCCEEDED(result)) {
-            result = swapchain.As(&m_swapchain);
+        m_hwnd = static_cast<HWND>(win32->window);
+        if (auto made = create_swapchain(size); !made.has_value()) {
+            return made;
         }
-        if (FAILED(result)) {
-            m_swapchain.Reset();
-            return directx_error("Creating the swapchain", result);
-        }
-        // The platform layer owns the window, so DXGI must not react to Alt+Enter itself.
-        m_factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
 
         m_was_attached = true;
         m_requested_size = size;
@@ -485,8 +628,17 @@ public:
             return;
         }
         wait_for_gpu();
+        m_presenter.stop();
         destroy_targets();
         m_swapchain.Reset();
+    }
+
+    bool supports_frame_pairs() const override {
+        return m_present_queue != nullptr;
+    }
+
+    void use_frame_pairs(bool enabled) override {
+        m_pairs_asked = enabled;
     }
 
     void resize_surface(platform::SurfaceSize size) override {
@@ -553,6 +705,10 @@ public:
 
     std::string_view shader_file_suffix() const override {
         return ".dxbc";
+    }
+
+    std::string_view newer_shader_file_suffix() const override {
+        return ".dxil";
     }
 
     // BC7 is part of feature level 11.0, so every device here has it.
@@ -647,10 +803,10 @@ public:
         std::memcpy(staging.value().mapped, contents.data(), contents.size());
 
         const D3D12_RESOURCE_STATES final_state =
-            usage == BufferUsage::Vertex || usage == BufferUsage::DynamicVertex
-                ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-            : usage == BufferUsage::Index ? D3D12_RESOURCE_STATE_INDEX_BUFFER
-                                          : k_storage_read;
+            usage == BufferUsage::Vertex || usage == BufferUsage::DynamicVertex ? k_vertex_read
+            : usage == BufferUsage::Index                                       ? k_index_read
+                                                                                : k_storage_read;
+        resource.writable = storage;
         resource.state = final_state;
         resource.dynamic = usage == BufferUsage::DynamicVertex;
         auto copied = run_upload([&](ID3D12GraphicsCommandList& list) {
@@ -685,28 +841,12 @@ public:
             return invalid("Shader code is not valid DXBC");
         }
 
-        // Direct3D 12 only reads the code when a pipeline is made, so it is checked here, and a
-        // shader that reads the wrong registers would draw garbage, so it is refused up front.
-        core::Result<ComPtr<ID3D11ShaderReflection>> reflection = reflect(code);
-        if (!reflection.has_value()) {
-            return core::Error{reflection.error().code,
-                               reflection.error().message +
-                                   " (is it DXBC, compiled for shader model 5.0?)"};
-        }
-        D3D11_SHADER_DESC shader{};
-        if (const HRESULT result = reflection.value()->GetDesc(&shader); FAILED(result)) {
-            return directx_error("Reading a shader's layout", result);
-        }
-        const UINT kind = D3D11_SHVER_GET_TYPE(shader.Version);
-        const UINT expected = stage == ShaderStage::Vertex    ? D3D11_SHVER_VERTEX_SHADER
-                              : stage == ShaderStage::Compute ? D3D11_SHVER_COMPUTE_SHADER
-                                                              : D3D11_SHVER_PIXEL_SHADER;
-        if (kind != expected) {
-            return invalid(stage == ShaderStage::Vertex    ? "The code is not a vertex shader"
-                           : stage == ShaderStage::Compute ? "The code is not a compute shader"
-                                                           : "The code is not a pixel shader");
-        }
-        if (auto checked = check_bindings(*reflection.value().Get()); !checked.has_value()) {
+        if (is_dxil(code)) {
+            // Windows checks where its resources are as a pipeline is made from it.
+            if (const auto problem = dxil_problem(stage, code)) {
+                return invalid(*problem);
+            }
+        } else if (auto checked = check_dxbc(stage, code); !checked.has_value()) {
             return checked.error();
         }
 
@@ -720,6 +860,67 @@ public:
 
     bool supports_compute() const override {
         return true;
+    }
+
+    bool supports_mesh_draws() const override {
+        return m_draws_meshes;
+    }
+
+    bool supports_ray_scenes() const override {
+        return m_traces_rays;
+    }
+
+    core::Result<RayMeshHandle> create_ray_mesh(const RayMeshDesc& desc) override {
+        if (!m_traces_rays) {
+            return Device::create_ray_mesh(desc);
+        }
+        BufferResource* const vertices = m_buffers.get(handle_cast<BufferResource>(desc.vertices));
+        BufferResource* const indices = m_buffers.get(handle_cast<BufferResource>(desc.indices));
+        if (vertices == nullptr || indices == nullptr || vertices->writable != desc.changes ||
+            indices->writable || vertices == indices) {
+            return invalid("A ray mesh is made from a vertex buffer, or a storage buffer if it "
+                           "changes, and an index buffer");
+        }
+        if (desc.vertex_stride < 3 * sizeof(float) || desc.vertex_stride % sizeof(float) != 0 ||
+            vertices->size < desc.vertex_stride) {
+            return invalid("A ray mesh's vertices start with a position of three floats");
+        }
+        if (desc.index_count == 0 || desc.index_count % 3 != 0 ||
+            (std::uint64_t{desc.first_index} + desc.index_count) * sizeof(std::uint32_t) >
+                indices->size) {
+            return invalid("A ray mesh takes whole triangles of its index buffer");
+        }
+        for (BufferResource* const buffer : {vertices, indices}) {
+            if (!make_raw_view(*buffer)) {
+                return invalid("No room for more of the buffers that rays read");
+            }
+        }
+        RayMeshResource mesh{.desc = desc};
+        const D3D12_RAYTRACING_GEOMETRY_DESC geometry = ray_geometry(desc, *vertices, *indices);
+        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs =
+            ray_mesh_inputs(geometry, desc.changes);
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes{};
+        m_device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &sizes);
+        mesh.scratch_size = sizes.ScratchDataSizeInBytes;
+        core::Result<ComPtr<ID3D12Resource>> built = create_gpu_buffer(
+            sizes.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        if (!built.has_value()) {
+            return built.error();
+        }
+        mesh.built = std::move(built).value();
+        const core::Handle<RayMeshResource> handle = m_ray_meshes.create(std::move(mesh));
+        if (!desc.changes) {
+            m_unbuilt_ray_meshes.push_back(handle);
+        }
+        return handle_cast<RayMeshTag>(handle);
+    }
+
+    void destroy_ray_mesh(RayMeshHandle handle) override {
+        const auto key = handle_cast<RayMeshResource>(handle);
+        if (RayMeshResource* const mesh = m_ray_meshes.get(key)) {
+            retire(Retired{.resource = std::move(mesh->built)});
+            m_ray_meshes.destroy(key);
+        }
     }
 
     core::Result<PipelineHandle> create_compute_pipeline(ShaderHandle compute_shader) override {
@@ -753,25 +954,41 @@ public:
         if (desc.color_target.has_value() && !supports_render_target(*desc.color_target)) {
             return invalid("This device can't draw into the pipeline's color format");
         }
-        const ShaderResource* const vertex =
-            m_shaders.get(handle_cast<ShaderResource>(desc.vertex_shader));
+        const bool meshes = desc.mesh_shader.is_valid();
+        if (meshes && !m_draws_meshes) {
+            return invalid("This device has no mesh shaders");
+        }
+        // Or the mesh shader in its place.
+        const ShaderResource* const vertex = m_shaders.get(
+            handle_cast<ShaderResource>(meshes ? desc.mesh_shader : desc.vertex_shader));
+        const ShaderResource* const task =
+            meshes ? m_shaders.get(handle_cast<ShaderResource>(desc.task_shader)) : nullptr;
         const ShaderResource* const fragment =
             m_shaders.get(handle_cast<ShaderResource>(desc.fragment_shader));
-        if (vertex == nullptr || vertex->stage != ShaderStage::Vertex ||
+        if (vertex == nullptr ||
+            vertex->stage != (meshes ? ShaderStage::Mesh : ShaderStage::Vertex) ||
+            (meshes && (task == nullptr || task->stage != ShaderStage::Task)) ||
             (desc.fragment_shader.is_valid() &&
              (fragment == nullptr || fragment->stage != ShaderStage::Fragment))) {
             return invalid("A pipeline needs valid shaders, one per stage");
         }
 
+        if (fragment != nullptr && is_dxil(vertex->code) != is_dxil(fragment->code)) {
+            return invalid("A pipeline's shaders are all DXBC or all DXIL (ADR 0205)");
+        }
+
         core::Result<InputLayout> layout =
-            create_input_layout(desc.attributes, desc.instance_attributes, vertex->code);
+            meshes ? core::Result<InputLayout>(InputLayout{})
+                   : create_input_layout(desc.attributes, desc.instance_attributes, vertex->code);
         if (!layout.has_value()) {
             return layout.error();
         }
 
         D3D12_GRAPHICS_PIPELINE_STATE_DESC state{};
         state.pRootSignature = m_root_signature.Get();
-        state.VS = {vertex->code.data(), vertex->code.size()};
+        if (!meshes) {
+            state.VS = {vertex->code.data(), vertex->code.size()};
+        }
         if (fragment != nullptr) {
             state.PS = {fragment->code.data(), fragment->code.size()};
         }
@@ -838,13 +1055,23 @@ public:
         resource.topology = desc.topology == PrimitiveTopology::Lines
                                 ? D3D_PRIMITIVE_TOPOLOGY_LINELIST
                                 : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-        const HRESULT result = kept_or_made(
-            state,
-            pipeline_name({vertex->code, fragment != nullptr
-                                             ? std::span<const std::byte>(fragment->code)
-                                             : std::span<const std::byte>()},
-                          desc),
-            resource.state);
+        const std::span<const std::byte> fragment_code =
+            fragment != nullptr ? std::span<const std::byte>(fragment->code)
+                                : std::span<const std::byte>();
+        HRESULT result = E_FAIL;
+        if (meshes) {
+            MeshPipelineStream stream(state);
+            stream.task.value = {task->code.data(), task->code.size()};
+            stream.mesh.value = {vertex->code.data(), vertex->code.size()};
+            const D3D12_PIPELINE_STATE_STREAM_DESC described{
+                .SizeInBytes = sizeof(stream), .pPipelineStateSubobjectStream = &stream};
+            result = kept_or_made(described,
+                                  pipeline_name({task->code, vertex->code, fragment_code}, desc),
+                                  resource.state);
+        } else {
+            result = kept_or_made(state, pipeline_name({vertex->code, fragment_code}, desc),
+                                  resource.state);
+        }
         log_debug_messages();
         if (FAILED(result)) {
             return directx_error("Creating a pipeline (do the attribute formats match the vertex "
@@ -857,7 +1084,8 @@ public:
     // The GPU may still be drawing with these, so they are retired, and released once it is done.
     void destroy_buffer(BufferHandle buffer) override {
         if (BufferResource* const resource = m_buffers.get(handle_cast<BufferResource>(buffer))) {
-            retire(Retired{.resource = std::move(resource->buffer)});
+            retire(Retired{.resource = std::move(resource->buffer),
+                           .descriptor = resource->descriptor});
             m_buffers.destroy(handle_cast<BufferResource>(buffer));
         }
     }
@@ -892,6 +1120,20 @@ public:
         if (!m_swapchain) {
             return no_frame;
         }
+        if (auto shown = presented(m_show_result.exchange(S_OK)); !shown.has_value()) {
+            return shown.error();
+        }
+        if (const bool pairs = m_pairs_asked && supports_frame_pairs(); pairs != m_pairs) {
+            // The swapchain belongs to the queue it was made with.
+            const platform::SurfaceSize size = m_requested_size;
+            detach_surface();
+            m_pairs = pairs;
+            auto made = create_swapchain(size);
+            if (!made.has_value()) {
+                return made.error();
+            }
+            m_needs_resize = true;
+        }
         if (m_needs_resize) {
             if (auto resized = resize_targets(); !resized.has_value()) {
                 return resized.error();
@@ -904,6 +1146,12 @@ public:
 
         FrameSlot& frame = m_frames[m_frame_index];
         wait_for_fence(frame.fence_value);
+        if (m_pairs) {
+            // Its pictures are on their way to the window, and their copies there done, before they
+            // are drawn anew.
+            m_presenter.wait_shown(frame.handed);
+            m_queue->Wait(m_present_fence.Get(), m_last_copy.load());
+        }
         collect_frame_timings();
         HRESULT result = frame.allocator->Reset();
         if (SUCCEEDED(result)) {
@@ -922,12 +1170,13 @@ public:
         m_instance_view.reset();
         m_vertex_view_dirty = true;
         m_bound_stride = 0;
-        m_back_buffer = m_swapchain->GetCurrentBackBufferIndex();
-
-        const D3D12_RESOURCE_BARRIER to_target =
-            transition(m_back_buffers[m_back_buffer].Get(), D3D12_RESOURCE_STATE_PRESENT,
-                       D3D12_RESOURCE_STATE_RENDER_TARGET);
-        m_list->ResourceBarrier(1, &to_target);
+        m_picture_count = 1;
+        if (m_pairs) {
+            draw_into_window_as(frame.pictures[0].Get(), picture_view(0));
+        } else {
+            const UINT index = m_swapchain->GetCurrentBackBufferIndex();
+            draw_into_window_as(m_back_buffers[index].Get(), index);
+        }
         ID3D12DescriptorHeap* const heaps[] = {m_texture_heap.Get()};
         m_list->SetDescriptorHeaps(1, heaps);
         m_list->SetGraphicsRootSignature(m_root_signature.Get());
@@ -945,7 +1194,7 @@ public:
         m_in_frame = false;
 
         FrameSlot& frame = m_frames[m_frame_index];
-        ID3D12Resource* const back_buffer = m_back_buffers[m_back_buffer].Get();
+        ID3D12Resource* const back_buffer = m_window_target;
         // Before presenting, so waiting for the display isn't part of the GPU's time.
         if (m_timing_available) {
             m_list->EndQuery(m_timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, timestamp_index(1));
@@ -970,9 +1219,17 @@ public:
         }
         ID3D12CommandList* const lists[] = {m_list.Get()};
         m_queue->ExecuteCommandLists(1, lists);
-        result = m_swapchain->Present(m_vsync ? 1 : 0,
-                                      !m_vsync && m_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        if (!m_pairs) {
+            result = present(m_vsync);
+        }
         frame.fence_value = signal();
+        if (m_pairs) {
+            frame.handed =
+                m_presenter.hand({.fence_value = frame.fence_value,
+                                  .pictures = {frame.pictures[0].Get(), frame.pictures[1].Get()},
+                                  .count = m_picture_count,
+                                  .vsync = m_vsync});
+        }
         if (m_timing_available) {
             m_timed_frames.push_back(TimedFrame{m_frame_index, frame.fence_value});
         }
@@ -982,13 +1239,8 @@ public:
         if (m_frame_error.has_value()) {
             return *m_frame_error;
         }
-        if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET) {
-            return directx_error("Presenting a frame: the graphics device was lost",
-                                 m_device->GetDeviceRemovedReason());
-        }
-        // Being hidden behind another window is reported as a status, and isn't a failure.
-        if (FAILED(result)) {
-            return directx_error("Presenting a frame", result);
+        if (auto shown = presented(result); !shown.has_value()) {
+            return shown;
         }
         if (capturing) {
             wait_for_fence(frame.fence_value);
@@ -998,8 +1250,152 @@ public:
     }
 
 private:
+    HRESULT present(bool vsync) {
+        return m_swapchain->Present(vsync ? 1 : 0,
+                                    !vsync && m_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    }
+
+    core::Result<void> presented(HRESULT result) const {
+        if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET) {
+            return directx_error("Presenting a frame: the graphics device was lost",
+                                 m_device->GetDeviceRemovedReason());
+        }
+        // Being hidden behind another window is reported as a status, and isn't a failure.
+        if (FAILED(result)) {
+            return directx_error("Presenting a frame", result);
+        }
+        return {};
+    }
+
+    // Where a picture of this frame's slot has its view, after those of the window's buffers.
+    [[nodiscard]] UINT picture_view(UINT picture) const {
+        return k_pair_buffer_count + static_cast<UINT>(m_frame_index) * 2 + picture;
+    }
+
+    // Has later passes into the window draw into this.
+    void draw_into_window_as(ID3D12Resource* target, UINT view) {
+        m_window_target = target;
+        m_window_view = view;
+        m_window_drawn = false;
+        const D3D12_RESOURCE_BARRIER to_target =
+            transition(target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        m_list->ResourceBarrier(1, &to_target);
+    }
+
+    bool begin_second_picture() override {
+        DREAM_VERIFY(!m_in_pass, "The second picture starts between render passes");
+        if (!m_pairs || m_picture_count == 2 || !m_window_drawn) {
+            return false;
+        }
+        const D3D12_RESOURCE_BARRIER to_present = transition(
+            m_window_target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+        m_list->ResourceBarrier(1, &to_present);
+        m_picture_count = 2;
+        draw_into_window_as(m_frames[m_frame_index].pictures[1].Get(), picture_view(1));
+        return true;
+    }
+
+    // The queue that only shows pictures, and what its copies need (ADR 0205). Without it, frames
+    // have one picture.
+    void create_present_queue() {
+        // Ahead of the frame that is being drawn when a picture is due.
+        const D3D12_COMMAND_QUEUE_DESC queue{.Type = D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                             .Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH};
+        ComPtr<ID3D12CommandQueue> made;
+        HRESULT result = m_device->CreateCommandQueue(&queue, IID_PPV_ARGS(&made));
+        if (SUCCEEDED(result)) {
+            result =
+                m_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_present_fence));
+        }
+        for (Copy& copy : m_copies) {
+            if (SUCCEEDED(result)) {
+                result = m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                          IID_PPV_ARGS(&copy.allocator));
+            }
+        }
+        if (SUCCEEDED(result)) {
+            result = m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                 m_copies[0].allocator.Get(), nullptr,
+                                                 IID_PPV_ARGS(&m_copy_list));
+        }
+        if (SUCCEEDED(result)) {
+            result = m_copy_list->Close();
+        }
+        m_presenter_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (FAILED(result) || m_presenter_event == nullptr) {
+            DREAM_LOG_WARNING("Frames have one picture: {}",
+                              directx_error("Creating a queue to show them", result).message);
+            return;
+        }
+        m_present_queue = std::move(made);
+    }
+
+    // For the presenter, which has an event of its own to wait with.
+    void presenter_waits(ID3D12Fence& fence, UINT64 value) {
+        if (fence.GetCompletedValue() < value &&
+            SUCCEEDED(fence.SetEventOnCompletion(value, m_presenter_event))) {
+            WaitForSingleObject(m_presenter_event, INFINITE);
+        }
+    }
+
+    // Copies a picture to the window's next buffer. Programs may only draw into the one that is
+    // next, and on the swapchain's queue, which the frames aren't drawn on.
+    HRESULT copy_to_window(ID3D12Resource* picture) {
+        Copy& copy = m_copies[m_next_copy];
+        m_next_copy = (m_next_copy + 1) % m_copies.size();
+        presenter_waits(*m_present_fence.Get(), copy.fence_value);
+        HRESULT result = copy.allocator->Reset();
+        if (SUCCEEDED(result)) {
+            result = m_copy_list->Reset(copy.allocator.Get(), nullptr);
+        }
+        if (FAILED(result)) {
+            return result;
+        }
+        ID3D12Resource* const buffer =
+            m_back_buffers[m_swapchain->GetCurrentBackBufferIndex()].Get();
+        // The picture, which waits in the common state, needs no word to be copied from.
+        const D3D12_RESOURCE_BARRIER to_copy =
+            transition(buffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
+        m_copy_list->ResourceBarrier(1, &to_copy);
+        m_copy_list->CopyResource(buffer, picture);
+        const D3D12_RESOURCE_BARRIER to_present =
+            transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
+        m_copy_list->ResourceBarrier(1, &to_present);
+        result = m_copy_list->Close();
+        if (SUCCEEDED(result)) {
+            ID3D12CommandList* const lists[] = {m_copy_list.Get()};
+            m_present_queue->ExecuteCommandLists(1, lists);
+            copy.fence_value = m_last_copy.load() + 1;
+            m_present_queue->Signal(m_present_fence.Get(), copy.fence_value);
+            m_last_copy = copy.fence_value;
+        }
+        return result;
+    }
+
+    // On the presenter's thread: shows a frame's first picture once it is drawn, and the second
+    // half a frame later. The second is copied right after the first is shown, so it only has to be
+    // shown when it is due, whatever the card is drawing then.
+    void show_frame(const HandedFrame& frame, PairPacer& pacer) {
+        presenter_waits(*m_fence.Get(), frame.fence_value);
+        pacer.drawn();
+        HRESULT result = S_OK;
+        for (std::size_t index = 0; index < frame.count && SUCCEEDED(result); ++index) {
+            result = copy_to_window(frame.pictures[index]);
+            if (index == 1) {
+                pacer.wait_for_second();
+            }
+            if (SUCCEEDED(result)) {
+                result = present(frame.vsync);
+            }
+        }
+        if (FAILED(result)) {
+            m_show_result = result;
+        }
+    }
+
     struct InputLayout {
-        // The semantic names point into the reflection object, which is kept alongside.
+        // The semantic names point into the reflection object, which is kept alongside, or for DXIL
+        // into the code.
         ComPtr<ID3D11ShaderReflection> reflection;
         std::vector<D3D12_INPUT_ELEMENT_DESC> elements;
     };
@@ -1088,6 +1484,15 @@ private:
                 m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &mesh, sizeof(mesh)))) {
             m_features.mesh_shaders = mesh.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
         }
+        // Both need shaders of this model (ADR 0205).
+        D3D12_FEATURE_DATA_SHADER_MODEL model{D3D_SHADER_MODEL_6_5};
+        const bool newer_shaders = SUCCEEDED(m_device->CheckFeatureSupport(
+                                       D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model))) &&
+                                   model.HighestShaderModel >= D3D_SHADER_MODEL_6_5;
+        m_draws_meshes = m_features.mesh_shaders && newer_shaders;
+        m_traces_rays = m_features.ray_tracing && newer_shaders &&
+                        config.get_bool("rhi.ray_tracing").value_or(false) &&
+                        SUCCEEDED(m_device.As(&m_device5));
         DREAM_LOG_INFO("Direct3D 12 device: {}", m_gpu_name);
 
         const D3D12_COMMAND_QUEUE_DESC queue{.Type = D3D12_COMMAND_LIST_TYPE_DIRECT};
@@ -1097,6 +1502,9 @@ private:
         }
         if (FAILED(result)) {
             return directx_error("Creating the command queue", result);
+        }
+        if (config.get_bool("rhi.frame_pairs").value_or(false)) {
+            create_present_queue();
         }
         m_fence_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (m_fence_event == nullptr) {
@@ -1148,11 +1556,17 @@ private:
     template <typename Desc> HRESULT kept_or_made(const Desc& state, const std::wstring& name,
                                                   ComPtr<ID3D12PipelineState>& pipeline) {
         constexpr bool k_compute = std::is_same_v<Desc, D3D12_COMPUTE_PIPELINE_STATE_DESC>;
+        constexpr bool k_stream = std::is_same_v<Desc, D3D12_PIPELINE_STATE_STREAM_DESC>;
         if (m_library) {
             HRESULT found = E_FAIL;
             if constexpr (k_compute) {
                 found =
                     m_library->LoadComputePipeline(name.c_str(), &state, IID_PPV_ARGS(&pipeline));
+            } else if constexpr (k_stream) {
+                ComPtr<ID3D12PipelineLibrary1> library;
+                if (SUCCEEDED(m_library.As(&library))) {
+                    found = library->LoadPipeline(name.c_str(), &state, IID_PPV_ARGS(&pipeline));
+                }
             } else {
                 found =
                     m_library->LoadGraphicsPipeline(name.c_str(), &state, IID_PPV_ARGS(&pipeline));
@@ -1164,6 +1578,12 @@ private:
         HRESULT made = E_FAIL;
         if constexpr (k_compute) {
             made = m_device->CreateComputePipelineState(&state, IID_PPV_ARGS(&pipeline));
+        } else if constexpr (k_stream) {
+            ComPtr<ID3D12Device2> device;
+            made = m_device.As(&device);
+            if (SUCCEEDED(made)) {
+                made = device->CreatePipelineState(&state, IID_PPV_ARGS(&pipeline));
+            }
         } else {
             made = m_device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipeline));
         }
@@ -1205,6 +1625,7 @@ private:
     // The root signature, descriptor heaps, command list, per-frame memory and the copy commands
     // that uploads use.
     core::Result<void> create_shared_state() {
+        m_descriptor_room = k_max_textures + (m_traces_rays ? k_max_ray_buffers : 0);
         for (const bool compute : {false, true}) {
             auto created = create_root_signature(compute);
             if (!created.has_value()) {
@@ -1224,12 +1645,13 @@ private:
             return directx_error("Creating the layout of indirect draws", made);
         }
 
-        const D3D12_DESCRIPTOR_HEAP_DESC textures{
-            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            .NumDescriptors = k_max_textures,
-            .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+        const D3D12_DESCRIPTOR_HEAP_DESC textures{.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                                                  .NumDescriptors = m_descriptor_room,
+                                                  .Flags =
+                                                      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
         const D3D12_DESCRIPTOR_HEAP_DESC targets{.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-                                                 .NumDescriptors = k_back_buffer_count};
+                                                 .NumDescriptors =
+                                                     k_pair_buffer_count + k_frames_in_flight * 2};
         const D3D12_DESCRIPTOR_HEAP_DESC depth{.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
                                                .NumDescriptors = 1};
         HRESULT result = m_device->CreateDescriptorHeap(&textures, IID_PPV_ARGS(&m_texture_heap));
@@ -1246,8 +1668,9 @@ private:
             m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         m_target_descriptor_size =
             m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        m_free_descriptors.reserve(k_max_textures);
-        for (UINT slot = k_max_textures; slot > 0; --slot) {
+        // The first is given out first, to the white texture: what rays read where there is none.
+        m_free_descriptors.reserve(m_descriptor_room);
+        for (UINT slot = m_descriptor_room; slot > 0; --slot) {
             m_free_descriptors.push_back(slot - 1);
         }
 
@@ -1278,6 +1701,9 @@ private:
         if (SUCCEEDED(result)) {
             result = m_upload_list->Close();
         }
+        if (SUCCEEDED(result) && (m_draws_meshes || m_traces_rays)) {
+            result = m_list.As(&m_list6);
+        }
         if (FAILED(result)) {
             return directx_error("Creating command lists", result);
         }
@@ -1295,7 +1721,8 @@ private:
                                        .OffsetInDescriptorsFromTableStart = 0};
         }
 
-        std::array<D3D12_ROOT_PARAMETER, std::max(k_graphics_parameters, k_compute_parameters)>
+        std::array<D3D12_ROOT_PARAMETER,
+                   std::max(k_graphics_parameters, k_compute_parameters) + k_ray_parameters>
             parameters{};
         for (UINT slot = 0; slot < k_storage_slots; ++slot) {
             D3D12_ROOT_PARAMETER& read = parameters[k_root_storage_read + slot];
@@ -1326,8 +1753,32 @@ private:
             table.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         }
 
-        // One sampler per slot, as ADR 0027 lists them.
-        std::array<D3D12_STATIC_SAMPLER_DESC, k_texture_slots> samplers{};
+        UINT parameter_count = compute ? k_compute_parameters : k_graphics_parameters;
+        // Of every size, and each from the heap's start.
+        std::array<D3D12_DESCRIPTOR_RANGE, 2> heap_ranges{};
+        for (std::size_t index = 0; index < heap_ranges.size(); ++index) {
+            heap_ranges[index] = D3D12_DESCRIPTOR_RANGE{
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = m_descriptor_room,
+                .BaseShaderRegister = 0,
+                .RegisterSpace = index == 0 ? k_ray_texture_space : k_ray_buffer_space,
+                .OffsetInDescriptorsFromTableStart = 0};
+        }
+        if (m_traces_rays) {
+            D3D12_ROOT_PARAMETER& scene = parameters[parameter_count + k_root_ray_scene];
+            scene.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+            scene.Descriptor = {k_ray_scene_binding, 0};
+            D3D12_ROOT_PARAMETER& surfaces = parameters[parameter_count + k_root_ray_surfaces];
+            surfaces.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+            surfaces.Descriptor = {0, k_ray_surface_space};
+            D3D12_ROOT_PARAMETER& heap = parameters[parameter_count + k_root_ray_heap];
+            heap.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            heap.DescriptorTable = {static_cast<UINT>(heap_ranges.size()), heap_ranges.data()};
+            parameter_count += k_ray_parameters;
+        }
+
+        // One sampler per slot, as ADR 0027 lists them, and the one that rays read with.
+        std::array<D3D12_STATIC_SAMPLER_DESC, k_texture_slots + 1> samplers{};
         for (UINT slot = 0; slot < k_texture_slots; ++slot) {
             D3D12_STATIC_SAMPLER_DESC& sampler = samplers[slot];
             const D3D12_TEXTURE_ADDRESS_MODE address = slot_sampler(slot) == SlotSampler::Repeat
@@ -1347,10 +1798,22 @@ private:
             sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         }
 
+        samplers.back() =
+            D3D12_STATIC_SAMPLER_DESC{.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+                                      .AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+                                      .AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+                                      .AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+                                      .MaxAnisotropy = 1,
+                                      .ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER,
+                                      .MaxLOD = D3D12_FLOAT32_MAX,
+                                      .ShaderRegister = 0,
+                                      .RegisterSpace = k_ray_surface_space,
+                                      .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL};
+
         const D3D12_ROOT_SIGNATURE_DESC desc{
-            .NumParameters = compute ? k_compute_parameters : k_graphics_parameters,
+            .NumParameters = parameter_count,
             .pParameters = parameters.data(),
-            .NumStaticSamplers = static_cast<UINT>(samplers.size()),
+            .NumStaticSamplers = k_texture_slots + (m_traces_rays ? 1u : 0u),
             .pStaticSamplers = samplers.data(),
             .Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         ComPtr<ID3DBlob> serialized;
@@ -1461,6 +1924,17 @@ private:
 
     void wait_for_gpu() {
         wait_for_fence(signal());
+        if (m_presenter.running()) {
+            // And the presenter, whose queue then has nothing left to do but show pictures.
+            m_presenter.wait_all_shown();
+            const UINT64 value = m_last_copy.load() + 1;
+            m_present_queue->Signal(m_present_fence.Get(), value);
+            m_last_copy = value;
+            if (m_present_fence->GetCompletedValue() < value &&
+                SUCCEEDED(m_present_fence->SetEventOnCompletion(value, m_fence_event))) {
+                WaitForSingleObject(m_fence_event, INFINITE);
+            }
+        }
         release_retired();
     }
 
@@ -1541,6 +2015,67 @@ private:
                                               static_cast<double>(m_timestamp_frequency));
             }
         }
+    }
+
+    // What kind of shader a DXIL file has is in the first number of its code.
+    static std::optional<std::string_view> dxil_problem(ShaderStage stage,
+                                                        std::span<const std::byte> code) {
+        const std::span<const std::byte> program = *shader_part(code, "DXIL");
+        std::uint32_t version = 0;
+        if (program.size() < sizeof(version)) {
+            return "Shader code is not valid DXIL";
+        }
+        std::memcpy(&version, program.data(), sizeof(version));
+        // Direct3D's own numbers for them.
+        const std::uint32_t expected = [stage]() -> std::uint32_t {
+            switch (stage) {
+            case ShaderStage::Fragment:
+                return 0;
+            case ShaderStage::Vertex:
+                return 1;
+            case ShaderStage::Compute:
+                return 5;
+            case ShaderStage::Mesh:
+                return 13;
+            case ShaderStage::Task:
+                return 14;
+            }
+            return ~0u;
+        }();
+        return version >> 16 == expected
+                   ? std::nullopt
+                   : std::optional<std::string_view>("The code is another stage's shader");
+    }
+
+    core::Result<void> check_dxbc(ShaderStage stage, std::span<const std::byte> code) {
+        // Direct3D 12 only reads the code when a pipeline is made, so it is checked here, and a
+        // shader that reads the wrong registers would draw garbage, so it is refused up front.
+        core::Result<ComPtr<ID3D11ShaderReflection>> reflection = reflect(code);
+        if (!reflection.has_value()) {
+            return core::Error{reflection.error().code,
+                               reflection.error().message +
+                                   " (is it DXBC, compiled for shader model 5.0?)"};
+        }
+        D3D11_SHADER_DESC shader{};
+        if (const HRESULT result = reflection.value()->GetDesc(&shader); FAILED(result)) {
+            return directx_error("Reading a shader's layout", result);
+        }
+        if (stage == ShaderStage::Task || stage == ShaderStage::Mesh) {
+            return invalid("Task and mesh shaders are compiled to DXIL (ADR 0205)");
+        }
+        const UINT kind = D3D11_SHVER_GET_TYPE(shader.Version);
+        const UINT expected = stage == ShaderStage::Vertex    ? D3D11_SHVER_VERTEX_SHADER
+                              : stage == ShaderStage::Compute ? D3D11_SHVER_COMPUTE_SHADER
+                                                              : D3D11_SHVER_PIXEL_SHADER;
+        if (kind != expected) {
+            return invalid(stage == ShaderStage::Vertex    ? "The code is not a vertex shader"
+                           : stage == ShaderStage::Compute ? "The code is not a compute shader"
+                                                           : "The code is not a pixel shader");
+        }
+        if (auto checked = check_bindings(*reflection.value().Get()); !checked.has_value()) {
+            return checked.error();
+        }
+        return {};
     }
 
     core::Result<ComPtr<ID3D11ShaderReflection>> reflect(std::span<const std::byte> code) {
@@ -1664,27 +2199,30 @@ private:
     core::Result<InputLayout> create_input_layout(std::span<const VertexAttribute> attributes,
                                                   std::span<const VertexAttribute> instances,
                                                   std::span<const std::byte> vertex_code) {
-        core::Result<ComPtr<ID3D11ShaderReflection>> reflected = reflect(vertex_code);
-        if (!reflected.has_value()) {
-            return reflected.error();
-        }
-        InputLayout layout{.reflection = std::move(reflected).value(), .elements = {}};
-        ID3D11ShaderReflection& reflection = *layout.reflection.Get();
-
-        D3D11_SHADER_DESC shader{};
-        if (const HRESULT result = reflection.GetDesc(&shader); FAILED(result)) {
-            return directx_error("Reading the vertex shader's inputs", result);
-        }
-
-        std::vector<D3D11_SIGNATURE_PARAMETER_DESC> inputs;
-        for (UINT index = 0; index < shader.InputParameters; ++index) {
-            D3D11_SIGNATURE_PARAMETER_DESC parameter{};
-            if (const HRESULT result = reflection.GetInputParameterDesc(index, &parameter);
-                FAILED(result)) {
+        InputLayout layout;
+        std::vector<VertexInput> inputs;
+        if (is_dxil(vertex_code)) {
+            inputs = dxil_inputs(vertex_code);
+        } else {
+            core::Result<ComPtr<ID3D11ShaderReflection>> reflected = reflect(vertex_code);
+            if (!reflected.has_value()) {
+                return reflected.error();
+            }
+            layout.reflection = std::move(reflected).value();
+            ID3D11ShaderReflection& reflection = *layout.reflection.Get();
+            D3D11_SHADER_DESC shader{};
+            if (const HRESULT result = reflection.GetDesc(&shader); FAILED(result)) {
                 return directx_error("Reading the vertex shader's inputs", result);
             }
-            if (parameter.SystemValueType == D3D_NAME_UNDEFINED) {
-                inputs.push_back(parameter);
+            for (UINT index = 0; index < shader.InputParameters; ++index) {
+                D3D11_SIGNATURE_PARAMETER_DESC parameter{};
+                if (const HRESULT result = reflection.GetInputParameterDesc(index, &parameter);
+                    FAILED(result)) {
+                    return directx_error("Reading the vertex shader's inputs", result);
+                }
+                if (parameter.SystemValueType == D3D_NAME_UNDEFINED) {
+                    inputs.push_back({parameter.SemanticName, parameter.SemanticIndex});
+                }
             }
         }
 
@@ -1695,16 +2233,15 @@ private:
                 if (attribute.location >= inputs.size()) {
                     continue;
                 }
-                const D3D11_SIGNATURE_PARAMETER_DESC& input = inputs[attribute.location];
+                const VertexInput& input = inputs[attribute.location];
                 layout.elements.push_back(D3D12_INPUT_ELEMENT_DESC{
-                    .SemanticName = input.SemanticName,
-                    .SemanticIndex = input.SemanticIndex,
+                    .SemanticName = input.name,
+                    .SemanticIndex = input.index,
                     .Format = to_directx(attribute.format),
                     .InputSlot = per_instance ? 1u : 0u,
                     .AlignedByteOffset = attribute.offset,
-                    .InputSlotClass = per_instance
-                                          ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
-                                          : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+                    .InputSlotClass = per_instance ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
+                                                   : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
                     .InstanceDataStepRate = per_instance ? 1u : 0u});
             }
         };
@@ -1717,8 +2254,8 @@ private:
             if (!provided) {
                 return invalid(std::format("The vertex shader reads input {} ({}{}), which the "
                                            "pipeline has no attribute for",
-                                           location, inputs[location].SemanticName,
-                                           inputs[location].SemanticIndex));
+                                           location, inputs[location].name,
+                                           inputs[location].index));
             }
         }
         return layout;
@@ -1738,8 +2275,8 @@ private:
         if (m_free_descriptors.empty()) {
             release_retired();
             if (m_free_descriptors.empty()) {
-                return invalid(std::format("At most {} textures can exist at once",
-                                           k_max_textures));
+                return invalid(
+                    std::format("At most {} textures can exist at once", m_descriptor_room));
             }
         }
 
@@ -1841,8 +2378,8 @@ private:
         if (m_free_descriptors.empty()) {
             release_retired();
             if (m_free_descriptors.empty()) {
-                return invalid(std::format("At most {} textures can exist at once",
-                                           k_max_textures));
+                return invalid(
+                    std::format("At most {} textures can exist at once", m_descriptor_room));
             }
         }
         const bool depth = is_depth(desc.format);
@@ -1916,8 +2453,44 @@ private:
         return handle;
     }
 
+    // Presents from a queue of its own where frames may have two pictures.
+    core::Result<void> create_swapchain(platform::SurfaceSize size) {
+        // A minimized window has no size yet. The swapchain is made as small as possible and
+        // resized once the window has one.
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = std::max(size.width, 1u);
+        desc.Height = std::max(size.height, 1u);
+        desc.Format = k_back_buffer_format;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = m_pairs ? k_pair_buffer_count : k_back_buffer_count;
+        desc.Scaling = DXGI_SCALING_NONE;
+        // Paced to the display by Present, like Vulkan's FIFO mode, while vsync is on.
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        // Lets frames with vsync off show at once, tearing, where Windows allows it (ADR 0099).
+        m_tearing = supports_tearing();
+        desc.Flags = m_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+
+        ComPtr<IDXGISwapChain1> swapchain;
+        HRESULT result =
+            m_factory->CreateSwapChainForHwnd(m_pairs ? m_present_queue.Get() : m_queue.Get(),
+                                              m_hwnd, &desc, nullptr, nullptr, &swapchain);
+        if (SUCCEEDED(result)) {
+            result = swapchain.As(&m_swapchain);
+        }
+        if (FAILED(result)) {
+            m_swapchain.Reset();
+            return directx_error("Creating the swapchain", result);
+        }
+        // The platform layer owns the window, so DXGI must not react to Alt+Enter itself.
+        m_factory->MakeWindowAssociation(m_hwnd, DXGI_MWA_NO_ALT_ENTER);
+        m_buffer_count = desc.BufferCount;
+        return {};
+    }
+
     core::Result<void> create_targets() {
-        for (UINT index = 0; index < k_back_buffer_count; ++index) {
+        for (UINT index = 0; index < m_buffer_count; ++index) {
             const HRESULT result =
                 m_swapchain->GetBuffer(index, IID_PPV_ARGS(&m_back_buffers[index]));
             if (FAILED(result)) {
@@ -1933,6 +2506,13 @@ private:
         const D3D12_RESOURCE_DESC back_buffer = m_back_buffers[0]->GetDesc();
         m_extent = platform::SurfaceSize{static_cast<std::uint32_t>(back_buffer.Width),
                                          back_buffer.Height};
+
+        if (m_pairs) {
+            if (auto made = create_pictures(); !made.has_value()) {
+                destroy_targets();
+                return made;
+            }
+        }
 
         D3D12_RESOURCE_DESC depth{};
         depth.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -1956,6 +2536,36 @@ private:
         }
         m_device->CreateDepthStencilView(m_depth_buffer.Get(), nullptr,
                                          m_depth_heap->GetCPUDescriptorHandleForHeapStart());
+        if (m_pairs && !m_presenter.running()) {
+            m_presenter.start(
+                [this](const HandedFrame& frame, PairPacer& pacer) { show_frame(frame, pacer); });
+        }
+        return {};
+    }
+
+    // Each frame's own two, as large as the window.
+    core::Result<void> create_pictures() {
+        D3D12_RESOURCE_DESC desc = m_back_buffers[0]->GetDesc();
+        // To be drawn through an sRGB view, and copied as it is.
+        desc.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_RENDER_TARGET_VIEW_DESC view{};
+        view.Format = k_render_target_format;
+        view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+        const D3D12_HEAP_PROPERTIES heap{.Type = D3D12_HEAP_TYPE_DEFAULT};
+        UINT place = k_pair_buffer_count;
+        for (FrameSlot& frame : m_frames) {
+            for (ComPtr<ID3D12Resource>& picture : frame.pictures) {
+                const HRESULT result = m_device->CreateCommittedResource(
+                    &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_PRESENT, nullptr,
+                    IID_PPV_ARGS(&picture));
+                if (FAILED(result)) {
+                    return directx_error("Creating the frames' pictures", result);
+                }
+                m_device->CreateRenderTargetView(picture.Get(), &view, target_descriptor(place));
+                ++place;
+            }
+        }
         return {};
     }
 
@@ -1963,6 +2573,11 @@ private:
     void destroy_targets() {
         for (ComPtr<ID3D12Resource>& buffer : m_back_buffers) {
             buffer.Reset();
+        }
+        for (FrameSlot& frame : m_frames) {
+            for (ComPtr<ID3D12Resource>& picture : frame.pictures) {
+                picture.Reset();
+            }
         }
         m_depth_buffer.Reset();
         m_extent = platform::SurfaceSize{};
@@ -2078,6 +2693,11 @@ private:
                               m_textures.size(), m_buffers.size(), m_shaders.size(),
                               m_pipelines.size());
         }
+        if (m_ray_meshes.size() > 0) {
+            DREAM_LOG_WARNING("The graphics device closed with {} ray meshes the game never "
+                              "destroyed",
+                              m_ray_meshes.size());
+        }
     }
 
     // Forwards what the debug layer has to say, since it has no callback of its own before
@@ -2165,7 +2785,7 @@ private:
             const BufferResource* const resource =
                 m_buffers.get(handle_cast<BufferResource>(handle));
             DREAM_VERIFY(resource != nullptr &&
-                             (resource->state == k_storage_read ||
+                             ((resource->state & k_shader_read) == k_shader_read ||
                               resource->state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
                          "Binding a storage buffer that doesn't exist");
             m_list->SetGraphicsRootShaderResourceView(k_root_storage_read + slot,
@@ -2181,7 +2801,8 @@ private:
         for (const BufferHandle handle : m_storage) {
             BufferResource* const buffer =
                 handle.is_valid() ? m_buffers.get(handle_cast<BufferResource>(handle)) : nullptr;
-            if (buffer == nullptr || buffer->state == state) {
+            // Shaders only read vertex buffers, which stay as they are.
+            if (buffer == nullptr || !buffer->writable || buffer->state == state) {
                 continue;
             }
             barriers[count++] = transition(buffer->buffer.Get(), buffer->state, state);
@@ -2203,14 +2824,19 @@ private:
         move_storage(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         m_list->SetPipelineState(resource->state.Get());
         upload_constants(m_uniforms, k_constant_block_bytes, k_root_uniforms, true);
+        upload_constants(std::span(m_draw_uniforms).first(m_draw_uniform_size), k_draw_block_bytes,
+                         k_root_draw_uniforms, true);
         for (UINT slot = 0; slot < k_storage_slots; ++slot) {
             const BufferResource* const buffer =
                 m_storage[slot].is_valid()
                     ? m_buffers.get(handle_cast<BufferResource>(m_storage[slot]))
                     : nullptr;
-            if (buffer != nullptr) {
+            if (buffer != nullptr && buffer->writable) {
                 m_list->SetComputeRootUnorderedAccessView(k_root_storage_write + slot,
                                                           buffer->buffer->GetGPUVirtualAddress());
+            } else if (buffer != nullptr) {
+                m_list->SetComputeRootShaderResourceView(k_root_storage_read + slot,
+                                                         buffer->buffer->GetGPUVirtualAddress());
             }
         }
         m_list->Dispatch(groups[0], groups[1], groups[2]);
@@ -2258,7 +2884,8 @@ private:
 
     void begin_render_pass(const ClearColor& color) override {
         DREAM_VERIFY(m_in_frame && !m_in_pass, "Render pass started in the wrong place");
-        const D3D12_CPU_DESCRIPTOR_HANDLE target = target_descriptor(m_back_buffer);
+        const D3D12_CPU_DESCRIPTOR_HANDLE target = target_descriptor(m_window_view);
+        m_window_drawn = true;
         const D3D12_CPU_DESCRIPTOR_HANDLE depth =
             m_depth_heap->GetCPUDescriptorHandleForHeapStart();
         m_list->OMSetRenderTargets(1, &target, FALSE, &depth);
@@ -2637,6 +3264,308 @@ private:
                                 0);
     }
 
+    void draw_mesh_tasks(std::uint32_t groups) override {
+        if (!m_draws_meshes || groups == 0) {
+            return;
+        }
+        DREAM_VERIFY(m_in_pass, "Drawing outside a render pass");
+        m_list6->DispatchMesh(groups, 1, 1);
+    }
+
+    bool build_ray_scene(std::span<const RayInstance> instances) override {
+        DREAM_VERIFY(!m_in_pass, "Ray scenes are built between render passes");
+        if (!m_traces_rays) {
+            return false;
+        }
+        FrameSlot& frame = m_frames[m_frame_index];
+        core::Result<void> made = build_ray_meshes(instances);
+        if (made.has_value()) {
+            made = make_ray_room(frame, instances.size());
+        }
+        if (!made.has_value()) {
+            if (!m_warned_rays) {
+                DREAM_LOG_WARNING("No rays this frame: {}", made.error().message);
+                m_warned_rays = true;
+            }
+            return false;
+        }
+        std::size_t count = 0;
+        for (const RayInstance& instance : instances) {
+            const RayMeshResource* const mesh =
+                m_ray_meshes.get(handle_cast<RayMeshResource>(instance.mesh));
+            if (mesh == nullptr || !mesh->ready) {
+                continue;
+            }
+            const BufferResource* const vertices =
+                m_buffers.get(handle_cast<BufferResource>(mesh->desc.vertices));
+            const BufferResource* const indices =
+                m_buffers.get(handle_cast<BufferResource>(mesh->desc.indices));
+            if (vertices == nullptr || indices == nullptr) {
+                continue;
+            }
+            RaySurface surface{.vertices = vertices->descriptor.value_or(0),
+                               .indices = indices->descriptor.value_or(0),
+                               .first_index = mesh->desc.first_index,
+                               .stride = mesh->desc.vertex_stride / UINT{sizeof(float)},
+                               .values = instance.values};
+            for (std::size_t at = 0; at < surface.textures.size(); ++at) {
+                const TextureResource* const texture =
+                    m_textures.get(handle_cast<TextureResource>(instance.textures[at]));
+                surface.textures[at] =
+                    texture != nullptr ? texture->descriptor : m_white_texture.descriptor;
+            }
+            std::memcpy(frame.ray_surface_upload.mapped + count * sizeof(surface), &surface,
+                        sizeof(surface));
+            D3D12_RAYTRACING_INSTANCE_DESC written{};
+            static_assert(sizeof(written.Transform) == sizeof(instance.to_world));
+            std::memcpy(written.Transform, instance.to_world.data(), sizeof(written.Transform));
+            written.InstanceMask = instance.mask;
+            written.Flags =
+                static_cast<UINT>(D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE) |
+                (instance.has_holes
+                     ? static_cast<UINT>(D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE)
+                     : 0u);
+            written.AccelerationStructure = mesh->built->GetGPUVirtualAddress();
+            std::memcpy(frame.ray_instances.mapped + count * sizeof(written), &written,
+                        sizeof(written));
+            ++count;
+        }
+        if (count > 0) {
+            // Left as it was after the last frame, it can be copied to without a word.
+            m_list->CopyBufferRegion(frame.ray_surfaces.Get(), 0,
+                                     frame.ray_surface_upload.resource.Get(), 0,
+                                     count * sizeof(RaySurface));
+            const D3D12_RESOURCE_BARRIER to_read =
+                transition(frame.ray_surfaces.Get(), D3D12_RESOURCE_STATE_COPY_DEST, k_shader_read);
+            m_list->ResourceBarrier(1, &to_read);
+        }
+
+        // The meshes are whole before the scene is built from them, and it before rays go through.
+        wait_for_ray_builds();
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
+        build.DestAccelerationStructureData = frame.ray_scene->GetGPUVirtualAddress();
+        build.ScratchAccelerationStructureData = frame.ray_scratch->GetGPUVirtualAddress();
+        build.Inputs = ray_scene_inputs(count, frame.ray_instances.address);
+        m_list6->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
+        wait_for_ray_builds();
+
+        const D3D12_GPU_VIRTUAL_ADDRESS scene = frame.ray_scene->GetGPUVirtualAddress();
+        const D3D12_GPU_VIRTUAL_ADDRESS surfaces = frame.ray_surfaces->GetGPUVirtualAddress();
+        const D3D12_GPU_DESCRIPTOR_HANDLE heap = texture_gpu_descriptor(0);
+        m_list->SetGraphicsRootShaderResourceView(k_graphics_parameters + k_root_ray_scene, scene);
+        m_list->SetGraphicsRootShaderResourceView(k_graphics_parameters + k_root_ray_surfaces,
+                                                  surfaces);
+        m_list->SetGraphicsRootDescriptorTable(k_graphics_parameters + k_root_ray_heap, heap);
+        m_list->SetComputeRootShaderResourceView(k_compute_parameters + k_root_ray_scene, scene);
+        m_list->SetComputeRootShaderResourceView(k_compute_parameters + k_root_ray_surfaces,
+                                                 surfaces);
+        m_list->SetComputeRootDescriptorTable(k_compute_parameters + k_root_ray_heap, heap);
+        return true;
+    }
+
+    // Memory that only the GPU uses, for what scenes for rays are made of.
+    core::Result<ComPtr<ID3D12Resource>> create_gpu_buffer(UINT64 size,
+                                                           D3D12_RESOURCE_STATES state) {
+        const D3D12_HEAP_PROPERTIES heap{.Type = D3D12_HEAP_TYPE_DEFAULT};
+        D3D12_RESOURCE_DESC desc = buffer_desc(size);
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        ComPtr<ID3D12Resource> buffer;
+        if (const HRESULT result = m_device->CreateCommittedResource(
+                &heap, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(&buffer));
+            FAILED(result)) {
+            return directx_error("Making memory for rays", result);
+        }
+        return buffer;
+    }
+
+    // A place in the descriptor heap from which shaders read the buffer's numbers. False without
+    // one left.
+    bool make_raw_view(BufferResource& buffer) {
+        if (buffer.descriptor.has_value()) {
+            return true;
+        }
+        if (m_free_descriptors.empty()) {
+            release_retired();
+            if (m_free_descriptors.empty()) {
+                return false;
+            }
+        }
+        buffer.descriptor = m_free_descriptors.back();
+        m_free_descriptors.pop_back();
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = DXGI_FORMAT_R32_TYPELESS;
+        view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Buffer.NumElements = buffer.size / 4;
+        view.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+        m_device->CreateShaderResourceView(buffer.buffer.Get(), &view,
+                                           texture_cpu_descriptor(*buffer.descriptor));
+        return true;
+    }
+
+    static D3D12_RAYTRACING_GEOMETRY_DESC ray_geometry(const RayMeshDesc& desc,
+                                                       const BufferResource& vertices,
+                                                       const BufferResource& indices) {
+        D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
+        geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC& triangles = geometry.Triangles;
+        triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+        triangles.VertexCount = vertices.size / desc.vertex_stride;
+        triangles.VertexBuffer = {vertices.buffer->GetGPUVirtualAddress(), desc.vertex_stride};
+        triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
+        triangles.IndexCount = desc.index_count;
+        triangles.IndexBuffer = indices.buffer->GetGPUVirtualAddress() +
+                                UINT64{desc.first_index} * sizeof(std::uint32_t);
+        return geometry;
+    }
+
+    // One that `changes` is built in every frame, so quickly rather than well.
+    static D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS
+    ray_mesh_inputs(const D3D12_RAYTRACING_GEOMETRY_DESC& geometry, bool changes) {
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
+        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        inputs.Flags = changes
+                           ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD
+                           : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        inputs.NumDescs = 1;
+        inputs.pGeometryDescs = &geometry;
+        return inputs;
+    }
+
+    static D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS
+    ray_scene_inputs(std::size_t count, D3D12_GPU_VIRTUAL_ADDRESS instances) {
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
+        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        inputs.NumDescs = static_cast<UINT>(count);
+        inputs.InstanceDescs = instances;
+        return inputs;
+    }
+
+    // What is built before this is whole before anything after it reads it.
+    void wait_for_ray_builds() {
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        m_list->ResourceBarrier(1, &barrier);
+    }
+
+    // Builds the ray meshes made since the last scene, and those of `instances` that change, side
+    // by side.
+    core::Result<void> build_ray_meshes(std::span<const RayInstance> instances) {
+        // Each frame ends with a signal, so this differs from the last one's.
+        const UINT64 this_frame = m_fence_value + 1;
+        std::vector<core::Handle<RayMeshResource>> wanted = m_unbuilt_ray_meshes;
+        bool any_changes = false;
+        for (const RayInstance& instance : instances) {
+            const auto handle = handle_cast<RayMeshResource>(instance.mesh);
+            RayMeshResource* const mesh = m_ray_meshes.get(handle);
+            if (mesh != nullptr && mesh->desc.changes && mesh->built_in != this_frame) {
+                mesh->built_in = this_frame;
+                mesh->ready = false;
+                any_changes = true;
+                wanted.push_back(handle);
+            }
+        }
+        struct Build {
+            core::Handle<RayMeshResource> mesh;
+            D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
+            UINT64 scratch = 0;
+        };
+        std::vector<Build> builds;
+        UINT64 total = 0;
+        constexpr UINT64 k_align = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+        for (const core::Handle<RayMeshResource> handle : wanted) {
+            const RayMeshResource* const mesh = m_ray_meshes.get(handle);
+            const BufferResource* const vertices =
+                mesh != nullptr ? m_buffers.get(handle_cast<BufferResource>(mesh->desc.vertices))
+                                : nullptr;
+            const BufferResource* const indices =
+                mesh != nullptr ? m_buffers.get(handle_cast<BufferResource>(mesh->desc.indices))
+                                : nullptr;
+            if (vertices == nullptr || indices == nullptr) {
+                continue;
+            }
+            builds.push_back({handle, ray_geometry(mesh->desc, *vertices, *indices), total});
+            total += (mesh->scratch_size + k_align - 1) / k_align * k_align;
+        }
+        if (builds.empty()) {
+            m_unbuilt_ray_meshes.clear();
+            return {};
+        }
+        core::Result<ComPtr<ID3D12Resource>> scratch =
+            create_gpu_buffer(total, D3D12_RESOURCE_STATE_COMMON);
+        if (!scratch.has_value()) {
+            // The next scene tries again.
+            return scratch.error();
+        }
+        m_unbuilt_ray_meshes.clear();
+        if (any_changes) {
+            // The last frame's rays go through these same meshes.
+            wait_for_ray_builds();
+        }
+        for (const Build& one : builds) {
+            RayMeshResource& mesh = *m_ray_meshes.get(one.mesh);
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
+            build.DestAccelerationStructureData = mesh.built->GetGPUVirtualAddress();
+            build.ScratchAccelerationStructureData =
+                scratch.value()->GetGPUVirtualAddress() + one.scratch;
+            build.Inputs = ray_mesh_inputs(one.geometry, mesh.desc.changes);
+            m_list6->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
+            mesh.ready = true;
+        }
+        retire(Retired{.resource = std::move(scratch).value()});
+        return {};
+    }
+
+    // Makes room for a frame's scene of `count` instances, with some to spare.
+    core::Result<void> make_ray_room(FrameSlot& frame, std::size_t count) {
+        if (frame.ray_scene && count <= frame.ray_room) {
+            return {};
+        }
+        for (ComPtr<ID3D12Resource>* const old :
+             {std::addressof(frame.ray_scene), std::addressof(frame.ray_scratch),
+              std::addressof(frame.ray_surfaces), std::addressof(frame.ray_instances.resource),
+              std::addressof(frame.ray_surface_upload.resource)}) {
+            if (*old) {
+                retire(Retired{.resource = std::move(*old)});
+            }
+            old->Reset();
+        }
+        const std::size_t room = std::max<std::size_t>(count + count / 2, 256);
+        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs =
+            ray_scene_inputs(room, 0);
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes{};
+        m_device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &sizes);
+        core::Result<UploadBuffer> written =
+            create_upload_buffer(room * sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
+        core::Result<UploadBuffer> upload = create_upload_buffer(room * sizeof(RaySurface));
+        core::Result<ComPtr<ID3D12Resource>> surfaces =
+            create_gpu_buffer(room * sizeof(RaySurface), D3D12_RESOURCE_STATE_COMMON);
+        core::Result<ComPtr<ID3D12Resource>> scratch =
+            create_gpu_buffer(sizes.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_COMMON);
+        core::Result<ComPtr<ID3D12Resource>> scene = create_gpu_buffer(
+            sizes.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        for (const core::Error* const problem : {written.has_value() ? nullptr : &written.error(),
+                                                 upload.has_value() ? nullptr : &upload.error(),
+                                                 surfaces.has_value() ? nullptr : &surfaces.error(),
+                                                 scratch.has_value() ? nullptr : &scratch.error(),
+                                                 scene.has_value() ? nullptr : &scene.error()}) {
+            if (problem != nullptr) {
+                return *problem;
+            }
+        }
+        frame.ray_instances = std::move(written).value();
+        frame.ray_surface_upload = std::move(upload).value();
+        frame.ray_surfaces = std::move(surfaces).value();
+        frame.ray_scratch = std::move(scratch).value();
+        frame.ray_scene = std::move(scene).value();
+        frame.ray_room = room;
+        return {};
+    }
+
     // Binds what an instanced draw reads.
     void flush_instances() {
         DREAM_VERIFY(m_in_pass, "Drawing outside a render pass");
@@ -2682,7 +3611,12 @@ private:
     bool m_vsync = true;
     bool m_tearing = false;
     ComPtr<ID3D12Device> m_device;
+    // The same, where the device traces rays.
+    ComPtr<ID3D12Device5> m_device5;
     DeviceFeatures m_features;
+    bool m_draws_meshes = false;
+    bool m_traces_rays = false;
+    bool m_warned_rays = false;
     // The pipelines kept between runs, and the bytes they were read from, which it still reads.
     // Null until use_pipeline_cache (ADR 0168).
     std::vector<std::byte> m_library_bytes;
@@ -2724,6 +3658,7 @@ private:
     ComPtr<ID3D12DescriptorHeap> m_depth_heap;
     UINT m_texture_descriptor_size = 0;
     UINT m_target_descriptor_size = 0;
+    UINT m_descriptor_room = 0;
     std::vector<UINT> m_free_descriptors;
     std::deque<Retired> m_retired;
     std::vector<Retired> m_frame_retired;
@@ -2731,6 +3666,8 @@ private:
     std::array<FrameSlot, k_frames_in_flight> m_frames;
     std::size_t m_frame_index = 0;
     ComPtr<ID3D12GraphicsCommandList> m_list;
+    // The same, for mesh shaders and rays, where the device has either.
+    ComPtr<ID3D12GraphicsCommandList6> m_list6;
     // Each upload's, with the fence value it waits for, oldest first.
     struct UploadAllocator {
         UINT64 fence_value = 0;
@@ -2743,9 +3680,34 @@ private:
     TextureResource m_far_depth_texture;
 
     ComPtr<IDXGISwapChain3> m_swapchain;
-    std::array<ComPtr<ID3D12Resource>, k_back_buffer_count> m_back_buffers;
+    HWND m_hwnd = nullptr;
+    std::array<ComPtr<ID3D12Resource>, k_pair_buffer_count> m_back_buffers;
+    UINT m_buffer_count = k_back_buffer_count;
     ComPtr<ID3D12Resource> m_depth_buffer;
-    UINT m_back_buffer = 0;
+    // What passes into the window draw into: one of those, or a frame's picture, in the state of a
+    // render target while a frame is recorded; and where its view is.
+    ID3D12Resource* m_window_target = nullptr;
+    UINT m_window_view = 0;
+    bool m_window_drawn = false;
+    std::size_t m_picture_count = 1;
+
+    // Frames of two pictures (ADR 0205). The swapchain belongs to the presenter while m_pairs,
+    // between the frames' thread having waited for it in wait_for_gpu and handing it a frame.
+    struct Copy {
+        ComPtr<ID3D12CommandAllocator> allocator;
+        UINT64 fence_value = 0;
+    };
+    ComPtr<ID3D12CommandQueue> m_present_queue;
+    ComPtr<ID3D12Fence> m_present_fence;
+    std::atomic<UINT64> m_last_copy = 0;
+    std::array<Copy, k_pair_buffer_count> m_copies;
+    std::size_t m_next_copy = 0;
+    ComPtr<ID3D12GraphicsCommandList> m_copy_list;
+    EventHandle m_presenter_event;
+    bool m_pairs_asked = false;
+    bool m_pairs = false;
+    std::atomic<HRESULT> m_show_result = S_OK;
+    PairPresenter<HandedFrame> m_presenter;
     platform::SurfaceSize m_extent;
     platform::SurfaceSize m_requested_size;
     bool m_was_attached = false;
@@ -2780,6 +3742,8 @@ private:
     core::HandlePool<BufferResource> m_buffers;
     core::HandlePool<ShaderResource> m_shaders;
     core::HandlePool<PipelineResource> m_pipelines;
+    core::HandlePool<RayMeshResource> m_ray_meshes;
+    std::vector<core::Handle<RayMeshResource>> m_unbuilt_ray_meshes;
 
     ComPtr<ID3D12QueryHeap> m_timestamps;
     ComPtr<ID3D12Resource> m_timestamp_readback;

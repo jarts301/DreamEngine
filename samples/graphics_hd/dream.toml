@@ -25,7 +25,7 @@ drag = ["mouse:left", "touch"]
 # Keeps what the driver makes of the shaders, so later runs start sooner (ADR 0168).
 [rhi]
 pipeline_cache = true
-# Shows pictures made between frames, with Vulkan, where the graphics card can (ADR 0204).
+# Shows pictures made between frames, with Vulkan and Direct3D, where the card can (ADR 0204).
 frame_pairs = true
 
 [modules.windows]

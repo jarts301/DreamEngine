@@ -18,15 +18,15 @@ struct ClusterDraw {
     uint4 counts;
 };
 [[vk::binding(8, 0)]]
-ConstantBuffer<ClusterDraw> cluster_draw;
+ConstantBuffer<ClusterDraw> cluster_draw : register(b2);
 
 // As renderer::MeshClusters lays them out. A cluster is three elements: the ball around it; the cone
 // of its triangles' normals; and its first vertex, its first triangle, and how many of each.
 [[vk::binding(10, 0)]]
-StructuredBuffer<uint4> clusters;
+StructuredBuffer<uint4> clusters : register(t8);
 // renderer::MeshVertex, 14 numbers each.
 [[vk::binding(11, 0)]]
-StructuredBuffer<float> mesh_vertices;
+StructuredBuffer<float> mesh_vertices : register(t9);
 
 static const uint k_clusters_per_task = 32;
 

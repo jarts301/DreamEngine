@@ -43,7 +43,7 @@ struct ScreenUniforms {
 #if defined(DREAM_SCREEN_PER_DRAW)
 // Where the scene's block is in its place.
 [[vk::binding(8, 0)]]
-ConstantBuffer<ScreenUniforms> screen;
+ConstantBuffer<ScreenUniforms> screen : register(b2);
 #else
 [[vk::binding(0, 0)]]
 ConstantBuffer<ScreenUniforms> screen : register(b0);

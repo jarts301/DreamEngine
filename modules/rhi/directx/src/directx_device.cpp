@@ -2,9 +2,11 @@
 #include "dream/core/handle.h"
 #include "dream/core/log.h"
 #include "dream/core/module_registry.h"
+#include "dream/rhi/pair_pacer.h"
 #include "dream/rhi/rhi.h"
 
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <d3d11sdklayers.h>
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
@@ -14,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -68,6 +71,30 @@ constexpr DXGI_FORMAT k_back_buffer_format = DXGI_FORMAT_B8G8R8A8_UNORM;
 constexpr DXGI_FORMAT k_render_target_format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 constexpr DXGI_FORMAT k_depth_format = DXGI_FORMAT_D32_FLOAT;
 constexpr UINT k_back_buffer_count = 2;
+// Enough that the thread that shows frames of two pictures never waits long for one (ADR 0205).
+constexpr UINT k_pair_buffer_count = 4;
+
+// A texture that the frames' device draws and the presenter's device copies to the window.
+struct SharedPicture {
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> target;
+    ComPtr<ID3D11Texture2D> for_presenter;
+};
+
+// What a frame draws, where frames may have two pictures, and the last frame handed to the
+// presenter with them.
+struct PicturePair {
+    std::array<SharedPicture, 2> pictures;
+    std::uint64_t handed = 0;
+};
+
+// A drawn frame, for the presenter to show.
+struct HandedFrame {
+    UINT64 drawn = 0;
+    std::array<ID3D11Texture2D*, 2> pictures{};
+    std::size_t count = 1;
+    bool vsync = true;
+};
 
 #if defined(NDEBUG)
 constexpr bool k_debug_layer_by_default = false;
@@ -229,6 +256,10 @@ public:
 
     ~DirectXDevice() override {
         warn_about_leftovers();
+        m_presenter.stop();
+        if (m_presenter_event != nullptr) {
+            CloseHandle(m_presenter_event);
+        }
         if (m_context) {
             m_context->ClearState();
             m_context->Flush();
@@ -244,6 +275,13 @@ public:
             return result;
         }
         create_timing_queries();
+        if (config.get_bool("rhi.frame_pairs").value_or(false)) {
+            if (const HRESULT result = create_presenter(); FAILED(result)) {
+                DREAM_LOG_WARNING("Frames have one picture: {}",
+                                  directx_error("Making a device to show them", result).message);
+                m_present_device.Reset();
+            }
+        }
 
         constexpr std::array k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255},
                                            std::byte{255}};
@@ -276,32 +314,10 @@ public:
         if (win32 == nullptr || win32->window == nullptr) {
             return invalid("DirectX needs a Windows window here");
         }
-        const auto hwnd = static_cast<HWND>(win32->window);
-
-        // A minimized window has no size yet. The swapchain is made as small as possible and
-        // resized once the window has one.
-        DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Width = std::max(size.width, 1u);
-        desc.Height = std::max(size.height, 1u);
-        desc.Format = k_back_buffer_format;
-        desc.SampleDesc.Count = 1;
-        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        desc.BufferCount = k_back_buffer_count;
-        desc.Scaling = DXGI_SCALING_NONE;
-        // Paced to the display by Present, like Vulkan's FIFO mode, while vsync is on.
-        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-        // Lets frames with vsync off show at once, tearing, where Windows allows it (ADR 0099).
-        m_tearing = supports_tearing();
-        desc.Flags = m_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-
-        const HRESULT result = m_factory->CreateSwapChainForHwnd(m_device.Get(), hwnd, &desc,
-                                                                 nullptr, nullptr, &m_swapchain);
-        if (FAILED(result)) {
-            return directx_error("Creating the swapchain", result);
+        m_hwnd = static_cast<HWND>(win32->window);
+        if (auto made = create_swapchain(size); !made.has_value()) {
+            return made;
         }
-        // The platform layer owns the window, so DXGI must not react to Alt+Enter itself.
-        m_factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
 
         m_was_attached = true;
         m_requested_size = size;
@@ -320,8 +336,28 @@ public:
         if (!m_swapchain) {
             return;
         }
+        m_presenter.stop();
         destroy_targets();
         m_swapchain.Reset();
+    }
+
+    bool supports_frame_pairs() const override {
+        return m_present_device != nullptr;
+    }
+
+    void use_frame_pairs(bool enabled) override {
+        m_pairs_asked = enabled;
+    }
+
+    bool begin_second_picture() override {
+        DREAM_VERIFY(!m_in_pass, "The second picture starts between render passes");
+        if (!m_pairs || m_picture_count == 2 || !m_window_drawn) {
+            return false;
+        }
+        m_picture_count = 2;
+        m_window_drawn = false;
+        m_render_target = m_picture_pairs[m_pair].pictures[1].target;
+        return true;
     }
 
     void resize_surface(platform::SurfaceSize size) override {
@@ -643,6 +679,19 @@ public:
         if (!m_swapchain) {
             return no_frame;
         }
+        if (auto shown = presented(m_show_result.exchange(S_OK)); !shown.has_value()) {
+            return shown.error();
+        }
+        if (const bool pairs = m_pairs_asked && supports_frame_pairs(); pairs != m_pairs) {
+            // The swapchain belongs to the device it was made with.
+            const platform::SurfaceSize size = m_requested_size;
+            detach_surface();
+            m_pairs = pairs;
+            if (auto made = create_swapchain(size); !made.has_value()) {
+                return made.error();
+            }
+            m_needs_resize = true;
+        }
         if (m_needs_resize) {
             if (auto resized = resize_targets(); !resized.has_value()) {
                 return resized.error();
@@ -651,6 +700,17 @@ public:
         // A minimized window has no size, so its frames are skipped until it gets one again.
         if (!m_render_target || m_extent.width == 0 || m_extent.height == 0) {
             return no_frame;
+        }
+
+        if (m_pairs) {
+            // Its pictures are on their way to the window, and their copies there done, before they
+            // are drawn anew.
+            m_pair = (m_pair + 1) % m_picture_pairs.size();
+            m_presenter.wait_shown(m_picture_pairs[m_pair].handed);
+            m_context4->Wait(m_copied.Get(), m_last_copy.load());
+            m_render_target = m_picture_pairs[m_pair].pictures[0].target;
+            m_picture_count = 1;
+            m_window_drawn = false;
         }
 
         m_in_frame = true;
@@ -681,12 +741,33 @@ public:
             m_capture_requested = false;
             capture_back_buffer();
         }
-        const HRESULT result = m_swapchain->Present(
-            m_vsync ? 1 : 0, !m_vsync && m_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        HRESULT result = S_OK;
+        if (m_pairs) {
+            PicturePair& pair = m_picture_pairs[m_pair];
+            result = m_context4->Signal(m_drawn.Get(), ++m_last_drawn);
+            m_context->Flush();
+            pair.handed = m_presenter.hand({.drawn = m_last_drawn,
+                                            .pictures = {pair.pictures[0].for_presenter.Get(),
+                                                         pair.pictures[1].for_presenter.Get()},
+                                            .count = m_picture_count,
+                                            .vsync = m_vsync});
+        } else {
+            result = present(m_vsync);
+        }
         log_debug_messages();
         if (m_frame_error.has_value()) {
             return *m_frame_error;
         }
+        return presented(result);
+    }
+
+private:
+    HRESULT present(bool vsync) {
+        return m_swapchain->Present(vsync ? 1 : 0,
+                                    !vsync && m_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    }
+
+    core::Result<void> presented(HRESULT result) const {
         if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET) {
             return directx_error("Presenting a frame: the graphics device was lost",
                                  m_device->GetDeviceRemovedReason());
@@ -698,7 +779,128 @@ public:
         return {};
     }
 
-private:
+    // A second device on the same card, whose only work is to copy pictures to the window and show
+    // them: a device's commands come from one thread at a time, and the frames' has them (ADR
+    // 0205). Needs Windows 10 1703. Without it, frames have one picture.
+    HRESULT create_presenter() {
+        ComPtr<ID3D11Device5> device5;
+        HRESULT result = m_device.As(&device5);
+        if (SUCCEEDED(result)) {
+            result = m_context.As(&m_context4);
+        }
+        constexpr std::array k_levels{D3D_FEATURE_LEVEL_11_0};
+        if (SUCCEEDED(result)) {
+            result = D3D11CreateDevice(m_adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                       D3D11_CREATE_DEVICE_BGRA_SUPPORT, k_levels.data(),
+                                       static_cast<UINT>(k_levels.size()), D3D11_SDK_VERSION,
+                                       &m_present_device, nullptr, &m_present_context);
+        }
+        ComPtr<ID3D11Device5> present5;
+        if (SUCCEEDED(result)) {
+            result = m_present_device.As(&present5);
+        }
+        if (SUCCEEDED(result)) {
+            result = m_present_context.As(&m_present_context4);
+        }
+        if (SUCCEEDED(result)) {
+            result = device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_drawn));
+        }
+        if (SUCCEEDED(result)) {
+            result = present5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&m_copies));
+        }
+        HANDLE shared = nullptr;
+        if (SUCCEEDED(result)) {
+            result = m_copies->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &shared);
+        }
+        if (SUCCEEDED(result)) {
+            result = device5->OpenSharedFence(shared, IID_PPV_ARGS(&m_copied));
+            CloseHandle(shared);
+        }
+        m_presenter_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (SUCCEEDED(result) && m_presenter_event == nullptr) {
+            result = HRESULT_FROM_WIN32(GetLastError());
+        }
+        // Ahead of the frame that is being drawn when a picture is due, where the system lets it.
+        ComPtr<IDXGIDevice> dxgi;
+        if (SUCCEEDED(result) && SUCCEEDED(m_present_device.As(&dxgi))) {
+            static_cast<void>(dxgi->SetGPUThreadPriority(7));
+        }
+        return result;
+    }
+
+    core::Result<void> create_pictures() {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = m_extent.width;
+        desc.Height = m_extent.height;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = k_render_target_format;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+        for (PicturePair& pair : m_picture_pairs) {
+            for (SharedPicture& picture : pair.pictures) {
+                HRESULT result = m_device->CreateTexture2D(&desc, nullptr, &picture.texture);
+                if (SUCCEEDED(result)) {
+                    result = m_device->CreateRenderTargetView(picture.texture.Get(), nullptr,
+                                                              &picture.target);
+                }
+                ComPtr<IDXGIResource> resource;
+                if (SUCCEEDED(result)) {
+                    result = picture.texture.As(&resource);
+                }
+                HANDLE shared = nullptr;
+                if (SUCCEEDED(result)) {
+                    result = resource->GetSharedHandle(&shared);
+                }
+                if (SUCCEEDED(result)) {
+                    result = m_present_device->OpenSharedResource(
+                        shared, IID_PPV_ARGS(&picture.for_presenter));
+                }
+                if (FAILED(result)) {
+                    return directx_error("Creating the frames' pictures", result);
+                }
+            }
+        }
+        m_render_target = m_picture_pairs[m_pair].pictures[0].target;
+        return {};
+    }
+
+    // On the presenter's thread: shows a frame's first picture once it is drawn, and the second
+    // half a frame later, which is copied right after the first is shown.
+    void show_frame(const HandedFrame& frame, PairPacer& pacer) {
+        HRESULT result = S_OK;
+        if (m_drawn->GetCompletedValue() < frame.drawn) {
+            result = m_drawn->SetEventOnCompletion(frame.drawn, m_presenter_event);
+            if (SUCCEEDED(result)) {
+                WaitForSingleObject(m_presenter_event, INFINITE);
+            }
+        }
+        pacer.drawn();
+        for (std::size_t index = 0; index < frame.count && SUCCEEDED(result); ++index) {
+            // With a flip model swapchain, buffer 0 is always the next one.
+            ComPtr<ID3D11Texture2D> buffer;
+            result = m_swapchain->GetBuffer(0, IID_PPV_ARGS(&buffer));
+            if (SUCCEEDED(result)) {
+                m_present_context->CopyResource(buffer.Get(), frame.pictures[index]);
+                const UINT64 copy = m_last_copy.load() + 1;
+                result = m_present_context4->Signal(m_copies.Get(), copy);
+                m_last_copy = copy;
+                m_present_context->Flush();
+            }
+            if (index == 1) {
+                pacer.wait_for_second();
+            }
+            if (SUCCEEDED(result)) {
+                result = present(frame.vsync);
+            }
+        }
+        if (FAILED(result)) {
+            m_show_result = result;
+        }
+    }
+
     core::Result<void> create_device(const core::Config& config) {
         const bool wants_debug =
             config.get_bool("rhi.directx.debug").value_or(k_debug_layer_by_default);
@@ -1233,6 +1435,36 @@ private:
         return texture;
     }
 
+    // Made with the presenter's device where frames may have two pictures.
+    core::Result<void> create_swapchain(platform::SurfaceSize size) {
+        // A minimized window has no size yet. The swapchain is made as small as possible and
+        // resized once the window has one.
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = std::max(size.width, 1u);
+        desc.Height = std::max(size.height, 1u);
+        desc.Format = k_back_buffer_format;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = m_pairs ? k_pair_buffer_count : k_back_buffer_count;
+        desc.Scaling = DXGI_SCALING_NONE;
+        // Paced to the display by Present, like Vulkan's FIFO mode, while vsync is on.
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        // Lets frames with vsync off show at once, tearing, where Windows allows it (ADR 0099).
+        m_tearing = supports_tearing();
+        desc.Flags = m_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+
+        const HRESULT result =
+            m_factory->CreateSwapChainForHwnd(m_pairs ? m_present_device.Get() : m_device.Get(),
+                                              m_hwnd, &desc, nullptr, nullptr, &m_swapchain);
+        if (FAILED(result)) {
+            return directx_error("Creating the swapchain", result);
+        }
+        // The platform layer owns the window, so DXGI must not react to Alt+Enter itself.
+        m_factory->MakeWindowAssociation(m_hwnd, DXGI_MWA_NO_ALT_ENTER);
+        return {};
+    }
+
     core::Result<void> create_targets() {
         ComPtr<ID3D11Texture2D> back_buffer;
         HRESULT result = m_swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer));
@@ -1243,12 +1475,23 @@ private:
         back_buffer->GetDesc(&back_buffer_desc);
         m_extent = platform::SurfaceSize{back_buffer_desc.Width, back_buffer_desc.Height};
 
-        D3D11_RENDER_TARGET_VIEW_DESC view_desc{};
-        view_desc.Format = k_render_target_format;
-        view_desc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-        result = m_device->CreateRenderTargetView(back_buffer.Get(), &view_desc, &m_render_target);
-        if (FAILED(result)) {
-            return directx_error("Creating the window's render target", result);
+        back_buffer.Reset();
+        if (m_pairs) {
+            if (auto made = create_pictures(); !made.has_value()) {
+                return made;
+            }
+        } else {
+            result = m_swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer));
+            D3D11_RENDER_TARGET_VIEW_DESC view_desc{};
+            view_desc.Format = k_render_target_format;
+            view_desc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            if (SUCCEEDED(result)) {
+                result = m_device->CreateRenderTargetView(back_buffer.Get(), &view_desc,
+                                                          &m_render_target);
+            }
+            if (FAILED(result)) {
+                return directx_error("Creating the window's render target", result);
+            }
         }
 
         D3D11_TEXTURE2D_DESC depth_desc{};
@@ -1268,10 +1511,17 @@ private:
         if (FAILED(result)) {
             return directx_error("Creating the depth view", result);
         }
+        if (m_pairs && !m_presenter.running()) {
+            m_presenter.start(
+                [this](const HandedFrame& frame, PairPacer& pacer) { show_frame(frame, pacer); });
+        }
         return {};
     }
 
     void destroy_targets() {
+        if (m_presenter.running()) {
+            m_presenter.wait_all_shown();
+        }
         // The swapchain can't resize while its back buffer is bound or referenced, and the context
         // may hold a reference until its queued commands are submitted.
         if (m_context) {
@@ -1280,9 +1530,16 @@ private:
         m_depth_view.Reset();
         m_depth_buffer.Reset();
         m_render_target.Reset();
+        for (PicturePair& pair : m_picture_pairs) {
+            pair.pictures = {};
+        }
         m_extent = platform::SurfaceSize{};
         if (m_context) {
             m_context->Flush();
+        }
+        if (m_present_context) {
+            m_present_context->ClearState();
+            m_present_context->Flush();
         }
     }
 
@@ -1318,7 +1575,12 @@ private:
     // m_captured, swapping blue and red, since the back buffer is BGRA.
     void capture_back_buffer() {
         ComPtr<ID3D11Texture2D> back_buffer;
-        HRESULT result = m_swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer));
+        HRESULT result = S_OK;
+        if (m_pairs) {
+            back_buffer = m_picture_pairs[m_pair].pictures[m_picture_count - 1].texture;
+        } else {
+            result = m_swapchain->GetBuffer(0, IID_PPV_ARGS(&back_buffer));
+        }
         if (FAILED(result)) {
             DREAM_LOG_WARNING("Could not capture a frame: {}", directx_error("Reading the back buffer", result).message);
             return;
@@ -1463,6 +1725,7 @@ private:
     void begin_render_pass(const ClearColor& color) override {
         DREAM_VERIFY(m_in_frame && !m_in_pass, "Render pass started in the wrong place");
         unbind_textures();
+        m_window_drawn = true;
         ID3D11RenderTargetView* const target = m_render_target.Get();
         m_context->OMSetRenderTargets(1, &target, m_depth_view.Get());
         const float clear[4] = {color.r, color.g, color.b, color.a};
@@ -1889,7 +2152,29 @@ private:
     TextureResource m_white_texture;
     TextureResource m_far_depth_texture;
 
+    HWND m_hwnd = nullptr;
     ComPtr<IDXGISwapChain1> m_swapchain;
+
+    // Frames of two pictures (ADR 0205). The swapchain and m_present_context belong to the
+    // presenter while it has frames to show. m_copied is m_copies as the frames' device has it.
+    ComPtr<ID3D11DeviceContext4> m_context4;
+    ComPtr<ID3D11Device> m_present_device;
+    ComPtr<ID3D11DeviceContext> m_present_context;
+    ComPtr<ID3D11DeviceContext4> m_present_context4;
+    ComPtr<ID3D11Fence> m_drawn;
+    ComPtr<ID3D11Fence> m_copies;
+    ComPtr<ID3D11Fence> m_copied;
+    UINT64 m_last_drawn = 0;
+    std::atomic<UINT64> m_last_copy = 0;
+    std::atomic<HRESULT> m_show_result = S_OK;
+    HANDLE m_presenter_event = nullptr;
+    std::array<PicturePair, 3> m_picture_pairs;
+    std::size_t m_pair = 0;
+    std::size_t m_picture_count = 1;
+    bool m_window_drawn = false;
+    bool m_pairs_asked = false;
+    bool m_pairs = false;
+    PairPresenter<HandedFrame> m_presenter;
     std::optional<CapturedFrame> m_captured;
     bool m_capture_requested = false;
     ComPtr<ID3D11RenderTargetView> m_render_target;
